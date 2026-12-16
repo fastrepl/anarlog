@@ -21,7 +21,6 @@ impl EditorPane {
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
-        // Escape cancels an active image resize without committing.
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;
             cx.stop_propagation();
@@ -29,7 +28,6 @@ impl EditorPane {
             return;
         }
 
-        // Spellcheck context menu keyboard navigation.
         if self.spell_menu.is_some() {
             match raw_key {
                 "escape" => {
@@ -64,7 +62,6 @@ impl EditorPane {
             }
         }
 
-        // Link editor input owns its own keys while open; Escape closes it from anywhere.
         if self.link_input.is_some() {
             if raw_key == "escape" {
                 self.close_link_editor(window, cx);
@@ -77,9 +74,6 @@ impl EditorPane {
             return;
         }
 
-        // Node-selected image handling (shipping's ProseMirror NodeSelection on images):
-        // Escape deselects without leaving the editor; Backspace/Delete removes the image;
-        // arrows deselect and move adjacent; modifier-only chords don't drop selection.
         if let Some((start, id)) = self.selected_image {
             match raw_key {
                 "escape" => {
@@ -214,7 +208,6 @@ impl EditorPane {
             return;
         }
 
-        // Clipboard shortcuts.
         if modifiers.secondary(cx) && !modifiers.alt {
             match raw_key {
                 "c" | "x" if !modifiers.shift => {
@@ -247,7 +240,6 @@ impl EditorPane {
             }
         }
 
-        // Plain ArrowUp at the top visual line of the first block -> focus Title at matching X.
         let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
         if plain && raw_key == "up" {
             let at_top = self.model.as_ref().is_some_and(|model| {
@@ -275,7 +267,6 @@ impl EditorPane {
             }
         }
 
-        // Plain ArrowLeft at document start -> focus Title at end.
         if plain && raw_key == "left" {
             let at_doc_start = self.model.as_ref().is_some_and(|model| {
                 model.selection.is_empty() && model.selection.head == model.document.first_caret()
@@ -286,7 +277,6 @@ impl EditorPane {
             }
         }
 
-        // Shift+Tab outside list/table on first block -> focus Title at end.
         if raw_key == "tab"
             && modifiers.shift
             && !modifiers.control
@@ -304,7 +294,6 @@ impl EditorPane {
             return;
         }
 
-        // macOS Emacs bindings (`Ctrl+A`, `Ctrl+E`, `Ctrl+H`, `Ctrl+D`, `Alt+D`).
         let mac_ctrl =
             cfg!(target_os = "macos") && modifiers.control && !modifiers.platform && !modifiers.alt;
         if mac_ctrl && matches!(raw_key, "a" | "e") {
@@ -352,7 +341,6 @@ impl EditorPane {
             raw_key
         };
 
-        // Preserve preferred_x across consecutive vertical moves (Up/Down/PageUp/PageDown).
         let is_vertical = matches!(key, "up" | "down" | "pageup" | "pagedown")
             && !modifiers.alt
             && !document_boundary;
@@ -360,7 +348,6 @@ impl EditorPane {
             self.preferred_x = None;
         }
 
-        // Alt+ArrowUp / Alt+ArrowDown: reorder list items (parity with keymap.ts).
         if modifiers.alt && !modifiers.secondary(cx) && matches!(raw_key, "up" | "down") {
             if let Some(model) = &mut self.model {
                 let before = model.revision;
@@ -378,7 +365,6 @@ impl EditorPane {
         };
         let before = model.revision;
         let result = match key {
-            // Inline formatting shortcuts
             "b" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
                 model.toggle_mark("bold")
             }
@@ -401,8 +387,6 @@ impl EditorPane {
             "h" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_mark("highlight")
             }
-            // Block & list shortcuts (TipTap / StarterKit parity).
-            // On macOS, GPUI reports shifted digits as `&`, `*`, `(` with `shift` cleared.
             "7" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_list("orderedList")
             }
@@ -426,7 +410,6 @@ impl EditorPane {
             "5" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(5)),
             "6" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(6)),
             "c" if modifiers.secondary(cx) && modifiers.alt => model.set_block("codeBlock", None),
-            // Undo / Redo / Select All
             "z" if modifiers.secondary(cx) && modifiers.shift => model.redo(),
             "z" if modifiers.secondary(cx) => model.undo(),
             "y" if modifiers.secondary(cx) => model.redo(),
@@ -439,7 +422,6 @@ impl EditorPane {
                 self.wrap_end = false;
                 Ok(())
             }
-            // Horizontal navigation
             "left" | "right" if modifiers.alt || modifiers.control => {
                 self.wrap_end = false;
                 model.move_word(key == "right", modifiers.shift)
@@ -448,7 +430,6 @@ impl EditorPane {
                 self.wrap_end = false;
                 model.move_grapheme(key == "right", modifiers.shift)
             }
-            // Vertical navigation (soft-wrap aware, sticky preferred_x)
             "up" | "down" | "pageup" | "pagedown" => {
                 let forward = matches!(key, "down" | "pagedown");
                 let page = matches!(key, "pageup" | "pagedown");
@@ -504,8 +485,6 @@ impl EditorPane {
                             moved = Some(layout.position_with_affinity(target_point));
                         }
                     } else if let Some(current_bounds) = current_layout.map(|l| l.layout.bounds()) {
-                        // Pick the closest laid-out row strictly above or below the current row
-                        // (immune to inter-block padding gaps!).
                         let neighbor = if forward {
                             self.layouts
                                 .values()
@@ -553,7 +532,6 @@ impl EditorPane {
                     model.move_vertical_blocks(forward, rows, modifiers.shift)
                 }
             }
-            // Document / visual line boundary navigation
             "home" | "end" if document_boundary => {
                 let end = key == "end";
                 let anchor = if modifiers.shift {
@@ -601,7 +579,6 @@ impl EditorPane {
                     self.wrap_end = wrap_end;
                 })
             }
-            // Deletion shortcuts
             "h" if mac_ctrl => model.backspace_smart(false),
             "d" if mac_ctrl => model.delete(true),
             "d" if cfg!(target_os = "macos") && modifiers.alt && !modifiers.platform => {
@@ -673,7 +650,6 @@ impl EditorPane {
                     cx.stop_propagation();
                     return;
                 } else {
-                    // Parity with keymap.ts:893-899: absorb Tab cleanly outside lists/tables.
                     Ok(())
                 }
             }
@@ -692,8 +668,6 @@ impl EditorPane {
 }
 
 impl EditorPane {
-    /// Replaces `range` (the composition or selection when `None`) with `text`; whether the
-    /// document took it.
     pub(super) fn replace_text(
         &mut self,
         range: Option<Range<usize>>,

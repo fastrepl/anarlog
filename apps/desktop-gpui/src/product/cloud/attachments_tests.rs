@@ -219,7 +219,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
     let server = MockServer::start().await;
     let recovery_key = RecoveryKey::generate().unwrap();
 
-    // Device 1: upload encrypted attachment backup.
     let dir1 = tempfile::tempdir().unwrap();
     let (runtime1, ready1) = RuntimeHandle::start(Profile {
         database: dir1.path().join("device1.sqlite"),
@@ -291,7 +290,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
     let captured_ciphertext = Arc::new(Mutex::new(Vec::<u8>::new()));
     let captured_meta = Arc::new(Mutex::new((String::new(), 0_u64, String::new())));
 
-    // Reserve returns reserved object matching requested ciphertext size.
     {
         let object_id = object_id.clone();
         let object_key = object_key.clone();
@@ -321,7 +319,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
             .await;
     }
 
-    // Grant upload echoes ciphertextSha256 + signed upload token.
     {
         let object_id = object_id.clone();
         let object_key = object_key.clone();
@@ -407,7 +404,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
     let report1 = runner1.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(report1.processed, 1);
 
-    // Verify uploaded ciphertext is encrypted (does not contain plaintext) and matches metadata.
     let uploaded_bytes = captured_ciphertext.lock().unwrap().clone();
     assert!(!uploaded_bytes.is_empty());
     assert!(
@@ -419,7 +415,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
     assert_eq!(uploaded_bytes.len() as u64, cipher_size);
     assert_eq!(sha256_hex(&uploaded_bytes), cipher_sha);
 
-    // Verify Device 1 SQLite row promoted to `private_cloud` with `cloud_object_key`.
     let (storage_kind, stored_key): (String, String) = {
         let att_id = att_id.clone();
         runtime1
@@ -440,8 +435,6 @@ async fn private_e2ee_upload_finalize_promote_and_restore_on_second_device() {
     assert_eq!(storage_kind, "private_cloud");
     assert_eq!(stored_key, object_key);
 
-    // Device 2: fresh database + empty vault with the same workspace key downloads, decrypts,
-    // and restores the exact original plaintext file.
     let dir2 = tempfile::tempdir().unwrap();
     let (runtime2, ready2) = RuntimeHandle::start(Profile {
         database: dir2.path().join("device2.sqlite"),
@@ -582,7 +575,6 @@ async fn delete_guard_handles_409_conflict_codes_and_restores_local_file() {
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
     let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
-    // Helper to seed a cloud-synced local attachment and then disable cloud sync (triggering delete).
     let seed_synced = |name: &'static str, body: &'static [u8]| {
         let runtime = runtime.clone();
         let vault = vault.clone();
@@ -645,15 +637,11 @@ async fn delete_guard_handles_409_conflict_codes_and_restores_local_file() {
         }
     };
 
-    // Case 1: `409 attachment_backup_dependency_appeared` commits delete guard under read lock,
-    // clearing cloud_object_key and restoring the local file if it was removed concurrently.
     let (att_dep, key_dep, file_dep) = seed_synced("dep.txt", b"dependency-appeared payload").await;
     let file_dep_for_mock = file_dep.clone();
     let mock_dep = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/delete"))
         .respond_with(move |_req: &WireRequest| {
-            // Simulate concurrent local file removal while the delete request is in flight:
-            // commit_delete_guard must restore the file from the sealed guard!
             let _ = std::fs::remove_file(&file_dep_for_mock);
             ResponseTemplate::new(409).set_body_json(json!({
                 "error": { "code": "attachment_backup_dependency_appeared" }
@@ -690,7 +678,6 @@ async fn delete_guard_handles_409_conflict_codes_and_restores_local_file() {
     assert!(dep_key.is_empty());
     let _ = key_dep;
 
-    // Case 2: `409 attachment_backup_delete_too_late` fails permanently.
     let (att_late, _key_late, file_late) = seed_synced("late.txt", b"too-late payload").await;
     let mock_late = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/delete"))
@@ -864,7 +851,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
     let cloud = fixture_cloud(&runtime, &server).await;
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
 
-    // Seed a foreign viewer's shared cache + disk file that reconciliation must purge.
     let foreign_att_id = Uuid::new_v4().to_string();
     let foreign_scope = paths.shared_scope_path(FOREIGN_VIEWER).unwrap();
     std::fs::create_dir_all(&foreign_scope).unwrap();
@@ -909,7 +895,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
             .unwrap();
     }
 
-    // Reconcile durable shared note with 1 attachment and valid web_edit_base columns.
     let durable_att_id = Uuid::new_v4().to_string();
     let durable_bytes = b"durable shared attachment bytes".to_vec();
     let durable_sha = sha256_hex(&durable_bytes);
@@ -952,7 +937,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
         .unwrap();
     drop(reconcile_mock);
 
-    // Foreign viewer cache was purged from DB and disk.
     assert!(!foreign_file.exists());
     let (foreign_count, base_rev): (i64, Option<i64>) = runtime
         .read(CancellationToken::new(), move |services| async move {
@@ -980,7 +964,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
     assert_eq!(foreign_count, 0);
     assert_eq!(base_rev, Some(2));
 
-    // Durable cache runner downloads the pending attachment into the viewer scope.
     let signed_path = format!(
         "/storage/v1/object/sign/shared-note-attachments/{ACCOUNT}/{SHARE_ID}/{durable_att_id}.sna1"
     );
@@ -1024,7 +1007,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
         .expect("durable shared attachment should be cached");
     assert_eq!(std::fs::read(&resolved.path).unwrap(), durable_bytes);
 
-    // Owner "Share audio" toggle end-to-end (upload + snapshot publish + unshare).
     let owner_session = seed_session_with_workspace(&runtime, "Audio Note").await;
     let vault = dir.path().join("vault");
     let audio_bytes = b"OggS simulated audio recording payload".to_vec();
@@ -1225,7 +1207,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
             .unwrap()
             .included
     );
-    // Recording-specific published identity is persisted and survives even if local rows disappear.
     let persisted_audio_id = runtime
         .read(CancellationToken::new(), {
             let session = owner_session.clone();
@@ -1251,7 +1232,6 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
         Some(shared_audio_id.as_str())
     );
 
-    // Toggle audio off -> republishes with empty attachment list.
     let publish_without_audio = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{owner_share_id}/snapshot")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -1310,8 +1290,6 @@ async fn shutdown_cancels_active_private_and_shared_transfer_passes_and_persists
     let server = MockServer::start().await;
     let recovery_key = RecoveryKey::generate().unwrap();
 
-    // Part 1: Private AttachmentSyncRunner cancels an in-flight upload on runtime shutdown,
-    // persists `retry_wait` for the active job, and stops claiming the second queued job.
     let dir1 = tempfile::tempdir().unwrap();
     let db1 = dir1.path().join("private-shutdown.sqlite");
     let (runtime1, ready1) = RuntimeHandle::start(Profile {
@@ -1426,8 +1404,6 @@ async fn shutdown_cancels_active_private_and_shared_transfer_passes_and_persists
     assert_eq!(phases[1].1, 0);
     reopened1.shutdown().await.unwrap();
 
-    // Part 2: SharedAttachmentCacheRunner cancels a stalled storage download on runtime shutdown
-    // and persists retryable `failed` state with an empty `claim_token`.
     let dir2 = tempfile::tempdir().unwrap();
     let db2 = dir2.path().join("shared-shutdown.sqlite");
     let (runtime2, ready2) = RuntimeHandle::start(Profile {
@@ -1580,7 +1556,6 @@ async fn unchanged_manifest_refresh_preserves_inflight_download_claim_and_allows
         sha256: sha.clone(),
     };
 
-    // Seed an active downloading row and a second row that will be removed by the refresh.
     {
         let kept_id = kept_id.clone();
         let removed_id = removed_id.clone();
@@ -1640,7 +1615,6 @@ async fn unchanged_manifest_refresh_preserves_inflight_download_claim_and_allows
             .unwrap();
     }
 
-    // Reconcile unchanged `kept` while dropping `removed`: `kept` must keep its claim/retry state.
     {
         let kept = kept.clone();
         runtime
@@ -1705,8 +1679,6 @@ async fn unchanged_manifest_refresh_preserves_inflight_download_claim_and_allows
     assert_eq!(removed_row.0, "delete_pending");
     assert!(removed_row.1.is_empty());
 
-    // End-to-end: while a real SharedAttachmentCacheRunner download is in-flight, an unchanged
-    // reconcile_shared_with_paths runs concurrently and the download still completes to `present`.
     {
         let kept_id = kept_id.clone();
         let removed_id = removed_id.clone();
@@ -1822,7 +1794,6 @@ async fn unchanged_manifest_refresh_preserves_inflight_download_claim_and_allows
         .expect("in-flight download must complete cleanly across unchanged refresh");
     assert_eq!(std::fs::read(&resolved.path).unwrap(), bytes);
 
-    // Changing access_version resets the entry to `pending` and bumps `cache_generation`.
     {
         let kept = kept.clone();
         runtime
@@ -1898,7 +1869,6 @@ async fn toggle_replays_pending_mutation_and_suppresses_stale_attachment_reconci
         "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Summary" }] }]
     });
 
-    // Seed summary, local audio, and a journal entry with a pending mutation from a dropped HTTP reply.
     {
         let sess = session.clone();
         let local_id = local_audio_id.clone();
@@ -2046,8 +2016,6 @@ async fn toggle_replays_pending_mutation_and_suppresses_stale_attachment_reconci
         vec![original_mutation_id]
     );
 
-    // Part B: Stale-revision receipt persistence must reject revision 2 when cache is already at
-    // revision 3 without attachments, and must NOT re-insert the stale attachment into cache.
     let stale_att = SharedNoteAttachment {
         id: Uuid::new_v4().to_string(),
         filename: "stale.ogg".into(),
@@ -2152,8 +2120,6 @@ async fn owner_can_unshare_published_audio_after_local_deletion_keeping_other_at
     let cloud = fixture_cloud(&runtime, &server).await;
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
 
-    // Part A: A deleted local MP3 note upload (audio/mpeg) without a meeting recording must NOT
-    // appear as "Share audio".
     let mp3_session = seed_session_with_workspace(&runtime, "MP3 Only").await;
     let published_mp3 = SharedNoteAttachment {
         id: Uuid::new_v4().to_string(),
@@ -2213,8 +2179,6 @@ async fn owner_can_unshare_published_audio_after_local_deletion_keeping_other_at
     assert_eq!(mp3_published_audio_id, None);
     assert!(share_audio_item(&[], &[published_mp3], mp3_published_audio_id.as_deref()).is_none());
 
-    // Part B: A tombstoned local recording alongside a published PDF whose local row was deleted
-    // remains unshareable by its recording-specific published ID while keeping the PDF published.
     let session = seed_session_with_workspace(&runtime, "Deleted Audio").await;
     let published_audio_id = Uuid::new_v4().to_string();
     let published_pdf_id = Uuid::new_v4().to_string();
@@ -2237,8 +2201,6 @@ async fn owner_can_unshare_published_audio_after_local_deletion_keeping_other_at
         sha256: "f".repeat(64),
     };
 
-    // Seed summary, a tombstoned local audio row, and a publication containing both audio and PDF
-    // (with no local PDF row remaining).
     {
         let sess = session.clone();
         let doc = summary_doc.clone();
@@ -2351,7 +2313,6 @@ async fn owner_can_unshare_published_audio_after_local_deletion_keeping_other_at
         ..Scope::default()
     };
 
-    // Re-enabling without a local file must fail.
     assert!(
         cloud
             .toggle_shared_attachment_with_paths(
@@ -2366,7 +2327,6 @@ async fn owner_can_unshare_published_audio_after_local_deletion_keeping_other_at
             .is_err()
     );
 
-    // Turning Share audio OFF removes only the recording while preserving the unrelated deleted-row PDF.
     let expected_pdf_id = published_pdf_id.clone();
     let expected_pdf = published_pdf.clone();
     Mock::given(method("PUT"))
@@ -2464,7 +2424,6 @@ async fn conflict_resolution_clears_reviewed_web_edit_base_and_evicts_orphaned_d
         "webEditable": true
     });
 
-    // Seed summary, cached share with web_edit_base at revision 3, and matching conflict journal.
     {
         let sess = session.clone();
         let local_doc = local_doc.clone();
@@ -2525,7 +2484,6 @@ async fn conflict_resolution_clears_reviewed_web_edit_base_and_evicts_orphaned_d
             .unwrap();
     }
 
-    // Guarded write must refuse if asked to resolve a different/older revision than cached web edit.
     {
         let sess = session.clone();
         let older = json!({
@@ -2561,7 +2519,6 @@ async fn conflict_resolution_clears_reviewed_web_edit_base_and_evicts_orphaned_d
             .unwrap();
     }
 
-    // "Keep Desktop" (PublishLocal) at the reviewed revision 3 clears web_edit_base and publishes rev 4.
     let publish_mock = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with(move |req: &WireRequest| {
@@ -2613,8 +2570,6 @@ async fn conflict_resolution_clears_reviewed_web_edit_base_and_evicts_orphaned_d
     assert_eq!(rev, 4);
     assert_eq!(web_base, None);
 
-    // Part B: Orphaned attachment cache entry whose shared_session_cache row was already deleted
-    // (simulating DeleteShare) gets marked delete_pending by reconcile and removed by runner.
     let orphan_share = Uuid::new_v4().to_string();
     let orphan_att = Uuid::new_v4().to_string();
     let scope_dir = paths.shared_scope_path(ACCOUNT).unwrap();
@@ -2781,7 +2736,6 @@ async fn download_restore_refuses_to_overwrite_path_occupied_by_another_live_att
             .unwrap();
     }
 
-    // No download endpoint is mounted: collision pre-check fails permanently before any network call.
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
     let runner = AttachmentSyncRunner::with_paths(cloud, vault.clone(), paths);
     let report = runner.run_pass(&CancellationToken::new()).await.unwrap();
@@ -2817,7 +2771,6 @@ async fn download_restore_refuses_to_overwrite_path_occupied_by_another_live_att
     assert_eq!(phase, "failed");
     assert_ne!(availability.as_deref(), Some("present"));
 
-    // Resolving the remote catalog ID must never return the other attachment's local file.
     let service = AttachmentService::new(runtime.clone(), vault);
     let remote_resolution = service
         .resolve_state(session.clone(), remote_id.clone(), CancellationToken::new())
@@ -2832,7 +2785,6 @@ async fn download_restore_refuses_to_overwrite_path_occupied_by_another_live_att
             .is_err()
     );
 
-    // Resolving the local attachment still opens the original local file.
     let local_preview = service
         .resolve(session, local_id, CancellationToken::new())
         .await
@@ -2945,7 +2897,6 @@ async fn keep_remote_acknowledges_reviewed_revision_preserves_review_on_conflict
         ..Scope::default()
     };
 
-    // Stale revision conflict (PostgREST 40001) preserves the pending conflict review & cache base.
     let stale_ack_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -2992,7 +2943,6 @@ async fn keep_remote_acknowledges_reviewed_revision_preserves_review_on_conflict
         .unwrap();
     assert_eq!(preserved_base, Some(2));
 
-    // Successful acknowledgement clears the server pending edit, local review, and cached base.
     let ack_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -3014,7 +2964,6 @@ async fn keep_remote_acknowledges_reviewed_revision_preserves_review_on_conflict
     drop(ack_mock);
     assert!(cloud.conflict_review(scope).await.unwrap().is_none());
 
-    // Subsequent durable shared-note refresh reflects the acknowledged server state (no web edit base).
     let list_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -3127,8 +3076,6 @@ async fn stale_shared_note_refresh_does_not_overwrite_newer_revision_or_evict_qu
             .unwrap();
     }
 
-    // Stale refresh returning revision 7 with empty attachments must NOT replace revision 8 or
-    // mark the newly queued audio attachment `delete_pending`.
     let stale_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -3189,7 +3136,6 @@ async fn stale_shared_note_refresh_does_not_overwrite_newer_revision_or_evict_qu
     assert_eq!(title, "Rev 8 Title");
     assert_eq!(availability, "pending");
 
-    // Equal-revision refresh with updated access metadata still passes the guard.
     let same_rev_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -3479,7 +3425,6 @@ async fn keep_remote_refreshes_stale_conflict_revision_and_succeeds_after_review
         ..Scope::default()
     };
 
-    // Server advances to revision 4 before Keep Web submits revision 3.
     let stale_ack = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -3527,7 +3472,6 @@ async fn keep_remote_refreshes_stale_conflict_revision_and_succeeds_after_review
     drop(stale_ack);
     drop(fetch_v4);
 
-    // Reopening conflict review now presents revision 4 without touching the local draft.
     let review = cloud
         .conflict_review(scope.clone())
         .await
@@ -3548,7 +3492,6 @@ async fn keep_remote_refreshes_stale_conflict_revision_and_succeeds_after_review
             .any(|line| line.contains("Local draft stays intact"))
     );
 
-    // Retrying with the obsolete revision 3 still conflicts locally without hitting the server.
     assert!(matches!(
         cloud
             .resolve_conflict(scope.clone(), 3, ConflictDecision::KeepRemote)
@@ -3556,7 +3499,6 @@ async fn keep_remote_refreshes_stale_conflict_revision_and_succeeds_after_review
         Err(ServiceError::Conflict)
     ));
 
-    // Reviewing and acknowledging revision 4 succeeds and clears the conflict and cached base.
     let ack_v4 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -3759,7 +3701,6 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
         ..Scope::default()
     };
 
-    // Resolve the conflict with KeepRemote so the web title/body are kept while desktop stays unchanged.
     let ack_v3 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -3780,7 +3721,6 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
         .unwrap();
     drop(ack_v3);
 
-    // Audio reserve returns ready so toggling audio immediately issues the snapshot PUT.
     Mock::given(method("POST"))
         .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -3795,7 +3735,6 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
         .mount(&server)
         .await;
 
-    // 1. Enabling audio with an unchanged local draft must preserve the kept web title & body.
     let enable_audio_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with({
@@ -3846,7 +3785,6 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
     assert_eq!(enabled.len(), 1);
     assert_eq!(enabled[0].id, shared_audio_id);
 
-    // 2. Disabling audio while the local draft is STILL unchanged continues preserving the web copy.
     let disable_audio_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with({
@@ -3887,7 +3825,6 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
     drop(disable_audio_put);
     assert!(disabled.is_empty());
 
-    // 3. Once the owner actually edits the local note, toggling audio publishes the new local body.
     {
         let sess = session.clone();
         let edited_local_doc = edited_local_doc.clone();
@@ -4106,7 +4043,6 @@ async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_c
         ..Scope::default()
     };
 
-    // 1. KeepRemote accepts rev 3 ("Approved summary") while desktop remains "Working draft".
     let ack_v3 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -4123,7 +4059,6 @@ async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_c
         .unwrap();
     drop(ack_v3);
 
-    // 2. Simulate account switch evicting shared_session_cache while publication journal stays.
     runtime
         .submit(|services| async move {
             sqlx::query("DELETE FROM shared_session_cache WHERE viewer_user_id = ?")
@@ -4138,8 +4073,6 @@ async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_c
         .await
         .unwrap();
 
-    // 3. Reserve audio, then fail the snapshot PUT so the pending kept-web audio toggle remains
-    // in the publication journal with its persisted local baseline.
     let reserve_audio = Mock::given(method("POST"))
         .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
         .respond_with({
@@ -4196,8 +4129,6 @@ async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_c
     drop(reserve_audio);
     let original_mutation_id = first_put_mutation_id.lock().unwrap().clone().unwrap();
 
-    // 4. Inviting someone calls Core::publish; it must replay ONLY the pending kept-web audio
-    // snapshot and must NOT send a second PUT overwriting with "Working draft".
     let replay_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with({
@@ -4254,9 +4185,6 @@ async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_c
     drop(replay_put);
     drop(invite_rpc);
 
-    // 5. Even on a legacy journal without durable `kept_web_snapshot` and with evicted cache,
-    // toggling audio fails closed when snapshot verification RPC is unavailable instead of
-    // sending the rejected desktop draft.
     {
         let sess = session.clone();
         runtime
@@ -4477,7 +4405,6 @@ async fn publish_after_shared_image_audio_toggle_preserves_shared_attachment_ids
         ..Scope::default()
     };
 
-    // 1. Toggle audio ON; published snapshot contains rewritten sharedAttachmentId for the image.
     let reserve_audio = Mock::given(method("POST"))
         .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
         .respond_with({
@@ -4545,8 +4472,6 @@ async fn publish_after_shared_image_audio_toggle_preserves_shared_attachment_ids
     drop(reserve_audio);
     drop(toggle_put);
 
-    // 2. Subsequent CopyLink (which calls Core::publish) sees the exact same rewritten body form
-    // and must NOT send a redundant PUT or strip sharedAttachmentId.
     let no_put_when_unchanged = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -4568,8 +4493,6 @@ async fn publish_after_shared_image_audio_toggle_preserves_shared_attachment_ids
     drop(no_put_when_unchanged);
     drop(copy_link_rpc);
 
-    // 3. Editing local text and running CopyLink publishes the edited body WITH sharedAttachmentId
-    // preserved.
     let edited_local_doc = json!({
         "type": "doc",
         "content": [
@@ -4745,8 +4668,6 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
                 .execute(services.db.pool())
                 .await
                 .unwrap();
-                // Legacy Keep Web journal: `source` fingerprinted raw `local_doc` (with attachmentId)
-                // before rewritten-body fingerprinting existed.
                 let legacy_raw_fp = super::sharing::fingerprint(&json!({
                     "title": "Desktop Note",
                     "body": local_doc,
@@ -4769,7 +4690,6 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
                     .execute(services.db.pool())
                     .await
                     .unwrap();
-                // Collaborator edited web copy to rev 5, replacing the accepted rev 4 cache row.
                 sqlx::query(
                     "INSERT INTO shared_session_cache (
                        share_id, viewer_user_id, workspace_id, session_id, schema_version,
@@ -4804,7 +4724,6 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
         ..Scope::default()
     };
 
-    // 1. CopyLink recognizes the legacy raw-draft fingerprint and must NOT overwrite the kept web copy.
     let forbid_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -4826,8 +4745,6 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
     drop(copy_link_rpc);
     drop(forbid_put);
 
-    // 2. Turning audio off when sync has cached collaborator web edits (rev 5) fetches and
-    // journals the conflict snapshot so conflict_review surfaces it immediately.
     let read_v5_rpc = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -4896,8 +4813,6 @@ async fn delete_only_pass_removes_opted_out_backup_and_507_upload_reports_termin
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
     let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
-    // 1. Seed one pending upload (must be skipped in DeleteOnly mode) and one opted-out backup
-    //    (must be deleted in DeleteOnly mode).
     let up_body = b"pending-upload-payload";
     let up_saved = FsSyncCore::new(vault.clone())
         .attachment_save(session_id.0.as_ref(), up_body, "upload.pdf")
@@ -5040,8 +4955,6 @@ async fn delete_only_pass_removes_opted_out_backup_and_507_upload_reports_termin
         "DeleteOnly pass must finish removing opted-out cloud backup"
     );
 
-    // 2. Full pass hitting HTTP 507 on upload reserve persists terminal `failed` and reports
-    //    `report.failed == 1` so the watcher wakes open editors to render `Failed`.
     let mock_507 = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/reserve"))
         .respond_with(ResponseTemplate::new(507).set_body_json(json!({
@@ -5170,7 +5083,6 @@ async fn paused_sync_set_enabled_false_retains_delete_only_cleanup_without_resta
     let att_first = seed_backed_up("paused-first.pdf", b"first-paused-pdf").await;
     let att_cold = seed_backed_up("paused-cold.pdf", b"cold-restart-paused-pdf").await;
 
-    // Also seed a pending upload that must stay untouched while Cloud Sync is paused.
     let pending_body = b"pending-upload-while-paused";
     let pending_saved = FsSyncCore::new(vault.clone())
         .attachment_save(session_id.0.as_ref(), pending_body, "skip-upload.pdf")
@@ -5219,7 +5131,6 @@ async fn paused_sync_set_enabled_false_retains_delete_only_cleanup_without_resta
             .unwrap();
     }
 
-    // Pause Cloud Sync through the real settings command.
     cloud.sync(SyncCommand::SetEnabled(false)).await.unwrap();
     assert!(!cloud.e2ee_unlocked());
     let state = cloud.sync_state().await.unwrap();
@@ -5227,13 +5138,11 @@ async fn paused_sync_set_enabled_false_retains_delete_only_cleanup_without_resta
     assert!(!state.status.running);
     assert!(!state.status.configured);
 
-    // Watcher mode selection must still select DeleteOnly when paused.
     let (sync_pref, mode) =
         crate::application::attachment_sync::resolve_pass_mode(&cloud, false, true).await;
     assert_eq!(sync_pref, Some(false));
     assert_eq!(mode, Some(AttachmentSyncPassMode::DeleteOnly));
 
-    // Opt out of the first backed-up PDF while Cloud Sync is paused.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_first.clone(), false)
             .await
@@ -5302,9 +5211,6 @@ async fn paused_sync_set_enabled_false_retains_delete_only_cleanup_without_resta
     };
     assert!(first_key.is_empty());
 
-    // Simulate a cold restart while Cloud Sync is already paused (fresh CloudServices with empty
-    // hook & empty in-memory attachment key cache): opting out must unlock the personal key from
-    // the keychain on demand without starting replication or hitting /sync/replica/credentials.
     let cold_cloud = fixture_cloud_with_store(&runtime, &server, store).await;
     assert!(!cold_cloud.e2ee_unlocked());
     assert!(
@@ -5379,7 +5285,6 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
     let object_key = format!("{ACCOUNT}/{object_id}.anb1");
     let relative = format!("attachments/{}", saved.attachment_id);
 
-    // Seal a real E2EE ciphertext blob so the preservation download verifies & decrypts cleanly.
     let ws_key = recovery_key.workspace_key(ACCOUNT).unwrap();
     let context = anlg_e2ee::AttachmentBlobContext::new(ACCOUNT, &att_id, &object_id).unwrap();
     let expected_plain =
@@ -5400,7 +5305,6 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
     let cipher_sha = blob_meta.ciphertext.sha256_hex();
     let cipher_size = blob_meta.ciphertext.size_bytes;
 
-    // Also seed a cloud-only attachment with cloud_sync_enabled = 1 that must NOT be hydrated.
     let other_att_id = Uuid::new_v4().to_string();
     let other_obj_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
     {
@@ -5457,7 +5361,6 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
             .unwrap();
     }
 
-    // Opt out while local file is recorded present, then move/delete local file before delete runs.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
             .await
@@ -5533,7 +5436,6 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
     drop(mock_blob_get);
     drop(mock_delete);
 
-    // Local file is restored with exact plaintext bytes and remote backup is cleared.
     assert_eq!(std::fs::read(&saved.path).unwrap(), plaintext);
     let (storage_kind, remaining_key, availability): (String, String, String) = {
         let att_id = att_id.clone();
@@ -5559,7 +5461,6 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
     assert!(remaining_key.is_empty());
     assert_eq!(availability, "present");
 
-    // General enabled cloud-only attachment was NOT touched by DeleteOnly.
     let other_jobs: i64 = runtime
         .read(CancellationToken::new(), move |services| async move {
             Ok(sqlx::query_scalar(
@@ -5701,9 +5602,6 @@ async fn session_audio_restore_publication_waits_for_session_audio_lock() {
         .mount_as_scoped(&server)
         .await;
 
-    // Hold the session audio lock (as retention does during fencing + unlink) while the download
-    // runs; restore must download/decrypt without blocking, then wait at the commit lock before
-    // publishing audio.wav.
     let retention_guard = activities.lock_session_audio(session_id.0.as_ref()).await;
     let restore_task = tokio::spawn({
         let runner = runner.clone();
@@ -5713,7 +5611,6 @@ async fn session_audio_restore_publication_waits_for_session_audio_lock() {
         .await
         .unwrap()
         .unwrap();
-    // Long enough for the restore to commit if the retention lock didn't hold it.
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert!(
         !restore_task.is_finished(),
@@ -5724,7 +5621,6 @@ async fn session_audio_restore_publication_waits_for_session_audio_lock() {
         "audio.wav must not be published before the session audio lock is released"
     );
 
-    // Retention finishes unlinking the old MP3 and releases the lock.
     std::fs::remove_file(&old_mp3).unwrap();
     drop(retention_guard);
 
@@ -5808,9 +5704,6 @@ async fn opt_out_of_retention_evicted_audio_preserves_cloud_backup_in_full_and_d
             .unwrap();
     }
 
-    // Opting out of retention-evicted audio must not enqueue any download or delete job, so both
-    // Full and DeleteOnly passes perform zero network transfers (no mocks mounted) and leave the
-    // cloud backup and eviction marker intact.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
             .await
@@ -5824,8 +5717,6 @@ async fn opt_out_of_retention_evicted_audio_preserves_cloud_backup_in_full_and_d
     assert!(full_report.restored.is_empty());
     assert_eq!(full_report.deleted, 0);
 
-    // Also verify a pre-existing stale queued disabled-download job is cleanly retired in
-    // DeleteOnly mode rather than stranding `Removing` forever.
     {
         let sess = session_id.clone();
         let att = att_id.clone();
@@ -6018,8 +5909,6 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
         .mount_as_scoped(&server)
         .await;
 
-    // First cancel attempt fails transiently (503) so we verify the guard, cloud backup,
-    // absence marker, and retryable delete job are all preserved until cancel succeeds.
     let mock_cancel_transient = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/delete/cancel"))
         .respond_with(ResponseTemplate::new(503).set_body_json(json!({
@@ -6034,8 +5923,6 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
         async move { runner.run_pass(&CancellationToken::new()).await }
     });
 
-    // Wait until `schedule_delete` is in flight, then run retention eviction under the shared
-    // session audio lock and hold the lock briefly so `commit_delete_guard` must serialize on it.
     tokio::time::timeout(Duration::from_secs(5), delete_hit_rx)
         .await
         .unwrap()
@@ -6072,7 +5959,6 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
             .await
             .unwrap();
     }
-    // Long enough for the delete to commit if the retention lock didn't hold it.
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(
         !delete_task.is_finished(),
@@ -6090,8 +5976,6 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
     drop(mock_delete);
     drop(mock_cancel_transient);
 
-    // Local audio stays absent, cloud backup and retention marker stay intact, and the delete job
-    // stays retryable with its sealed guard preserved on disk.
     assert!(
         !audio_path.exists(),
         "commit_delete_guard must not resurrect retention-evicted audio.mp3"
@@ -6150,8 +6034,6 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
         "sealed delete guard must stay on disk while cancel_delete is retrying"
     );
 
-    // Retry once the backoff elapses: runner must cancel the exact server delete request without
-    // re-scheduling deletion, retire the delete job, clean up the guard, and keep the backup.
     {
         let att = att_id.clone();
         runtime
@@ -6357,8 +6239,6 @@ async fn orphan_upload_delete_completes_terminally_on_404_not_found() {
         .expect(1)
         .mount_as_scoped(&server)
         .await;
-    // Matches `public.cancel_attachment_backup_deletion`: cancelling a delete request that was
-    // never scheduled records a `cancelled` row and returns 200 without looking up the backup.
     let mock_cancel_unscheduled = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/delete/cancel"))
         .respond_with(|req: &WireRequest| {
@@ -6595,7 +6475,6 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
             assert_eq!(report_first.failed, 0);
             assert!(!audio_path.exists());
 
-            // Verify guard stays linked on retry_wait before backoff elapses.
             let guard_id: String = {
                 let att = att_id.clone();
                 runtime
@@ -6641,8 +6520,6 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
                     .unwrap();
             }
 
-            // On the cancellation-only retry path, server reports `attachment_backup_delete_too_late`.
-            // Hold `SessionAudioLocks` briefly to prove recovery serializes on the lock.
             let (cancel_hit_tx, cancel_hit_rx) = tokio::sync::oneshot::channel::<()>();
             let cancel_hit_tx = Arc::new(std::sync::Mutex::new(Some(cancel_hit_tx)));
             let mock_cancel_too_late = Mock::given(method("POST"))
@@ -6668,7 +6545,6 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
                 .await
                 .unwrap()
                 .unwrap();
-            // Long enough for the retry to finish if the audio lock didn't hold it.
             tokio::time::sleep(Duration::from_millis(80)).await;
             assert!(
                 !retry_task.is_finished(),
@@ -6695,9 +6571,6 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
             assert_eq!(report_first.failed, 0);
         }
 
-        // In both paths, local audio is recovered from the sealed guard, dead cloud_object_key is
-        // cleared, retention absence markers are cleared, the delete job completes cleanly, and
-        // no guard file remains on disk.
         assert_eq!(
             std::fs::read(&audio_path).unwrap(),
             audio_bytes,
@@ -6802,7 +6675,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
         let len = audio_bytes.len() as i64;
         runtime
             .submit(move |services| async move {
-                // Make the session expired under both Days(7) and Never (has transcript words).
                 sqlx::query(
                     "UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?",
                 )
@@ -6856,7 +6728,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
             .unwrap();
     }
 
-    // Opt out of attachment cloud sync so a remote delete is scheduled with a sealed guard.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
             .await
@@ -6906,7 +6777,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
         .unwrap()
         .unwrap();
 
-    // Real retention sweep evicts the expired local recording while the server delete is in flight.
     let now_ms = chrono::Utc::now().timestamp_millis();
     let evicted = crate::meeting::retention::cleanup(
         &runtime,
@@ -6920,7 +6790,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
     assert_eq!(evicted, vec![session_id.clone()]);
     assert!(!audio_path.exists());
 
-    // Delete pass hits `attachment_backup_delete_too_late` and recovers the recording from guard.
     let report = tokio::time::timeout(Duration::from_secs(5), delete_task)
         .await
         .unwrap()
@@ -6932,8 +6801,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
     assert_eq!(report.failed, 0);
     assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
 
-    // With cloud sync still disabled and the session still expired, subsequent real retention
-    // sweeps (both Days and Never) must preserve the recovered local copy.
     for policy in [
         crate::meeting::model::Retention::Days(7),
         crate::meeting::model::Retention::Never,
@@ -6954,8 +6821,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
         assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
     }
 
-    // Re-enabling cloud sync queues a fresh backup upload, but the recording must remain exempt
-    // until that backup upload actually commits.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), true)
             .await
@@ -6973,7 +6838,6 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
     assert!(swept_before_backup.is_empty());
     assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
 
-    // Once a fresh cloud backup upload commits, the exemption clears and retention resumes.
     let fresh_object_id = Uuid::new_v4().to_string();
     let fresh_object_key = format!("{ACCOUNT}/{fresh_object_id}.anb1");
     let captured_meta = Arc::new(Mutex::new((String::new(), 0_u64)));
@@ -7081,27 +6945,12 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
 async fn fenced_upload_never_enqueues_orphan_delete_for_current_backup() {
     #[derive(Clone, Copy, Debug)]
     enum Scenario {
-        /// Fenced while `reserve` returns `current` for the shared reservation key.
         ReserveCurrent,
-        /// Retried job already carrying the shared `job.object_key`, fenced while `reserve`
-        /// returns `current` for that exact key.
         RetriedJobReserveCurrent,
-        /// `reserve` returns `ready` for the shared key; early `head` returns that SAME shared
-        /// key and `PUT /head` confirms it to invalidate any pending server delete fence.
         EarlyHeadSharedKey,
-        /// `reserve` returns `ready` for the shared key; `promote` returns 409, follow-up `head`
-        /// returns that SAME shared key, and confirming `PUT /head` succeeds.
         Conflict409SharedKey,
-        /// `reserve` returns `ready` for the shared key; `promote` returns 200 with
-        /// `wasPromoted: false` (another device promoted the shared key first).
         PromoteAlreadyCurrentSharedKey,
-        /// `reserve` returns `ready` and this attempt's own `promote` directly succeeds
-        /// (`wasPromoted: true`) while fenced by local retention absence -> must NOT enqueue
-        /// orphan delete so the live backup and any observation-based adopter stay intact.
         DirectPromoteRetentionFenced,
-        /// `reserve` returns `ready` and this attempt's own `promote` directly succeeds
-        /// (`wasPromoted: true`) while fenced by concurrent opt-out -> must NOT enqueue orphan
-        /// delete because another device may already have adopted the `current` key by observation.
         DirectPromoteOptOutFenced,
     }
 
@@ -7432,7 +7281,6 @@ async fn fenced_upload_never_enqueues_orphan_delete_for_current_backup() {
             .await
             .unwrap()
             .unwrap();
-        // Fence the upload while the request is in flight (via opt-out or retention absence).
         if matches!(scenario, Scenario::DirectPromoteOptOutFenced) {
             assert!(
                 set_attachment_cloud_sync_enabled(
@@ -7534,8 +7382,6 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
     let activities = crate::meeting::retention::Activities::default();
     let now_ms = chrono::Utc::now().timestamp_millis();
 
-    // Seed an expired session whose recovered audio holds a durable retention exemption and no
-    // cloud backup reference yet.
     {
         let sess = session_id.clone();
         let att = att_id.clone();
@@ -7588,7 +7434,6 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
             .unwrap();
     }
 
-    // 1. A synced key with `cloud_sync_enabled = 0` must preserve the exemption and local audio.
     {
         let att = att_id.clone();
         let key = synced_key.clone();
@@ -7626,7 +7471,6 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
     assert!(swept_disabled.is_empty());
     assert!(audio_path.exists());
 
-    // 2. A synced backup for a DIFFERENT sha256 must preserve the exemption for the recovered bytes.
     {
         let att = att_id.clone();
         let sha = other_sha.clone();
@@ -7673,10 +7517,6 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
     assert!(swept_diff_sha.is_empty());
     assert!(audio_path.exists());
 
-    // 3. Laptop B backs up the exact recovered sha256 and CloudSync applies `cloud_object_key` +
-    //    `cloud_sync_enabled = 1` onto Laptop A (without `complete_upload` or
-    //    `reconcile_transfer_jobs` running first): retention's own reconciliation clears the
-    //    exemption and evicts the local copy.
     {
         let att = att_id.clone();
         let sha = audio_sha.clone();
@@ -7754,10 +7594,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
     let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
-    // Five local-only attachments: one in the note, one in the note that was backed up and then
-    // removed from backup on this device, a meeting screen capture shown in the note, one taken
-    // out of the note whose file name another attachment still carries, and one whose node shows
-    // a shared copy instead.
     let mut seeded = Vec::new();
     for name in [
         "in-note.png",
@@ -7928,7 +7764,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
             .expect(1)
     };
 
-    // Cloud Sync off on this device, as a managed policy sets it: nothing is enabled or sent.
     set_sync(false).await.unwrap();
     let forbid_reserve = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/reserve"))
@@ -7940,7 +7775,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     assert_eq!(off.queued, 0);
     assert_eq!(flags().await.unwrap(), [0, 0, 0, 0, 0]);
 
-    // Cloud Sync on, but the note lives in the Device home: nothing leaves this computer.
     set_sync(true).await.unwrap();
     set_device_home(true).await.unwrap();
     let device_home = runner.run_pass(&CancellationToken::new()).await.unwrap();
@@ -7949,9 +7783,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     set_device_home(false).await.unwrap();
     drop(forbid_reserve);
 
-    // Cloud Sync on: only the attachment in the note is backed up, without anyone clicking.
-    // The pass that queues it reports that before any transfer, so open notes show it syncing;
-    // the next pass uploads it.
     let full_quota = quota_exceeded().mount_as_scoped(&server).await;
     let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!((first.queued, first.processed), (1, 0));
@@ -7960,7 +7791,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     assert_eq!((upload.queued, upload.failed), (0, 1));
     drop(full_quota);
 
-    // Retry after a terminal failure reaches the server again; nothing else is picked up.
     assert!(
         set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), seeded[0].0.clone(), true)
             .await
@@ -7973,7 +7803,6 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
     drop(retry_quota);
 
-    // Turning Cloud Sync off while a batch of two uploads runs stops it after the one in flight.
     for (id, ..) in [&seeded[0], &seeded[3]] {
         assert!(
             set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), id.clone(), true)

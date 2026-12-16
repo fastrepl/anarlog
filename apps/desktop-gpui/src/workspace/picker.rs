@@ -1,8 +1,3 @@
-//! Shipping's open-note dialog (`apps/desktop/src/shared/open-note-dialog.tsx`), opened by the
-//! sidebar search button and Mod+K. `search` decides what it lists; this view draws it and owns
-//! the notes and entities snapshot, the persisted recently opened notes and the cmdk-style
-//! selection.
-
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use anlg_desktop_identity::store_json::StoreJson;
@@ -31,9 +26,6 @@ use crate::{
     },
 };
 
-/// Local notes newest first (ties keep shipping's `created_at DESC, id`) with their participants'
-/// names and emails, then the viewer's shared notes that are not already a managed local note.
-/// `+d.kind` keeps the note-body lookups on the session index, as in the runtime's library query.
 pub(super) const NOTES_QUERY: &str = "WITH base AS (
     SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
         CASE WHEN json_valid(event_json) THEN event_json END AS saved,
@@ -100,9 +92,6 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
 ) ORDER BY julianday(date) DESC, source, date DESC, id";
 
-/// What else the dialog finds, by name, else email: catalog folders (only those have a page), the
-/// contacts the Contacts list shows, all but the library's owner (the viewer, else shipping's
-/// `useOwnerUserId`), and organizations.
 pub(super) const ENTITIES_QUERY: &str = "SELECT * FROM (
 SELECT 'person' AS kind, id, name, email FROM humans
 WHERE deleted_at IS NULL AND id <> COALESCE(?1, (SELECT user_id FROM (
@@ -117,12 +106,10 @@ UNION ALL SELECT 'organization', id, name, '' FROM organizations WHERE deleted_a
 UNION ALL SELECT 'folder', id, path, '' FROM folders WHERE deleted_at IS NULL AND path <> ''
 ) ORDER BY CASE WHEN name <> '' THEN name ELSE email END COLLATE NOCASE, id";
 
-/// A sandbox's list; a channel run uses shipping's `RecentlyOpenedSessions`.
 const RECENT_KEY: &str = "gpui_recent_sessions";
 
 #[derive(Clone)]
 pub enum PickerEvent {
-    /// The destination, and whether it opens in a new tab.
     Open(Route, bool),
     Dismiss,
 }
@@ -134,14 +121,12 @@ pub struct NotePicker {
     entities: Arc<[search::Entity]>,
     recent: VecDeque<SessionId>,
     shipping: Option<Arc<StoreJson>>,
-    /// Until the stored list is read, opened notes are kept in memory and not written back.
     restored: bool,
     viewer: Option<Arc<str>>,
     active: Option<SessionId>,
     rows: Vec<Row>,
     selected: Option<usize>,
     list: ListState,
-    /// Horizontal offset that centers the dialog over the main content instead of the window.
     offset: Pixels,
     generation: Generation,
     cancel: CancellationToken,
@@ -212,7 +197,6 @@ impl NotePicker {
         self.refilter(true, cx);
     }
 
-    /// Records an opened note, like shipping's `addRecentlyOpened`.
     pub fn remember(&mut self, id: SessionId, cx: &mut Context<Self>) {
         if self.recent.front() == Some(&id) {
             return;
@@ -241,7 +225,6 @@ impl NotePicker {
         self.load(cx);
     }
 
-    /// Reads the notes and entities and, the first time, the stored recently opened notes.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -366,8 +349,6 @@ impl NotePicker {
         .detach();
     }
 
-    /// Rebuilds the rows. A new query selects the first item, as cmdk does; a reload keeps the
-    /// selected item when it is still listed.
     fn refilter(&mut self, keep: bool, cx: &mut Context<Self>) {
         let recent = self.recent.iter().cloned().collect::<Vec<_>>();
         let rows = search::rows_for_locale(
@@ -445,7 +426,6 @@ impl NotePicker {
         let Some(selected) = self.selected else {
             return;
         };
-        // cmdk also reveals the group heading above a group's first item.
         if let Some(Row::Heading { .. }) = selected.checked_sub(1).map(|index| &self.rows[index]) {
             self.list.scroll_to_reveal_item(selected - 1);
         }
@@ -648,7 +628,6 @@ impl NotePicker {
     }
 }
 
-/// A `NOTES_QUERY` row as the dialog searches it.
 pub(super) fn note(row: &serde_json::Value) -> Note {
     let id = row["id"].as_str().unwrap_or_default();
     Note {
@@ -662,8 +641,6 @@ pub(super) fn note(row: &serde_json::Value) -> Note {
     }
 }
 
-/// An `ENTITIES_QUERY` row as the dialog searches it, by its label and hint: a folder's name and
-/// parent path, a person's name and email (or the email alone), an organization's name.
 pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
     let name = row["name"].as_str().unwrap_or_default();
     let email = row["email"].as_str().unwrap_or_default();
@@ -683,14 +660,11 @@ pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
         hint: hint.into(),
         words: search::participant_words(&match kind {
             Kind::Person => format!("{label} {hint}"),
-            // Only an email's domain goes unsearched; in other names `@` just separates words.
             _ => format!("{label} {hint}").replace('@', " "),
         }),
     }
 }
 
-/// `tracking-wider` (0.05em): GPUI text runs have no letter spacing, so each letter is laid
-/// out at its own advance plus the tracking.
 fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
     let font = Font {
         weight: crate::ui::theme::MEDIUM,
@@ -716,8 +690,6 @@ fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
         .collect()
 }
 
-/// Shipping's row heights: `py-1.5` 16px headings (plus the separator's 1px and `gap-3`),
-/// `py-2.5` 20px items and the `pb-1.5` group gap.
 fn row_height(row: &Row) -> f32 {
     match row {
         Row::Heading { separator, .. } => 28. + if *separator { 13. } else { 0. },
@@ -726,9 +698,6 @@ fn row_height(row: &Row) -> f32 {
     }
 }
 
-/// The stored recently opened notes, newest first. Like shipping, malformed storage reads as
-/// empty and is replaced by the next save. A channel run shares shipping's list in
-/// `store.json`; a sandbox keeps it in its own settings.
 pub(super) fn load_recent(
     runtime: &RuntimeHandle,
     shipping: Option<Arc<StoreJson>>,
@@ -813,7 +782,6 @@ impl Render for NotePicker {
                     .flex_shrink_0()
                     .text_color(muted),
             )
-            // The shared input is 24px tall; shipping's line is 20px.
             .child(
                 div()
                     .flex_1()
@@ -863,7 +831,6 @@ impl Render for NotePicker {
                 ))
                 .into_any_element()
         } else {
-            // `max-h-80` around the `p-2` list.
             let height = self.rows.iter().map(row_height).sum::<f32>() + 16.;
             div()
                 .id("open-note-results")
@@ -882,9 +849,6 @@ impl Render for NotePicker {
                 )
                 .into_any_element()
         };
-        // The input keeps focus while the arrows move the highlight, like shipping's combobox.
-        // GPUI follows an active descendant only inside the focused element, so a polite live
-        // region reads the highlighted row instead.
         let highlighted = self.selected.and_then(|index| match &self.rows[index] {
             Row::Page(page) => Some(crate::i18n::t_shared(page.label, cx)),
             Row::Note { note, .. } => Some(if note.title.is_empty() {
@@ -908,7 +872,6 @@ impl Render for NotePicker {
                 cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Dismiss)),
             )
             .capture_key_down(cx.listener(Self::key))
-            // Shipping keeps the top of the overlay as a window drag region that does not close.
             .child(
                 div()
                     .absolute()

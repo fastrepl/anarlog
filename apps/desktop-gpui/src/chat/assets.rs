@@ -1,5 +1,3 @@
-//! Hugeicons used by chat, generated like `scripts/export-icons.mjs` and checked in.
-
 pub const ICONS: &[(&str, &[u8])] = &[
     (
         "AlertCircleIcon",

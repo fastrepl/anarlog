@@ -1172,7 +1172,6 @@ mod tests {
             popover.read_with(cx, |p, cx| p.composer.read(cx).buffer.text.clone())
         };
 
-        // 1. Refresh must not erase an unsent draft.
         popover.update(cx, |p, cx| {
             p.composer.update(cx, |input, cx| {
                 input.set_text("Half-written draft".into(), cx)
@@ -1182,7 +1181,6 @@ mod tests {
         settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
         assert_eq!(composer_text(cx), "Half-written draft");
 
-        // 2. Delete must not erase an unsent draft.
         let delete_mock = rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/delete_session_share_comment"))
@@ -1200,7 +1198,6 @@ mod tests {
         assert_eq!(composer_text(cx), "Half-written draft");
         drop(delete_mock);
 
-        // 3. Failed submit must keep the draft in the composer for retry.
         let fail_mock = rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/create_session_share_comment"))
@@ -1221,7 +1218,6 @@ mod tests {
         assert_eq!(composer_text(cx), "Half-written draft");
         drop(fail_mock);
 
-        // 4. Editing while submission is in flight preserves the newer text after success.
         let delayed_ok = rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/create_session_share_comment"))
@@ -1243,7 +1239,6 @@ mod tests {
         assert_eq!(composer_text(cx), "Next follow-up comment");
         drop(delayed_ok);
 
-        // 5. Successful submission with unchanged composer clears the submitted draft.
         let ok_mock = rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/create_session_share_comment"))

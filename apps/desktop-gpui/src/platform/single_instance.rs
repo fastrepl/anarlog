@@ -1,9 +1,3 @@
-//! Linux and Windows open a protocol link by starting the app with the URL as an argument, as
-//! they do for every launch. Like shipping's single-instance plugin, a later launch hands its
-//! links to the instance already serving this profile, which shows its main window, and exits
-//! before opening the database that instance holds. Each profile, and so each channel, has its
-//! own instance.
-
 use std::{io, path::Path, time::Duration};
 
 use sha2::{Digest, Sha256};
@@ -16,21 +10,15 @@ use tokio::{
 const MAX_REQUEST_BYTES: u32 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Serves this profile's later launches until dropped.
 pub struct Instance {
     _runtime: Runtime,
 }
 
-/// Serves later launches of the profile at `profile`, passing their links (none for a plain
-/// launch) to `open`, which says whether it took them. When another instance already serves the
-/// profile, hands it `urls` instead and returns `None`.
 pub fn claim(
     profile: &Path,
     urls: &[String],
     open: impl Fn(Vec<String>) -> bool + Send + Sync + 'static,
 ) -> io::Result<Option<Instance>> {
-    // Windows canonicalizes an existing folder to an extended-length path only, so the first
-    // launch of a profile creates it to name the same channel as every later one.
     std::fs::create_dir_all(profile)?;
     let profile = std::fs::canonicalize(profile)?;
     let digest: String = Sha256::digest(profile.as_os_str().as_encoded_bytes())
@@ -97,7 +85,6 @@ async fn serve(mut listener: transport::Listener, open: impl Fn(Vec<String>) -> 
             let taken = serde_json::from_slice(&request).is_ok_and(&open);
             stream.write_u8(u8::from(taken)).await?;
             stream.flush().await?;
-            // Closing a Windows pipe discards what the launch hasn't read; wait for it to close.
             let _ = stream.read_u8().await;
             Ok(())
         })
@@ -110,9 +97,6 @@ async fn serve(mut listener: transport::Listener, open: impl Fn(Vec<String>) -> 
     }
 }
 
-/// An abstract socket per user and profile: it disappears with its process, so no stale file
-/// can block a launch. Both ends check the other is this user, since a sign-in callback carries
-/// credentials and any local user can reach the abstract namespace.
 #[cfg(target_os = "linux")]
 mod transport {
     use std::{
@@ -146,8 +130,6 @@ mod transport {
     pub async fn claim(digest: &str, urls: &[String]) -> io::Result<Option<Listener>> {
         let user = nix::unistd::geteuid().as_raw();
         let address = address(digest)?;
-        // Tokio reads a leading NUL as the abstract namespace and connects without blocking, so a
-        // full queue of launches fails at once instead of outliving the deadline.
         let path = format!("\0{}", name(digest));
         let deadline = Instant::now() + super::TIMEOUT;
         loop {
@@ -176,11 +158,6 @@ mod transport {
             });
             match handed {
                 Ok(()) => return Ok(None),
-                // The serving instance is exiting, a child it spawned still holds its socket until
-                // it execs, or its queue of launches is full. Linux resets a connection whose links
-                // were never read, so this launch serves the profile once the socket closes. A plain
-                // end of stream means the instance read the links and may have opened them, so only
-                // a launch without links, which just shows the window, tries again.
                 Err(error)
                     if (matches!(
                         error.kind(),
@@ -218,10 +195,6 @@ mod transport {
     }
 }
 
-/// A named pipe per profile. The first instance of the name serves; a launch that can't create
-/// it connects instead, retrying while the serving instance is between connections. Any local
-/// user can create the name first, so a launch checks the server is this user before handing it
-/// a sign-in callback; the pipe's default access already keeps other users from writing to it.
 #[cfg(target_os = "windows")]
 mod transport {
     use std::{io, os::windows::io::AsRawHandle, time::Duration};
@@ -273,7 +246,6 @@ mod transport {
     impl Listener {
         pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
             let connected = self.next.connect().await;
-            // Keep an instance open between launches, so a launch never finds the name free.
             let next = ServerOptions::new()
                 .reject_remote_clients(true)
                 .create(&self.name)?;
@@ -283,8 +255,6 @@ mod transport {
     }
 
     fn allow_foreground(server_pid: u32) {
-        // SAFETY: Grants the already-running instance permission to bring its main window to
-        // the foreground before this forwarding process exits.
         let _ = unsafe {
             windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(server_pid)
         };
@@ -303,12 +273,10 @@ mod transport {
             },
         };
 
-        // A TOKEN_USER and the SID it points into, in words so the struct is aligned.
         fn user(process: HANDLE) -> windows::core::Result<Vec<usize>> {
             let mut token = HANDLE::default();
             unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }?;
             let mut size = 0;
-            // Fails with the size it needs.
             let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut size) };
             let mut user = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
             let read = unsafe {
@@ -414,7 +382,6 @@ mod tests {
         let exiting =
             std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
                 .unwrap();
-        // It takes the launch's connection and closes without answering, as when it quits mid-handoff.
         let quitting = std::thread::spawn(move || drop(exiting.accept().unwrap()));
 
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -436,7 +403,6 @@ mod tests {
             let exiting =
                 std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
                     .unwrap();
-            // It reads the launch, which it may have acted on, then quits before answering.
             let quitting = std::thread::spawn(move || {
                 let (mut stream, _) = exiting.accept().unwrap();
                 let mut length = [0; 4];

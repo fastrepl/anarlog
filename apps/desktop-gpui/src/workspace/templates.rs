@@ -1,7 +1,3 @@
-//! Templates as the shipping templates route sees them (`apps/desktop/src/templates`): the
-//! live library, its sidebar ordering and the writes behind create, edit, favorite, default,
-//! duplicate and delete.
-
 use std::{cmp::Ordering, sync::Arc};
 
 use desktop_runtime::{Reply, Result, RuntimeHandle};
@@ -111,7 +107,6 @@ fn decode_targets(raw: &str) -> std::result::Result<Vec<Arc<str>>, Arc<str>> {
         .collect())
 }
 
-/// Shipping stamps template rows with second precision.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,8 +120,6 @@ pub struct Template {
     pub icon: Glyph,
     pub sections: Vec<Section>,
     pub targets: Vec<Arc<str>>,
-    /// Stored sections or targets that could not be decoded; editing them is disabled so the
-    /// original bytes survive.
     pub warnings: Vec<Arc<str>>,
 }
 
@@ -139,13 +132,11 @@ impl Template {
     }
 }
 
-/// The templates in id order (shipping's live query) plus the two settings the route reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
     pub templates: Vec<Template>,
     pub default_id: Arc<str>,
     pub auto_customized: bool,
-    /// The stored `auto_summary_prompt`, as written.
     pub auto_format: Arc<str>,
 }
 
@@ -199,13 +190,10 @@ pub fn decode_library(rows: &[Value]) -> Library {
     }
 }
 
-/// Shipping's `normalizeFormat`.
 fn normalize_format(value: &str) -> String {
     value.replace("\r\n", "\n").trim().to_owned()
 }
 
-/// Shipping's `normalizeFormatOverride`: a legacy full prompt keeps only its format
-/// requirements and custom instructions.
 fn normalize_format_override(value: &str) -> String {
     const PREAMBLE: &str = "For structure, formatting, tone, and emphasis, these instructions take precedence over the Format Requirements. They do not override the requirements to stay accurate, use only the provided source material, and return only the summary.";
     let normalized = normalize_format(value);
@@ -234,8 +222,6 @@ fn normalize_format_override(value: &str) -> String {
         .join("\n\n")
 }
 
-/// The format Auto's editor opens with: a stored override that differs from the default,
-/// otherwise the default.
 pub fn auto_format(stored: &str, default: &str) -> String {
     let stored = normalize_format_override(stored);
     if !stored.is_empty() && stored != normalize_format(default) {
@@ -245,7 +231,6 @@ pub fn auto_format(stored: &str, default: &str) -> String {
     }
 }
 
-/// What saving Auto's format stores: the default saves as "" and an empty format is refused.
 pub fn stored_format(source: &str, default: &str) -> std::result::Result<String, String> {
     stored_format_for_locale(source, default, crate::i18n::SOURCE_LOCALE)
 }
@@ -275,7 +260,6 @@ pub fn stored_format_for_locale(
     Ok(stored)
 }
 
-/// Stores `auto_summary_prompt`, as shipping's Auto format form does.
 pub fn save_auto_format(runtime: &RuntimeHandle, stored: String) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         transaction(
@@ -292,7 +276,6 @@ pub fn save_auto_format(runtime: &RuntimeHandle, stored: String) -> Result<Reply
     })
 }
 
-/// `localeCompare` for titles: case-insensitive first, lowercase before uppercase on ties.
 fn locale_cmp(a: &str, b: &str) -> Ordering {
     a.to_lowercase()
         .cmp(&b.to_lowercase())
@@ -312,7 +295,6 @@ pub enum Selection {
     Mine(Arc<str>),
 }
 
-/// The sidebar list: Auto, favorites by pin order, then the rest by title, filtered by search.
 pub fn visible(library: &Library, search: &str, sort: Sort) -> Vec<Selection> {
     let mut favorites = library
         .templates
@@ -335,7 +317,6 @@ pub fn visible(library: &Library, search: &str, sort: Sort) -> Vec<Selection> {
         Sort::ZToA => locale_cmp(&b.title, &a.title),
     });
     let trimmed = search.trim().to_lowercase();
-    // Shipping lowercases but does not trim the query for the user's templates.
     let query = search.to_lowercase();
     let matches = |template: &Template| {
         trimmed.is_empty()
@@ -359,8 +340,6 @@ pub fn visible(library: &Library, search: &str, sort: Sort) -> Vec<Selection> {
         .collect()
 }
 
-/// `resolveTemplateTabSelection`: a missing selection falls back to the first template by id,
-/// then to Auto.
 pub fn resolve(library: &Library, selected: Option<&Selection>) -> Selection {
     match selected {
         Some(Selection::Auto) => Selection::Auto,
@@ -384,7 +363,6 @@ pub fn copy_title(title: &str) -> String {
     }
 }
 
-/// Columns the template form writes; `None` leaves a column untouched.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     pub title: Option<String>,
@@ -460,7 +438,6 @@ pub fn save(runtime: &RuntimeHandle, id: Arc<str>, changes: Changes) -> Result<R
     })
 }
 
-/// `createDefaultTemplate`: an empty "New Template" with the default icon.
 pub fn create(runtime: &RuntimeHandle) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let id: Arc<str> = Uuid::new_v4().to_string().into();
@@ -480,7 +457,6 @@ pub fn create(runtime: &RuntimeHandle) -> Result<Reply<Arc<str>>> {
     })
 }
 
-/// Copies a template under a "(Copy)" title, keeping its stored JSON as is.
 pub fn duplicate(runtime: &RuntimeHandle, source: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let rows = services
@@ -510,7 +486,6 @@ pub fn duplicate(runtime: &RuntimeHandle, source: Arc<str>) -> Result<Reply<Arc<
     })
 }
 
-/// Deletes the row and stops pointing the default selection and recurring series rules at it.
 pub fn delete(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         let rows = services
@@ -549,7 +524,6 @@ pub fn delete(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()>> {
     })
 }
 
-/// Favoriting is not a content edit, so `updated_at` stays untouched.
 pub fn toggle_favorite(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         transaction(
@@ -567,7 +541,6 @@ pub fn toggle_favorite(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()
     })
 }
 
-/// Stores `selected_template_id`; an empty id makes Auto the default.
 pub fn set_default(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         transaction(

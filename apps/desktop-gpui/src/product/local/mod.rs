@@ -25,7 +25,6 @@ use super::services::{
 };
 use crate::platform::permissions::{NativePermissions, Permission, Status};
 
-/// Permission row details that mean the grant is in place.
 pub const PERMISSION_ALLOWED: &str = "Allowed";
 pub const PERMISSION_NOT_REQUIRED: &str = "Not required";
 
@@ -56,9 +55,7 @@ pub struct LocalServices {
     pub developers: developers::DeveloperTools,
     pub storage_root: PathBuf,
     pub database_dir: PathBuf,
-    /// `None` when the data is the shipping app's, which must stay where it expects it.
     pub storage_pointer: Option<PathBuf>,
-    /// The shipping app's `store.json` in a channel run.
     pub shipping_store: Option<Arc<anlg_desktop_identity::store_json::StoreJson>>,
 }
 

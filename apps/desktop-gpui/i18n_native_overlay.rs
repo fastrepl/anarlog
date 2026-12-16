@@ -1,9 +1,3 @@
-/// GPUI-owned native menu bar, tray menu, and update-command translations.
-///
-/// `apps/desktop/src/i18n/locales/*/messages.po` is owned by Lingui extraction for the web/Tauri
-/// renderer and omits or leaves untranslated many native menu/tray labels. Keeping this overlay in
-/// `apps/desktop-gpui` ensures Lingui extraction never discards native menu translations while
-/// allowing any non-empty upstream `.po` translation to take precedence automatically.
 pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",

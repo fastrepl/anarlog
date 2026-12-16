@@ -2,15 +2,10 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// The built-in backgrounds (`WatermarkBackground.Scene`), drawn from code at the camera's size: no
-/// photo or asset goes into them. Each is soft, like a room seen out of focus behind someone,
-/// which also hides where the person's outline is unsure. None holds text, since meeting apps
-/// mirror the person's own preview.
 enum BackgroundScene {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var cache: [WatermarkBackground.Scene: CIImage] = [:]
 
-  /// `scene` at 1280x720, drawn once and kept.
   static func image(_ scene: WatermarkBackground.Scene) -> CIImage {
     lock.withLock {
       if let image = cache[scene] { return image }
@@ -34,11 +29,9 @@ enum BackgroundScene {
     case .daylight: daylight(ctx, size)
     }
     let drawn = ctx.makeImage().map { CIImage(cgImage: $0) } ?? CIImage()
-    // Out of focus, as a real room behind someone is; the light patches need more.
     let sigma: Double = scene == .daylight ? 9 : 3
     let soft = drawn.clampedToExtent().applyingGaussianBlur(sigma: sigma)
       .cropped(to: CGRect(origin: .zero, size: size))
-    // Kept as pixels, so each frame only blends it.
     let context = CIContext(options: [.cacheIntermediates: false])
     guard
       let pixels = context.createCGImage(soft, from: soft.extent, format: .RGBA8, colorSpace: space)
@@ -75,7 +68,6 @@ enum BackgroundScene {
       options: [])
   }
 
-  /// A seamless paper backdrop: warm grey, brighter behind the person, with the floor's curve.
   private static func studio(_ ctx: CGContext, _ size: CGSize) {
     let (w, h) = (size.width, size.height)
     linear(
@@ -84,7 +76,6 @@ enum BackgroundScene {
     glow(ctx, at: CGPoint(x: w * 0.5, y: h * 0.58), radius: w * 0.62, 0xE6DFD5, alpha: 0.85)
   }
 
-  /// An evening sky, a low sun, and three ridges of hills fading into the haze.
   private static func dusk(_ ctx: CGContext, _ size: CGSize) {
     let (w, h) = (size.width, size.height)
     linear(
@@ -117,13 +108,11 @@ enum BackgroundScene {
     }
   }
 
-  /// A pale plaster wall with afternoon light from a window off to the left.
   private static func daylight(_ ctx: CGContext, _ size: CGSize) {
     let (w, h) = (size.width, size.height)
     linear(
       ctx, [(0, 0xB3A795), (0.12, 0xC4B9A7), (0.14, 0xD3C8B6), (1, 0xC9BDAA)],
       from: .zero, to: CGPoint(x: 0, y: h))
-    // Four panes of light, slanted as the sun comes in from high on the left.
     ctx.setFillColor(color(0xFFF1D2, 0.8))
     for (column, row) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
       let x = w * (0.12 + CGFloat(column) * 0.17) + CGFloat(row) * w * 0.09

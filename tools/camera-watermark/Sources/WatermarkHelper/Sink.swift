@@ -2,12 +2,8 @@ import CoreMediaIO
 import Foundation
 import WatermarkKit
 
-/// The helper's side of the Anarlog Camera device, through CoreMediaIO's C API: finds the
-/// device the extension publishes, reads who streams from it, and writes frames to its sink.
 final class SinkClient {
   private(set) var deviceID: CMIOObjectID?
-  /// `streamID` and `queue` change on main and are read by `send` on the capture queue; `output`
-  /// changes there and on CMIO's thread as the extension reports frames sent.
   private var streamID: CMIOStreamID?
   private var queue: CMSimpleQueue?
   private var output = ProtectedOutput()
@@ -15,7 +11,6 @@ final class SinkClient {
 
   var isStarted: Bool { lock.withLock { queue != nil } }
 
-  /// Looks for the camera again; it appears once the person allows the extension.
   @discardableResult
   func refreshDevice() -> Bool {
     if let deviceID, Self.string(deviceID, kCMIODevicePropertyDeviceUID) != nil { return true }
@@ -26,7 +21,6 @@ final class SinkClient {
     return deviceID != nil
   }
 
-  /// The signing IDs of the apps streaming from Anarlog Camera.
   func consumers() -> [String] {
     guard let deviceID,
       let value = Self.string(
@@ -42,7 +36,6 @@ final class SinkClient {
     var queueRef: Unmanaged<CMSimpleQueue>?
     let status = CMIOStreamCopyBufferQueue(streamID, { _, _, _ in }, nil, &queueRef)
     guard status == noErr, let queueRef else { return false }
-    // Only an extension that reports frames as they leave can vouch for what meeting apps get.
     if Self.string(deviceID, CameraIdentity.outputReceiptsSelector)
       == CameraIdentity.outputReceiptsValue
     {
@@ -68,8 +61,6 @@ final class SinkClient {
     if let deviceID, let streamID { CMIODeviceStopStream(deviceID, streamID) }
   }
 
-  /// Queues `sample`, drawn for the Background request `backgroundID`; false when it couldn't
-  /// (no sink, or the extension is behind), and then it never counts as sent.
   @discardableResult
   func send(_ sample: CMSampleBuffer, backgroundID: String, hidesRoom: Bool) -> Bool {
     lock.withLock {
@@ -92,7 +83,6 @@ final class SinkClient {
     }
   }
 
-  /// Whether the extension's latest frame out hid the room for `backgroundID`, lately.
   func hidesRoom(for backgroundID: String) -> Bool {
     lock.withLock { output.hidesRoom(for: backgroundID, now: ProcessInfo.processInfo.systemUptime) }
   }
@@ -101,8 +91,6 @@ final class SinkClient {
     lock.withLock { output.sent(sequence, at: ProcessInfo.processInfo.systemUptime) }
   }
 
-  /// The extension's `notifyScheduledOutputChanged`, here as `kCMIOStreamPropertyScheduledOutputNotificationProc`.
-  /// The client lives as long as the agent, so the unretained pointer stays good.
   private func listenForSentFrames(_ streamID: CMIOStreamID) {
     var address = Self.address(kCMIOStreamPropertyScheduledOutputNotificationProc)
     var proc = CMIOStreamScheduledOutputNotificationProcAndRefCon(
@@ -114,8 +102,6 @@ final class SinkClient {
     let size = UInt32(MemoryLayout<CMIOStreamScheduledOutputNotificationProcAndRefCon>.size)
     _ = CMIOObjectSetPropertyData(streamID, &address, 0, nil, size, &proc)
   }
-
-  // MARK: CoreMediaIO properties
 
   private static func address(_ selector: Int) -> CMIOObjectPropertyAddress {
     address(CMIOObjectPropertySelector(selector))
@@ -147,7 +133,6 @@ final class SinkClient {
 
   private static func sinkStream(of device: CMIOObjectID) -> CMIOStreamID? {
     let streams = ids(device, kCMIODevicePropertyStreams)
-    // A sink is an output stream: frames flow into the device.
     return streams.first { uint32($0, kCMIOStreamPropertyDirection) == 0 }
       ?? (streams.count > 1 ? streams[1] : nil)
   }

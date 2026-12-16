@@ -22,14 +22,9 @@ use super::{
 };
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
-// Local and LAN-hosted models can spend minutes loading weights, prefilling long
-// transcripts, or reasoning before emitting the first visible token.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
-// Shipping's `streamText` retried a request that failed before streaming began four times,
-// doubling a two-second delay.
 const MAX_RETRIES: u32 = 4;
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
-// A server asking for a longer wait (a daily or subscription quota) fails at once instead.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
@@ -52,8 +47,6 @@ fn backoff(retries: u32) -> Duration {
     FIRST_RETRY_DELAY * 2u32.pow(retries)
 }
 
-/// How long to wait before repeating a request the server may accept later: timeouts,
-/// conflicts, rate limits, and server errors, honouring `retry-after` when it's short.
 fn retry_delay(
     status: reqwest::StatusCode,
     headers: &reqwest::header::HeaderMap,
@@ -84,8 +77,6 @@ fn retry_delay(
     }
 }
 
-/// Whether a request that failed before any response is worth repeating: a refused, reset or
-/// aborted connection. Timeouts and TLS failures, such as an expired certificate, fail at once.
 fn retryable_send_error(error: &reqwest::Error) -> bool {
     if error.is_timeout() {
         return false;
@@ -344,10 +335,6 @@ impl ProviderAdapter for HttpProvider {
         if self.connection.provider == "ollama"
             && let Ok(url) = reqwest::Url::parse(base)
         {
-            // Ollama uses the OpenAI-compatible `/v1/chat/completions` endpoint here; do not
-            // inject `"think": false` or `reasoning_effort` by default because Ollama returns
-            // HTTP 400 on non-thinking models. Thinking models rely on `LOCAL_TIMEOUT` and
-            // streaming `reasoning`/`reasoning_content` progress instead.
             builder = builder.header("Origin", url.origin().ascii_serialization());
         }
         if self.connection.provider == "anarlog" {
@@ -542,7 +529,6 @@ impl Decoder {
                             }
                             let delta = &choice["delta"];
                             text(&mut events, &delta["content"], false);
-                            // Prefer `reasoning_content` over `reasoning` when proxies mirror both.
                             if !text(&mut events, &delta["reasoning_content"], true) {
                                 text(&mut events, &delta["reasoning"], true);
                             }
@@ -557,10 +543,6 @@ impl Decoder {
                                     append(&mut item.input, &tool["function"]["arguments"]);
                                 }
                             }
-                            // Like shipping's AI SDK, output-limit stops here and in the other
-                            // protocols keep the streamed text: local servers report `length`
-                            // whenever a transcript nearly fills the loaded context, so failing
-                            // it would fail every retry.
                             if choice["finish_reason"] == "content_filter" {
                                 return Err(failure(
                                     "Provider stopped before completing its response.",
@@ -833,11 +815,6 @@ fn google_messages(messages: &[Message]) -> Vec<Value> {
     result
 }
 
-/// Gemini accepts an OpenAPI subset: no `additionalProperties` or `default`, and `enum`
-/// instead of `const`, as the AI SDK's Google provider converts them.
-/// Shipping's AI SDK structured output: OpenRouter's JSON schema, plain JSON mode on other
-/// chat-completions servers, the Responses text format, Anthropic's forced `json` tool and
-/// Gemini's response schema.
 fn structured_output(
     protocol: Protocol,
     provider: &str,
@@ -856,7 +833,6 @@ fn structured_output(
             };
         }
         Protocol::Responses => {
-            // Codex's ChatGPT subscription backend rejects `max_output_tokens`.
             if provider != "chatgpt" {
                 body["max_output_tokens"] = json!(tokens);
             }
@@ -894,7 +870,6 @@ fn google_schema(value: &Value) -> Value {
     }
 }
 
-/// Shipping's chat tools (`chat/tools/*.ts`) with their descriptions and input schemas.
 fn tool_definitions() -> Vec<Value> {
     let string = |description: &str| json!({"type": "string", "description": description});
     let integer = |min: u32, max: u32, description: &str| json!({"type": "integer", "minimum": min, "maximum": max, "description": description});
@@ -1093,9 +1068,6 @@ fn strip_suffix_ci<'a>(value: &'a str, suffix: &str) -> &'a str {
     }
 }
 
-/// Joins an OpenAI-compatible path suffix (`"models"`, `"chat/completions"`) onto a
-/// gateway base URL, preserving custom path prefixes and query parameters while
-/// avoiding double slashes or duplicated `/chat/completions`.
 pub(crate) fn openai_compat_endpoint(base_url: &str, endpoint: &str) -> Option<String> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() {
@@ -1346,7 +1318,6 @@ mod tests {
         let refused = client.get("http://127.0.0.1:1/").send().await.unwrap_err();
         assert!(retryable_send_error(&refused));
 
-        // The server accepts the request, then resets the connection before any response.
         let resetting = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let reset_url = format!("http://{}/", resetting.local_addr().unwrap());
         let reset_server = tokio::spawn(async move {
@@ -1360,7 +1331,6 @@ mod tests {
         assert!(retryable_send_error(&reset));
         reset_server.abort();
 
-        // A plain HTTP server behind an https URL fails the TLS handshake inside the connector.
         let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let tls_url = format!("https://{}/", plain.local_addr().unwrap());
         let tls_server = tokio::spawn(async move {
@@ -1678,7 +1648,6 @@ mod tests {
                 socket.flush().await.unwrap();
             }
 
-            // Second connection stalls after headers to confirm the per-chunk timeout still fires.
             let (mut stalled, _) = listener.accept().await.unwrap();
             let _ = read_request(&mut stalled).await;
             stalled
@@ -1715,8 +1684,6 @@ mod tests {
         .unwrap();
         assert_eq!(provider.timeout, LOCAL_TIMEOUT);
 
-        // 4 frames spaced 100ms apart (400ms total > 300ms timeout) succeed because each
-        // reasoning chunk resets the per-chunk idle timeout.
         let mut stream = provider
             .with_timeout(Duration::from_millis(300))
             .stream(make_request())

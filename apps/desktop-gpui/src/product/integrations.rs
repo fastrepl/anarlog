@@ -1,7 +1,3 @@
-//! Account integrations through the Anarlog API: shipping's `useConnections`,
-//! `openIntegrationUrl` and `waitForNangoConnection`. Imports, CRM and Ticket share them; the
-//! trait keeps views and tests away from the network.
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Result, ServiceError};
@@ -9,7 +5,6 @@ use futures::future::BoxFuture;
 use gpui::{App, AsyncApp, Global};
 use serde_json::Value;
 
-/// `integrationSetupError`.
 pub const SETUP_ERROR: &str = "Could not start the integration setup. Try again.";
 pub const PRO_REQUIRED: &str = "This requires Anarlog Pro";
 pub const POLL: Duration = Duration::from_secs(2);
@@ -19,8 +14,6 @@ pub fn is_pro_required(error: &ServiceError) -> bool {
     matches!(error, ServiceError::Failed(message) if message.as_ref() == PRO_REQUIRED)
 }
 
-/// Preserves actionable errors (such as expired session, sign-in, Pro plan, network, or
-/// explicit API messages) and falls back to `SETUP_ERROR` for opaque or internal failures.
 pub fn setup_error_message(error: &ServiceError, cx: &App) -> String {
     setup_error_for(error, crate::i18n::current_locale(cx))
 }
@@ -77,13 +70,11 @@ impl Connection {
         })
     }
 
-    /// `nangoConnectionIsReady`.
     pub fn ready(&self) -> bool {
         self.status.as_deref() != Some("reconnect_required")
     }
 }
 
-/// `findCrmConnection`: the first ready connection for the integration, else the first one.
 pub fn find<'a>(connections: &'a [Connection], integration: &str) -> Option<&'a Connection> {
     let mut matches = connections
         .iter()
@@ -94,7 +85,6 @@ pub fn find<'a>(connections: &'a [Connection], integration: &str) -> Option<&'a 
 
 pub trait Integrations: Send + Sync {
     fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>>;
-    /// Opens the web integration page; `action` is connect, reconnect or disconnect.
     fn open(
         &self,
         integration: &'static str,
@@ -102,11 +92,9 @@ pub trait Integrations: Send + Sync {
         connection: Option<String>,
         return_to: &'static str,
     ) -> BoxFuture<'static, Result<()>>;
-    /// An authenticated `POST` to the Anarlog API.
     fn post(&self, path: String, body: Value) -> BoxFuture<'static, Result<Value>>;
 }
 
-/// Replaces the signed-in cloud service (tests and screenshots).
 #[derive(Clone)]
 pub struct Installed(pub Arc<dyn Integrations>);
 
@@ -120,7 +108,6 @@ pub fn installed(cx: &App) -> Option<Arc<dyn Integrations>> {
         .map(|cloud| Arc::new(cloud.0.clone()) as Arc<dyn Integrations>)
 }
 
-/// `waitForNangoConnection`: polls until the integration has a ready connection.
 pub async fn wait_for_connection(
     service: Arc<dyn Integrations>,
     name: &str,
@@ -154,25 +141,20 @@ pub fn failure(message: impl Into<Arc<str>>) -> ServiceError {
     ServiceError::Failed(message.into())
 }
 
-/// A scripted service for tests and screenshots.
 pub mod fake {
     use std::sync::Mutex;
 
     use super::*;
 
-    /// An opened integration page: integration, action, connection and return page.
     pub type Opened = (String, String, Option<String>, String);
 
-    /// Records opened pages and answers posts from canned responses keyed by path.
     #[derive(Default)]
     pub struct FakeIntegrations {
         pub connections: Mutex<Vec<Connection>>,
         pub opened: Mutex<Vec<Opened>>,
         pub posts: Mutex<Vec<(String, Value)>>,
         pub responses: Mutex<Vec<(String, Result<Value>)>>,
-        /// Connections that appear once a connect page opens.
         pub on_connect: Mutex<Vec<Connection>>,
-        /// Optional error returned by `open`.
         pub open_error: Mutex<Option<ServiceError>>,
     }
 

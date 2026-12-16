@@ -1,5 +1,3 @@
-//! Icons of the automations route, served under `automations/<name>.svg`.
-
 const ICONS: &[(&str, &[u8])] = &[
     (
         "ArrowDown01Icon",

@@ -1,6 +1,3 @@
-//! The automations route's data: shipping's `automations/workflows.ts`, `starters.tsx` and
-//! `actions.ts` over the `automation_*` rows of `app_settings`.
-
 pub mod assets;
 pub mod view;
 
@@ -33,7 +30,6 @@ pub const SETTINGS_SQL: &str = "SELECT id, value_json FROM app_settings WHERE id
     'automation_crm_update_enabled', 'automation_crm_update_target',
     'automation_crm_update_last_run')";
 
-/// Chat groups whose messages were sent from the automations scope (`useChatGroups`).
 pub const CHATS_SQL: &str = "SELECT g.id, g.title, g.created_at FROM chat_groups AS g
     WHERE g.deleted_at IS NULL AND EXISTS (SELECT 1 FROM chat_messages AS m
         WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL
@@ -80,7 +76,6 @@ impl Target {
         })
     }
 
-    /// `parseAutomationTargetRef`: a stored JSON string holding `{id, name}`.
     pub fn parse_stored(raw: &str) -> Option<Self> {
         Self::parse(&serde_json::from_str(raw).ok()?)
     }
@@ -145,7 +140,6 @@ impl MarkdownOptions {
 pub const DEFAULT_BRIEF_LEAD_MINUTES: u32 = 15;
 pub const BRIEF_LEAD_OPTIONS: [u32; 3] = [5, 15, 30];
 
-/// CRM providers selectable in the desktop UI (production-configured Nango integrations).
 pub const SELECTABLE_CRM_PROVIDERS: [(&str, &str); 4] = [
     ("hubspot", "HubSpot"),
     ("attio", "Attio"),
@@ -153,7 +147,6 @@ pub const SELECTABLE_CRM_PROVIDERS: [(&str, &str); 4] = [
     ("pipedrive", "Pipedrive"),
 ];
 
-/// All CRM providers recognized when reading saved settings or existing connections.
 pub const CRM_PROVIDERS: [(&str, &str); 5] = [
     ("hubspot", "HubSpot"),
     ("attio", "Attio"),
@@ -231,7 +224,6 @@ impl StepType {
         Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
-    /// The label in a step's action select.
     pub fn label(self) -> &'static str {
         match self {
             Self::PreMeetingBrief => "Prepare a pre-meeting brief",
@@ -244,7 +236,6 @@ impl StepType {
         }
     }
 
-    /// The label in the "Add step" select.
     pub fn short_label(self) -> &'static str {
         match self {
             Self::PreMeetingBrief => "Pre-meeting brief",
@@ -284,7 +275,6 @@ pub enum Step {
 }
 
 impl Step {
-    /// `createWorkflowStep`.
     pub fn new(kind: StepType) -> Self {
         let id: Arc<str> = Uuid::new_v4().to_string().into();
         match kind {
@@ -414,7 +404,6 @@ impl Step {
         }
     }
 
-    /// `isWorkflowStepReady`.
     pub fn ready(&self) -> bool {
         match self {
             Self::Brief { lead_minutes, .. } => (1..=120).contains(lead_minutes),
@@ -449,7 +438,6 @@ pub struct RunRecord {
 }
 
 impl RunRecord {
-    /// `parseLastRun`: only finished runs; the native runner's "running" marker is hidden.
     fn parse(value: &Value) -> Option<Self> {
         let success = match value["status"].as_str()? {
             "success" => true,
@@ -468,7 +456,6 @@ impl RunRecord {
     }
 }
 
-/// One Google Drive upload attempt (`DriveExportRun`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DriveRun {
     pub step_id: Arc<str>,
@@ -515,7 +502,6 @@ pub struct Workflow {
 }
 
 impl Workflow {
-    /// `createEmptyWorkflow`.
     pub fn empty(id: Option<Arc<str>>, chat_group_id: Option<Arc<str>>, title: &str) -> Self {
         Self {
             id: id.unwrap_or_else(|| Uuid::new_v4().to_string().into()),
@@ -529,7 +515,6 @@ impl Workflow {
         }
     }
 
-    /// `createGoogleDriveWorkflow` under the starter's fixed id.
     pub fn drive_starter() -> Self {
         let mut workflow = Self::empty(Some(DRIVE_STARTER_ID.into()), None, STARTERS[0].title);
         workflow.steps.push(Step::Drive {
@@ -541,7 +526,6 @@ impl Workflow {
         workflow
     }
 
-    /// `parseWorkflow`: lenient like shipping; unknown steps are dropped.
     fn parse(value: &Value) -> Option<Self> {
         Some(Self {
             id: value["id"].as_str()?.into(),
@@ -568,8 +552,6 @@ impl Workflow {
         })
     }
 
-    /// The edited fields over `stored`, whose run history (`lastRun`, `processedSessionIds`,
-    /// `driveExports`) is kept, as `useSaveWorkflow` does.
     fn merge_into(&self, stored: Option<&Value>) -> Value {
         let mut value = stored
             .cloned()
@@ -583,7 +565,6 @@ impl Workflow {
         value
     }
 
-    /// `isWorkflowReady`.
     pub fn ready(&self) -> bool {
         !self.steps.is_empty()
             && self.steps.iter().all(Step::ready)
@@ -620,7 +601,6 @@ impl Workflow {
             .any(|step| matches!(step.kind(), StepType::Drive | StepType::CrmUpdate))
     }
 
-    /// The Drive result `DriveExportResult` shows for `step`: an unfinished run first.
     pub fn drive_result(&self, step: &Step) -> Option<&DriveRun> {
         let Step::Drive {
             id,
@@ -687,7 +667,6 @@ impl StarterId {
             .find(|id| id.key() == key)
     }
 
-    /// The legacy settings behind every starter except Drive: enabled, target and last run.
     pub fn keys(self) -> Option<[&'static str; 3]> {
         Some(match self {
             Self::GoogleDrive => return None,
@@ -923,7 +902,6 @@ pub fn decode_chats(rows: &[Value]) -> Vec<ChatAutomation> {
         .collect()
 }
 
-/// The stored automation settings, each value decoded from its `value_json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     values: HashMap<String, Value>,
@@ -1014,14 +992,11 @@ impl Settings {
     }
 }
 
-/// One stored workflow's raw item.
 pub async fn stored_workflow(executor: &DbExecutor, id: &str) -> Result<Option<Value>> {
     let (_, list) = stored_workflows(executor).await?;
     Ok(list.into_iter().find(|workflow| workflow["id"] == id))
 }
 
-/// Shipping's shared copy of a workflow: disabled, without its run history or any destination
-/// that points into the sharer's own accounts and folders.
 pub fn clear_shared_state(workflow: &mut Value) {
     for step in workflow["steps"].as_array_mut().into_iter().flatten() {
         match step["type"].as_str() {
@@ -1041,7 +1016,6 @@ pub fn clear_shared_state(workflow: &mut Value) {
     workflow["chatGroupId"] = Value::Null;
 }
 
-/// `importSharedAutomation`: a cleared copy under a new id, first in the list.
 pub async fn import_shared(executor: &DbExecutor, workflow: &Value) -> Result<Arc<str>> {
     if Workflow::parse(workflow).is_none() {
         return Err(failure("This shared automation is invalid"));
@@ -1058,8 +1032,6 @@ pub async fn import_shared(executor: &DbExecutor, workflow: &Value) -> Result<Ar
     Ok(id)
 }
 
-/// Reads the stored list's raw items. Unreadable storage is an error, so a write never
-/// replaces it.
 async fn stored_workflows(executor: &DbExecutor) -> Result<(Option<String>, Vec<Value>)> {
     let rows = executor
         .execute(
@@ -1082,9 +1054,6 @@ async fn stored_workflows(executor: &DbExecutor) -> Result<(Option<String>, Vec<
     Ok((raw, list))
 }
 
-/// `mutateAutomationWorkflows`: a read-modify-write that retries when another writer (the
-/// runner recording a run) changed the list in between. Shipping stores the list as a JSON
-/// string setting.
 async fn mutate_workflows(
     executor: &DbExecutor,
     mut update: impl FnMut(&mut Vec<Value>) -> Result<()>,
@@ -1139,7 +1108,6 @@ pub(super) async fn set_settings(
     .await
 }
 
-/// `useSaveWorkflow`: new workflows go first; enabling requires a ready workflow.
 pub fn save(runtime: &RuntimeHandle, workflow: Workflow) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         mutate_workflows(&services.executor, |list| {
@@ -1156,8 +1124,6 @@ pub fn save(runtime: &RuntimeHandle, workflow: Workflow) -> Result<Reply<()>> {
     })
 }
 
-/// Stores `workflow` unless a workflow with its id or chat group already exists
-/// (`useEnsuredWorkflow`).
 pub fn ensure(runtime: &RuntimeHandle, workflow: Workflow) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         mutate_workflows(&services.executor, |list| {
@@ -1177,8 +1143,6 @@ pub fn ensure(runtime: &RuntimeHandle, workflow: Workflow) -> Result<Reply<()>> 
     })
 }
 
-/// `useDeleteWorkflow` and `useDeleteChatAutomation`: removes the workflow(s) and their
-/// chat thread.
 pub fn delete(
     runtime: &RuntimeHandle,
     workflow_id: Option<Arc<str>>,
@@ -1222,19 +1186,14 @@ pub fn delete(
     })
 }
 
-/// The starter actions of `StarterAutomationDetails` and `useRemoveStarterDraft`.
 #[derive(Clone, Debug)]
 pub enum StarterCommand {
     SaveDraft,
     SetEnabled(bool),
     Remove,
-    /// The Drive starter's one step changed.
     ConfigureDrive(Step),
-    /// A legacy starter's target setting: a folder path, or a `{id, name}` reference.
     SetTarget(String),
-    /// Updates only the lead-time field of the pre-meeting brief starter config.
     SetBriefLead(u32),
-    /// Updates only the CRM source field of the pre-meeting brief starter config.
     SetBriefCrm(Option<String>),
 }
 
@@ -1257,7 +1216,6 @@ pub fn starter_command(
                 if let Some(step) = step.clone() {
                     workflow.steps = vec![step];
                 }
-                // Drive's own save keeps whatever the workflow is, ready or not.
                 let mut value = workflow.merge_into(index.map(|index| &list[index]));
                 value["enabled"] = json!(workflow.enabled);
                 if let Some(index) = index {
@@ -1365,15 +1323,12 @@ pub fn starter_command(
     })
 }
 
-/// The runner's view of a stored workflow: `isWorkflowStepReady` over raw JSON.
 pub fn step_configured(step: &Value) -> bool {
     Step::parse(step).is_some_and(|step| step.ready())
 }
 
-/// `isWorkflowReady` over raw JSON.
 pub fn workflow_configured(workflow: &Value) -> bool {
     Workflow::parse(workflow).is_some_and(|parsed| {
-        // Shipping drops unknown steps; the runner must not run a workflow it cannot finish.
         parsed.steps.len() == workflow["steps"].as_array().map_or(0, Vec::len) && parsed.ready()
     })
 }

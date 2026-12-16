@@ -1,5 +1,3 @@
-//! Requests from standalone note windows, which the main window carries out.
-
 use desktop_runtime::SessionId;
 use gpui::{Context, Entity, Subscription, Window};
 
@@ -56,7 +54,6 @@ impl ApplicationView {
                 EditorRequest::MentionSearch { .. } => {}
             }),
             cx.subscribe(view, |this, _, event: &WorkspaceEvent, cx| {
-                // Recording runs in the background; product surfaces open in the main window.
                 if matches!(
                     event,
                     WorkspaceEvent::Meeting(_) | WorkspaceEvent::Product(_)
@@ -92,7 +89,6 @@ impl ApplicationView {
         ]
     }
 
-    /// A deleted note's window has nothing left to show or save.
     pub(super) fn close_note_windows(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
         for id in ids {
             self.note_subscriptions.remove(id);
@@ -102,8 +98,6 @@ impl ApplicationView {
         }
     }
 
-    /// Runs `action` in the main window once the current update ends, optionally bringing
-    /// that window to the front.
     fn in_main_window(
         &self,
         activate: bool,

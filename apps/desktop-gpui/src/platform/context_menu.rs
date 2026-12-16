@@ -1,16 +1,10 @@
-//! The OS's own context menu for the app's right-click menus: an `NSMenu` on macOS. GPUI's
-//! Linux and Windows windows have none, and test windows have no native handle, so there
-//! [`show`] declines and the caller draws its menu.
-
 use futures::channel::oneshot;
 use gpui::{Pixels, Point, SharedString, Window};
 
-/// One row of a context menu.
 #[derive(Clone)]
 pub struct MenuItem {
     pub label: SharedString,
     pub disabled: bool,
-    /// A separator line goes above this row.
     pub separator: bool,
 }
 
@@ -34,9 +28,6 @@ impl MenuItem {
     }
 }
 
-/// Opens `items` as a native menu at `position`, in the window's own points, and resolves to
-/// the chosen row's index, or `None` when the menu is dismissed. `None` where there is no
-/// native menu.
 pub fn show(
     window: &Window,
     position: Point<Pixels>,
@@ -85,12 +76,10 @@ mod macos {
     }
 
     thread_local! {
-        /// The open menu's answer, until a row is chosen or the menu closes.
         static ANSWER: RefCell<Option<oneshot::Sender<Option<usize>>>> = const { RefCell::new(None) };
     }
 
     extern "C-unwind" fn choose(_: &AnyObject, _: Sel, item: *mut AnyObject) {
-        // SAFETY: AppKit sends the chosen NSMenuItem, whose tag is its row.
         let row: isize = unsafe { msg_send![item, tag] };
         if let Some(answer) = ANSWER.take() {
             let _ = answer.send(usize::try_from(row).ok());
@@ -99,12 +88,10 @@ mod macos {
 
     fn ns_string(text: &str) -> *mut AnyObject {
         let text = CString::new(text).unwrap_or_default();
-        // SAFETY: `text` is NUL-terminated UTF-8; AppKit copies it into an autoreleased string.
         unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
     }
 
     fn menu(items: &[MenuItem], target: &AnyObject) -> Option<Retained<AnyObject>> {
-        // SAFETY: builds an unowned NSMenu and its items on the main thread.
         unsafe {
             let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
             let _: () = msg_send![&*menu, setAutoenablesItems: Bool::NO];
@@ -139,12 +126,10 @@ mod macos {
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
             return None;
         };
-        // SAFETY: the view belongs to this open window; retaining it keeps it for the menu.
         let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<AnyObject>()) }?;
         let class = AnyClass::get(c"AnarlogContextMenuTarget").unwrap_or_else(|| {
             let mut decl = ClassBuilder::new(c"AnarlogContextMenuTarget", class!(NSObject))
                 .expect("AnarlogContextMenuTarget is registered once");
-            // SAFETY: the signature matches an NSMenuItem action, `chooseContextMenuItem:`.
             unsafe {
                 decl.add_method(
                     sel!(chooseContextMenuItem:),
@@ -153,8 +138,6 @@ mod macos {
             }
             decl.register()
         });
-        // SAFETY: a plain NSObject subclass; menu items hold their target unretained, so the
-        // block below keeps it until the menu closes.
         let target: Retained<AnyObject> = unsafe { msg_send![class, new] };
         let menu = menu(items, &target)?;
         let (x, y) = (
@@ -163,27 +146,17 @@ mod macos {
         );
         let (answer, receiver) = oneshot::channel();
         let pending = Cell::new(Some((menu, view, target, answer)));
-        // The menu tracks in a nested run loop until it closes. Opened inside GPUI's event
-        // dispatch or a task, it would stall foreground work and painting (the main queue does
-        // not drain inside its own blocks) and read as a hang, so it opens on the run loop's
-        // next turn instead.
         let open = RcBlock::new(move || {
             let Some((menu, view, _target, answer)) = pending.take() else {
                 return;
             };
             autoreleasepool(|_| {
-                // SAFETY: GPUI's view is not flipped, so AppKit's y grows up from its bottom.
                 let bounds: CGRect = unsafe { msg_send![&*view, bounds] };
-                // AppKit puts the first item's top edge at the location. Lowering it by the
-                // menu's top padding leaves the pointer on the menu's corner, as in other Mac
-                // apps, so no item starts highlighted and a held click released in place picks
-                // nothing.
                 let location = CGPoint {
                     x,
                     y: bounds.size.height - y - 4.,
                 };
                 ANSWER.set(Some(answer));
-                // SAFETY: a live menu and view on the main thread; no item is pre-positioned.
                 let chosen: Bool = unsafe {
                     msg_send![
                         &*menu,
@@ -192,7 +165,6 @@ mod macos {
                         inView: &*view
                     ]
                 };
-                // A chosen row's action answers; a dismissed menu answers nothing.
                 if !chosen.as_bool()
                     && let Some(answer) = ANSWER.take()
                 {
@@ -200,7 +172,6 @@ mod macos {
                 }
             });
         });
-        // SAFETY: the main run loop copies the block and runs it once, on the main thread.
         unsafe {
             let main = CFRunLoopGetMain();
             CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, &open);

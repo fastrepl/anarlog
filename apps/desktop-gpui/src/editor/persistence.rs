@@ -67,26 +67,24 @@ struct FlushWaiter {
 }
 
 enum JournalPhase {
-    /// Clean: no unsaved draft, no in-flight save, no active save error.
     Clean,
-    /// Unsaved draft waiting for debounce/max-wait or an immediate flush/retry.
     Pending {
         draft: Draft,
         first_dirty: Instant,
         last_edit: Instant,
         immediate: bool,
     },
-    /// A save is currently executing in the background worker; `queued` captures any
-    /// newer edit published while `in_flight` was running.
     Saving {
         in_flight: Draft,
         queued: Option<QueuedEdit>,
     },
-    /// The last save failed with a non-conflict error (retryable via `retry`/`flush`).
-    Failed { draft: Draft, error: ServiceError },
-    /// The last save failed with a genuine CAS `ServiceError::Conflict`; requires
-    /// explicit `resolve_conflict` (or `apply_merge`) against a newer canonical base.
-    Conflicted { draft: Draft },
+    Failed {
+        draft: Draft,
+        error: ServiceError,
+    },
+    Conflicted {
+        draft: Draft,
+    },
 }
 
 struct State {
@@ -121,8 +119,6 @@ pub struct SaveJournal {
 }
 
 impl SaveJournal {
-    /// Awaited, not blocked on: the editor starts journals from executor tasks, and a
-    /// headless test executor runs those on the UI thread the runtime may be waiting for.
     pub async fn start(
         runtime: RuntimeHandle,
         base: DocumentSnapshot,
@@ -145,8 +141,6 @@ impl SaveJournal {
                 let state = shared.state.lock().map_err(|_| failed("Editor journal lock failed"))?;
                 match &state.phase {
                     JournalPhase::Clean => {}
-                    // A closed editor's worker can still hold the journal briefly, but after a
-                    // failure or conflict it saves nothing more.
                     JournalPhase::Failed { .. } | JournalPhase::Conflicted { .. } if state.stopped => {}
                     JournalPhase::Failed { error, .. } => return Err(error.clone()),
                     JournalPhase::Conflicted { .. } => return Err(ServiceError::Conflict),
@@ -328,7 +322,6 @@ impl SaveJournal {
         rx
     }
 
-    /// The journal's current canonical base snapshot used for CAS writes and 3-way merge ancestors.
     pub fn base(&self) -> DocumentSnapshot {
         self.shared
             .state
@@ -338,8 +331,6 @@ impl SaveJournal {
             .clone()
     }
 
-    /// The monotonic local save sequence and the exact snapshot it persisted (`None` before any
-    /// local save). Stored separately from `base` so external rebases cannot swap its snapshot.
     pub fn saved(&self) -> Option<(u64, DocumentSnapshot)> {
         self.shared
             .state
@@ -365,10 +356,6 @@ impl SaveJournal {
         RebaseOutcome::Rebased
     }
 
-    /// Advances `state.base`'s observation sequence when `base` has identical stored fields
-    /// and a strictly newer `observed_seq`, without disturbing pending drafts or `acknowledged`.
-    /// Returns the resulting `state.base` when its stored fields still match `base`, or `None`
-    /// if the journal has already moved to a different revision.
     pub fn advance_base_observation(&self, base: &DocumentSnapshot) -> Option<DocumentSnapshot> {
         let mut state = self.shared.state.lock().expect("editor journal");
         if !state.base.same_revision_content(base) {
@@ -380,9 +367,6 @@ impl SaveJournal {
         Some(state.base.clone())
     }
 
-    /// Converts a first-save conflict on an unsaved document back into a retryable failure
-    /// when conflict resolution finds no competing document in storage, keeping `state.base`
-    /// unsaved so retry preserves the create-only database guard.
     pub fn reopen_unsaved_conflict_for_retry(&self) -> bool {
         let mut state = self.shared.state.lock().expect("editor journal");
         if !state.base.is_unsaved() || state.last_saved.is_some() {
@@ -429,9 +413,6 @@ impl SaveJournal {
         }
     }
 
-    /// Replaces a clean, pending, failed, or conflicted draft with a 3-way merged document
-    /// rebased onto `base`, refusing if a save is currently in flight, a newer edit arrived,
-    /// or the journal's base changed since `expected_base` was captured.
     pub fn apply_merge(
         &self,
         expected_base: &DocumentSnapshot,
@@ -565,7 +546,6 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
                 .save_document(SaveDocument { base, body })
                 .and_then(|reply| block_on(reply.receive()))
         });
-        // Before acknowledging, so a flushed save has its tasks written too.
         if let (Ok(snapshot), Ok(body)) = (&result, &body)
             && let Err(error) = super::tasks::sync(&runtime, snapshot, body)
         {
@@ -693,7 +673,6 @@ mod tests {
                 block_on(SaveJournal::start(runtime.clone(), base.clone())).unwrap();
             let shared = Arc::downgrade(&journal.shared);
             drop(journal);
-            // The registration lasts until the save thread lets go of the closed journal.
             while shared.strong_count() > 0 {
                 std::thread::yield_now();
             }
@@ -763,7 +742,6 @@ mod tests {
             block_on(journal.flush(1)).unwrap(),
             Err(ServiceError::Conflict)
         ));
-        // Stands in for the save worker thread that has not exited yet.
         let worker = journal.shared.clone();
         drop(journal);
         assert!(block_on(runtime.shutdown()).is_ok());

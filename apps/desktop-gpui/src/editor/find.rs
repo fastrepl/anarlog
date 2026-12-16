@@ -1,6 +1,3 @@
-//! Shipping's note find & replace (`session/components/note-input/search`): ⌘F searches the
-//! shown memo, summary or transcript; ⌘H adds the replace row on editable tabs.
-
 use std::ops::Range;
 
 use gpui::{
@@ -25,7 +22,6 @@ pub struct FindOptions {
     pub whole_word: bool,
 }
 
-/// Folds `text` for matching and maps each folded byte back to its source byte.
 fn fold(text: &str, case_sensitive: bool) -> (String, Vec<usize>) {
     let mut folded = String::with_capacity(text.len());
     let mut sources = Vec::with_capacity(text.len() + 1);
@@ -42,12 +38,10 @@ fn fold(text: &str, case_sensitive: bool) -> (String, Vec<usize>) {
     (folded, sources)
 }
 
-/// Shipping's `isWordBoundary`: JavaScript's `\w` is ASCII letters, digits and `_`.
 fn boundary(character: Option<char>) -> bool {
     !character.is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Byte ranges of `query` (already folded) in `folded`, honoring whole-word matching.
 fn occurrences(folded: &str, query: &str, whole_word: bool) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut from = 0;
@@ -67,7 +61,6 @@ fn occurrences(folded: &str, query: &str, whole_word: bool) -> Vec<Range<usize>>
     found
 }
 
-/// Shipping's `prepareQuery` + `findOccurrences` over one text: byte ranges in `text`.
 pub fn text_matches(text: &str, query: &str, options: FindOptions) -> Vec<Range<usize>> {
     let query = fold(query.trim(), options.case_sensitive).0;
     if query.is_empty() {
@@ -81,7 +74,6 @@ pub fn text_matches(text: &str, query: &str, options: FindOptions) -> Vec<Range<
         .collect()
 }
 
-/// Every match in the document's text blocks, in document order, as editor positions.
 pub fn document_matches(
     document: &Document,
     query: &str,
@@ -118,8 +110,6 @@ pub fn document_matches(
     found
 }
 
-/// Shipping's `getTranscriptSearchIndexMatches`: words joined by spaces; each match belongs to
-/// the word it starts in (or the next one when it starts on a joining space).
 pub fn transcript_matches(words: &[&str], query: &str, options: FindOptions) -> Vec<usize> {
     let mut text = String::new();
     let mut ends = Vec::with_capacity(words.len());
@@ -139,8 +129,6 @@ pub fn transcript_matches(words: &[&str], query: &str, options: FindOptions) -> 
         .collect()
 }
 
-/// Shipping's `createHighlightSegments`: every whitespace-separated query token found in a
-/// transcript word, merged into byte ranges.
 pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Range<usize>> {
     let mut ranges: Vec<Range<usize>> = query
         .split_whitespace()
@@ -157,9 +145,6 @@ pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Ra
     merged
 }
 
-/// Shipping's `.ProseMirror-search-match`. prosemirror-search only marks the match the
-/// selection sits on as active, and next/previous never move the selection, so shipping's
-/// note shows every match alike.
 pub fn editor_match_color(dark: bool) -> Hsla {
     if dark {
         rgba(0x713f1273).into()
@@ -168,7 +153,6 @@ pub fn editor_match_color(dark: bool) -> Hsla {
     }
 }
 
-/// The transcript's `bg-yellow-500` current word and `bg-yellow-200/50` other matches.
 pub fn transcript_match_color(active: bool) -> Hsla {
     if active {
         rgb(0xeab308).into()
@@ -177,7 +161,6 @@ pub fn transcript_match_color(active: bool) -> Hsla {
     }
 }
 
-/// What the bar searches: the shown memo or summary editor, or the transcript.
 #[derive(Clone)]
 pub enum FindTarget {
     Editor(WeakEntity<EditorPane>),
@@ -204,7 +187,6 @@ impl FindTarget {
         }
     }
 
-    /// The current match and the match count.
     fn status(&self, cx: &mut App) -> (usize, usize) {
         match self {
             Self::Editor(editor) => editor
@@ -239,14 +221,12 @@ impl FindTarget {
     }
 }
 
-/// Shipping's `SearchBar` plus its `SearchProvider` state.
 pub struct FindBar {
     query: Entity<TextInput>,
     replacement: Entity<TextInput>,
     options: FindOptions,
     visible: bool,
     show_replace: bool,
-    /// Replace is offered on the memo and summary tabs, not the transcript.
     allow_replace: bool,
     target: Option<FindTarget>,
     focus: FocusHandle,
@@ -304,7 +284,6 @@ impl FindBar {
         self.visible
     }
 
-    /// Points the bar at the shown tab's content; a different target is searched afresh.
     pub fn set_target(
         &mut self,
         target: Option<FindTarget>,
@@ -337,7 +316,6 @@ impl FindBar {
         }
     }
 
-    /// ⌘F: opens the bar, or closes and resets it when it is already open.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.visible {
             self.dismiss(window, cx);
@@ -348,7 +326,6 @@ impl FindBar {
         }
     }
 
-    /// ⌘H: opens the bar and toggles its replace row.
     pub fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
         self.show_replace = !self.show_replace;
@@ -361,7 +338,6 @@ impl FindBar {
         cx.notify();
     }
 
-    /// Tab and note changes: hides the bar, clears highlights and resets every field.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             return;
@@ -379,8 +355,6 @@ impl FindBar {
         cx.notify();
     }
 
-    /// Esc, ⌘F and the close button: closes, keeping the keyboard in the searched content
-    /// so the note's shortcuts still reach it.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(cx);
         if let Some(target) = &self.target {
@@ -697,7 +671,6 @@ mod tests {
         assert_eq!(starts("plan", options(false, true)), [0, 9, 34]);
         assert_eq!(starts("plan", options(true, true)), [9, 34]);
         assert!(starts("   ", options(false, false)).is_empty());
-        // Folding that changes byte lengths still maps back onto the source text.
         let ranges = text_matches("İstanbul ß", "i̇stanbul", options(false, false));
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0], 0..9);
@@ -718,7 +691,6 @@ mod tests {
         )
         .unwrap();
         let matches = document_matches(&document, "alpha", FindOptions::default());
-        // The emoji is two UTF-16 units; the mention is one atom unit and never matches.
         assert_eq!(matches, [4..9, 11..16, 20..25]);
         let mut model = EditorModel::new(document);
         model.replace(matches[2].clone(), "beta").unwrap();
@@ -738,7 +710,6 @@ mod tests {
             transcript_matches(&words, "hello", FindOptions::default()),
             [0, 2]
         );
-        // A phrase spanning words belongs to the word it starts in.
         assert_eq!(
             transcript_matches(&words, "world. hello", FindOptions::default()),
             [1]

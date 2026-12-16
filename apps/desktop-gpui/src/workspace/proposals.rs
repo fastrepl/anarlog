@@ -1,7 +1,3 @@
-//! Shipping's `session_proposals` inbox (`session/queries/proposals.ts`,
-//! `session/proposal-review.ts`): memo and summary replacements proposed by chat, the CLI or
-//! MCP, applied or declined from the review tab, the chat card or the note banner.
-
 use std::sync::Arc;
 
 use desktop_runtime::{
@@ -29,7 +25,6 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    /// Shipping's `proposalKindLabel`: anything but a memo replacement reviews as a summary.
     pub fn memo(&self) -> bool {
         self.kind.as_ref() == MEMO
     }
@@ -50,7 +45,6 @@ impl Proposal {
     }
 }
 
-/// A chat edit's proposal, stored before the review opens.
 pub struct NewProposal {
     pub id: Arc<str>,
     pub session_id: Arc<str>,
@@ -86,7 +80,6 @@ pub async fn load(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Option<Propos
     .map(Proposal::decode))
 }
 
-/// Pending proposals of one note, newest first.
 pub async fn pending(runtime: &RuntimeHandle, session: Arc<str>) -> Result<Vec<Proposal>> {
     Ok(rows(
         runtime,
@@ -162,9 +155,6 @@ async fn set_status(runtime: &RuntimeHandle, id: Arc<str>, status: &'static str)
         .await
 }
 
-/// Shipping's `applySessionProposal`: replaces the memo or summary with the proposed
-/// Markdown unless the target changed after the proposal was made. The revision checked is the
-/// one the conditional save replaces, so no write in between can be overwritten.
 pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
     let proposal = load(runtime, id.clone())
         .await?
@@ -194,7 +184,6 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
             }
             base
         }
-        // A memo that was never saved: the save creates it.
         None if proposal.memo() => {
             let session = SessionId(proposal.session_id.clone());
             runtime
@@ -225,7 +214,6 @@ fn stale() -> ServiceError {
     failure("This proposal is stale. The meeting changed after it was created.")
 }
 
-/// Shipping's `declineSessionProposal`: only a pending proposal changes.
 pub async fn decline(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
     set_status(runtime, id, "declined").await
 }
@@ -279,7 +267,6 @@ mod tests {
 
         decline(&runtime, "p3".into()).await.unwrap();
         apply(&runtime, "p1".into()).await.unwrap();
-        // Applying twice is a no-op, like a chat card and its tool both applying.
         apply(&runtime, "p1".into()).await.unwrap();
         let stale = apply(&runtime, "p2".into()).await.unwrap_err().to_string();
         assert!(stale.contains("stale"), "{stale}");

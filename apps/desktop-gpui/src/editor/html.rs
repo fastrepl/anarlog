@@ -180,7 +180,6 @@ fn convert(
                 _ => "todo",
             };
             node_attrs = json!({
-                // Pasted tasks are new tasks: the copied one keeps its own identity.
                 "taskId": uuid::Uuid::new_v4().to_string(),
                 "taskItemId": uuid::Uuid::new_v4().to_string(),
                 "checked": status == "done", "status": status

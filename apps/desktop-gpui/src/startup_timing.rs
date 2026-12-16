@@ -1,8 +1,3 @@
-//! Opt-in launch timing for `scripts/launch_timing.py`. With `ANLG_STARTUP_TIMING` set to an
-//! absolute file path (or `stderr`), each milestone appends one line the first time startup
-//! reaches it: `anarlog-startup <mark> epoch_us=<wall clock> main_ms=<since main>`. Without it
-//! nothing is measured, kept or sent.
-
 use std::{
     io::Write,
     path::PathBuf,
@@ -18,7 +13,6 @@ struct Timing {
 static TIMING: OnceLock<Option<Timing>> = OnceLock::new();
 static REACHED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-/// The first call starts the clock, so `main` marks before anything else.
 fn timing() -> Option<&'static Timing> {
     TIMING
         .get_or_init(|| {
@@ -72,7 +66,6 @@ pub fn mark(mark: &'static str) {
     }
 }
 
-/// Marks once the frame this window is drawing has been presented.
 pub fn mark_after_frame(window: &gpui::Window, mark: &'static str) {
     if let Some(timing) = timing()
         && first(mark)

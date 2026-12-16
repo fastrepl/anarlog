@@ -24,14 +24,10 @@ use crate::{
 enum CloseState {
     #[default]
     Open,
-    /// Closing waits for an unsaved title to save first.
     WaitingForTitle,
-    /// Flushing drafts before closing the window.
     Flushing,
 }
 
-/// Shipping's standalone note window (`routes/app/note.$sessionId.tsx`): the whole note with
-/// its chat. Navigation, meeting and product requests go to the main window.
 pub struct NoteWindow {
     id: SessionId,
     window: gpui::AnyWindowHandle,
@@ -41,24 +37,18 @@ pub struct NoteWindow {
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
-    /// Toasts posted in this window, such as its chat's; the app's stack is the main window's.
     toasts: Entity<crate::application::toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
-    /// Writers are paused or the app is quitting: the note and its chat stay visible under an
-    /// input/accessibility-blocking overlay so nothing here can write until relaunch or resume.
     paused: bool,
     status: String,
-    /// Width added so the note keeps its minimum beside the chat's right panel.
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// The native title shows outside the window (window menus, switchers), so the app lock replaces
-/// it along with the content.
 fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     if crate::application::lock::is_gated(cx) {
         "Anarlog"
@@ -67,7 +57,6 @@ fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     }
 }
 
-/// Shipping's `STANDALONE_NOTE_SURFACE_MIN_WIDTH_PX` and the right panel's minimum.
 const NOTE_MIN_WIDTH: f32 = 420.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 
@@ -153,9 +142,7 @@ impl NoteWindow {
                 window,
                 |this, window, cx| window.set_window_title(window_title(&this.title, cx)),
             ),
-            // GPUI records a light/dark switch without redrawing the window.
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-            // Summary editors' links and chips go where the memo's do.
             cx.subscribe(&note, |_, _, event: &EditorEvent, cx| {
                 cx.emit(event.clone())
             }),
@@ -194,7 +181,6 @@ impl NoteWindow {
         self.paused || self.is_closing()
     }
 
-    /// The memo editor, which the note view shows as its content.
     fn open_editor(
         &mut self,
         session_id: &SessionId,
@@ -242,9 +228,6 @@ impl NoteWindow {
         });
     }
 
-    /// Flushes unsaved memo and summary edits. When `read_only` is `true`, acquires
-    /// [`EditorReadOnlyReason::WritersPaused`]; when `false`, flushes without clearing any
-    /// existing read-only lock owners.
     pub fn flush(
         &mut self,
         read_only: bool,
@@ -407,8 +390,6 @@ impl NoteWindow {
                         window.remove_window();
                     }
                     Err(error) => {
-                        // Release only this close attempt's lock so an active pause or sibling
-                        // read-only owner remains intact.
                         this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                         this.sync_input_blocked(cx);
                         let revealed_transcript = this.reveal_transcript_conflict(cx);
@@ -425,8 +406,6 @@ impl NoteWindow {
         .detach();
     }
 
-    /// Shipping widens the window when the right panel would squeeze the note, and gives the
-    /// width back when the panel closes.
     fn fit_right_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.chat.read(cx).mode() == ChatMode::RightPanelOpen;
         let mut size = window.viewport_size();
@@ -446,7 +425,6 @@ impl NoteWindow {
         }
     }
 
-    /// Shipping's Escape closes the chat first, then the window.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat.read(cx).mode() != ChatMode::FloatingClosed {
             self.chat
@@ -492,7 +470,6 @@ impl Render for NoteWindow {
                 }
             }
         }
-        // Shipping wraps every window in `AppLockGate`; the note and its chat hide with the app.
         let body = if let Some(gate) = lock_gate {
             div()
                 .id("note-window")
@@ -549,7 +526,6 @@ impl Render for NoteWindow {
                                 })
                         })
                         .child(
-                            // Shipping's `MainPanel`: a bordered card.
                             div()
                                 .relative()
                                 .flex_1()
@@ -560,7 +536,6 @@ impl Render for NoteWindow {
                                 .overflow_hidden()
                                 .bg(colors.card)
                                 .border_1()
-                                // The chat panel's own border divides them.
                                 .when(chat_panel.is_some(), |card| card.border_r_0())
                                 .border_color(colors.border)
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
@@ -629,8 +604,6 @@ mod tests {
         panic!("note window did not settle");
     }
 
-    /// A note window's toasts, such as its chat's voice warnings, ran on timers the app lock
-    /// didn't hold, so they could run out behind it unseen.
     #[gpui::test]
     fn a_note_windows_toasts_hold_while_the_app_lock_hides_them(cx: &mut TestAppContext) {
         use crate::application::{
@@ -716,8 +689,6 @@ mod tests {
         });
         let editor = note_window.read_with(cx, |win, _| win.editor().unwrap());
 
-        // 1. `NoteWindow::flush(false)` must never clear BriefGenerating, WritersPaused, or
-        // WindowClosing locks.
         editor.update(cx, |editor, cx| {
             editor.lock_read_only(EditorReadOnlyReason::BriefGenerating, cx);
             editor.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
@@ -738,8 +709,6 @@ mod tests {
         });
         assert!(!editor.read_with(cx, |editor, _| editor.is_read_only()));
 
-        // 2. If `NoteWindow::close` flush fails while `paused` is active, it must release only
-        // WindowClosing and keep `paused`, `WritersPaused`, and input-blocking intact.
         editor.update_in(cx, |editor, window, cx| {
             EntityInputHandler::replace_and_mark_text_in_range(
                 editor,
@@ -777,7 +746,6 @@ mod tests {
             assert!(!editor.has_read_only_reason(EditorReadOnlyReason::WindowClosing));
         });
 
-        // 3. After resuming and resolving composition, `flush(false)` also preserves RemotelyDeleted.
         note_window.update(cx, |win, cx| win.resume(cx));
         editor.update_in(cx, |editor, window, cx| {
             EntityInputHandler::unmark_text(editor, window, cx);
@@ -927,7 +895,6 @@ mod tests {
             .unwrap();
         let window_handle: gpui::AnyWindowHandle = note_window.into();
 
-        // Hold the runtime DB queue so conflict resolution remains in flight.
         let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
         let gate = runtime
             .submit(move |_| async move {
@@ -940,8 +907,6 @@ mod tests {
         cx.update(|cx| note.update(cx, |note, cx| note.keep_this_version_for_test(cx)));
         assert!(cx.read(|cx| note.read(cx).is_versions_busy()));
 
-        // Exercise NoteWindow::close directly: its guard must stop immediately without entering
-        // Flushing, blocking input, or acquiring WindowClosing.
         note_window
             .update(cx, |win, window, cx| {
                 win.close(window, cx);
@@ -969,7 +934,6 @@ mod tests {
             Err(ServiceError::Busy)
         ));
 
-        // Release the gate; once the version operation finishes, standalone close succeeds.
         gate_tx.send(()).unwrap();
         block_on(gate.receive()).unwrap();
         settle_app(cx, &|cx| cx.read(|cx| !note.read(cx).is_versions_busy()));

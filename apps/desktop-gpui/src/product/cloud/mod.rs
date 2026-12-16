@@ -1,5 +1,3 @@
-//! Native cloud services. Construct and call through the desktop runtime worker.
-
 mod account;
 pub mod attachments;
 pub mod auth;
@@ -53,16 +51,12 @@ use transport::{Transport, failure};
 
 pub trait CloudHost: Send + Sync {
     fn open_url(&self, url: Url) -> BoxFuture<'static, Result<()>>;
-    /// Opens a sign-in, checkout or integration page with the browser hand-off card.
     fn hand_off(&self, url: Url, _: host::Handoff) -> BoxFuture<'static, Result<()>> {
         self.open_url(url)
     }
     fn copy_text(&self, text: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn export_recovery(&self, code: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn flush_editor(&self, session: SessionId) -> BoxFuture<'static, Result<()>>;
-    /// Monotonic per-session publication-source edit epoch bumped synchronously whenever the
-    /// note's title or summary editor records an edit (memo edits do not advance it). Reading it
-    /// must never block on the host dispatcher.
     fn editor_edit_epoch(&self, _session: &SessionId) -> u64 {
         0
     }
@@ -141,8 +135,6 @@ impl CloudServices {
         Self::with_session(runtime, config, store, None, host).await
     }
 
-    /// `session` keeps the sign-in elsewhere than in `store`, such as where the shipping app
-    /// keeps it.
     pub async fn with_session(
         runtime: RuntimeHandle,
         config: CloudConfig,
@@ -192,7 +184,6 @@ impl CloudServices {
         Ok(Self { runtime, core })
     }
 
-    /// The replica's sync progress, for the initial-sync notification.
     pub fn sync_status(&self) -> anlg_db_sync::ReplicaSyncStatus {
         self.core.sync.replica_status()
     }
@@ -331,8 +322,6 @@ impl CloudServices {
         self.core.notify_refresh_reset(run_immediately);
     }
 
-    /// Call every 60 seconds and after browser checkout/focus; the worker renews credentials.
-    /// `force` renews the session now, so a finished checkout's plan reaches the access token.
     pub fn refresh(&self, force: bool) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
@@ -644,9 +633,6 @@ impl ProductServices for CloudServices {
                             }
                             guard => {
                                 drop(guard);
-                                // Sign-out was withdrawn after cancelling in-flight sync
-                                // configuration; restart sync immediately if the same account is
-                                // still signed in and no newer teardown superseded us.
                                 if !services.shutdown_requested.is_cancelled()
                                     && let Some(account_id) = request.scope.account_id.clone()
                                     && this.core.auth.identity().account_id.as_deref()
@@ -767,7 +753,6 @@ impl Core {
         self.rpc_with(lease, name, body, Transport::checked).await
     }
 
-    /// `rpc`, checking each response with `check`.
     async fn rpc_with(
         &self,
         lease: &AuthLease,

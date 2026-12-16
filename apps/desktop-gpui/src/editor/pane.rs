@@ -65,25 +65,14 @@ pub enum EditorBackend {
     External,
 }
 
-/// Independent owners that can hold an [`EditorPane`] read-only.
-///
-/// Each owner acquires and releases only its own reason so overlapping lifecycles
-/// (writer pause, window close, summary generation, brief streaming, shared read-only,
-/// and remote deletion) never clobber one another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum EditorReadOnlyReason {
-    /// App-wide writer pause (`pause_writers`, update, storage move, or quit drain).
     WritersPaused = 1 << 0,
-    /// Standalone note window is flushing before closing.
     WindowClosing = 1 << 1,
-    /// Summary generation or summary pause holds a summary editor read-only.
     SummaryGenerating = 1 << 2,
-    /// Pre-meeting brief is streaming into the memo editor.
     BriefGenerating = 1 << 3,
-    /// Shared-note / external backend read-only state (viewer permission or conflict).
     SharedReadOnly = 1 << 4,
-    /// Document was deleted remotely; local content is retained read-only.
     RemotelyDeleted = 1 << 5,
 }
 
@@ -221,14 +210,10 @@ pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
     backend: EditorBackend,
-    /// True for summary editors whose content feeds managed share publications; false for memo
-    /// and external editors so memo typing cannot invalidate summary share flushes.
     pub(super) tracks_share_revisions: bool,
     external_emitted_revision: u64,
     pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
-    /// Preserves the pre-preview model (including its undo/redo stacks) while an uncommitted
-    /// streaming pre-meeting brief preview is displayed.
     pub(super) brief_preview_base_model: Option<EditorModel>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
@@ -243,7 +228,6 @@ pub struct EditorPane {
     pub(super) slash: Option<SlashMenu>,
     pub(super) slash_dismissed: Option<usize>,
     placeholder: Option<SharedString>,
-    /// The note title shown as the first H1, as shipping's summary editor does.
     title: Option<SharedString>,
     pub(super) mention: Option<MentionMenu>,
     mention_results: MentionResults,
@@ -252,10 +236,7 @@ pub struct EditorPane {
     mention_cancel: Option<CancellationToken>,
     focused: bool,
     takes_remote_when_blank: bool,
-    /// Derived read-only flag: true whenever any lock reason is active, the document was
-    /// remotely deleted, or a deletion holds the note.
     pub(super) read_only: bool,
-    /// Independent read-only lock owners currently holding this editor.
     read_only_locks: EditorReadOnlyLocks,
     dragging: bool,
     drag_mode: EditorDragMode,
@@ -273,7 +254,6 @@ pub struct EditorPane {
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
     attachment_cancel: CancellationToken,
-    /// Rendered after the last block, inside the same scroll (shipping's memo extras).
     footer: Option<gpui::AnyView>,
     attachment_previews: HashMap<String, CachedAttachmentPreview>,
     attachment_loading: HashSet<String>,
@@ -286,30 +266,21 @@ pub struct EditorPane {
     #[cfg(test)]
     attachment_tasks_pending: usize,
     pub(super) find: Option<Found>,
-    /// A find match to scroll to the viewport's center once laid out (shipping's
-    /// `scrollIntoView({ block: "center" })`).
     find_center: Option<usize>,
-    /// Shipping's `dropCursor`: where a dragged note, block, or file would land.
     pub(super) drop_cursor: Option<DropTarget>,
-    /// True when showing a block-level horizontal drop indicator rather than an inline caret.
     drop_block_mode: bool,
-    /// The dragged files are one audio file, which the note takes as its recording instead.
     drop_declined: bool,
-    /// The image under the pointer and the clicked (node-selected) image, by node id.
     hovered_image: Option<u64>,
     pub(super) selected_image: Option<(usize, u64)>,
-    /// Each painted image's rendered width, outer container width, and outer bounds.
     pub(super) image_widths: HashMap<u64, Pixels>,
     pub(super) image_container_widths: HashMap<u64, Pixels>,
     pub(super) image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
     pub(super) resize: Option<ImageResize>,
-    /// Native spellcheck backend, per-row misspelling cache, and right-click context menu.
     spell_checker: Arc<dyn SpellChecker>,
     spell_cache: HashMap<u64, (SpellRowKey, Vec<Range<usize>>)>,
     pub(super) spell_pending: HashMap<u64, SpellRowKey>,
     pub(super) spell_generation: u64,
     pub(super) spell_menu: Option<SpellMenu>,
-    /// Shared per-frame layout snapshot read by `a11y_synthetic_children` right after prepaint.
     a11y_layouts: Rc<RefCell<HashMap<u64, VisibleLayout>>>,
     a11y_scale: Rc<Cell<f32>>,
     pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
@@ -442,7 +413,6 @@ impl SpellMenu {
     }
 }
 
-/// An image being resized from one of its handles (shipping's `handleResizeStart`).
 pub(super) struct ImageResize {
     pub(super) id: u64,
     pub(super) start: usize,
@@ -450,17 +420,14 @@ pub(super) struct ImageResize {
     pub(super) origin: Pixels,
     pub(super) initial: Pixels,
     pub(super) max: Pixels,
-    /// The drag's width in pixels; it becomes a percentage of the column on release.
     pub(super) width: Pixels,
 }
 
-/// The note's find query and its matches in the current document.
 pub(super) struct Found {
     query: String,
     options: FindOptions,
     active: usize,
     pub(super) matches: Vec<std::ops::Range<usize>>,
-    /// The document root the matches were computed for.
     root: usize,
 }
 
@@ -474,8 +441,6 @@ impl EditorPane {
         Self::create(context, init, None, window, cx)
     }
 
-    /// A summary editor: `title` leads the document as its first H1 (added for display
-    /// only; stored bytes change on the first edit, as in shipping).
     pub fn titled(
         context: LaneContext,
         init: EditorInit,
@@ -486,8 +451,6 @@ impl EditorPane {
         Self::create(context, init, Some(title), window, cx)
     }
 
-    /// An editor backed by an external persistence layer (such as a shared note edited via
-    /// web-edit CAS): no `SaveJournal`, no SQLite watcher, and no `NoteHolds` read-only override.
     pub fn external(
         context: LaneContext,
         mut document: Document,
@@ -623,8 +586,6 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // An editor opened while its note is held, such as a summary shown during a deletion's
-        // save, starts read-only too.
         let read_only = NoteHolds::held(cx, &init.session_id);
         cx.observe_global::<NoteHolds>(|this, cx| this.apply_read_only(cx))
             .detach();
@@ -693,8 +654,6 @@ impl EditorPane {
                 sender,
             ))
             .detach();
-        // The window's focus decides whether a remote revision waits: the `focused` flag is
-        // not updated while the editor is off screen.
         cx.spawn_in(window, async move |entity, cx| {
             while let Some(result) = receiver.next().await {
                 if entity
@@ -739,8 +698,6 @@ impl EditorPane {
                 };
             let body: Arc<str> = match snapshot.body_format.as_ref() {
                 "prosemirror_json" => normalize_stored_prosemirror(snapshot.body.clone()),
-                // Shipping decodes imported Markdown for display; the first edit saves
-                // ProseMirror JSON in its place, as shipping does.
                 "markdown" => anlg_tiptap::md_to_tiptap_json(&snapshot.body)?
                     .to_string()
                     .into(),
@@ -1278,8 +1235,6 @@ impl EditorPane {
         true
     }
 
-    /// Runs a row picked in the native spelling menu, which has a placeholder row when there
-    /// are no suggestions.
     pub(super) fn choose_native_spelling(
         &mut self,
         menu: SpellMenu,
@@ -1288,8 +1243,6 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A document edited or replaced while the menu was open has a new root, and a replaced
-        // one restarts its revision, so only the root shows the range still holds.
         if !self
             .model
             .as_ref()
@@ -1416,8 +1369,6 @@ impl EditorPane {
         self.focus.focus(window, cx);
     }
 
-    /// Shipping's `sessionMentionDrop`: a timeline note dropped into the note becomes a
-    /// session mention followed by a space, at the drop point.
     fn drop_session(
         &mut self,
         drag: &super::drop::SessionDrag,
@@ -1459,8 +1410,6 @@ impl EditorPane {
         self.focus.focus(window, cx);
     }
 
-    /// Shipping's `fileHandlerPlugin` drop: each file is catalogued as an attachment and
-    /// inserted at the drop point, images as images and the rest as file cards.
     pub(super) fn drop_files(
         &mut self,
         paths: &[std::path::PathBuf],
@@ -1475,8 +1424,6 @@ impl EditorPane {
             .take()
             .or_else(|| self.drop_hit(window.mouse_position(), true));
         self.drop_block_mode = false;
-        // Shipping's `getAudioDrop`: filter directories once so the first remaining audio
-        // file goes to recording import and every other file goes to attachments.
         let (audio, files) = super::drop::split_dropped_files(paths);
         if let Some(audio) = audio.filter(|_| self.backend == EditorBackend::LocalJournal) {
             let (runtime, session) = (self.context.runtime.clone(), self.init.session_id.clone());
@@ -1689,7 +1636,6 @@ impl EditorPane {
         }
     }
 
-    /// On release the drag's width is stored as a percentage of the column, like shipping.
     pub(super) fn resize_commit(&mut self, cx: &mut Context<Self>) {
         let (Some(resize), Some(model)) = (self.resize.take(), &mut self.model) else {
             return;
@@ -1725,7 +1671,6 @@ impl EditorPane {
         }
     }
 
-    /// Shipping's `setSearch`: highlights every match and scrolls to the first.
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
         self.find = (!query.trim().is_empty()).then(|| Found {
             query: query.into(),
@@ -1739,7 +1684,6 @@ impl EditorPane {
         cx.notify();
     }
 
-    /// The current match and how many there are, after any edit since the last search.
     pub fn find_status(&mut self) -> (usize, usize) {
         self.refresh_find();
         self.find
@@ -1759,7 +1703,6 @@ impl EditorPane {
         }
     }
 
-    /// Shipping's `replace`: the current match, or every match in one undoable edit.
     pub fn replace_found(&mut self, replacement: &str, all: bool, cx: &mut Context<Self>) {
         self.refresh_find();
         let (Some(find), Some(model)) = (&self.find, &mut self.model) else {
@@ -1869,7 +1812,6 @@ impl EditorPane {
         }
     }
 
-    /// The empty-block hint; memos say "Start writing..." like shipping, summaries show none.
     pub fn set_placeholder(&mut self, placeholder: Option<SharedString>) {
         self.placeholder = placeholder;
     }
@@ -2050,7 +1992,6 @@ impl EditorPane {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
                 self.apply_external_revision(snapshot, window, cx)
             }
-            // An unsaved memo has no row until its first save creates it.
             Ok(DocumentWatchEvent::Absent { observed_seq })
                 if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
@@ -2256,8 +2197,6 @@ impl EditorPane {
                             generation,
                             remote: ConflictRemote::Loading,
                         });
-                        // A conflict is explained by the note's conflict banner once the
-                        // other revision loads.
                         self.message.clear();
                         self.fetch_conflict(generation, cx);
                     } else {
@@ -2277,7 +2216,6 @@ impl EditorPane {
         }
     }
 
-    /// Shipping's `isPristineNoteDoc`: nothing but one empty paragraph.
     pub fn is_pristine(&self) -> bool {
         self.model
             .as_ref()
@@ -2299,8 +2237,6 @@ impl EditorPane {
         self.journal.as_ref().and_then(SaveJournal::saved)
     }
 
-    /// Shipping's memo template: each titled section as an H2 over an empty paragraph,
-    /// replacing the (pristine) memo in one undoable edit that autosaves.
     pub fn apply_template(&mut self, sections: &[&str], cx: &mut Context<Self>) {
         let Some(body) = super::title::template_body(sections) else {
             return;
@@ -2314,11 +2250,6 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
-    /// Shipping's `replaceContent` for text streamed into the document (the pre-meeting
-    /// brief): the whole document becomes `body` (TipTap JSON) and autosaves, even while the
-    /// editor is read-only for the user under [`EditorReadOnlyReason::BriefGenerating`], unless
-    /// another read-only lock owner (such as writer pause, window closing, or remote deletion)
-    /// blocks writes.
     pub fn replace_content(&mut self, body: &str, cx: &mut Context<Self>) {
         if self
             .read_only_locks()
@@ -2331,7 +2262,6 @@ impl EditorPane {
         };
         let before = model.revision;
         let read_only = std::mem::replace(&mut model.read_only, false);
-        // The whole document, not its first to last caret: each streamed revision replaces it.
         model.select(Selection {
             anchor: 0,
             head: model.document.units(),
@@ -2372,9 +2302,6 @@ impl EditorPane {
         true
     }
 
-    /// Displays an in-progress pre-meeting brief in the memo without dirtying the editor or
-    /// publishing to `SaveJournal`, so partial streamed output is never autosaved or flushed
-    /// across writer pauses or aborts.
     pub fn set_brief_preview(
         &mut self,
         expected_preview: Option<&str>,
@@ -2414,8 +2341,6 @@ impl EditorPane {
         self.document_body()
     }
 
-    /// Reverts an uncommitted brief preview back to `restore_body` without writing to
-    /// `SaveJournal`, preserving any newer edits, existing read-only locks, and prior undo history.
     pub fn clear_brief_preview(
         &mut self,
         expected_preview: &str,
@@ -2436,9 +2361,6 @@ impl EditorPane {
         self.replace_displayed_document_clean(document, cx)
     }
 
-    /// Commits a finished pre-meeting brief into the memo as a single undoable edit that
-    /// publishes to `SaveJournal`, replacing any uncommitted streaming preview while preserving
-    /// prior undo history, protection against overwriting newer edits, and non-brief locks.
     pub fn commit_brief_content(
         &mut self,
         expected_preview: Option<&str>,
@@ -2463,8 +2385,6 @@ impl EditorPane {
         if !unchanged || Document::parse(body.to_owned().into()).is_err() {
             return false;
         }
-        // Restore the pre-preview model (including its undo/redo stacks) before applying the final
-        // edit so the committed brief forms one clean undo step and always advances `model.revision`.
         if let Some(base) = self.brief_preview_base_model.take() {
             self.install_displayed_model_clean(base, cx);
         } else if expected_preview.is_some()
@@ -2745,8 +2665,6 @@ impl EditorPane {
         self.read_only_locks().contains(reason)
     }
 
-    /// True if any read-only owner other than `allowed` holds this editor (including remote
-    /// deletion and active [`NoteHolds`]).
     pub fn is_locked_by_other_than(&self, allowed: EditorReadOnlyReason, cx: &gpui::App) -> bool {
         self.read_only_locks().has_any_except(allowed)
             || (self.backend == EditorBackend::LocalJournal
@@ -2997,7 +2915,6 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
-    /// Escape dismisses the open "/" until it is gone, as in shipping.
     pub(super) fn update_slash(&mut self) {
         self.slash = self.find_slash();
         if self.slash.is_none() {
@@ -3213,8 +3130,6 @@ impl EditorPane {
     }
 
     pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
-        // Clearing the list drops its scroll anchor; drop stale row layouts too so `reveal_caret`
-        // scrolls the new viewport back to the caret instead of trusting pre-reset geometry.
         self.layouts.clear();
         let rows = self.list_rows();
         let handles: Vec<Option<FocusHandle>> = (0..rows)
@@ -3479,7 +3394,6 @@ impl EditorPane {
         self.set_attachment_service(service, cx);
     }
 
-    /// The note's attachments, which its summary editors share with the memo.
     pub fn attachment_service(&self) -> Option<super::AttachmentService> {
         self.attachment_service.clone()
     }
@@ -3721,9 +3635,6 @@ impl EditorPane {
             || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
-    /// With Cloud Sync on, an attachment inserted into the note starts backing up right away.
-    /// The toggle's checks keep it local when sync is off, signed out, or on the free plan, and
-    /// the database keeps Device home notes and meeting screen captures local.
     fn back_up_new_attachments(
         &mut self,
         previews: &[super::AttachmentPreview],
@@ -4320,10 +4231,6 @@ impl EditorPane {
             .is_some_and(|path| path.len() == 1)
     }
 
-    /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (unsized images fill
-    /// the column, or keep their own width when narrower), a ring on hover or selection, side
-    /// handles clamped to the container's width, AccessKit `Role::Image` semantics, and internal
-    /// drag reordering.
     #[allow(clippy::too_many_arguments)]
     fn render_image(
         &mut self,
@@ -4371,8 +4278,6 @@ impl EditorPane {
             })
         });
         let percent = parse_image_metadata(node).editor_width;
-        // `img` with a relative width takes the bitmap's pixel height, which centres a large
-        // screenshot in a box that tall, so the box takes the bitmap's aspect ratio instead.
         let natural = match &source {
             gpui::ImageSource::Resource(resource) => {
                 window.use_asset::<gpui::ImgResourceLoader>(resource, cx)
@@ -4534,7 +4439,6 @@ impl EditorPane {
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
                     )
-                    // `ring-1 ring-offset-2`: a 1px ring 2px outside the image.
                     .when(hovered || selected, |view| {
                         view.child(
                             div()
@@ -4824,8 +4728,6 @@ impl EditorPane {
         };
         let revision = model.revision;
         let selection = model.selection;
-        // The parsed source outlives edits, so it tells a loaded remote revision (a new model
-        // back at revision 0) from this document.
         let source = model.document.original.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
@@ -4835,8 +4737,6 @@ impl EditorPane {
             .is_ok_and(|resolved| resolved.node.kind() == "codeBlock");
         let destination = self.init.document.id.0.clone();
         let job = cx.background_executor().spawn(async move {
-            // Like ProseMirror, code takes the clipboard's plain text, whatever rich content came
-            // with it.
             if code {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
@@ -4879,7 +4779,6 @@ impl EditorPane {
     }
 
     fn fetch_conflict(&mut self, generation: u64, cx: &mut Context<Self>) {
-        // This editor's own document: a summary's conflict is never the session's memo.
         let load =
             super::services::stored(self.context.runtime.clone(), self.init.document.clone());
         cx.spawn(async move |entity, cx| {
@@ -5659,8 +5558,6 @@ impl EditorPane {
             node.kind() != "table" && node.units() <= SYNC_PROJECTION_MAX_UNITS
         };
         let cached = if !current && sync_project {
-            // Project normal and edited blocks inline so keystrokes paint updated text,
-            // caret, and layouts on the same frame instead of blinking through a stale frame.
             let projected = Arc::new(ProjectedBlock::with_layout(node.clone(), style.clone()));
             self.cache_projection(node.id, projected.clone());
             self.projecting.remove(&node.id);
@@ -5690,8 +5587,6 @@ impl EditorPane {
                         if still_matches {
                             this.cache_projection(id, projected);
                             if index < this.list_count {
-                                // Remeasure in place so completing an off-thread projection
-                                // preserves any scroll offset inside the anchored block.
                                 this.list.remeasure_items(index..index + 1);
                             }
                             if this.pending_reveal.is_some() {
@@ -5705,7 +5600,6 @@ impl EditorPane {
             }
             cached
         };
-        // Shipping's placeholder plugin labels the empty text block holding the selection anchor.
         let anchor = self.model.as_ref().map(|model| model.selection.anchor);
         let marked = self.model.as_ref().and_then(EditorModel::marked_range);
         let placeholder_text = self.placeholder.clone();
@@ -5842,7 +5736,6 @@ impl EditorPane {
                     }
                 }))
                 .into_any_element(),
-            // Layout runs off the UI thread for a frame; shipping shows no placeholder text.
             None => div().h(px(28.)).into_any_element(),
         }
     }
@@ -6000,8 +5893,6 @@ impl EditorPane {
         {
             let head = model.selection.head;
             self.pending_reveal = Some(head);
-            // Typing at the end of a visible paragraph advances `head` past the previous frame's
-            // layout range; keep the viewport steady and let `finish_reveal` adjust if needed.
             let block_rendered =
                 surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
                     self.layouts.contains_key(&node.id)
@@ -6825,7 +6716,6 @@ impl Render for EditorPane {
                     },
                 ))
             })
-            // A single audio file is left to the note, which takes it as the recording.
             .when(!self.read_only && !self.drop_declined, |view| {
                 view.on_drop(
                     cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
@@ -6848,7 +6738,6 @@ impl Render for EditorPane {
                     if this.link_input.is_some() {
                         this.close_link_editor(window, cx);
                     }
-                    // Shipping's chips are buttons: a click opens the link and leaves the caret.
                     if let Some(position) =
                         super::app_link::chip_at(this.layouts.values(), event.position)
                     {
@@ -7027,7 +6916,6 @@ impl Render for EditorPane {
                                             let on = active(kind);
                                             div()
                                                 .id(kind)
-                                                // Shipping's toggle buttons (`aria-pressed`).
                                                 .a11y_button(label)
                                                 .aria_toggled(crate::ui::a11y::toggled(on))
                                                 .a11y_press(cx, move |this, _, cx| {
@@ -7189,7 +7077,6 @@ impl Render for EditorPane {
                     )
                 },
             )
-            // The note's conflict banner owns a save conflict; these rows cover everything else.
             .when(self.shows_retry_save(), |container| {
                 container.child(
                     div()
@@ -7239,8 +7126,6 @@ impl Render for EditorPane {
                                     this.finish_reveal(window, cx);
                                     this.finish_find_reveal(window, cx);
                                     this.paint_drop_cursor(window);
-                                    // Shipping follows the pointer anywhere in the window
-                                    // until release, both during image resize and selection drag.
                                     if this.resize.is_some() {
                                         let moved = resize_entity.clone();
                                         let finished = resize_entity.clone();
@@ -7326,9 +7211,6 @@ impl Drop for EditorPane {
     }
 }
 
-/// Collects every local owner attachment (`image` / `fileAttachment` with `attachmentId` and no
-/// `sharedAttachmentId`) in document order, pairing each with its containing virtual-list row
-/// index so Tab traversal reaches both offscreen rows and attachments nested inside tables.
 fn collect_document_attachments(document: &Document) -> Vec<AttachmentBackupTarget> {
     fn walk(
         node: &super::document::NodeRef,
@@ -7383,7 +7265,6 @@ fn collect_document_attachments(document: &Document) -> Vec<AttachmentBackupTarg
     out
 }
 
-/// The node an imported attachment becomes: an image for images, otherwise a file card.
 fn attachment_node(
     preview: &super::AttachmentPreview,
 ) -> (&'static str, serde_json::Map<String, serde_json::Value>) {
@@ -7416,8 +7297,6 @@ fn is_snapshot_newer_than_deletion(
 
 const EMPTY_PROSEMIRROR_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
 
-/// Shipping writes `body = ''` alongside `body_format = 'prosemirror_json'` for empty memos;
-/// keep the original empty snapshot in `SaveJournal` for CAS while opening an empty document.
 pub(super) fn normalize_stored_prosemirror(body: Arc<str>) -> Arc<str> {
     if body.trim().is_empty() {
         EMPTY_PROSEMIRROR_DOC.into()
@@ -7442,8 +7321,6 @@ fn interval_distance(value: Pixels, low: Pixels, high: Pixels) -> f32 {
     }
 }
 
-/// Vertical scroll step for pointer drag-selection near/outside the editor viewport.
-/// `ListState::scroll_by` scrolls DOWN for positive deltas and UP for negative deltas.
 pub(crate) fn drag_scroll_delta(pointer_y: Pixels, viewport: gpui::Bounds<Pixels>) -> Pixels {
     if pointer_y < viewport.top() + px(32.) {
         px(-16.)

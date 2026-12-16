@@ -60,8 +60,6 @@ impl RuntimeHandle {
         })
     }
 
-    /// A flush participant that lasts only while `owner` does. Short-lived owners, such as
-    /// one journal per editor, would otherwise fill the participant limit within a session.
     pub fn register_owned_flush<T: Any + Send + Sync>(
         &self,
         owner: &Arc<T>,

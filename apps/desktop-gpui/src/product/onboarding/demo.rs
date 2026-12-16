@@ -1,7 +1,3 @@
-//! The welcome note's prerecorded demo meeting (shipping `welcome-note.constants.ts`): "Join &
-//! record" opens it with autojoin, and when the video ends the page posts a per-recording token
-//! from https://anarlog.so to a one-shot loopback address so Anarlog stops listening.
-
 use std::time::Duration;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
@@ -15,12 +11,10 @@ pub const TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
 pub const URL: &str = "https://anarlog.so/onboarding-demo/";
 const ORIGIN: &str = "https://anarlog.so";
 const COMPLETE_PATH: &str = "/onboarding-demo/complete";
-/// Longer than the demo video plus a slow page load; afterwards only Stop ends the recording.
 const WAIT: Duration = Duration::from_secs(30 * 60);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>Anarlog</title><body style=\"font-family:system-ui,sans-serif;text-align:center;padding:48px\"><h1>Demo finished</h1><p>You can close this tab and go back to Anarlog.</p></body>";
 
-/// A secret for one demo recording, which the page must post back.
 pub fn token() -> String {
     format!(
         "{}{}",
@@ -29,8 +23,6 @@ pub fn token() -> String {
     )
 }
 
-/// The demo page's address with autojoin, the address it posts to when the video ends, and the
-/// token it must post.
 pub fn link(port: u16, token: &str) -> String {
     let mut url = url::Url::parse(URL).expect("valid demo URL");
     url.query_pairs_mut()
@@ -60,9 +52,6 @@ pub async fn is_welcome(runtime: &RuntimeHandle, session: SessionId) -> Result<b
         .await
 }
 
-/// Binds the completion address on 127.0.0.1 and hands its port to `bound`, then resolves
-/// `true` once the demo page posts `token` from [`ORIGIN`], or `false` when `stop` is
-/// cancelled (the recording ended) or after [`WAIT`]. Any other request is refused.
 pub async fn wait_for_end(
     bound: futures::channel::oneshot::Sender<u16>,
     token: String,
@@ -111,8 +100,6 @@ async fn wait_for_end_within(
     }
 }
 
-/// The request's head and as much of its body as `Content-Length` names, within
-/// [`MAX_REQUEST_BYTES`].
 async fn read_request(stream: &mut TcpStream) -> Vec<u8> {
     let mut request = Vec::new();
     let mut chunk = [0; 1024];
@@ -152,8 +139,6 @@ fn content_length(head: &[u8]) -> usize {
         .unwrap_or(0)
 }
 
-/// Only the page's form post: `POST` to the completion path from [`ORIGIN`] with this
-/// recording's token.
 fn is_completion(request: &[u8], token: &str) -> bool {
     let Some(end) = head_end(request) else {
         return false;

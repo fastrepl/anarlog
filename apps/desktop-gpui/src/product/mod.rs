@@ -54,13 +54,10 @@ use surface_view::SurfaceView;
 #[derive(Clone, Debug)]
 pub struct OpenWorkspaceSection(pub &'static str);
 
-/// A press on Pro-gated content, answered with `useNotifyPlanRequired`'s toast.
 pub struct PlanRequired;
 
-/// A settings page's link to another settings page.
 pub struct OpenSettingsPage(pub &'static str);
 
-/// Settings' Restart for a downloaded update, which installs it like the tray's.
 pub struct RestartToUpdate;
 
 type ReferralState = Result<cloud::Referrals, String>;
@@ -74,14 +71,10 @@ pub struct ProductPane {
     search: Entity<TextInput>,
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
-    /// AI's transcription and summaries-and-chat providers, in that order.
     providers: Vec<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
-    /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
-    /// The on-device models listed on the open AI page.
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
-    /// AI's Add model dialog is open.
     add_model: bool,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
@@ -96,7 +89,6 @@ pub struct ProductPane {
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<(Entity<local::imports_view::ImportsView>, Subscription)>,
     crm: Option<Entity<crm::CrmView>>,
-    /// The signed-in account's referral summary: loading, failed, or loaded.
     referrals: Option<(Arc<str>, Option<ReferralState>)>,
     referral_copied: bool,
     last_pro_notice: Option<std::time::Instant>,
@@ -317,14 +309,12 @@ impl ProductPane {
         self.active.id
     }
 
-    /// Drops a model list check that hasn't started once no model list is on screen.
     fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
         for providers in &self.providers {
             providers.update(cx, |view, _| view.hide());
         }
     }
 
-    /// No model list check starts while the main window is hidden or inactive.
     pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         for providers in &self.providers {
             providers.update(cx, |view, _| view.set_window_hidden(hidden));
@@ -464,14 +454,12 @@ impl ProductPane {
         cx.notify();
     }
 
-    /// The open AI page's provider list.
     fn ai_providers(&self) -> Option<&Entity<providers::ProviderView>> {
         let page = navigation::AiPage::of(self.active)?;
         let index = navigation::AiPage::ALL.iter().position(|ai| *ai == page)?;
         self.providers.get(index)
     }
 
-    /// Drops the provider or on-device model being added on the open AI page.
     fn drop_drafts(&mut self, cx: &mut Context<Self>) {
         self.add_model = false;
         if let Some(view) = self.ai_providers() {
@@ -482,15 +470,12 @@ impl ProductPane {
         }
     }
 
-    /// Opens Add model, dropping anything added before that wasn't finished.
     fn open_add_model(&mut self, cx: &mut Context<Self>) {
         self.drop_drafts(cx);
         self.add_model = true;
         cx.notify();
     }
 
-    /// Mounts the on-device models list while an AI page is open, listing that page's models,
-    /// and suspends it otherwise so it stops checking on downloads.
     fn show_local_models(&mut self, cx: &mut Context<Self>) {
         let page = navigation::AiPage::of(self.active).filter(|_| self.service.is_none());
         let language = page == Some(navigation::AiPage::Intelligence);
@@ -522,7 +507,6 @@ impl ProductPane {
             cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                 cx.emit(event.clone())
             }),
-            // Use, Start and Delete can change the saved model, so the pickers reload.
             cx.subscribe(&view, |this, _, _: &local::view::ModelsChanged, cx| {
                 for view in &this.providers {
                     view.update(cx, |view, cx| view.reload_saved(cx));
@@ -532,8 +516,6 @@ impl ProductPane {
         self.local_models = Some((view, subscriptions));
     }
 
-    /// Downloads the on-device model picked in a transcription model menu, as Download on an
-    /// on-device model does.
     fn download_model(
         &mut self,
         view: Entity<providers::ProviderView>,
@@ -567,8 +549,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
-    /// a request in flight.
     fn surface_busy(&self, cx: &gpui::App) -> bool {
         self.service
             .iter()
@@ -580,7 +560,6 @@ impl ProductPane {
                 .is_some_and(|(view, _)| view.read(cx).has_unsaved())
     }
 
-    /// Whether a provider has unsaved edits, opening its page so they're on screen.
     fn show_unsaved_provider(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(index) = self
             .providers
@@ -615,7 +594,6 @@ impl ProductPane {
             cx.notify();
             return;
         }
-        // Insights and referrals reload on each visit, as shipping's queries do.
         self.insights = None;
         self.imports = None;
         self.crm = None;
@@ -648,8 +626,6 @@ impl ProductPane {
         self.open_search_match(cx);
     }
 
-    /// Shows the row the settings search names on the open page: the page's expanded Advanced
-    /// group.
     fn open_search_match(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
@@ -666,8 +642,6 @@ impl ProductPane {
 }
 
 impl ProductPane {
-    /// `useNotifyPlanRequired`: a six-second warning toast whose Upgrade opens checkout.
-    /// Presses within 400 ms of the last one are ignored, like `PlanGate`.
     pub(crate) fn notify_plan_required(&mut self, cx: &mut Context<Self>) {
         let now = std::time::Instant::now();
         if self
@@ -684,7 +658,6 @@ impl ProductPane {
                 ("feature", serde_json::json!("pro_plan")),
             ],
         );
-        // The toast outlives the pane when Settings closes.
         account::plan_required_toast(
             |_, cx| {
                 crate::telemetry::track(
@@ -708,8 +681,6 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 impl ProductPane {
-    /// Back arrow, search field, then the grouped pages. Like macOS System Settings, the account
-    /// leads: its identity row opens Profile, with Plan and billing and Team under it.
     fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let query = self.search.read(cx).buffer.text.clone();
         let searching = !query.is_empty();
@@ -736,8 +707,6 @@ impl ProductPane {
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
-        // The pane's 4px left padding comes first, so the arrow sits where the workspace's
-        // sidebar toggle does.
         let header = div()
             .h(px(48.))
             .flex_shrink_0()
@@ -773,7 +742,6 @@ impl ProductPane {
                     ),
             )
             .child(crate::platform::windows::title_area());
-        // As compact as the workspace sidebar's rows, which the nav's rows below reuse.
         let search = div().pb_2().flex_shrink_0().child(
             controls::search_field(focused, self.search.clone(), colors)
                 .w_full()
@@ -994,7 +962,6 @@ impl ProductPane {
             )
     }
 
-    /// The open page's title, which the header shows.
     fn title(&self, cx: &gpui::App) -> &'static str {
         match self.service.as_ref().map(|view| view.read(cx).surface) {
             Some(surface) => surface.title(),
@@ -1006,8 +973,6 @@ impl ProductPane {
         }
     }
 
-    /// The content pane's header: the open page's title and its action, on the line of the
-    /// sidebar's back arrow. Its empty space is `title_area`, so on macOS it drags the window.
     fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
         let add = crate::i18n::t_resolved("Add model", cx);
@@ -1029,7 +994,6 @@ impl ProductPane {
             (self.active.id == "imports" && self.service.is_none())
                 .then(|| local::imports_view::documentation_button(colors, cx).into_any_element())
         };
-        // The sidebar's header: 48px, its 28px controls `window_controls_top` down.
         let inset = crate::zoom::window_controls_top(cx);
         div()
             .h(px(48.))
@@ -1140,8 +1104,6 @@ impl ProductPane {
 }
 
 impl ProductPane {
-    /// Add model: the providers not yet in the open AI page's list and its on-device models.
-    /// Picking one adds it to the page's list to finish there.
     fn add_model_dialog(
         &self,
         colors: &Theme,
@@ -1227,7 +1189,6 @@ impl ProductPane {
                 }))
             })
             .collect::<Vec<_>>();
-        // Opaque: the list would be hard to read over the page showing through.
         let dialog = workspace_list::glass_dialog(*colors)
             .w(px(360.))
             .bg(colors.background)
@@ -1276,7 +1237,6 @@ impl ProductPane {
 
 impl Render for ProductPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Onboarding is edge to edge, without the settings sidebar or content card.
         if let Some(onboarding) = self.onboarding_root.clone() {
             return div().size_full().child(onboarding);
         }
@@ -1382,7 +1342,6 @@ mod tests {
         cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
-        // Wait for the stored settings to load so General renders its sections.
         for _ in 0..400 {
             if cx.debug_bounds("settings-whats-new").is_some() {
                 break;
@@ -1392,8 +1351,6 @@ mod tests {
             cx.run_until_parked();
         }
 
-        // The header titles the page on the back arrow's line, and the arrow takes the
-        // workspace's sidebar toggle's place at the gutter.
         let back = cx.debug_bounds("settings-back").expect("the back arrow");
         let title = cx
             .debug_bounds("settings-title")
@@ -1529,7 +1486,6 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
             assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
-            // Your info sits above the account links and grows once its profile read lands.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while !pane.read_with(cx, |pane, cx| {
                 pane.profile
@@ -1601,7 +1557,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Opens checkout and refuses every other call.
     #[derive(Default)]
     struct Checkout(std::sync::Mutex<Vec<&'static str>>);
 
@@ -1673,8 +1628,6 @@ mod tests {
         fn refresh_account(&self, _: &mut gpui::App) {}
     }
 
-    /// Settings' Pro toast stays up after Settings closes, but its Upgrade reached checkout
-    /// only through the pane, so a press after closing did nothing.
     #[gpui::test]
     fn the_pro_toasts_upgrade_opens_checkout_after_settings_closes(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

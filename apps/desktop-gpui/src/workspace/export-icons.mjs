@@ -32,7 +32,6 @@ const escape = (value) =>
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;");
-// Variants mirror the shipping props: `fill-current` fills the glyph, `weight="bold"` strokes at 2.
 const variants = { ArrowUp02Icon: ["Bold"] };
 for (const [name, data] of Object.entries({
   ArrowLeft02Icon,

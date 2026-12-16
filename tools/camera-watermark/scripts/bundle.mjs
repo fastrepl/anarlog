@@ -1,32 +1,14 @@
-// Builds Anarlog Camera.app: the helper, with the Camera Extension inside it.
-//
-//   node scripts/bundle.mjs [--debug] [--team-id TEAMID] [--identity "Developer ID Application: …"]
-//                           [--app-profile app.provisionprofile] [--extension-profile ext.provisionprofile]
-//                           [--version 1.4.2/1.4.2] [--host-bundle-id com.hyprnote.stable]
-//                           [--icon path/to/icon.icns] [--out dir]
-//
-// Writes <out>/Anarlog Camera.app (default `bundle.noindex`, which keeps Spotlight from listing it).
-// Without --identity it is ad-hoc signed; without --app-profile the helper is signed without
-// `com.apple.developer.system-extension.install` (macOS kills a binary that claims it unprovisioned),
-// so `render` and `serve`'s `check` work but activation fails with `missing_entitlement`. Without
-// --team-id the extension's Mach service sits under a placeholder group, so it can't activate either.
-// Nothing here installs or activates anything.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** `CameraIdentity.helperBundleID` and `SinkGate.helperSigningID` in WatermarkKit. */
 export const APP_ID = "so.anarlog.camera";
-/** `CameraIdentity.extensionBundleID`. */
 export const EXTENSION_ID = `${APP_ID}.extension`;
 export const BUNDLE_NAME = "Anarlog Camera.app";
 export const EXECUTABLE = "anarlog-camera";
-/** Anarlog Camera's login agent: `AgentFiles.label` in WatermarkKit. */
 export const AGENT_LABEL = `${APP_ID}.agent`;
-/** Shown for unsigned dev builds, which can never activate. */
 const PLACEHOLDER_TEAM = "UNSIGNED";
-/** Anarlog, which the agent belongs to in Login Items. */
 const DEFAULT_HOST_BUNDLE_ID = "com.hyprnote.stable";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -63,12 +45,6 @@ function plist(entries) {
 `;
 }
 
-/**
- * `CFBundleShortVersionString` and `CFBundleVersion` for both bundles, from `"short/build"`
- * (packaging passes Anarlog's own). sysextd replaces a registered extension only when the version
- * changes, so a dev build without one gets this second as its build number and every reinstall
- * replaces the last.
- */
 export function bundleVersion(value, now = Date.now()) {
   const [short, build] = value?.split("/") ?? [];
   if (short && build)
@@ -79,7 +55,6 @@ export function bundleVersion(value, now = Date.now()) {
   };
 }
 
-/** The App Group the extension's Mach service must sit under: `<team>.so.anarlog.camera`. */
 export function appGroup(teamId) {
   return `${teamId ?? PLACEHOLDER_TEAM}.${APP_ID}`;
 }
@@ -138,9 +113,7 @@ export function bundle({
       CFBundlePackageType: "SYSX",
       CFBundleInfoDictionaryVersion: "6.0",
       LSMinimumSystemVersion: "14.0",
-      // The Mach service must sit under an App Group the extension belongs to.
       CMIOExtension: { CMIOExtensionMachServiceName: group },
-      // sysextd refuses a Camera Extension without it (`validation_failed`).
       NSSystemExtensionUsageDescription:
         "Anarlog adds Anarlog Camera, which shows others that Anarlog is taking notes.",
       ...iconKeys,
@@ -166,8 +139,6 @@ export function bundle({
       ...version,
     }),
   );
-  // The login agent `anarlog-camera serve` registers while the camera is on (`enable_agent`): it
-  // shows the person's camera whenever an app uses Anarlog Camera, with or without Anarlog open.
   mkdirSync(path.join(app, "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(
     path.join(app, "Library", "LaunchAgents", `${AGENT_LABEL}.plist`),
@@ -177,7 +148,6 @@ export function bundle({
       ProgramArguments: [EXECUTABLE, "agent"],
       RunAtLoad: true,
       KeepAlive: true,
-      // A camera frame is due every 33 ms: no background throttling.
       ProcessType: "Interactive",
       AssociatedBundleIdentifiers: hostBundleIds,
     }),
@@ -226,7 +196,6 @@ export function bundle({
     if (identity !== "-") args.push("--timestamp");
     run("codesign", [...args, target]);
   };
-  // Inside out: the extension, then the app that holds it.
   sign(path.dirname(sysext), extensionEntitlements);
   sign(path.dirname(app), appEntitlements);
   run("codesign", ["--verify", "--deep", "--strict", path.dirname(app)]);

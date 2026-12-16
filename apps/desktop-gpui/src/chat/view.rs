@@ -25,16 +25,11 @@ use crate::{
 
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
-/// The chat input's one-line height, which the dock's button shares.
 const FIELD_HEIGHT: f32 = 40.;
-/// The floating panel's border and padding around its composer, keeping their corners concentric.
 const PANEL_INSET: f32 = 5.;
 const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
-/// The collapsed bar's gap above the bottom edge.
 const FLOATING_BOTTOM: f32 = 12.;
-/// On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
-/// `bottom-3` offset; note pages use a block wrapper without it.
 const HOME_LIFT: f32 = 6.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
@@ -80,8 +75,6 @@ fn gradient(top: u32, bottom: u32) -> Background {
     )
 }
 
-/// The shadows of a raised dock surface and of it pressed: a top highlight, a lower edge with a
-/// tight shadow under it, and the dock's soft drop shadow.
 fn relief(edge: Hsla, highlight: Hsla, dark: bool) -> (Vec<BoxShadow>, Vec<BoxShadow>) {
     let inset = |y: f32, color: Hsla| BoxShadow {
         color,
@@ -109,10 +102,6 @@ fn relief(edge: Hsla, highlight: Hsla, dark: bool) -> (Vec<BoxShadow>, Vec<BoxSh
     (raised, sunk)
 }
 
-/// The dock's button before Ask anything, as tall as it: our yellow, raised by a gradient, or
-/// recording red while `live`. A disabled one is dimmed and takes no hover or press. `on_mic`
-/// names the app using the microphone when a click will record: a level then rises and falls in
-/// the button's microphone, and a tooltip names the app.
 pub fn dock_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
@@ -123,9 +112,6 @@ pub fn dock_button(
     cx: &App,
 ) -> Stateful<Div> {
     let dark = is_dark(window);
-    // Rest, hover and pressed fills, the edge's hue and the text. The yellow runs either side of
-    // the web's `--brand-yellow` (#ffedbb), deeper in dark appearance; dark text on it keeps 10:1
-    // or more, and white on the red 4.8:1 or more.
     let (rest, hover, pressed, edge, text) = match (live, dark) {
         (false, false) => (
             gradient(0xfff3c6, 0xfcda86),
@@ -228,12 +214,7 @@ pub fn dock_button(
         })
 }
 
-/// A level rising and falling inside the 16px microphone's capsule. It's decorative and reads no
-/// audio; with reduced motion it holds still. The fill is an SVG in the microphone's own viewBox,
-/// cut from the top, so it rasterizes onto the capsule's pixels: a div snaps to whole device
-/// pixels and sat a third of a pixel left of the capsule's centre.
 fn level(color: Hsla, cx: &App) -> AnyElement {
-    // The fill's foot is 6.83px above the icon's bottom, and it is 6.33px tall at most.
     const FOOT: f32 = 6.83;
     const LOW: f32 = 1.5;
     const HIGH: f32 = 6.33;
@@ -308,7 +289,6 @@ pub(super) fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) ->
     )
 }
 
-/// The right panel's share of the window: shipping's 30% default, 20–50%, at least 320px.
 pub fn reserved_width(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
     let chat = chat.read(cx);
     if chat.mode != ChatMode::RightPanelOpen {
@@ -365,8 +345,6 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
-/// How far the floating chat bar reaches up from the bottom of Home, so Home's notes can end
-/// above it; nothing when chat is docked in the right panel.
 pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     match chat.read(cx).mode {
         ChatMode::RightPanelOpen => 0.,
@@ -376,8 +354,6 @@ pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     }
 }
 
-/// The chat bar over a page, or the open floating panel. `button` leads the bar, before Ask
-/// anything.
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
@@ -393,7 +369,6 @@ pub fn overlay(
         px(0.)
     };
     match mode {
-        // With chat in the right panel the dock keeps its button, so a note's Stop stays in reach.
         ChatMode::FloatingClosed | ChatMode::RightPanelOpen
             if state::shows_cta(route)
                 && (mode == ChatMode::FloatingClosed || button.is_some()) =>
@@ -408,8 +383,6 @@ pub fn overlay(
             };
             let with_field = mode == ChatMode::FloatingClosed;
             let with_button = button.is_some();
-            // The bar's outer ends are fully round, so the button and the field read as one pill
-            // split in two; the sides facing each other keep the field's corner.
             let button = button.map(|button| {
                 if with_field {
                     button.rounded_l(radius::FULL)
@@ -431,9 +404,6 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        // With the field, the bar and the margin around it keep clicks from the
-                        // list or note beneath; the wheel still scrolls it. A lone button keeps
-                        // only its own.
                         div()
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
@@ -480,7 +450,6 @@ pub fn overlay(
             let dark = is_dark(window);
             let measured = state.panel_height.clone();
             let height = measured.get();
-            // The panel grows upward from its composer; closing is instant.
             let reveal = state
                 .revealed_at
                 .filter(|at| height > 0. && at.elapsed() < REVEAL)
@@ -567,7 +536,6 @@ pub fn overlay(
     }
 }
 
-/// Shipping's `isContextLengthError`.
 fn context_length_error(message: &str) -> bool {
     let message = message.to_lowercase();
     (message.contains("n_keep") && message.contains("n_ctx"))
@@ -577,7 +545,6 @@ fn context_length_error(message: &str) -> bool {
 }
 
 impl ChatView {
-    /// The background behind messages: the floating panel's, or the card in the right panel.
     pub(super) fn surface(&self, window: &Window) -> Background {
         if self.mode == ChatMode::RightPanelOpen {
             theme(window).card.into()
@@ -608,7 +575,6 @@ impl ChatView {
         );
         div()
             .id(id)
-            // Shipping's toolbar labels.
             .a11y_button(label.text)
             .a11y_language(label.locale)
             .group(id)
@@ -717,15 +683,10 @@ impl ChatView {
             .flex()
             .flex_shrink_0()
             .when(right, |view| {
-                view.h(px(36.))
-                    .items_start()
-                    .pt(px(9.))
-                    // Its top padding is in the macOS title bar too, apart from the panel's
-                    // resize grip along its left edge.
-                    .children(
-                        crate::platform::windows::title_bar_space()
-                            .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
-                    )
+                view.h(px(36.)).items_start().pt(px(9.)).children(
+                    crate::platform::windows::title_bar_space()
+                        .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
+                )
             })
             .when(!right, |view| view.h(px(44.)).items_center())
             .child(
@@ -744,7 +705,6 @@ impl ChatView {
                             .min_w_0()
                             .items_center()
                             .child(trigger)
-                            // The docked panel's top sits in the macOS title bar.
                             .when(right, |view| {
                                 view.children(crate::platform::windows::title_bar_space())
                             }),
@@ -904,7 +864,6 @@ impl ChatView {
         })
     }
 
-    /// A reply's visible parts in order: its text segments and the edit cards between them.
     fn visible_parts(
         &self,
         entry: &Entry,
@@ -1155,7 +1114,6 @@ impl ChatView {
                     .into_any_element(),
             ),
             true => {
-                // Shipping's `hasContext`: the current note or a mention in the draft.
                 let context = self.context.is_some()
                     || !self.dropped.is_empty()
                     || !self.composer.read(cx).context_refs().is_empty();
@@ -1307,7 +1265,6 @@ impl ChatView {
         let mut content = div()
             .flex()
             .flex_col()
-            // A shrinkable child would be squeezed to the viewport and never scroll.
             .when(right, |view| {
                 view.min_h_full().flex_shrink_0().px_3().py_5()
             })
@@ -1352,7 +1309,6 @@ impl ChatView {
                                     ))
                                     .chain(self.stream_tools.iter().cloned().map(Display::Tool))
                                     .collect::<Vec<_>>(),
-                                    // A waiting edit means the model is idle until the review.
                                     !self
                                         .stream_tools
                                         .iter()
@@ -1717,7 +1673,6 @@ impl ChatView {
                     cx,
                 ))
         });
-        // The floating draft keeps clear of the controls drawn over its right edge.
         let max_height = if right {
             f32::from(window.viewport_size().height) * 0.4
         } else {
@@ -1808,8 +1763,6 @@ impl ChatView {
             .child(surface)
     }
 
-    /// Shipping's `VoiceStatus`: the live waveform and elapsed time (or the starting and
-    /// transcribing spinner), the stop-recording button, then stop-response or send.
     fn voice_status(
         &self,
         stop: Stateful<Div>,
@@ -1921,7 +1874,6 @@ impl ChatView {
             .when(!busy && show_send, |view| view.child(send))
     }
 
-    /// Streamdown's fullscreen table: the whole window, its controls and a close button.
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
         let colors = theme(window);
@@ -2076,7 +2028,6 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
-        // Text elements register again as they paint this frame.
         self.markdown.selection.prepare_render();
         if self.markdown.fullscreen.is_some() {
             self.markdown.fullscreen_selection.prepare_render();

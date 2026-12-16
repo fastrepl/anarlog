@@ -1,11 +1,5 @@
-//! Every desktop analytics event and the properties it may carry. The analytics client drops any
-//! other event or property before sending, and `tracked_events_use_only_allowlisted_properties`
-//! fails CI when a call site sends one that isn't listed here. EVENTS.md describes each event.
-
-/// Bumped when an event or property changes meaning; EVENTS.md maps the old names to the new.
 pub(super) const SCHEMA_VERSION: u32 = 2;
 
-/// Added by the analytics client to every event.
 pub(super) const COMMON: &[&str] = &[
     "$session_id",
     "analytics_schema_version",
@@ -26,7 +20,6 @@ pub(super) const COMMON: &[&str] = &[
     "surface",
 ];
 
-/// Person properties the app sets with `$set` and `$identify`.
 pub(super) const PERSON: &[&str] = &[
     "account_created_date",
     "app_shell",
@@ -355,7 +348,6 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("welcome_meeting_note_completed", &[]),
 ];
 
-/// The properties `event` may carry besides the common ones, or `None` for an unlisted event.
 pub(super) fn allowed(event: &str) -> Option<&'static [&'static str]> {
     EVENTS
         .iter()
@@ -370,7 +362,6 @@ mod tests {
 
     use super::*;
 
-    /// The argument list of the call whose opening parenthesis is at `open`.
     fn call_arguments(source: &str, open: usize) -> &str {
         let mut depth = 0;
         let mut in_string = false;
@@ -400,13 +391,11 @@ mod tests {
         &source[open + 1..]
     }
 
-    /// `"name"` when `text` starts with a string literal.
     fn leading_literal(text: &str) -> Option<&str> {
         let rest = text.trim_start().strip_prefix('"')?;
         rest.find('"').map(|end| &rest[..end])
     }
 
-    /// Keys of the `("key", value)` tuples in a call's arguments.
     fn property_keys(arguments: &str) -> BTreeSet<&str> {
         arguments
             .match_indices('(')

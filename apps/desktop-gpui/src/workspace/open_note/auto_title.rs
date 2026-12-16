@@ -1,7 +1,3 @@
-//! Shipping's title task: once a summary is saved, an untitled note gets a short title from the
-//! model that wrote the summary. A title the person saved or is typing always wins, and a
-//! failure leaves the note untitled.
-
 use std::sync::Arc;
 
 use desktop_runtime::{
@@ -15,14 +11,8 @@ use crate::meeting::{
     model::failure,
 };
 
-/// Shipping's `GENERATED_TITLE_MAX_LENGTH`.
 const MAX_CHARS: usize = 160;
 
-/// Names the summary's note from it while the note is untitled, returning the title it gave the
-/// note while the note still holds it. `edited` reports whether the person changed the title or a
-/// summary since the summary job started. Once the title arrives the note is read again, and the
-/// rename runs only while it is still untitled, conditional on that read, so a title saved
-/// meanwhile wins and an unrelated change to the note doesn't cost the title.
 pub(super) async fn name_untitled(
     runtime: &RuntimeHandle,
     provider: &dyn ProviderAdapter,
@@ -85,7 +75,6 @@ pub(super) async fn name_untitled(
     Ok((named.summary.title == title).then_some(title))
 }
 
-/// The note's stored session while it is untitled and the person hasn't edited it.
 async fn untitled(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -100,8 +89,6 @@ async fn untitled(
     Ok((is_untitled(&stored.title) && !edited()).then_some(stored))
 }
 
-/// An empty title, or the one a new note is saved with (`Shell::create`), in English or the
-/// active locale.
 fn is_untitled(title: &str) -> bool {
     let title = title.trim();
     title.is_empty()
@@ -109,9 +96,6 @@ fn is_untitled(title: &str) -> bool {
         || title == crate::i18n::t_for(crate::i18n::active_locale(), "Untitled Note")
 }
 
-/// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns
-/// the reported `error_code`. A cancelled job, a busy queue and a title saved meanwhile are not
-/// failures.
 pub(super) fn record_failure(is_auto: bool, provider: &str, error: &ServiceError) -> Option<Value> {
     if matches!(
         error,
@@ -143,8 +127,6 @@ pub(super) fn record_failure(is_auto: bool, provider: &str, error: &ServiceError
     Some(code)
 }
 
-/// Shipping's `getPersistableGeneratedTitle`: the reply's last line without a label, list marker
-/// or wrapping quotes, or `None` when the reply holds no title.
 fn parse(reply: &str) -> Option<String> {
     let reply = reply
         .rsplit_once("</think>")
@@ -232,8 +214,6 @@ mod tests {
 
     const SUMMARY: &str = "# Pricing\n\n- Ship the pricing page next week after legal review";
 
-    /// Writes `SUMMARY` for a summary request and `title` for a title request, which waits for
-    /// `gate` when one is set.
     struct Provider {
         title: Result<String>,
         gate: Mutex<Option<oneshot::Receiver<()>>>,
@@ -349,7 +329,6 @@ mod tests {
             .unwrap()
         }
 
-        /// A note long enough to summarize, with an empty summary to generate into.
         fn note(&self, id: &str, title: &str) -> SessionId {
             let words = "We agreed to ship the pricing page next week after legal review. "
                 .repeat(4)
@@ -478,7 +457,6 @@ mod tests {
         assert_eq!(fixture.title(&titled), json!("Board sync"));
         assert_eq!(fixture.provider.title_requests.load(Ordering::SeqCst), 0);
 
-        // Saved while the title was being generated.
         let saved = fixture.note("saved", "");
         let open = fixture.gate();
         fixture.summarize(cx, &saved);
@@ -512,7 +490,6 @@ mod tests {
             Some("Q3 planning")
         );
 
-        // Typed, not yet saved, while the title was being generated.
         let typed = fixture.note("typed", "");
         let open = fixture.gate();
         fixture.summarize(cx, &typed);
@@ -524,8 +501,6 @@ mod tests {
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
-    /// New notes are saved titled "Untitled note", which the title step took for a title the
-    /// person chose, so notes started with New note or Record were never named.
     #[gpui::test]
     fn a_new_note_still_titled_untitled_note_is_named_after_its_summary(cx: &mut TestAppContext) {
         let fixture = Fixture::new(cx, Ok("Pricing page launch".into()));
@@ -628,7 +603,6 @@ mod tests {
         .unwrap();
         let cancellation = CancellationToken::new();
         let checks = AtomicUsize::new(0);
-        // Cancelled at the last check before the write, after the title arrived.
         let edited = || {
             if checks.fetch_add(1, Ordering::SeqCst) == 1 {
                 cancellation.cancel();

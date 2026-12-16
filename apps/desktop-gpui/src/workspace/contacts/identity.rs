@@ -1,5 +1,3 @@
-//! Shipping's contact identity helpers (`contacts/identity.ts`).
-
 const PERSONAL_EMAIL_DOMAINS: [&str; 16] = [
     "gmail.com",
     "googlemail.com",
@@ -50,8 +48,6 @@ const SECOND_LEVEL_SUFFIX_LABELS: [&str; 12] = [
     "co", "com", "org", "net", "ac", "edu", "gov", "mil", "ne", "or", "go", "re",
 ];
 
-/// Latin letters whose NFKD form is the base letter plus a combining mark that shipping's
-/// `normalizeName` strips.
 fn fold(c: char) -> char {
     match c {
         'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
@@ -77,8 +73,6 @@ fn fold(c: char) -> char {
     }
 }
 
-/// Shipping's `normalizeName`: accents dropped, lowercase, letters and digits split by single
-/// spaces.
 pub(crate) fn normalize_name(value: &str) -> String {
     let mut normalized = String::new();
     let mut gap = false;
@@ -99,7 +93,6 @@ pub(crate) fn normalize_name(value: &str) -> String {
     normalized
 }
 
-/// Shipping's `isLikelyPersonName`.
 pub(crate) fn is_likely_person_name(value: &str) -> bool {
     let length = value.encode_utf16().count();
     if !(2..=80).contains(&length) || value.contains('@') || has_url_scheme(value) {
@@ -128,7 +121,6 @@ fn has_url_scheme(value: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Shipping's `nameFromEmailLocalPart`: `ada.lovelace+x@` reads as "Ada Lovelace".
 pub(crate) fn name_from_email_local_part(email: &str) -> String {
     let local = email.split('@').next().unwrap_or_default();
     let local = local.split('+').next().unwrap_or_default();
@@ -150,7 +142,6 @@ pub(crate) fn name_from_email_local_part(email: &str) -> String {
         .join(" ")
 }
 
-/// Shipping's `inferCompanyNameFromEmail`: the work domain's company label.
 pub(crate) fn infer_company_name_from_email(email: Option<&str>) -> Option<String> {
     let domain = email?.split('@').nth(1)?.to_lowercase();
     if domain.is_empty() || PERSONAL_EMAIL_DOMAINS.contains(&domain.as_str()) {
@@ -183,7 +174,6 @@ pub(crate) fn infer_company_name_from_email(email: Option<&str>) -> Option<Strin
     normalize_company_name(Some(&capitalized))
 }
 
-/// Shipping's `normalizeCompanyName`.
 pub(crate) fn normalize_company_name(value: Option<&str>) -> Option<String> {
     let name = value?.split_whitespace().collect::<Vec<_>>().join(" ");
     let length = name.encode_utf16().count();

@@ -1,8 +1,3 @@
-//! Meeting apps as scheduling and capture see them: which apps hold the microphone, what
-//! their windows show through accessibility, their chat and shared screen. The real adapter
-//! reads `crates/detect` on one dedicated thread, like shipping's `plugins/detect` AX worker;
-//! tests and the screenshot harness never install it.
-
 use std::sync::{Arc, Mutex, mpsc};
 
 use futures::{
@@ -20,7 +15,6 @@ pub use anlg_detect::{
 
 pub use crate::meeting::automation::apps::MicApp;
 
-/// One `captureMeetingScreenShare` sample: a JPEG only for a new, settled frame.
 #[derive(Clone, Debug, Default)]
 pub struct ScreenShare {
     pub platform: Option<MeetingPlatform>,
@@ -31,13 +25,9 @@ pub struct ScreenShare {
 
 pub type Reply<T> = BoxFuture<'static, Result<T, String>>;
 
-/// Failure returned by [`MeetingApps::send_chat`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatSendError {
-    /// Failed before invoking the chat sender (for example, queueing or microphone recheck
-    /// failed), so the message was definitely not sent.
     BeforeSend(String),
-    /// The worker reply was lost after dispatch may have started, so delivery is uncertain.
     Lost(String),
 }
 
@@ -51,16 +41,12 @@ impl std::fmt::Display for ChatSendError {
 
 pub type ChatSendReply = BoxFuture<'static, Result<ChatSend, ChatSendError>>;
 
-/// The power assertion new Teams holds for exactly the length of a call.
 pub const TEAMS_CALL_ASSERTION: &str = "Microsoft Teams Call in progress";
 
 pub trait MeetingApps: Send + Sync {
     fn mic_apps(&self) -> Reply<Vec<MicApp>>;
-    /// Apps that report a call in progress themselves. Blocks on a power-management query, so
-    /// callers run it off the UI thread.
     fn calls(&self) -> Reply<Vec<String>>;
     fn inspect(&self) -> Reply<Vec<Inspection>>;
-    /// Posts into the meeting chat of an app that still holds the microphone.
     fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply;
     fn capture_chat(&self) -> Reply<ChatCapture>;
     fn capture_screen(&self, reset: bool) -> Reply<ScreenShare>;
@@ -78,7 +64,6 @@ pub fn installed(cx: &App) -> Option<Arc<dyn MeetingApps>> {
         .map(|installed| installed.0.clone())
 }
 
-/// Browsers, where a stopped microphone may only be a closed tab (`BROWSER_AUTO_STOP_APP_IDS`).
 pub const BROWSER_APP_IDS: &[&str] = &[
     "at.studio.AsideBrowser",
     "app.zen-browser.zen",
@@ -133,7 +118,6 @@ pub const BROWSER_APP_IDS: &[&str] = &[
     "zen",
 ];
 
-/// Calling apps from shipping's `MIC_APP_NOTIFICATION_OVERRIDES`: (bundle ids, names).
 const CALL_APPS: &[(&[&str], &[&str])] = &[
     (
         &[
@@ -207,7 +191,6 @@ pub fn is_browser(id: &str) -> bool {
     BROWSER_APP_IDS.contains(&id)
 }
 
-/// Shipping's `isMeetingCapableMicApp`: a browser or a known calling app.
 pub fn is_meeting_capable(app: &MicApp) -> bool {
     let name = app.name.trim().to_lowercase();
     is_browser(&app.id)
@@ -218,8 +201,6 @@ pub fn is_meeting_capable(app: &MicApp) -> bool {
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// `crates/detect` behind one dedicated thread: accessibility IPC is synchronous and can
-/// stall for minutes on large browser trees, so walks never run concurrently or on the UI.
 pub struct DetectMeetingApps {
     jobs: Mutex<mpsc::Sender<Job>>,
     sampler: Arc<Mutex<anlg_detect::ScreenShareSampler>>,
@@ -296,7 +277,6 @@ impl MeetingApps for DetectMeetingApps {
     }
 
     fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply {
-        // Only apps still on the microphone may receive the message (`intersect_mic_active_bundle_ids`).
         let (send, receive) = oneshot::channel();
         let queued = self
             .jobs
@@ -388,7 +368,6 @@ impl MeetingApps for DetectMeetingApps {
             unsafe extern "C" {
                 fn CGPreflightScreenCaptureAccess() -> bool;
             }
-            // SAFETY: a side-effect-free TCC preflight with no arguments.
             !unsafe { CGPreflightScreenCaptureAccess() }
         }
         #[cfg(not(target_os = "macos"))]

@@ -1,7 +1,3 @@
-//! Shipping's audio player `Timeline` (`audio-player/timeline.tsx`): play/pause, elapsed and
-//! total time, the Pro playback-rate menu, the split-channel WaveSurfer waveform, and the
-//! right-click menu (Play / Pause / Resume / Stop, Delete recording).
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -23,7 +19,6 @@ use crate::{
 const BAR_WIDTH: f32 = 3.;
 const BAR_GAP: f32 = 2.;
 const HEIGHT: f32 = 24.;
-/// WaveSurfer `splitChannels` colors: (wave, progress) per channel, drawn overlaid.
 const CHANNELS: [(u32, u32); 2] = [(0xe8d5d5, 0xc9a3a3), (0xd5dde8, 0xa3b3c9)];
 
 pub struct PlayerView {
@@ -34,9 +29,7 @@ pub struct PlayerView {
     dragging: bool,
     rates_open: bool,
     rate_button_hovered: bool,
-    /// The right-click menu, at its window position.
     menu: Option<Point<Pixels>>,
-    /// The note whose recording this is, for Delete recording.
     recording: Option<(RuntimeHandle, SessionId)>,
     _poll: Task<()>,
 }
@@ -49,8 +42,6 @@ enum MenuAction {
     Delete,
 }
 
-/// Shipping's timeline menu: the transport action for the current state, Stop unless already
-/// stopped, then Delete recording.
 fn menu_items(state: State) -> Vec<Option<(MenuAction, &'static str)>> {
     let mut items = vec![Some(match state {
         State::Paused => (MenuAction::Play, "Resume"),
@@ -123,8 +114,6 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// The menu's rows, `None` for its separator: each action, its label and whether it is
-    /// disabled.
     fn menu_rows(
         &self,
         cx: &mut gpui::App,
@@ -285,7 +274,6 @@ impl PlayerView {
     }
 }
 
-/// Shipping's `formatTime`: zero-padded minutes and seconds.
 fn clock(seconds: f32) -> String {
     let seconds = seconds.max(0.) as u64;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
@@ -295,7 +283,6 @@ fn rate_label(rate: f32) -> String {
     format!("{rate}x")
 }
 
-/// One WaveSurfer bar per `BAR_WIDTH + BAR_GAP` pixels, each the loudest peak it covers.
 fn bars(peaks: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
     let count = (width / (BAR_WIDTH + BAR_GAP)).floor().max(0.) as usize;
     if peaks.is_empty() || count == 0 {
@@ -316,7 +303,6 @@ fn bars(peaks: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Shipping offers playback speeds only on paid plans.
         let pro = account::is_pro(cx);
         let colors = theme(window);
         let row = div()
@@ -562,7 +548,6 @@ impl Render for PlayerView {
         .child(
             div()
                 .id("waveform")
-                // A seek slider in seconds; VoiceOver's increment and decrement step 5 s.
                 .role(gpui::Role::Slider)
                 .aria_label("Playback position")
                 .aria_numeric_value(position.into())

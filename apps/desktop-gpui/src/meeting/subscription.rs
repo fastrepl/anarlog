@@ -31,7 +31,6 @@ pub const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 pub const CLAUDE_AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
 pub const CLAUDE_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 pub const CLAUDE_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
-// Only what inference needs; Claude Code-specific scopes are unnecessary and rejected by Anthropic.
 pub const CLAUDE_SCOPE: &str = "user:profile user:inference";
 pub const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
@@ -192,7 +191,6 @@ pub fn is_reauth_required(secret: &str) -> Option<String> {
 pub fn random_url_token(byte_length: usize) -> String {
     let mut output = Vec::with_capacity(byte_length);
     while output.len() < byte_length {
-        // Combine 3 OS-CSPRNG UUIDv4 values (366 bits) through SHA-256 to get 32 uniform bytes.
         let mut entropy = [0u8; 48];
         entropy[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         entropy[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -214,8 +212,6 @@ pub fn create_pkce() -> Pkce {
     }
 }
 
-/// Encodes OAuth authorize query pairs with `%20` for spaces (never `+`), matching RFC 3986
-/// unreserved characters so Anthropic and OS URL openers accept the URL verbatim.
 pub fn encode_authorize_query(params: &[(&str, &str)]) -> String {
     params
         .iter()
@@ -275,7 +271,6 @@ pub fn chatgpt_authorize_url(challenge: &str, state: &str) -> String {
 
 pub fn start_claude_connect() -> CodeConnectSession {
     let pkce = create_pkce();
-    // Anthropic rejects shorter states with "Invalid request format".
     let state = random_url_token(32);
     CodeConnectSession {
         url: claude_authorize_url(&pkce.challenge, &state),
@@ -739,14 +734,8 @@ pub struct CredentialCoordinator {
 
 #[derive(Default)]
 struct ProviderCoord {
-    /// Serializes outbound refresh HTTP calls for one provider so concurrent callers coalesce
-    /// instead of racing token rotation.
     refresh: tokio::sync::Mutex<()>,
-    /// Serializes credential storage mutations (Connect, Disconnect, and Refresh commits) for one
-    /// provider without holding a lock across outbound HTTP calls.
     mutation: tokio::sync::Mutex<()>,
-    /// Incremented on every Connect/Disconnect mutation so an in-flight refresh started before a
-    /// Disconnect or Reconnect cannot commit stale state.
     epoch: AtomicU64,
 }
 
@@ -907,8 +896,6 @@ async fn verify_refresh_commit(
 pub struct PendingSubscriptionSave {
     pub encoded: String,
     pub base_url: String,
-    /// Original raw `ai_provider:llm:<provider>` row JSON (`None` when absent) before an earlier
-    /// failed save modified settings and could not roll back.
     prior_provider_row: Option<Option<String>>,
 }
 
@@ -930,9 +917,6 @@ impl PendingSubscriptionSave {
 pub struct SaveCredentialError {
     pub error: ServiceError,
     pub pending: PendingSubscriptionSave,
-    /// `true` when `ai_provider:llm:<provider>` was written during commit and could not be rolled
-    /// back after `secret_write` failed or cancellation fired, leaving settings dirty until
-    /// retried or restored.
     pub settings_dirty: bool,
 }
 
@@ -1134,8 +1118,6 @@ pub async fn commit_subscription_credential(
             settings_dirty,
         });
     }
-    // Persist the settings row first so the new credential never becomes readable in the live
-    // keyring slot or invalidates an in-flight refresh of the previous account if settings fail.
     let prior_row = match write_subscription_provider_row_preserving_inline_key(
         services,
         provider,
@@ -1210,8 +1192,6 @@ pub async fn commit_subscription_credential(
             }
         };
     }
-    // Commit point: both the settings row and the keyring credential are now persisted, so
-    // earlier refreshes are superseded.
     coord.epoch.fetch_add(1, Ordering::SeqCst);
     if prior_row.had_inline_api_key
         && let Err(error) = clear_subscription_provider_inline_key(services, provider).await
@@ -1281,8 +1261,6 @@ pub async fn disconnect_subscription_credential(
     let provider_id = provider.to_owned();
     let key_for_delete = key.clone();
     let legacy_path_for_delete = legacy_path.clone();
-    // Remove settings before deleting the keyring entry so a settings transaction failure never
-    // strands a selected, Connected provider without its live credential.
     let prior = match services.runtime.submit(move |runtime_services| async move {
         let rows = runtime_services
             .executor
@@ -1457,8 +1435,6 @@ pub async fn resolve_with_endpoints(
     if !needs_refresh(provider, &secret) {
         return Ok(secret);
     }
-    // The provider rotates the refresh token once it accepts the request, so a refresh runs to
-    // its commit even when the caller (a summary, chat, or brief) is cancelled meanwhile.
     let (refresh_services, provider, endpoints) =
         (services.clone(), provider.to_owned(), endpoints.clone());
     services
@@ -1883,8 +1859,6 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Saves provider keys where shipping does for this identifier, chunked when long.
-/// Passing an empty value removes the entry so disconnecting clears keyring state cleanly.
 pub fn keyring_writer(identifier: String) -> SecretWriter {
     store_writer(anlg_desktop_identity::SecureStore::keyring(&identifier))
 }
@@ -2317,7 +2291,6 @@ mod tests {
             antigravity: None,
         };
 
-        // 1. Transient 503 and 429 (even with OAuth error codes) stay retryable.
         let expired = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "stale-refresh".into(),
@@ -2377,7 +2350,6 @@ mod tests {
             .unwrap();
         assert_eq!(is_reauth_required(&stored_after_429), None);
 
-        // 2. 400 invalid_grant persists reauthRequired and short-circuits subsequent calls.
         Mock::given(method("POST"))
             .and(path("/oauth/token"))
             .respond_with(ResponseTemplate::new(400).set_body_json(json!({
@@ -2408,13 +2380,11 @@ mod tests {
             Some("Refresh token expired")
         );
 
-        // Second call must short-circuit without making a second HTTP request (wiremock expect(1)).
         let second_err = resolve_with_endpoints(&services, "chatgpt", stored, &endpoints)
             .await
             .unwrap_err();
         assert!(second_err.to_string().contains("Reconnect ChatGPT"));
 
-        // 3. 401 on GitHub Copilot also marks reauth_required without retrying in a loop.
         let expired_copilot = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "revoked-gho".into(),
@@ -2457,7 +2427,6 @@ mod tests {
                 .is_err()
         );
 
-        // 4. Reconnecting with a fresh credential clears the block immediately.
         let fresh = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "fresh-refresh".into(),
@@ -2655,7 +2624,6 @@ mod tests {
         })
         .unwrap();
 
-        // 1. Disconnect during a delayed 200 refresh does not resurrect the old credential.
         save_subscription_credential(
             &services,
             "chatgpt",
@@ -2708,8 +2676,6 @@ mod tests {
             "delayed 200 refresh must not restore a disconnected credential"
         );
 
-        // 2. Legacy settings row refreshes cleanly when still present, and does not write a
-        //    reauth marker if disconnected while the refresh is in flight.
         let insert_legacy_row = |cred: String| {
             let runtime = runtime.clone();
             async move {
@@ -2815,7 +2781,6 @@ mod tests {
             "delayed terminal refresh must not write a reauth marker after disconnect"
         );
 
-        // 3. Reconnect during a delayed 200 or delayed 400 refresh preserves the new credential.
         let fresh_reconnected = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "new-account-refresh".into(),
@@ -2890,7 +2855,6 @@ mod tests {
             assert_eq!(is_reauth_required(&stored), None);
         }
 
-        // 4. Pre-cancelled save_subscription_credential preserves the previous credential.
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         let cancelled_result = save_subscription_credential(
@@ -2987,7 +2951,6 @@ mod tests {
         })
         .unwrap();
 
-        // Populate both a legacy_settings_document credential and a migrated keyring + dedicated row.
         let legacy_doc = json!({
             "ai": {
                 "llm": {
@@ -3190,7 +3153,6 @@ mod tests {
             antigravity: None,
         };
 
-        // Write a chunked credential (> 1280 UTF-16 units) and drop one chunk to simulate corruption.
         let large_prior = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "r".repeat(1600),
@@ -3219,7 +3181,6 @@ mod tests {
             "missing chunk must make read fail with incomplete-credential error"
         );
 
-        // Recovery commit must overwrite the incomplete entry cleanly instead of aborting on read.
         let replacement = serialize(&Credential {
             kind: "oauth".into(),
             refresh: "recovered-refresh".into(),
@@ -3244,7 +3205,6 @@ mod tests {
             Some(replacement.clone())
         );
 
-        // Unrelated keyring write/access failures remain fatal and restore the prior settings row.
         keychain.fail_writes.store(true, Ordering::SeqCst);
         let failed = commit_subscription_credential(
             &services,
@@ -3353,7 +3313,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Start an in-flight refresh of Account A that will rotate its refresh token to v2.
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let arrived = Arc::new(Notify::new());
@@ -3392,7 +3351,6 @@ mod tests {
         });
         arrived.notified().await;
 
-        // Fail the settings write while attempting to reconnect as Account B.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -3424,7 +3382,6 @@ mod tests {
                 .to_string()
                 .contains("simulated settings write failure")
         );
-        // Live keyring must still hold Account A v1, NOT the uncommitted Account B credential.
         assert_eq!(
             secrets
                 .lock()
@@ -3435,7 +3392,6 @@ mod tests {
             "pending reconnect must not expose the new credential in the live keyring before settings commit"
         );
 
-        // Release Account A's rotating refresh while reconnect is waiting in SaveRetry.
         release.notify_one();
         server_task.await.unwrap();
         let rotated = refresh_task.await.unwrap().unwrap();
@@ -3452,7 +3408,6 @@ mod tests {
             "rotating refresh must commit v2 instead of being discarded by a failed reconnect"
         );
 
-        // Cancelling (dropping `pending`) keeps rotated v2 intact, and retrying after fixing DB commits B.
         let pending = failed.pending;
         assert_eq!(
             secrets
@@ -3618,7 +3573,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 1. Settings transaction failure during disconnect leaves keyring & settings untouched.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -3660,7 +3614,6 @@ mod tests {
             live_cred
         );
 
-        // 2. Keyring delete failure restores provider row, legacy entry, and active selection.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -3721,7 +3674,6 @@ mod tests {
             Some("keep-openai-key")
         );
 
-        // 3. When both keyring deletion and settings restore fail, report settings_changed = true.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -3986,7 +3938,6 @@ mod tests {
             .await
             .unwrap();
 
-        // 1. Keyring failure with working DB rollback leaves settings clean and legacy readable.
         let clean_err = commit_subscription_credential(
             &services,
             "chatgpt",
@@ -4009,7 +3960,6 @@ mod tests {
             "successful rollback must not shadow legacy_settings_document"
         );
 
-        // 2. When DB rollback also fails, report settings_dirty = true with both failure causes.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -4049,7 +3999,6 @@ mod tests {
             "unrolled-back dedicated row shadows legacy_settings_document until repaired"
         );
 
-        // 3. Explicit rollback attempt while DB delete still fails retains pending dirty state.
         let still_dirty =
             rollback_dirty_subscription_settings(&services, "chatgpt", dirty_err.pending)
                 .await
@@ -4063,7 +4012,6 @@ mod tests {
                 .contains("simulated rollback failure")
         );
 
-        // 4. Once DB delete works again, explicit rollback removes the shadowing row and unshadows legacy.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -4092,8 +4040,6 @@ mod tests {
             "repair rollback must delete the shadowing row and restore legacy credential access"
         );
 
-        // 5. Retrying commit from a dirty state keeps the original pre-attempt-1 rollback target:
-        //    if keyring still fails after DB recovers, rollback deletes the row cleanly.
         runtime
             .submit(|runtime_services| async move {
                 runtime_services
@@ -4158,7 +4104,6 @@ mod tests {
             Some("legacy-access".into())
         );
 
-        // 6. Once keyring recovers, retrying commits the replacement credential cleanly.
         fail_secret_writes.store(false, Ordering::SeqCst);
         commit_subscription_credential(
             &services,
@@ -4232,8 +4177,6 @@ mod tests {
             .lock()
             .unwrap()
             .insert((ProviderKind::Llm, "claude".into()), expired.clone());
-        // The provider rotates the refresh token as soon as it accepts the request, so a caller
-        // cancelled while the response is in flight must not discard the new one.
         Mock::given(method("POST"))
             .and(path("/v1/oauth/token"))
             .respond_with(
@@ -4541,8 +4484,6 @@ mod tests {
             .lock()
             .unwrap()
             .insert((ProviderKind::Llm, "claude".into()), expired.clone());
-        // Anthropic's token endpoint wraps request-level rejections in its API error envelope
-        // rather than the flat OAuth error/error_description pair.
         Mock::given(method("POST"))
             .and(path("/v1/oauth/token"))
             .respond_with(ResponseTemplate::new(400).set_body_json(json!({

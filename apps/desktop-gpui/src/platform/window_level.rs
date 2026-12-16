@@ -1,7 +1,3 @@
-//! Keeps a window above other apps' windows (shipping's "Always on Top"). GPUI only sets a
-//! window's level when it opens, so the native adapter changes the window level directly.
-//! Tests install their own adapter as the [`WindowLevels`] global.
-
 use std::rc::Rc;
 
 use desktop_runtime::{Result, ServiceError};
@@ -32,7 +28,6 @@ mod macos {
 
     use super::*;
 
-    /// `NSNormalWindowLevel` and `NSFloatingWindowLevel`, which Tauri's `setAlwaysOnTop` uses.
     const NORMAL: isize = 0;
     const FLOATING: isize = 3;
 
@@ -43,7 +38,6 @@ mod macos {
             return Err(unsupported());
         };
         let view = handle.ns_view.as_ptr().cast::<AnyObject>();
-        // SAFETY: the view belongs to this open window.
         let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
         if ns_window.is_null() {
             return Err(unsupported());
@@ -54,14 +48,12 @@ mod macos {
     impl WindowLevel for Native {
         fn always_on_top(&self, window: &Window) -> Result<bool> {
             let ns_window = ns_window(window)?;
-            // SAFETY: `level` is a plain NSWindow getter.
             let level: isize = unsafe { msg_send![ns_window, level] };
             Ok(level == FLOATING)
         }
 
         fn set_always_on_top(&self, window: &Window, on: bool) -> Result<()> {
             let ns_window = ns_window(window)?;
-            // SAFETY: `setLevel:` accepts any NSWindowLevel on the main thread, where GPUI runs.
             unsafe {
                 let _: () = msg_send![ns_window, setLevel: if on { FLOATING } else { NORMAL }];
             }

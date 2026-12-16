@@ -1,7 +1,3 @@
-//! What capture does with each meeting chat sample and with the recording disclosure
-//! (shipping's `stt/meeting-chat-capture.ts`, `stt/meeting-consent.ts` and
-//! `stt/meeting-disclosure.ts`). The host runs the polling; these decide what is new.
-
 use std::{collections::VecDeque, sync::LazyLock, time::Duration};
 
 use anlg_db_execute::TransactionStatement;
@@ -32,7 +28,6 @@ fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Shipping's 32-bit FNV pair over UTF-16 code units, so signatures match across apps.
 fn text_hash(text: &str) -> String {
     let mut first: u32 = 0x811c9dc5;
     let mut second: u32 = 0x9e3779b9;
@@ -51,7 +46,6 @@ fn surface_key(surface: &MeetingSurface) -> &'static str {
     }
 }
 
-/// Shipping's `getCapturedMeetingChatSignature`.
 pub fn signature(context: &str, message: &MeetingCapturedChatMessage) -> String {
     let platform = platform_key(&message.platform);
     let surface = surface_key(&message.surface);
@@ -88,15 +82,12 @@ impl Warning {
     }
 }
 
-/// One capture's new messages, each with its source signature.
 #[derive(Debug, Default)]
 pub struct Sample {
     pub entries: Vec<(MeetingCapturedChatMessage, String)>,
     pub warning: Option<Warning>,
 }
 
-/// Chat already seen in the meeting's current chat context. The first sample of a context is
-/// a baseline: messages from before the recording are never filed into the note.
 #[derive(Default)]
 pub struct ChatState {
     baseline: Option<(String, String)>,
@@ -190,7 +181,6 @@ static CONSENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(i\s+consent|i\s+agree\s+to\s+(being\s+)?record)").expect("consent pattern")
 });
 
-/// Shipping's `interpretChatAsConsentResponse`.
 pub fn consent(text: &str) -> Option<Consent> {
     let text = normalize(text);
     if text.is_empty() || text == normalize(DISCLOSURE_MESSAGE) {
@@ -227,7 +217,6 @@ pub fn consent_statement(
     }
 }
 
-/// Shipping's `disclosurePlatformFromSend` and `disclosureSurfaceFromSend`.
 pub fn disclosure_target(
     platform: &MeetingPlatform,
     surface: &MeetingSurface,
@@ -332,7 +321,6 @@ mod tests {
         let sample = state.observe(&next);
         assert_eq!(sample.entries.len(), 1);
         assert_eq!(sample.entries[0].0.id, "3");
-        // A new chat context is a new baseline.
         assert!(
             state
                 .observe(&capture("call-2", vec![message("4", "hi")]))
@@ -344,7 +332,6 @@ mod tests {
     #[test]
     fn untitled_messages_sign_like_shipping_and_replies_read_as_consent() {
         let unnamed = message("", "Ünïcode 👋");
-        // Values computed by shipping's JavaScript.
         assert_eq!(
             signature("ctx", &unnamed),
             "ctx\nzoom\nnative\nMina\n\n10\n3e5c23276f9664c3"

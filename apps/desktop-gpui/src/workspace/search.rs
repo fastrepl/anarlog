@@ -1,9 +1,3 @@
-//! What shipping's open-note dialog lists (`apps/desktop/src/shared/open-note-dialog.tsx`):
-//! "Go to" pages, recently opened notes and all notes, filtered by title, with the same group
-//! order, separators and spacing, and cmdk's keyboard movement between the items.
-//! Unlike shipping, it also lists the folders, people and organizations a query finds, between
-//! the recent and all notes.
-
 use std::sync::Arc;
 
 use desktop_runtime::SessionId;
@@ -11,13 +5,10 @@ use desktop_runtime::SessionId;
 use super::navigation::Route;
 use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
 
-/// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
 const MAX_RECENT_DISPLAY: usize = 5;
-/// Like the recent notes, at most five of each kind, so the notes below stay in view.
 const MAX_ENTITIES: usize = 5;
 
-/// Shipping appends this entry to the settings navigation in its page results.
 const SETTINGS: Page = Page {
     id: "settings",
     group: "Go to",
@@ -29,15 +20,11 @@ const SETTINGS: Page = Page {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    /// A local session or a shared note.
     pub route: Route,
     pub title: Arc<str>,
-    /// What its participants are found by, from `participant_words`.
     pub participants: Arc<str>,
 }
 
-/// What else the dialog finds, each opened on its own page, in its section order: the Go to
-/// order of their pages, so folders, then Contacts' people and organizations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Folder,
@@ -56,7 +43,6 @@ impl Kind {
         }
     }
 
-    /// Its search analytics type, which is also its row key's prefix.
     pub fn key(self) -> &'static str {
         match self {
             Self::Folder => "folder",
@@ -74,21 +60,16 @@ impl Kind {
     }
 }
 
-/// A folder, person or organization.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entity {
     pub kind: Kind,
     pub id: Arc<str>,
     pub label: Arc<str>,
-    /// Shown muted beside the label: a named person's email, a folder's parent path.
     pub hint: Arc<str>,
-    /// What it is found by, from `participant_words`.
     pub words: Arc<str>,
 }
 
 impl Entity {
-    /// What a screen reader reads for its row: the label and, like the row, the hint beside it,
-    /// so two with the same label can be told apart.
     pub fn spoken_label(&self) -> String {
         if self.hint.is_empty() {
             self.label.to_string()
@@ -98,10 +79,6 @@ impl Entity {
     }
 }
 
-/// The lowercase words, space-separated, that a query's words must prefix to find a note by its
-/// participants' names and emails: each name word and its parts, and each email whole and by the
-/// parts of its local part. "jane", "doe" and "jane.d" find jane.doe@example.com; "example" doesn't.
-/// Hangul is kept as typed jamo (see `push_typed`).
 pub fn participant_words(people: &str) -> Arc<str> {
     let people = people.to_lowercase();
     let mut words = String::with_capacity(people.len() * 2);
@@ -134,9 +111,6 @@ const FINALS: [char; 27] = [
     'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
 ];
 
-/// Appends `text` with each Hangul syllable spelled as the jamo a two-set keyboard types for it,
-/// so a syllable the input method is still composing (미, 민, 민ㅅ on the way to 민수) is part of
-/// the finished name. Decomposed (conjoining) jamo are spelled the same way.
 fn push_typed(out: &mut String, text: &str) {
     if text.is_ascii() {
         out.push_str(text);
@@ -161,7 +135,6 @@ fn push_typed(out: &mut String, text: &str) {
     }
 }
 
-/// Splits compound vowels and final consonant clusters into the two keys that type them.
 fn push_jamo(out: &mut String, c: char) {
     let keys = match c {
         'ㄳ' => "ㄱㅅ",
@@ -192,7 +165,6 @@ fn push_jamo(out: &mut String, c: char) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// A group heading, with the separator line above it when another group precedes it.
     Heading {
         label: &'static str,
         separator: bool,
@@ -203,7 +175,6 @@ pub enum Row {
         recent: bool,
     },
     Entity(Entity),
-    /// The `pb-1.5` closing a group that another group follows.
     Gap,
 }
 
@@ -212,7 +183,6 @@ impl Row {
         matches!(self, Self::Page(_) | Self::Note { .. } | Self::Entity(_))
     }
 
-    /// cmdk's item value, so a selection survives a reload of the same results.
     pub fn key(&self) -> Option<String> {
         Some(match self {
             Self::Page(page) => format!("page-{}", page.id),
@@ -227,8 +197,6 @@ impl Row {
         })
     }
 
-    /// Where choosing the row goes, and whether it opens in a new tab: pages open a new tab,
-    /// notes and the other entities replace the current one.
     pub fn destination(&self) -> Option<(Route, bool)> {
         match self {
             Self::Page(page) => Some((page_route(*page), true)),
@@ -247,7 +215,6 @@ impl Row {
     }
 }
 
-/// Settings pages carry a "Settings" hint; pages that open a workspace view do not.
 pub fn hint(page: Page) -> Option<&'static str> {
     (page.id != SETTINGS.id && !opens_workspace(page)).then_some("Settings")
 }
@@ -265,14 +232,11 @@ fn page_route(page: Page) -> Route {
     }
 }
 
-/// The dialog's rows for `query` in a library without contacts. `notes` are newest first;
-/// `recent` is newest first.
 #[cfg(test)]
 pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
     rows_for_locale(notes, &[], recent, query, crate::i18n::SOURCE_LOCALE)
 }
 
-/// `entities` are in the order their sections list them.
 pub fn rows_for_locale(
     notes: &[Note],
     entities: &[Entity],
@@ -304,9 +268,7 @@ pub fn rows_for_locale(
             }
         })
         .collect::<Vec<_>>();
-    // Shipping matches note titles against the untrimmed query.
     let lower = query.to_lowercase();
-    // Hangul matches anywhere in a name, since Korean names have no space before the given name.
     let query_words = lower
         .split_whitespace()
         .map(|word| {
@@ -371,7 +333,6 @@ pub fn rows_for_locale(
             .collect::<Vec<_>>()
     };
 
-    // Each group after the first is closed by a gap and opened under a separator.
     let mut rows = Vec::new();
     let mut group = |label: &'static str, items: Vec<Row>| {
         if items.is_empty() {
@@ -404,12 +365,10 @@ pub enum Move {
     Previous,
     First,
     Last,
-    /// Alt+arrow: the first item of the next or previous group.
     NextGroup,
     PreviousGroup,
 }
 
-/// cmdk's selection movement: no wrapping, and group jumps fall back to a single step.
 pub fn step(rows: &[Row], selected: Option<usize>, movement: Move) -> Option<usize> {
     let items = (0..rows.len())
         .filter(|&index| rows[index].selectable())
@@ -565,7 +524,6 @@ mod tests {
                 "Weekly product sync"
             ]
         );
-        // Pages match the trimmed query; notes match it untrimmed, like shipping.
         assert_eq!(
             outline(&rows(&library(), &recent, " sync ")),
             ["Go to", "page:sync"]
@@ -587,7 +545,6 @@ mod tests {
         assert!(rows(&library(), &recent, "nothing like this").is_empty());
     }
 
-    /// Cmd-K matched titles only, so part of a participant's name or email listed nothing.
     #[test]
     fn notes_are_found_by_a_word_prefix_of_a_participant_name_or_email_local_part() {
         let notes = [
@@ -639,7 +596,6 @@ mod tests {
         }
     }
 
-    /// Cmd-K listed no contacts, so a person's page could only be opened from Contacts.
     #[test]
     fn people_found_by_a_word_prefix_are_listed_between_recent_and_all_notes() {
         let people = [
@@ -728,8 +684,6 @@ mod tests {
         );
     }
 
-    /// Korean names are written without a space, so prefix matching missed a given name inside
-    /// one, and a syllable still being composed matched nothing until it was finished.
     #[test]
     fn hangul_queries_match_inside_a_participant_name_while_latin_stays_prefix_only() {
         let notes = [
@@ -746,7 +700,6 @@ mod tests {
                 ..note("dana", "Hiring debrief")
             },
             Note {
-                // 한지우 decomposed, as some macOS sources store it.
                 participants: participant_words(
                     "\u{1112}\u{1161}\u{11ab}\u{110c}\u{1175}\u{110b}\u{116e}",
                 ),
@@ -781,8 +734,6 @@ mod tests {
         }
     }
 
-    /// Cmd-K listed no folders or organizations, so their pages could only be opened from the
-    /// sidebar and Contacts.
     #[test]
     fn folders_and_organizations_found_by_a_word_start_get_sections_that_open_their_pages() {
         let entities = [

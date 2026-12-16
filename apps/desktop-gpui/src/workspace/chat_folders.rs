@@ -1,6 +1,3 @@
-//! Shipping's folder chat tools (`chat/tools/folders.ts`, `chat/tools/folder-materials.ts`),
-//! on the workspace's folder catalog and vault.
-
 use std::collections::HashSet;
 
 use anlg_fs_sync_core::normalize_folder_path;
@@ -67,7 +64,6 @@ pub async fn create(runtime: &RuntimeHandle, path: String) -> Result<Value> {
     Ok(json!({"status": "ok", "folder_path": created}))
 }
 
-/// Moves each meeting on its own, reporting moved, unchanged and failed meetings.
 pub async fn move_meetings(
     runtime: &RuntimeHandle,
     ids: Vec<String>,
@@ -138,7 +134,6 @@ pub async fn move_meetings(
             .count()
     };
     let failed = count("error");
-    // Shipping's `toModelOutput` keeps only the failures in the model's copy.
     Ok(json!({
         "status": if failed == 0 { "ok" } else if failed == results.len() { "error" } else { "partial" },
         "folder_path": path,
@@ -178,8 +173,6 @@ fn readable_text(content_type: &str, filename: &str) -> bool {
         )
 }
 
-/// Reads a material from the mentioned folders. PDFs are reported as unreadable: the native
-/// app has no PDF text extraction yet.
 pub async fn read_material(
     runtime: &RuntimeHandle,
     folders: &[String],

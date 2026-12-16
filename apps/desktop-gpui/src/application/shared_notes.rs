@@ -1,7 +1,3 @@
-//! Shipping's `DurableSharedNoteCacheSync` + `SharedAttachmentCacheLifecycle`: reconciles the
-//! shared-note cache and drains `shared_session_attachment_cache` while signed in, and purges
-//! preview attachment scopes on sign-out.
-
 use std::{path::PathBuf, time::Duration};
 
 use gpui::Context;

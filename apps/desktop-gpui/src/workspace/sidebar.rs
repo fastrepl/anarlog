@@ -1,6 +1,3 @@
-//! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx`: the top row's control (the
-//! sidebar toggle, or the way back to Home) and the navigation sidebar.
-
 use gpui::{
     AnyView, App, Context, Pixels, Render, SharedString, Transformation, WeakEntity, Window, div,
     percentage, prelude::*, px, svg,
@@ -14,7 +11,6 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, radius, theme};
 
-/// Each level of subfolders indents by an icon's width.
 const FOLDER_INDENT: f32 = 16.;
 pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
 
@@ -39,7 +35,6 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
         )
 }
 
-/// A navigation row: the active fill, or a hover fill, behind its icon and label.
 pub(crate) fn nav_item(
     id: impl Into<gpui::ElementId>,
     active: bool,
@@ -75,9 +70,6 @@ pub(crate) fn nav_item(
 }
 
 impl WorkspaceView {
-    /// The top row's leading controls: the sidebar toggle, then on a note page the way back to
-    /// Home, which stands alone while the sidebar is hidden. Whichever shows while the sidebar is
-    /// hidden carries the shipping red dot when a meeting is about to start.
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let expanded = self.sidebar.expanded;
@@ -113,11 +105,9 @@ impl WorkspaceView {
                 .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
                 .child(icon("workspace/Home03Icon.svg").size(px(16.)))
         });
-        // A custom sidebar can't be hidden, so its routes get no toggle.
         let toggle = if route.custom_sidebar() || !expanded && route.note() {
             None
         } else {
-            // One glyph for both states, so the toggle doesn't change as the sidebar opens.
             let (id, label) = if expanded {
                 ("hide-sidebar", "Hide sidebar")
             } else {
@@ -161,19 +151,11 @@ impl WorkspaceView {
             }))
     }
 
-    /// Whether the route keeps the top row, as every route with the navigation sidebar does.
-    /// That includes Settings while native services start or after they failed to; custom
-    /// sidebars carry their own header beside the window controls instead.
     pub(crate) fn has_toolbar(&self) -> bool {
         let route = self.current_route();
         matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
-    /// macOS draws no title bar, so the top row sits beside the traffic lights at the top of the
-    /// sidebar, and the surface keeps an empty row of the same height where the window drags,
-    /// which takes the control while the sidebar is hidden. Views with a header draw it there
-    /// instead (`title_bar`). None on other platforms and routes. `left` is how far the row
-    /// starts from the window's edge, so the control lands at the same place either way.
     pub(super) fn top_row(
         &self,
         with_control: bool,
@@ -184,8 +166,6 @@ impl WorkspaceView {
         if !cfg!(target_os = "macos") || !self.has_toolbar() {
             return None;
         }
-        // Without the control the row starts beside the open sidebar, clear of the traffic
-        // lights, so all of it is title-bar space.
         let gutter = if with_control {
             crate::zoom::window_controls_gutter(cx)
         } else {
@@ -205,9 +185,6 @@ impl WorkspaceView {
         )
     }
 
-    /// The navigation that replaces the timeline in the sidebar: the folders, which scroll, then
-    /// Settings pinned to the bottom. Home, Calendar, Templates, Contacts and the Folders page open
-    /// from Home, the top row and Settings instead.
     pub(super) fn navigation(
         &self,
         route: &Route,
@@ -287,9 +264,6 @@ impl WorkspaceView {
             .child(div().flex_1().min_w_0().truncate().child(label.text))
     }
 
-    /// The folder tree, which needs no visible heading. A folder opens its page, and clicking the
-    /// open folder again goes back to Home; one only notes or materials reference has no page of
-    /// its own, so it opens selected on the Folders page.
     fn folder_rows(
         &self,
         route: &Route,
@@ -378,14 +352,10 @@ impl WorkspaceView {
     }
 }
 
-/// The macOS top row's height, which centres its 28px controls on the traffic lights.
 pub(super) fn title_bar_height(cx: &App) -> Pixels {
     crate::zoom::title_bar_height(cx)
 }
 
-/// The start of a main-pane header that takes the surface's top row's place on macOS: that row's
-/// gutter and control while the sidebar is hidden, then title-bar space up to the header. The
-/// header starts closer after the control than beside the sidebar, so it reads as one group.
 pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
 
 impl Render for TitleBarLeading {
@@ -411,9 +381,6 @@ impl Render for TitleBarLeading {
     }
 }
 
-/// A main-pane header as the macOS title bar: the workspace's `TitleBarLeading`, then `header`,
-/// at the top row's height. The leading insets the header, and the header's empty space should be
-/// `title_area`.
 pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -> gpui::Div {
     div()
         .h(title_bar_height(cx))

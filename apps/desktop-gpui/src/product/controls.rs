@@ -1,7 +1,3 @@
-//! Native counterparts of the shipping settings building blocks
-//! (`settings/page-title.tsx`, `settings/setting-row.tsx`, and the `@anlg/ui` switch, button,
-//! and select). Sizes follow the Tailwind classes those components use.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -13,12 +9,10 @@ use gpui::{
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{TITLE_SIZE, Theme, radius};
 
-/// Width of the fixed control column in a setting row (`w-48`).
 pub const CONTROL_WIDTH: f32 = 192.;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// A settings page's title, as the settings header shows it.
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
     div()
@@ -54,9 +48,6 @@ pub fn description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .child(text)
 }
 
-/// `SettingRow`: a title and description on the left, the control on the right.
-/// `fixed` keeps the control column at `w-48`; otherwise it shrinks to the control. A screen
-/// reader meets it as a group named by the title, so its control has that context.
 pub fn setting_row(
     title: impl Into<SharedString>,
     detail: Option<SharedString>,
@@ -67,9 +58,6 @@ pub fn setting_row(
     locked_setting_row(title, detail, None, fixed, control, colors)
 }
 
-/// `setting_row` for a setting the user can't change here: `lock` says who set it, under a
-/// lock icon after the description. It is its own text node so it keeps its own language
-/// when it falls back from the title's translation.
 pub fn locked_setting_row(
     title: impl Into<SharedString>,
     detail: Option<SharedString>,
@@ -128,7 +116,6 @@ pub fn locked_setting_row(
         )
 }
 
-/// The lock icon and text under a managed setting's title.
 pub fn lock_note(
     id: impl Into<ElementId>,
     lock: crate::i18n::LocalizedText,
@@ -152,7 +139,6 @@ pub fn lock_note(
         .child(lock.text)
 }
 
-/// A one-line notice under a page title for settings someone else set on this device.
 pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
     let text = text.into();
     div()
@@ -177,7 +163,6 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .child(text)
 }
 
-/// The indented group shipping uses for dependent settings (`ml-3 border-l-2 pl-4`).
 pub fn nested(colors: &Theme) -> Div {
     div()
         .ml_3()
@@ -189,8 +174,6 @@ pub fn nested(colors: &Theme) -> Div {
         .gap_4()
 }
 
-/// The muted toggle for a page's collapsed group of rarely used rows, with a chevron that
-/// points down while `open`.
 pub fn disclosure(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -232,7 +215,6 @@ pub fn switch(
     colors: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    // Callers name the switch with its row's title.
     div()
         .id(id)
         .role(gpui::Role::Switch)
@@ -306,8 +288,6 @@ pub fn outline_button(
         })
 }
 
-/// A settings search field around `input`: a faint fill without a border at rest, and a border
-/// with full-contrast icon and text while `focused`.
 pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> Div {
     div()
         .h(px(32.))
@@ -358,8 +338,6 @@ pub fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// The select trigger (`SelectTrigger` with `bg-card h-9`): the current label, or a muted
-/// placeholder, with the caret.
 pub fn select_trigger(
     id: impl Into<ElementId>,
     label: Option<SharedString>,
@@ -368,8 +346,6 @@ pub fn select_trigger(
     colors: &Theme,
 ) -> Stateful<Div> {
     let empty = label.is_none();
-    // Radix's select trigger is a combobox showing its value; callers name it and set
-    // `aria_expanded`.
     div()
         .id(id)
         .role(gpui::Role::ComboBox)
@@ -403,20 +379,12 @@ pub fn select_trigger(
         .when(enabled, |view| view.cursor_pointer())
 }
 
-/// What a dropdown keeps between frames: its trigger's width, measured while drawn, and the
-/// focus it takes while open.
 struct DropdownState {
     trigger: Pixels,
     focus: FocusHandle,
-    /// The focus from before the menu opened, given back when it closes; `Some` while open.
     restore: Option<Option<FocusHandle>>,
 }
 
-/// Floats `menu` under the element it is attached to, which must be a `relative` wrapper
-/// around the trigger, above all other content and at least as wide as the trigger
-/// (`min-w-(--radix-select-trigger-width)`). As with Radix menus, a click outside closes it
-/// without reaching the page, and it takes focus while open so Escape closes it too; focus
-/// goes back when it closes. Render it with `None` while closed so the trigger stays measured.
 pub fn dropdown<T: 'static>(
     id: impl Into<ElementId>,
     menu: Option<impl IntoElement>,
@@ -428,9 +396,6 @@ pub fn dropdown<T: 'static>(
     dropdown_focusing(id, menu, align_end, None, close, window, cx)
 }
 
-/// [`dropdown`] that focuses `initial`, such as the menu's search field, when it opens. Pass it
-/// here instead of focusing it from the trigger's click handler, so the focus to give back on
-/// close is read before it moves.
 pub fn dropdown_focusing<T: 'static>(
     id: impl Into<ElementId>,
     menu: Option<impl IntoElement>,
@@ -456,7 +421,6 @@ pub fn dropdown_focusing<T: 'static>(
         (state.focus.clone(), state.trigger, opening, closing)
     });
     if opening {
-        // Once this frame is drawn, unless focus already landed inside the menu.
         let target = initial.unwrap_or_else(|| focus.clone());
         let focus = focus.clone();
         window.defer(cx, move |window, cx| {
@@ -534,9 +498,6 @@ pub fn dropdown_focusing<T: 'static>(
         .into_any_element()
 }
 
-/// A transparent layer over the window, under a menu drawn after it, that calls `close` on a
-/// press anywhere outside the menu and keeps the press from reaching the page, as Radix's
-/// modal menus do.
 pub fn backdrop<T: 'static>(
     close: impl Fn(&mut T) + 'static,
     window: &Window,
@@ -560,8 +521,6 @@ pub fn backdrop<T: 'static>(
     .with_priority(1)
 }
 
-/// `SelectContent`: as wide as its widest item, and at least as wide as the trigger once
-/// [`dropdown`] places it.
 pub fn menu_panel(colors: &Theme) -> Stateful<Div> {
     div()
         .id("menu-panel")
@@ -579,8 +538,6 @@ pub fn menu_panel(colors: &Theme) -> Stateful<Div> {
         .occlude()
 }
 
-/// `SelectItem`: `pl-2 pr-8`, with the selected row's check drawn inside the right padding
-/// (`absolute right-2`) so it never moves the row's content.
 pub fn select_item(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -617,7 +574,6 @@ pub fn select_item(
         })
 }
 
-/// A [`select_item`] showing `label`, with `detail` at its right edge.
 pub fn menu_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -638,8 +594,6 @@ pub fn menu_item(
         })
 }
 
-/// A searchable select's `CommandItem` (`settings/general/searchable-select.tsx`): `px-2`,
-/// with the check after the detail on the selected row only, so no row reserves its space.
 pub fn command_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -692,9 +646,7 @@ mod tests {
 
     struct Picker {
         open: bool,
-        /// A field outside the menu that has focus before it opens.
         field: FocusHandle,
-        /// The menu's search field, which takes focus when it opens.
         search: FocusHandle,
     }
 
@@ -740,7 +692,6 @@ mod tests {
             search: cx.focus_handle(),
         });
         let open = |cx: &mut VisualTestContext| {
-            // Draw, so the open menu takes focus once the frame is done.
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
             picker.read_with(cx, |picker, _| picker.open)

@@ -43,7 +43,6 @@ impl PartialEq for TypeDictation {
 }
 
 impl TypeDictation {
-    /// Offers `text` (or with `None`, only asks) to the field `focus` belongs to; whether it took it.
     pub fn send(
         text: Option<String>,
         focus: &FocusHandle,
@@ -58,7 +57,6 @@ impl TypeDictation {
         action.taken.load(Ordering::SeqCst)
     }
 
-    /// Whether the field owning `focus` may take it now.
     pub fn takes(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
         focus.is_focused(window) && !crate::ui::a11y::is_window_input_blocked(window, cx)
     }
@@ -182,8 +180,6 @@ pub(crate) struct VisualRow {
     pub end_x: Pixels,
 }
 
-/// Decomposes a GPUI `WrappedLineLayout` into visual rows using the exact glyph positions
-/// that GPUI paints wrap boundaries from.
 pub(crate) fn wrapped_visual_rows(layout: &WrappedLineLayout) -> Vec<VisualRow> {
     let mut rows = Vec::with_capacity(layout.wrap_boundaries.len() + 1);
     let mut start_byte = 0usize;
@@ -224,8 +220,6 @@ pub(crate) fn visual_row_x(
     }
 }
 
-/// Precomputed byte-offset -> x-position lookup for a shaped `LineLayout`, matching
-/// `LineLayout::x_for_index` in O(1) per query after a single O(glyphs + len) pass.
 pub(crate) struct LineXLookup {
     xs: Vec<Pixels>,
     width: Pixels,
@@ -453,36 +447,23 @@ pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
-    /// An unfocused breadcrumb title too long for its room, as painted: cut with an ellipsis.
-    /// `layout` keeps the whole line, which still maps clicks and accessibility ranges.
     ellipsized: Option<ShapedLine>,
     placeholder: String,
-    /// The accessible name, shipping's `aria-label`; without it a screen reader reads the
-    /// placeholder.
     label: Option<SharedString>,
     scroll: Pixels,
     multiline: bool,
     secret: bool,
     inline: bool,
     breadcrumb: bool,
-    /// Whether a breadcrumb title hands Enter, Tab and the arrows on to the window's editor.
     editor_keys: bool,
     muted: bool,
-    /// Typing, pasting and undo leave the text unchanged; `set_text` still replaces it.
     read_only: bool,
-    /// A single-line field's text size; 14px (`text-sm`) unless set.
     text_size: Pixels,
-    /// Multi-line layout from the last prepaint: each source line's byte range, origin and
-    /// wrapped shape.
     rows: Vec<(Range<usize>, Point<Pixels>, WrappedLine)>,
     line_height: Pixels,
-    /// Shipping's textarea `rows`: the fewest lines a multi-line input shows.
     min_rows: usize,
-    /// Lines shown before the input scrolls instead of growing.
     max_rows: Option<usize>,
-    /// Takes its parent's height (a fixed-height textarea) and scrolls inside it.
     fill: bool,
-    /// Space after each source line, for editors that set lines as paragraphs.
     paragraph_gap: Pixels,
     scroll_y: Pixels,
     viewport_height: Pixels,
@@ -492,9 +473,7 @@ pub struct TextInput {
     drag_mode: DragMode,
     drag_position: Option<Point<Pixels>>,
     drag_scroll: Option<gpui::Task<()>>,
-    /// Trailing wrap-boundary caret affinity for soft-wrapped multiline rows.
     wrap_end: bool,
-    /// Sticky horizontal pixel offset preserved across consecutive vertical moves.
     preferred_x: Option<Pixels>,
     caret: Option<Entity<Caret>>,
     a11y_layout: Rc<RefCell<A11yInputLayout>>,
@@ -548,20 +527,17 @@ impl TextInput {
         self
     }
 
-    /// Shows at least `min` lines, growing up to `max` (when set) before scrolling.
     pub fn rows(mut self, min: usize, max: Option<usize>) -> Self {
         self.min_rows = min.max(1);
         self.max_rows = max.map(|max| max.max(self.min_rows));
         self
     }
 
-    /// Fills the parent's height, like a fixed-height textarea, scrolling past it.
     pub fn fill(mut self) -> Self {
         self.fill = true;
         self
     }
 
-    /// Space after each source line, like a prompt editor's `p { margin-bottom }`.
     pub fn paragraph_gap(mut self, gap: Pixels) -> Self {
         self.paragraph_gap = gap;
         self
@@ -578,20 +554,16 @@ impl TextInput {
         self
     }
 
-    /// Shipping's breadcrumb title: neutral-700 text in light mode, underlined while focused.
-    /// It is always semibold, and ends in an ellipsis while unfocused and too long for its room.
     pub fn breadcrumb(mut self) -> Self {
         self.breadcrumb = true;
         self.editor_keys = true;
         self
     }
 
-    /// Off where the editor a breadcrumb hands keys to may be off screen.
     pub fn set_editor_keys(&mut self, editor_keys: bool) {
         self.editor_keys = self.breadcrumb && editor_keys;
     }
 
-    /// Muted text, as for shipping's secondary fields (`text-muted-foreground`).
     pub fn muted(mut self) -> Self {
         self.muted = true;
         self
@@ -610,7 +582,6 @@ impl TextInput {
         self.label = Some(label.into());
     }
 
-    /// A single-line field's text size, as for shipping's `text-xs` inputs.
     pub fn text_size(mut self, size: Pixels) -> Self {
         self.text_size = size;
         self
@@ -700,7 +671,6 @@ impl TextInput {
         cx.notify();
     }
 
-    /// A single line's font: the window's, semibold for a breadcrumb title.
     fn line_font(&self, window: &Window) -> gpui::Font {
         let mut font = window.text_style().font();
         if self.breadcrumb {
@@ -733,7 +703,6 @@ impl TextInput {
         }
     }
 
-    /// Replaces `range` (the selection when `None`) with `text`; whether the field took it.
     fn replace_text(
         &mut self,
         range: Option<Range<usize>>,
@@ -1447,7 +1416,6 @@ impl Render for TextInput {
                 )
             })
             .when(window.is_a11y_active(), |view| {
-                // A secret field is ASCII only, so its mask keeps the byte offsets.
                 let text = if self.secret {
                     "*".repeat(self.buffer.text.len())
                 } else {
@@ -1563,7 +1531,6 @@ impl Render for TextInput {
 }
 
 impl TextInput {
-    /// Shipping's textarea height: `rows` lines at least, growing to `max_rows`.
     fn visible_height(&self, content: Pixels, line_height: Pixels) -> Pixels {
         visible_height(content, line_height, self.min_rows, self.max_rows)
     }
@@ -1652,7 +1619,6 @@ impl TextInput {
         } else {
             px(0.)
         };
-        // Unfocused, the title has no caret to leave room for.
         self.ellipsized = (self.breadcrumb
             && !showing_placeholder
             && !self.focus.is_focused(window)
@@ -1745,7 +1711,6 @@ impl TextInput {
         );
     }
 
-    /// The caret's top-left corner for a byte offset in the last multi-line layout.
     fn position_for_with_affinity(&self, index: usize, wrap_end: bool) -> Option<Point<Pixels>> {
         let (range, origin, line) = self
             .rows
@@ -1822,7 +1787,6 @@ impl TextInput {
         }
     }
 
-    /// Up/down through exact visual rows (immune to `paragraph_gap`), preserving `preferred_x`.
     fn vertical_target(&mut self, up: bool) -> Option<(usize, bool)> {
         if self.rows.is_empty() || self.buffer.text.is_empty() {
             return None;
@@ -1880,7 +1844,6 @@ impl TextInput {
         }
     }
 
-    /// Up/down by source line and character column, before anything was painted.
     fn logical_vertical_target(&self, up: bool) -> usize {
         let starts = std::iter::once(0)
             .chain(self.buffer.text.match_indices('\n').map(|(i, _)| i + 1))
@@ -2419,7 +2382,6 @@ fn visible_height(content: Pixels, line_height: Pixels, min: usize, max: Option<
     max.map_or(height, |max| height.min(line_height * max as f32))
 }
 
-/// The scroll that keeps a caret row inside the viewport, moving as little as possible.
 fn reveal_scroll(
     scroll: Pixels,
     caret_top: Pixels,
@@ -2432,8 +2394,6 @@ fn reveal_scroll(
         .max(px(0.))
 }
 
-/// The multi-line input's text area. Its height comes from wrapping at the width layout
-/// gives it, so it is measured rather than sized from the previous frame.
 struct MultilineText {
     input: Entity<TextInput>,
 }
@@ -2629,11 +2589,8 @@ mod tests {
     #[test]
     fn caret_reveal_scrolls_the_least_to_show_its_row() {
         let line = px(20.);
-        // Below the viewport: scroll so the caret row's bottom meets the viewport's.
         assert_eq!(reveal_scroll(px(0.), px(100.), line, px(60.)), px(60.));
-        // Above it: scroll up to the caret row.
         assert_eq!(reveal_scroll(px(80.), px(20.), line, px(60.)), px(20.));
-        // Already visible: unchanged.
         assert_eq!(reveal_scroll(px(20.), px(40.), line, px(60.)), px(20.));
     }
 
@@ -2655,13 +2612,10 @@ mod tests {
 
     #[test]
     fn wrapped_visual_row_hit_testing_selection_rects_and_affinity() {
-        // "hello world" wrapped at 'w' (byte 6), 10px per glyph, 20px line height.
         let layout = synthetic_wrapped_layout("hello world", 10.0, &[6]);
         let line_height = px(20.);
         let origin = point(px(10.), px(50.));
 
-        // Wrap-boundary caret affinity: leading (wrap_end=false) lands on row 1 x=0,
-        // trailing (wrap_end=true) lands on row 0 end x=60.
         assert_eq!(
             position_in_wrapped_line(&layout, 6, line_height, false),
             point(px(0.), px(20.))
@@ -2671,25 +2625,19 @@ mod tests {
             point(px(60.), px(0.))
         );
 
-        // Selection strictly on wrapped row 1 ("world", bytes 6..11) must paint at y = origin.y + 20,
-        // NOT on row 0 (regression for position_for_index wrap-boundary bug).
         let rects = range_rects_in_wrapped_line(&layout, origin, line_height, 6..11, false);
         assert_eq!(rects.len(), 1);
         assert_eq!(rects[0].origin, point(px(10.), px(70.)));
         assert_eq!(rects[0].size, size(px(50.), px(20.)));
 
-        // Hit-testing exact bottom edge (y = 40.0 == 2 * line_height) clamps to last row
-        // rather than returning byte 0.
         assert_eq!(
             hit_test_wrapped_line(&layout, point(px(26.), px(40.)), line_height),
             (9, false)
         );
-        // Clicking past right edge of row 0 lands at wrap boundary with trailing affinity.
         assert_eq!(
             hit_test_wrapped_line(&layout, point(px(200.), px(5.)), line_height),
             (6, true)
         );
-        // Clicking past right edge of row 1 lands at end of line without soft-wrap affinity.
         assert_eq!(
             hit_test_wrapped_line(&layout, point(px(200.), px(25.)), line_height),
             (11, false)
@@ -2783,7 +2731,6 @@ mod tests {
                 })
                 .collect();
 
-            // Place caret inside first visual row of paragraph 1 at byte 4 ("hell|o world").
             this.buffer.move_to(4, false);
             let (row1_next, wrap_end) = this.vertical_target(false).unwrap();
             assert!(
@@ -2793,7 +2740,6 @@ mod tests {
             this.buffer.move_to(row1_next, false);
             this.wrap_end = wrap_end;
 
-            // Step down across the 16px paragraph_gap onto short paragraph 2 ("x", bytes 12..13).
             let (para2_pos, wrap_end) = this.vertical_target(false).unwrap();
             assert!(
                 (12..=13).contains(&para2_pos),
@@ -2802,13 +2748,10 @@ mod tests {
             this.buffer.move_to(para2_pos, false);
             this.wrap_end = wrap_end;
 
-            // Step down again across paragraph_gap to paragraph 3 ("hello world", starts at 14):
-            // preferred_x must survive the short middle line and land near column 4 (byte 18).
             let (para3_pos, _) = this.vertical_target(false).unwrap();
             assert_eq!(para3_pos, 18);
             this.buffer.move_to(para3_pos, false);
 
-            // Step back up to short paragraph 2 and then back to paragraph 1.
             let (up1, _) = this.vertical_target(true).unwrap();
             assert!((12..=13).contains(&up1));
             this.buffer.move_to(up1, false);
@@ -2839,7 +2782,6 @@ mod tests {
             (20.0, 40.0, 120.0, 70.0)
         );
 
-        // Emit real AccessKit TextRuns from the field's layout instead of fabricating node IDs.
         input.update_in(cx, |this, window, cx| {
             let mut sink = TestA11ySink::new(Role::TextInput);
             let spans = emit_input_a11y_runs(
@@ -2886,7 +2828,6 @@ mod tests {
             assert_eq!(this.buffer.text, "replaced");
         });
 
-        // Multiline trailing newline uses GPUI's existing empty row instead of emitting a duplicate.
         let (multi, cx) = cx.add_window_view(|_, cx| {
             let mut field = TextInput::new("", cx).multiline().rows(3, Some(5));
             field.set_text("a\n".into(), cx);
@@ -2919,8 +2860,6 @@ mod tests {
             );
         });
 
-        // Soft-wrap boundary preserves trailing affinity at end of first visual row vs leading
-        // affinity at start of the next visual row even though both share the same byte offset.
         multi.update(cx, |this, cx| {
             this.set_text("hello world".into(), cx);
             let row0 = accesskit::NodeId(10);
@@ -2994,7 +2933,6 @@ mod tests {
         let after_first_move = input.read_with(cx, |this, _| this.scroll_y);
         assert!(after_first_move > px(0.));
 
-        // Holding mouse stationary outside bounds continues advancing scroll and selection.
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(120));
         cx.run_until_parked();
@@ -3004,7 +2942,6 @@ mod tests {
             "expected scroll_y to keep advancing while held outside bounds: {after_hold:?} vs {after_first_move:?}"
         );
 
-        // Mouse release stops drag scrolling.
         cx.simulate_mouse_up(below_pt, MouseButton::Left, gpui::Modifiers::none());
         let at_release = input.read_with(cx, |this, _| this.scroll_y);
         cx.executor()
@@ -3015,9 +2952,6 @@ mod tests {
 
     #[test]
     fn line_x_lookup_matches_x_for_index_across_multibyte_ligatures_and_wrapped_rows() {
-        // Multi-byte UTF-8 text ("a界😀 fix 世🌍") wrapped at "fix" and "世":
-        // include a ligature-like byte skip ("fi" -> single glyph at byte 9, next at 11)
-        // and duplicate glyph index (combining glyph at same byte offset).
         let text = "a界😀 fix 世🌍";
         let bytes_fix = text.find("fix").unwrap();
         let bytes_world = text.find('世').unwrap();
@@ -3025,7 +2959,6 @@ mod tests {
         let mut x = 0.0f32;
         for (byte_ix, ch) in text.char_indices() {
             if byte_ix == bytes_fix + 1 {
-                // Simulate a 2-byte "fi" ligature with no glyph at 'i'.
                 continue;
             }
             glyphs.push(ShapedGlyph {
@@ -3035,7 +2968,6 @@ mod tests {
                 is_emoji: ch == '😀' || ch == '🌍',
             });
             if ch == '界' {
-                // Duplicate glyph at same byte index (e.g. combining mark in same cluster).
                 glyphs.push(ShapedGlyph {
                     id: gpui::GlyphId(999),
                     position: point(px(x + 2.0), px(0.)),

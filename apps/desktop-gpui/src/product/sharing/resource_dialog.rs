@@ -1,7 +1,3 @@
-//! Shipping's `ResourceShareButton` dialog (`resource-sharing/share-dialog.tsx`) for folders and
-//! templates: the sign-in and Pro gates, the Team library select, guest invites, who has
-//! access, and Stop sharing.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
@@ -67,7 +63,6 @@ pub struct ResourceShareDialog {
     owned: Option<SharedResource>,
     guests: Vec<Guest>,
     workspaces: Arc<[ShareWorkspace]>,
-    /// The Team picked in the select; `Some(None)` is "Not shared with a Team".
     draft: Option<Option<Arc<str>>>,
     select_open: bool,
     pending: Option<Pending>,
@@ -315,8 +310,6 @@ impl Render for ResourceShareDialog {
                         cx,
                     )),
             )
-            // Shipping balances these short lines (`text-wrap: pretty`); the width reproduces
-            // its break for this copy.
             .child(
                 div()
                     .max_w(px(320.))

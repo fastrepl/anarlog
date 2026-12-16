@@ -29,7 +29,6 @@ impl WorkspaceView {
         } else {
             "Ctrl"
         };
-        // Shipping's `--kbd-shadow-*` tokens, light and dark.
         let (outer, inset, outer_hover) = if crate::ui::theme::is_dark(window) {
             (0.35, 0.08, 0.5)
         } else {
@@ -85,7 +84,6 @@ impl WorkspaceView {
                     .line_height(px(12.))
                     .font_weight(crate::ui::theme::MEDIUM)
                     .shadow(kbd_shadow(1., outer))
-                    // The key lifts while its row is hovered and presses in while clicked.
                     .group_hover(group.clone(), move |style| {
                         style.top(px(-2.)).shadow(kbd_shadow(2., outer_hover))
                     })
@@ -96,8 +94,6 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
-    /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
-    /// no notes or events.
     fn home(&mut self, in_title_bar: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
@@ -143,10 +139,7 @@ impl WorkspaceView {
                 .flex()
                 .flex_col()
                 .when(!in_title_bar, |column| column.pt_2())
-                // Keeps the Upcoming card off the surface's edges in a narrow window.
                 .px_2()
-                // The notes end above the floating chat bar, fading out there instead of
-                // running under it.
                 .pb(px(crate::chat::home_inset(&self.chat, cx)))
                 .children(self.star_prompt_card(window, cx))
                 .child(
@@ -154,8 +147,6 @@ impl WorkspaceView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        // The surface clears the selection only for clicks outside the
-                        // timeline, so ⌘- and ⇧-clicks on rows still add to it.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(self.library.clone()),
                 ),
@@ -176,14 +167,12 @@ impl WorkspaceView {
         column >= controls
     }
 
-    /// Home shows the timeline unless the library is empty.
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
         self.page.is_none() || !self.library.read(cx).is_empty()
     }
 }
 
 impl WorkspaceView {
-    /// Shipping's `DestructiveConfirmationDialog` for deleting a multi-selection.
     fn delete_confirmation(
         &self,
         count: usize,
@@ -312,7 +301,6 @@ impl Render for WorkspaceView {
             _ => None,
         };
         let contacts = self.contacts.clone().filter(|_| route.contacts());
-        // Shipping keeps the chrome row clear of the traffic lights at any zoom.
         let sidebar_width = self
             .sidebar
             .width()
@@ -324,7 +312,6 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .child(self.calendar_sidebar.clone())
         } else if let Some(nav) = resource_nav {
-            // Shipping's custom sidebars end in a 4px gutter (`pr-1`); the row gap supplies it.
             div()
                 .w(px(sidebar_width - 4.))
                 .h_full()
@@ -345,7 +332,6 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                // The sidebar starts after the workspace's 4px left padding.
                 .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
@@ -374,8 +360,6 @@ impl Render for WorkspaceView {
         } else {
             (top_row, None)
         };
-        // The dock leads with New on Home and the task page, recording when another app is on the
-        // microphone, and with the open note's Record on its page.
         let dock_button = if matches!(route, Route::Session(_)) {
             self.note
                 .update(cx, |note, cx| note.dock_record(window, cx))
@@ -421,7 +405,6 @@ impl Render for WorkspaceView {
             )
             .overflow_hidden()
             .bg(colors.card)
-            // Shipping's "left" surface chrome: left border only.
             .when(self.sidebar.expanded, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
@@ -447,14 +430,12 @@ impl Render for WorkspaceView {
                         Route::Templates => view.child(self.templates.clone()),
                         Route::Folders | Route::Folder(_) => view.child(self.folders.clone()),
                         Route::Automations => view.child(self.automations.clone()),
-                        // Shipping renders nothing for a daily summary tab.
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
                         Route::Home => view.child(self.home(home_in_title_bar, window, cx)),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
-                                // Retry is the page's only action, so keyboard users land on it.
                                 if self.focus.is_focused(window) {
                                     self.startup_retry.focus(window, cx);
                                 }
@@ -543,8 +524,6 @@ impl Render for WorkspaceView {
             .text_color(colors.foreground)
             .bg(colors.background)
             .track_focus(&self.focus)
-            // Bound actions run before any key listener, so the delete confirmation and an input
-            // block (a quit drain, paused writers) turn the shortcuts off instead of catching keys.
             .when(
                 self.confirm_delete.is_none()
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
@@ -608,8 +587,6 @@ impl Render for WorkspaceView {
                     )
                 })
             })
-            // Outside the row gap, so the chat panel's border is the only line between it and
-            // the note.
             .child(
                 div()
                     .flex_1()
@@ -622,7 +599,6 @@ impl Render for WorkspaceView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        // The chat right panel takes its width from the note surface.
                         let width = f32::from(bounds.size.width) - chat_width;
                         let mut sidebar = layout_sidebar.clone();
                         sidebar.layout(width, &layout_route);
@@ -668,7 +644,6 @@ impl Render for WorkspaceView {
                     ))
                 },
             )
-            // Deferred so the dialog's backdrop also covers application toasts, like shipping's.
             .when(self.picker_open, |view| {
                 view.child(gpui::deferred(self.picker.clone()))
             })

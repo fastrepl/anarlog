@@ -163,8 +163,6 @@ impl Node {
         self.attrs()?.get(key)
     }
 
-    /// Matches the shipping schema: ProseMirror fills a missing `status` with its default
-    /// `"todo"`, and status outranks `checked`, so `checked` alone never marks a task done.
     pub fn task_done(&self) -> bool {
         match self.attr("status") {
             None => false,
@@ -230,7 +228,6 @@ impl Node {
                 | "mention-@"
                 | "session"
                 | "clip"
-                // The chat composer's dropped-file chip.
                 | "attachment"
         )
     }
@@ -574,8 +571,6 @@ impl Document {
         self.edge_caret(false)
     }
 
-    /// Maps structural boundaries (`0`, `units()`, or non-textblock positions) to the nearest
-    /// valid editable caret so navigation/selection extension after Select All never errors.
     pub fn normalize_caret(&self, position: usize, prefer_end: bool) -> usize {
         if self.resolve(position).is_ok() {
             return position;
@@ -589,14 +584,10 @@ impl Document {
         }
     }
 
-    /// Shipping's `ensureImageTrailingParagraphs`: ensures every top-level `image` block is
-    /// followed by a `paragraph` so the user can always place a caret below an image.
     pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
         !self.ensure_image_trailing_paragraphs_offsets().is_empty()
     }
 
-    /// Inserts trailing empty paragraphs after any top-level `image` not already followed by a
-    /// `paragraph`, returning the pre-repair document offsets where empty paragraphs were inserted.
     pub fn ensure_image_trailing_paragraphs_offsets(&mut self) -> Vec<usize> {
         if !self.root.children.has_image() {
             return Vec::new();
@@ -733,8 +724,6 @@ pub struct ImageMetadata {
     pub height: Option<u32>,
 }
 
-/// Shipping's `parseImageMetadata` / `parseImageTitleMetadata`:
-/// parses `^char-editor-width=(\d{1,3})(?:\|(.*))?$` (dotall), clamping width to `15..=100`.
 pub fn parse_image_title_metadata(title: Option<&str>) -> (Option<f64>, Option<String>) {
     let Some(title) = title.filter(|title| !title.is_empty()) else {
         return (None, None);

@@ -1,7 +1,3 @@
-//! The "Ask anything" chat: the floating button on the main surface, the floating and
-//! right-panel chat, and its history. Shipping reference: `apps/desktop/src/chat/*`
-//! and `apps/desktop/src/shared/chat-cta.tsx`. Sending reuses the meeting AI services.
-
 pub mod assets;
 pub mod composer;
 pub mod markdown;
@@ -42,9 +38,7 @@ pub use view::{dock_button, home_inset, overlay, reserved_width, right_panel};
 
 struct Entry {
     message: ChatMessage,
-    /// Each text part's Markdown, in order; edit cards render between them.
     blocks: Vec<Vec<markdown::Block>>,
-    /// A reply stopped mid-stream stays on screen but was never saved, as in shipping.
     persisted: bool,
 }
 
@@ -79,7 +73,6 @@ struct Queued {
     refs: Vec<ContextRef>,
 }
 
-/// Unsent drafts per chat, like shipping's `DraftCache`: the 50 most recent are kept.
 #[derive(Default)]
 struct Drafts(VecDeque<(String, Value)>);
 
@@ -103,36 +96,25 @@ impl Drafts {
 pub struct ChatView {
     runtime: RuntimeHandle,
     workspace: WeakEntity<WorkspaceView>,
-    /// A standalone note window's chat: summary suggestions follow that note, and the main
-    /// window's sidebar is left alone.
     note: Option<WeakEntity<crate::workspace::NoteView>>,
     mode: ChatMode,
     route: Route,
     context: Option<SessionId>,
-    /// Notes dropped from the timeline, sent as context with the next message (shipping's
-    /// `pendingManualRefs`).
     dropped: Vec<ContextRef>,
     group: Option<Arc<str>>,
-    /// Shipping's chat `sessionId`: the group's id, or a fresh one for a new chat. Drafts and
-    /// queued messages belong to it.
     draft_key: String,
     drafts: Drafts,
     entries: Vec<Entry>,
-    /// The chat's saved messages are loading; sending waits for them.
     loading: bool,
-    /// A reply left running in the background finished while this chat ran another; its
-    /// history reloads once that one ends.
     stale: bool,
     groups: Vec<ChatGroup>,
     history_open: bool,
     model_configured: Option<bool>,
-    /// The chosen model is Anarlog's hosted one, which needs a paid plan.
     hosted_model: bool,
     composer: Entity<Composer>,
     sent: SentHistory,
     phase: Phase,
     run: u64,
-    /// Stops the current reply, including while its chat is saved and its context loads.
     cancel: CancellationToken,
     session: Option<Arc<ChatSession>>,
     queue: Vec<Queued>,
@@ -142,32 +124,21 @@ pub struct ChatView {
     stream_text: String,
     stream_reasoning: String,
     stream_blocks: Vec<markdown::Block>,
-    /// The streaming reply's tool calls, updated as they start and finish.
     stream_tools: Vec<ToolPart>,
-    /// Edit tools send their review here so its tab opens, like shipping's `openEditTab`.
     reviews: futures::channel::mpsc::UnboundedSender<Arc<str>>,
     expanded: HashSet<String>,
-    /// The first visible result of each search card's carousel.
     carousels: std::collections::HashMap<String, usize>,
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
     restore_sidebar: bool,
-    /// When the floating panel last opened, for its reveal animation, and how many times.
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
-    /// The floating panel's height when last painted; the reveal runs up to it.
     panel_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Focus moves to the composer in the frame that first draws it; a handle focused while
-    /// undrawn loses focus to the workspace.
     focus_composer: bool,
     voice: voice::VoicePhase,
-    /// Dropping it cancels the recording, even one still starting.
     recording: Option<Box<dyn voice::VoiceRecording>>,
-    /// Bumped when chat closes or changes conversation, so a late recording result is
-    /// dropped like shipping's.
     voice_generation: u64,
-    /// A note window's own toast stack; the main window's chat uses the app's.
     toasts: Option<Entity<crate::application::toasts::Toasts>>,
     focus: FocusHandle,
     scroll: BottomAnchor,
@@ -298,8 +269,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The right panel squeezes the note surface, which collapses the left sidebar; it comes
-    /// back when the panel closes, like shipping's auto-collapse.
     fn set_mode(&mut self, mode: ChatMode, cx: &mut Context<Self>) {
         let right = ChatMode::RightPanelOpen;
         let (was_right, is_right) = (self.mode == right, mode == right);
@@ -321,7 +290,6 @@ impl ChatView {
         if was_right == is_right || self.note.is_some() {
             return;
         }
-        // Workspace may be mid-update when it forwards navigation or shortcuts here.
         let (workspace, chat) = (self.workspace.clone(), cx.weak_entity());
         cx.defer(move |cx| {
             let Ok(expanded) = workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded())
@@ -344,9 +312,7 @@ impl ChatView {
         });
     }
 
-    /// Called after each workspace navigation.
     pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
-        // A note page keeps its own hidden sidebar, so the panel no longer restores one there.
         if route != self.route && route.note() {
             self.restore_sidebar = false;
         }
@@ -357,7 +323,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Keeps the current draft for this chat and shows the draft saved for `key`.
     fn switch_draft(&mut self, key: String, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
         let draft = composer.doc();
@@ -374,7 +339,6 @@ impl ChatView {
         });
     }
 
-    /// Shipping's `onAddContextEntity`: a note dropped on the chat joins the next message.
     pub fn add_dropped_session(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let reference = ContextRef {
             kind: MentionKind::Session,
@@ -386,7 +350,6 @@ impl ChatView {
         }
     }
 
-    /// The next message's context: dropped notes, then the draft's mentions.
     fn pending_refs(&mut self, cx: &mut Context<Self>) -> Vec<ContextRef> {
         let mut refs = std::mem::take(&mut self.dropped);
         for reference in self.composer.read(cx).context_refs() {
@@ -424,7 +387,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Shows the chat's saved messages. A newer load or another chat drops this one's result.
     fn load_history(&mut self, group: Arc<str>, cx: &mut Context<Self>) {
         self.load.cancel();
         self.load = CancellationToken::new();
@@ -453,7 +415,6 @@ impl ChatView {
         .detach();
     }
 
-    /// Opens or closes a reply's Activity disclosure.
     pub fn toggle_activity(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.expanded.remove(id) {
             self.expanded.insert(id.to_owned());
@@ -482,7 +443,6 @@ impl ChatView {
         .detach();
     }
 
-    /// Shipping's `useLanguageModel` yields no model for Anarlog's hosted one without a paid plan.
     fn model_ready(&self, cx: &gpui::App) -> Option<bool> {
         self.model_configured.map(|configured| {
             configured && (!self.hosted_model || crate::product::account::is_paid(cx))
@@ -511,7 +471,6 @@ impl ChatView {
         self.open_route(Route::settings("intelligence"), cx);
     }
 
-    /// Workspace navigation updates this chat, so it waits until the chat's own update ends.
     fn open_route(&self, route: Route, cx: &mut Context<Self>) {
         let workspace = self.workspace.clone();
         cx.defer(move |cx| {
@@ -523,7 +482,6 @@ impl ChatView {
         self.phase == Phase::Busy
     }
 
-    /// The current note is recording, which swaps in shipping's live-meeting suggestions.
     fn live_meeting(&self, cx: &gpui::App) -> bool {
         self.context.as_ref().is_some_and(|session| {
             crate::meeting::live::LiveState::mode(cx, session)
@@ -531,7 +489,6 @@ impl ChatView {
         })
     }
 
-    /// Shipping offers summary rewrites only while the shown note view is a summary.
     fn summary_shown(&self, cx: &gpui::App) -> bool {
         self.context.is_some()
             && matches!(self.route, Route::Session(_))
@@ -558,7 +515,6 @@ impl ChatView {
     }
 
     fn submit(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
-        // Sending waits for the reply in progress and for the chat's history.
         if self.busy() || self.loading {
             self.next_queued += 1;
             self.queue.push(Queued {
@@ -590,7 +546,6 @@ impl ChatView {
         self.start(user, None, cx);
     }
 
-    /// Re-sends the last user message, replacing the last reply like shipping's regenerate.
     fn regenerate(&mut self, cx: &mut Context<Self>) {
         if self.busy() || self.loading {
             return;
@@ -611,7 +566,6 @@ impl ChatView {
         self.start(user, previous, cx);
     }
 
-    /// Mentions from every message in this chat, oldest first, like shipping's committed refs.
     fn chat_refs(&self) -> Vec<ContextRef> {
         let mut refs: Vec<ContextRef> = Vec::new();
         for reference in self
@@ -635,7 +589,6 @@ impl ChatView {
         };
         let (group, created) = match self.group.clone() {
             Some(group) => (group, false),
-            // The draft's key names the new chat, so its unsent follow-ups stay with it.
             None => (Arc::from(self.draft_key.as_str()), true),
         };
         let session = match services.ai.chat(SessionId(group.clone()), group.clone()) {
@@ -651,8 +604,6 @@ impl ChatView {
         self.run += 1;
         self.phase = Phase::Busy;
         self.clear_stream();
-        // Each reply streams into its own buffers; one left running in the background keeps
-        // writing only to its own.
         self.pending = Arc::default();
         self.pending_tools = Arc::default();
         self.cancel = CancellationToken::new();
@@ -699,7 +650,6 @@ impl ChatView {
                     .map_err(failure)??;
                 let mut messages = vec![system];
                 messages.extend(history);
-                // Stop before the request exists never reaches the provider.
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
@@ -714,8 +664,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// What shipping's tools read at call time: the attached note, its shown summary, the
-    /// message's folder mentions and Pro access.
     fn tool_context(&self, user: &ChatMessage, cx: &gpui::App) -> ToolContext {
         let summary = self
             .context
@@ -746,7 +694,6 @@ impl ChatView {
         }
     }
 
-    /// `saved` says the reply's chat exists, so a retry reuses it.
     fn finish(
         &mut self,
         run: u64,
@@ -756,7 +703,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         if run != self.run {
-            // A reply left running in the background was saved to the chat shown again since.
             if result.is_ok() && self.group.as_ref() == Some(&group) {
                 if self.busy() {
                     self.stale = true;
@@ -767,7 +713,6 @@ impl ChatView {
             return;
         }
         if !saved {
-            // The chat was never written, like shipping's failed-group rollback.
             self.group = None;
         }
         self._poll = None;
@@ -782,7 +727,6 @@ impl ChatView {
             }
             Err(ServiceError::Cancelled) => {
                 self.phase = Phase::Ready;
-                // Shipping keeps the stopped reply on screen without saving it.
                 let mut parts = Vec::new();
                 if !self.stream_reasoning.trim().is_empty() {
                     parts.push(Display::Reasoning(self.stream_reasoning.clone()));
@@ -849,7 +793,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Leaves an in-flight reply running in the background; it is still saved to its chat.
     fn detach_run(&mut self) {
         self.run += 1;
         self.stale = false;
@@ -876,7 +819,6 @@ impl ChatView {
         self.stream_tools.clear();
     }
 
-    /// Moves streamed text not yet picked up by the poll into the visible reply.
     fn drain_pending(&mut self) {
         let (text, reasoning) = std::mem::take(
             &mut *self
@@ -903,7 +845,6 @@ impl ChatView {
         })
     }
 
-    /// Moves tool updates from the stream into the visible reply, newest state per call.
     fn drain_tools(&mut self, cx: &mut gpui::App) -> bool {
         let updates = std::mem::take(
             &mut *self
@@ -913,7 +854,6 @@ impl ChatView {
         );
         let changed = !updates.is_empty();
         for part in updates.iter().filter_map(ToolPart::from_part) {
-            // Shipping's `withProAccess` also asks the user to upgrade.
             if part.failed() && part.error.as_deref() == Some(crate::meeting::tools::PRO_REQUIRED) {
                 crate::product::account::notify_plan_required(cx);
             }
@@ -980,8 +920,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Shows a reply state that needs a live model: streaming (or "Thinking..." with no text),
-    /// failed, or stopped mid-stream. The screenshot harness has no model to produce them.
     #[doc(hidden)]
     pub fn preview_reply(
         &mut self,
@@ -1005,7 +943,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Shipping's `toast.warning` / `toast.error`, shown for its usual duration.
     fn show_toast(&mut self, tone: voice::Tone, message: &'static str, cx: &mut Context<Self>) {
         use crate::application::toasts::{self, Toast};
         let toast = match tone {
@@ -1052,7 +989,6 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             let result = started.await;
             let _ = this.update(cx, |this, cx| {
-                // A cancelled recording was released when it was dropped.
                 if this.voice_generation != generation {
                     return;
                 }
@@ -1078,7 +1014,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Redraws the elapsed time, stopping at shipping's five-minute limit.
     fn tick_voice(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -1176,7 +1111,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// A copy control shows its check for two seconds, like Streamdown's.
     pub(crate) fn mark_copied(&mut self, id: String, cx: &mut Context<Self>) {
         self.markdown.menu = None;
         self.markdown.copied = Some(id.clone());
@@ -1193,8 +1127,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Shipping's `useMessageHistory`: recalled prompts replace the draft with the caret at
-    /// the start going back and at the end going forward.
     fn recall(&mut self, previous: bool, cx: &mut Context<Self>) {
         let current = self.composer.read(cx).doc();
         let Some(doc) = self.sent.navigate(previous, &current) else {
@@ -1229,8 +1161,6 @@ fn message_text(message: &Message) -> String {
         .collect()
 }
 
-/// The chat system prompt with shipping's context: the mentioned notes, then the current
-/// note, then the mentioned people, organizations and folders.
 fn system_prompt(
     services: AiViewServices,
     runtime: RuntimeHandle,
@@ -1262,7 +1192,6 @@ fn system_prompt(
                 .find(|message| message.role == Role::System)
                 .and_then(|message| message.parts.into_iter().next())
             {
-                // Each note's context opens with the same system prompt; keep only its block.
                 let block = text.strip_prefix(&system).unwrap_or(&text).trim();
                 if !block.is_empty() {
                     blocks.push(block.to_owned());
@@ -1310,8 +1239,6 @@ mod tests {
         (directory, runtime)
     }
 
-    /// Answers "re: <message>". "fail" fails once; a message starting with "slow" streams its
-    /// answer, then " more" once released.
     #[derive(Clone, Default)]
     struct Model(Arc<ModelState>);
 
@@ -1522,7 +1449,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Records until stopped, then transcribes when `transcript` answers.
     #[derive(Clone, Default)]
     struct Voice(Arc<Mutex<Option<futures::channel::oneshot::Sender<Result<String>>>>>);
 
@@ -1726,7 +1652,6 @@ mod tests {
 
         send(cx, &chat, "slow stream");
         wait(cx, |_| model.streaming("slow stream"));
-        // Let the 33ms poll tick draw the first streamed chunk while pinned to the bottom.
         cx.executor().advance_clock(Duration::from_millis(40));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1738,7 +1663,6 @@ mod tests {
             chat.scroll.handle().bounds().center()
         });
 
-        // A small upward scroll detaches from the bottom anchor immediately.
         cx.simulate_event(gpui::ScrollEvent {
             position: scroll_center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(24.))),
@@ -1752,7 +1676,6 @@ mod tests {
             chat.scroll.handle().offset().y
         });
 
-        // Further streamed text and finishing the reply must not yank the user back down.
         model.release("slow stream");
         idle(cx, &chat);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1763,7 +1686,6 @@ mod tests {
             chat.scroll.distance_from_bottom()
         });
 
-        // Scrolling back down to the bottom anchor re-pins for subsequent replies.
         cx.simulate_event(gpui::ScrollEvent {
             position: scroll_center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(
@@ -1967,8 +1889,6 @@ mod tests {
             (word_pt, link_pt)
         });
 
-        // Clicking an empty spot in the fullscreen modal over a background chat link must not
-        // fall through to the occluded chat behind it.
         cx.simulate_mouse_down(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
         cx.executor()
@@ -1976,8 +1896,6 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
-        // Full native double-click on a link word in the fullscreen table selects the word
-        // without opening the link.
         cx.simulate_event(gpui::MouseDownEvent {
             position: link_word_pt,
             modifiers: gpui::Modifiers::none(),
@@ -2016,7 +1934,6 @@ mod tests {
             Some("Table".into())
         );
 
-        // Plain single-click on the fullscreen table link opens its URL.
         cx.simulate_mouse_down(
             link_center,
             gpui::MouseButton::Left,
@@ -2032,7 +1949,6 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://table.example"));
 
-        // Select-all copies only the fullscreen table, not background chat messages.
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_keystrokes("secondary-c");
         let copied = cx
@@ -2081,8 +1997,6 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // Detach from the bottom anchor before positioning the first message's link directly
-        // behind the chat toolbar above the scroll viewport.
         let scroll_center = chat.read_with(cx, |chat, _| chat.scroll.handle().bounds().center());
         cx.simulate_event(gpui::ScrollEvent {
             position: scroll_center,
@@ -2296,8 +2210,6 @@ mod tests {
             }
         };
 
-        // Pause chat while the reply is streaming: `pause_chat` must cancel the stream and
-        // already have both the user row and its folder mention persisted in SQLite.
         futures::executor::block_on(ai.pause_chat());
         assert!(cancel_token.is_cancelled());
 
@@ -2324,8 +2236,6 @@ mod tests {
             "paused stream must not persist an assistant row"
         );
 
-        // Release the cancelled stream, let the chat return to Idle, resume writers, and
-        // regenerate the same prompt: original user metadata must remain intact.
         let _ = release_tx.send(());
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -2370,8 +2280,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Voice input drew a toast of its own, with an icon and a timer that ran out under the
-    /// pointer. It now joins the main window's toasts, or a note window's own.
     #[gpui::test]
     fn a_voice_error_is_a_toast_in_the_chats_window(cx: &mut TestAppContext) {
         use crate::application::toasts::{self, Toasts};

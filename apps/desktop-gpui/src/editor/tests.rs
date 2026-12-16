@@ -344,8 +344,6 @@ fn a_template_replaces_a_pristine_memo_in_one_undo_step() {
     assert!(super::title::is_pristine(&editor.document.root.children));
 }
 
-/// Version restore once kept the current document's leading and trailing atoms and the list
-/// its first and last carets sat in.
 #[test]
 fn whole_document_restore_replaces_atoms_and_wrappers() {
     let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
@@ -364,8 +362,6 @@ fn whole_document_restore_replaces_atoms_and_wrappers() {
     assert_eq!(editor.document.root.value(), original);
 }
 
-/// Delete at a code block's end once joined the next paragraph's bold text into the code
-/// block; the save succeeded and reopening the note failed validation.
 #[test]
 fn deleting_into_a_code_block_keeps_the_saved_document_valid() {
     let mut editor = fixture(json!({"type":"doc","content":[
@@ -385,8 +381,6 @@ fn deleting_into_a_code_block_keeps_the_saved_document_valid() {
     );
 }
 
-/// Select All's structural endpoints once made formatting fail with "Position is on a
-/// structural boundary".
 #[test]
 fn formatting_applies_to_a_select_all_selection() {
     let mut editor = fixture(json!({"type":"doc","content":[
@@ -573,8 +567,6 @@ fn block_atom_inserted_on_an_empty_line_leaves_no_empty_line_above_it() {
         Selection::caret(caret_at(&editor, &[2], 0))
     );
 
-    // A list item keeps the leading paragraph that carries its bullet, and a table cell the one
-    // that table navigation puts the caret in.
     for (container, inner) in [
         (
             json!({"type":"bulletList","content":[{"type":"listItem","content":[paragraph("first")]}]}),
@@ -1295,7 +1287,6 @@ fn whole_document_cut_paste_preserves_structure_and_undo() {
             {"type":"bulletList","content":[{"type":"listItem","content":[
                 {"type":"paragraph","content":[{"type":"text","text":"nested"}]}
             ]}]},
-            // A cut task pasted back is the same task.
             {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskId":"task","taskItemId":"item"},
                 "content":[{"type":"paragraph","content":[{"type":"text","text":"ship"}]}]}]}
         ]),
@@ -1329,8 +1320,6 @@ fn whole_document_cut_paste_preserves_structure_and_undo() {
     }
 }
 
-/// Pasted tasks once kept their ids: a copy in the same note was dropped from its task list,
-/// and one pasted into another note moved the original's action item there.
 #[test]
 fn pasted_tasks_get_identities_of_their_own() {
     let mut editor = fixture(json!({"type":"doc","content":[
@@ -1731,7 +1720,6 @@ fn image_metadata_html_width_clamping_and_trailing_paragraphs_match_parity() {
         (None, Some("Simple caption".into()))
     );
 
-    // HTML parser clamps data-editor-width to 15..=100 and extracts title metadata & numeric dimensions.
     let (fragment, _) = super::html::parse(
         r#"<img src="https://example.com/a.png" alt="Board" width="640" height="480" data-editor-width="4" title="char-editor-width=70|Whiteboard" /><img src="https://example.com/b.png" data-editor-width="250" />"#,
     )
@@ -1752,7 +1740,6 @@ fn image_metadata_html_width_clamping_and_trailing_paragraphs_match_parity() {
     assert_eq!(meta.title.as_deref(), Some("Whiteboard"));
     assert_eq!(image_accessible_label(img_a), "Board");
 
-    // Trailing paragraph rule appends a paragraph after a trailing image and separates consecutive images.
     let mut doc = Document::parse(
         json!({"type":"doc","content":[
             {"type":"image","attrs":{"src":"https://example.com/a.png"}},
@@ -1772,7 +1759,6 @@ fn image_metadata_html_width_clamping_and_trailing_paragraphs_match_parity() {
 
 #[test]
 fn markdown_input_rules_cover_blocks_tasks_inline_marks_and_undo_input_rule() {
-    // Task list rule inside an orderedList converts the item into a taskList and preserves trailing start.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"orderedList","content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"first"}]}]},
@@ -1789,14 +1775,12 @@ fn markdown_input_rules_cover_blocks_tasks_inline_marks_and_undo_input_rule() {
     assert_eq!(root["content"][2]["type"], "orderedList");
     assert_eq!(root["content"][2]["attrs"]["start"], 3);
 
-    // Block rules: blockquote, codeBlock, horizontalRule, plus Backspace undoInputRule.
     let mut editor = model(">");
     editor.type_text(2..2, " ").unwrap();
     assert_eq!(
         editor.document.root.value()["content"][0]["type"],
         "blockquote"
     );
-    // Immediate Backspace with allow_undo_rule=true restores "> ".
     editor.backspace_smart(true).unwrap();
     assert_eq!(
         editor.document.root.value()["content"][0]["type"],
@@ -1821,7 +1805,6 @@ fn markdown_input_rules_cover_blocks_tasks_inline_marks_and_undo_input_rule() {
         "horizontalRule"
     );
 
-    // Inline formatting & typography rules: **bold**, ~~strike~~, ==highlight==, `code`, <u>u</u>, ->, (tm).
     let mut editor = model("**hi*");
     editor.type_text(6..6, "*").unwrap();
     assert_eq!(
@@ -1873,13 +1856,11 @@ fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
         head: editor.document.units(),
     };
 
-    // Cmd+A then Shift+Left trims one character from the end and copies cleanly.
     editor.select(full);
     editor.move_grapheme(false, true).unwrap();
     let payload = super::clipboard::copy(&editor.document, editor.selection, "doc").unwrap();
     assert_eq!(payload.text, "alpha\n\nbet");
 
-    // Cmd+A then Left collapses to the first caret; Right collapses to the last caret.
     editor.select(full);
     editor.move_grapheme(false, false).unwrap();
     assert_eq!(
@@ -1893,7 +1874,6 @@ fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
         Selection::caret(editor.document.edge_caret(true))
     );
 
-    // Cmd+A then Shift+Up moves head into the first paragraph without structural boundary error.
     editor.select(full);
     editor.move_vertical_blocks(false, 1, true).unwrap();
     assert!(editor.selection.head < editor.document.edge_caret(true));
@@ -1912,14 +1892,12 @@ fn move_list_item_reorders_siblings_and_lifts_nested_boundaries() {
             ]}
         ]}
     ]}));
-    // Move second top-level item up -> swaps with "one".
     editor.select(Selection::caret(caret_at(&editor, &[0, 1, 0], 1)));
     assert!(editor.move_list_item(true).unwrap());
     assert_eq!(
         editor.document.root.value()["content"][0]["content"][0]["content"][0]["content"][0]["text"],
         "two"
     );
-    // Moving the only nested item up lifts it to the outer list before its parent item.
     editor.select(Selection::caret(caret_at(&editor, &[0, 0, 1, 0, 0], 1)));
     assert!(editor.move_list_item(true).unwrap());
     assert_eq!(
@@ -1930,7 +1908,6 @@ fn move_list_item_reorders_siblings_and_lifts_nested_boundaries() {
 
 #[test]
 fn backspace_and_enter_parity_revert_heading_lift_quote_and_clear_marks() {
-    // Backspace at start of a heading reverts it to a paragraph without losing text.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Title"}]}
     ]}));
@@ -1946,7 +1923,6 @@ fn backspace_and_enter_parity_revert_heading_lift_quote_and_clear_marks() {
             .is_none()
     );
 
-    // Enter at start of first list item inserts a paragraph before the list.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"bulletList","content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"item"}]}]}
@@ -1963,7 +1939,6 @@ fn backspace_and_enter_parity_revert_heading_lift_quote_and_clear_marks() {
         "bulletList"
     );
 
-    // Enter clears inline marks like bold/link on the new line.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[
             {"type":"text","text":"bold","marks":[{"type":"bold"}]}
@@ -1987,13 +1962,10 @@ fn move_block_atom_reorders_images_in_one_undo_step_and_ignores_noop() {
         {"type":"paragraph","content":[{"type":"text","text":"tail"}]}
     ]}));
     let image_id = editor.document.root.children.get(0).unwrap().id;
-    // No-op at index 0 leaves revision untouched.
     let rev = editor.revision;
     editor.move_block_atom(0, image_id, 0).unwrap();
     assert_eq!(editor.revision, rev);
 
-    // Move image after "tail" (target = doc end) in a single undoable transaction
-    // (trailing-paragraph invariant appends an editable paragraph after the moved image).
     let target = editor.document.units();
     editor.move_block_atom(0, image_id, target).unwrap();
     let kinds: Vec<&str> = (0..editor.document.root.children.len())
@@ -2040,7 +2012,6 @@ fn ime_marked_underline_splits_overlapping_formatted_runs() {
 
 #[test]
 fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
-    // Typing `>` after multibyte CJK or emoji must not slice inside a UTF-8 char.
     for seed in ["abc界x", "hi😀a"] {
         let mut editor = model(seed);
         let end = editor.document.edge_caret(true);
@@ -2050,7 +2021,6 @@ fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
             format!("{seed}>")
         );
     }
-    // `<u>text</u>` underline rule still triggers on `>`.
     let mut editor = model("<u>text</u");
     let end = editor.document.edge_caret(true);
     editor.type_text(end..end, ">").unwrap();
@@ -2058,7 +2028,6 @@ fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
     assert_eq!(run["text"], "text");
     assert_eq!(run["marks"][0]["type"], "underline");
 
-    // Typing `<->` one character at a time produces `↔`, while standalone `<-` produces `←`.
     let mut editor = model("");
     for ch in ["<", "-"] {
         let end = editor.document.edge_caret(true);
@@ -2075,7 +2044,6 @@ fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
         "↔"
     );
 
-    // Code block rule that fails on a mention rolls back and inserts the third backtick literally.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[
             {"type":"text","text":"``"},
@@ -2097,7 +2065,6 @@ fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
         "mention-@"
     );
 
-    // Ordered-list continuation check does not overflow at `start = u64::MAX`.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"orderedList","attrs":{"start": u64::MAX},"content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"max"}]}]}
@@ -2129,7 +2096,6 @@ fn compose_tracks_normalized_insertion_start_for_marked_range() {
 
 #[test]
 fn task_list_outdent_blocks_mixed_lists_and_empty_prev_task_does_not_panic() {
-    // Nested taskList under bulletList must not splice taskItem into bulletList.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"bulletList","content":[
             {"type":"listItem","content":[
@@ -2147,7 +2113,6 @@ fn task_list_outdent_blocks_mixed_lists_and_empty_prev_task_does_not_panic() {
     assert!(editor.backspace_smart(false).is_err());
     Document::parse(editor.document.serialize().unwrap()).unwrap();
 
-    // Task-to-task outdenting remains valid.
     let mut nested_tasks = fixture(json!({"type":"doc","content":[
         {"type":"taskList","content":[
             {"type":"taskItem","attrs":{"status":"todo"},"content":[
@@ -2176,7 +2141,6 @@ fn task_list_outdent_blocks_mixed_lists_and_empty_prev_task_does_not_panic() {
         2
     );
 
-    // Backspace after an empty previous taskItem must not panic.
     let mut empty_prev = fixture(json!({"type":"doc","content":[
         {"type":"taskList","content":[
             {"type":"taskItem","attrs":{"status":"todo"},"content":[]},
@@ -2192,8 +2156,6 @@ fn task_list_outdent_blocks_mixed_lists_and_empty_prev_task_does_not_panic() {
 
 #[test]
 fn image_repair_remaps_caret_undo_checkpoint_and_moved_image_caret() {
-    // Converting paragraph below an image into a heading inserts an empty paragraph before it;
-    // both live caret and undo checkpoint's after-selection must stay inside the heading.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"image","attrs":{"src":"https://example.com/a.png"}},
         {"type":"paragraph","content":[{"type":"text","text":"#"}]}
@@ -2216,7 +2178,6 @@ fn image_repair_remaps_caret_undo_checkpoint_and_moved_image_caret() {
         editor.document.root.value()["content"][2]["content"][0]["text"],
         "Title"
     );
-    // Undo typing "Title", then undo heading, then redo heading -> caret still lands in heading.
     editor.undo().unwrap();
     editor.undo().unwrap();
     editor.redo().unwrap();
@@ -2230,7 +2191,6 @@ fn image_repair_remaps_caret_undo_checkpoint_and_moved_image_caret() {
         "heading"
     );
 
-    // Dropping image B right below image A repairs [A, empty, B, P, Q] and puts caret in P.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"image","attrs":{"src":"https://example.com/a.png"}},
         {"type":"paragraph","content":[{"type":"text","text":"P"}]},
@@ -2253,7 +2213,6 @@ fn caret_movement_invalidates_input_rule_undo_only_when_selection_moves() {
         editor.document.root.value()["content"][0]["content"][0]["text"],
         "hello…"
     );
-    // No-op right movement at doc end leaves immediate Backspace undo intact.
     editor.move_grapheme(true, false).unwrap();
     editor.backspace_smart(true).unwrap();
     assert_eq!(
@@ -2261,7 +2220,6 @@ fn caret_movement_invalidates_input_rule_undo_only_when_selection_moves() {
         "hello..."
     );
 
-    // Moving left invalidates `last_input_rule`, so Backspace deletes before the moved caret.
     let mut editor = model("hello..");
     let end = editor.document.edge_caret(true);
     editor.type_text(end..end, ".").unwrap();
@@ -2272,7 +2230,6 @@ fn caret_movement_invalidates_input_rule_undo_only_when_selection_moves() {
         "hell…"
     );
 
-    // Same for `move_word`.
     let mut editor = model("hello world ..");
     let end = editor.document.edge_caret(true);
     editor.type_text(end..end, ".").unwrap();
@@ -2286,7 +2243,6 @@ fn caret_movement_invalidates_input_rule_undo_only_when_selection_moves() {
 
 #[test]
 fn select_all_trim_preserves_image_wrap_block_and_list_item_selection_remap() {
-    // Select All + Shift+Left on `[image, "abc"]` keeps anchor 0 and copies image + "ab".
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"image","attrs":{"src":"https://example.com/a.png","alt":"A"}},
         {"type":"paragraph","content":[{"type":"text","text":"abc"}]}
@@ -2300,7 +2256,6 @@ fn select_all_trim_preserves_image_wrap_block_and_list_item_selection_remap() {
     let copied = super::clipboard::copy(&editor.document, editor.selection, "doc").unwrap();
     assert_eq!(copied.text, "![A](https://example.com/a.png)\n\nab");
 
-    // Select All on a single paragraph then wrapping into bulletList or blockquote succeeds.
     let mut editor = model("hello");
     editor.select(Selection {
         anchor: 0,
@@ -2312,7 +2267,6 @@ fn select_all_trim_preserves_image_wrap_block_and_list_item_selection_remap() {
         "bulletList"
     );
 
-    // `move_list_item` remaps cross-item anchor and head independently within document bounds.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"bulletList","content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},
@@ -2381,7 +2335,6 @@ fn image_metadata_decodes_title_once_and_strips_src_query_before_slash() {
 
 #[test]
 fn boundary_attachment_insert_and_atom_only_title_transfer() {
-    // Inserting an attachment at a block boundary preserves an unrelated text selection.
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"keep selected"}]},
         {"type":"image","attrs":{"attachmentId":"img-1"}},
@@ -2409,7 +2362,6 @@ fn boundary_attachment_insert_and_atom_only_title_transfer() {
         "fileAttachment"
     );
 
-    // Title transfer into an atom-only document prepends a paragraph in one undoable step.
     let mut divider_only = fixture(json!({"type":"doc","content":[{"type":"horizontalRule"}]}));
     divider_only.insert_text_at_start(" notes").unwrap();
     assert_eq!(
@@ -2435,7 +2387,6 @@ fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
     use gpui::Role;
     use std::collections::HashMap;
 
-    // 1. Multibyte + surrogate pair + inline mention + long paragraph in one O(N) pass.
     let long_tail = "x".repeat(20_000);
     let doc = Document::parse(
         json!({"type":"doc","content":[
@@ -2460,7 +2411,6 @@ fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
     );
     sink.assert_valid_tree();
     let first_run = sink.parent.children()[0];
-    // 'a'=1, '界'=1, '😀'=2 UTF-16 units => start of "@Ada" is doc pos 1+4=5; end is 6.
     assert_eq!(
         map.resolve(gpui::accesskit::TextPosition {
             node: first_run,
@@ -2476,7 +2426,6 @@ fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
         Some(6)
     );
 
-    // 2. Leading empty paragraph has a distinct accessible position from the following paragraph.
     let doc = Document::parse(
         json!({"type":"doc","content":[
             {"type":"paragraph"},
@@ -2510,7 +2459,6 @@ fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
     assert_eq!(map_first.resolve(sel_first.focus), Some(1));
     assert_eq!(map_second.resolve(sel_second.focus), Some(3));
 
-    // 3. Lists contain their ListItem children in one hierarchy (including virtualized & nested).
     let list_doc = Document::parse(
         json!({"type":"doc","content":[
             {"type":"bulletList","content":[
@@ -2580,14 +2528,12 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
         "paragraph"
     );
 
-    // Undo restores the original bulletList wrapper.
     editor.undo().unwrap();
     assert_eq!(
         editor.document.root.value()["content"][0]["type"],
         "bulletList"
     );
 
-    // Converting an orderedList with `start` to bulletList converts in place and drops `start`.
     let mut ordered = fixture(json!({"type":"doc","content":[
         {"type":"orderedList","attrs":{"start":3},"content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]},
@@ -2601,13 +2547,11 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
     assert!(value["content"][0].get("attrs").is_none());
     assert_eq!(value["content"][0]["content"].as_array().unwrap().len(), 2);
 
-    // Same-kind toggle still lifts the item out of the list.
     ordered.toggle_list("bulletList").unwrap();
     let value = ordered.document.root.value();
     assert_eq!(value["content"][0]["type"], "paragraph");
     assert_eq!(value["content"][1]["type"], "bulletList");
 
-    // Incompatible list type (taskList) does not rewrite bulletList wrapper into a mismatched list.
     let mut bullet = fixture(json!({"type":"doc","content":[
         {"type":"bulletList","content":[
             {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]}
@@ -2644,7 +2588,6 @@ fn backspace_at_cell_start_does_not_erase_neighboring_image_only_cell() {
     assert_eq!(row[2]["content"][0]["content"][0]["text"], "B");
     assert_eq!(editor.selection, Selection::caret(before_b));
 
-    // Backspace before a paragraph immediately after a table + divider removes only the divider.
     let mut after_table = fixture(json!({"type":"doc","content":[
         {"type":"table","content":[
             {"type":"tableRow","content":[
@@ -2687,8 +2630,6 @@ fn replace_from_opening_paragraph_into_table_keeps_text_before_table() {
     editor.move_grapheme(false, true).unwrap();
     editor.replace(editor.selection.range(), "X").unwrap();
     let value = editor.document.root.value();
-    // Leading atom before the paragraph is cleared, replacement lands before the table,
-    // and table columns stay intact with the unselected trailing cell content preserved.
     assert_eq!(value["content"][0]["type"], "paragraph");
     assert_eq!(value["content"][0]["content"][0]["text"], "X");
     assert_eq!(value["content"][1]["type"], "table");

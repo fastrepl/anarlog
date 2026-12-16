@@ -1,7 +1,3 @@
-//! Home's one-time request for a GitHub star once a few meetings are finished. Starring or
-//! dismissing it retires it for good, and it never shows while a capture starts, records or
-//! saves.
-
 use std::{f32::consts::PI, time::Duration};
 
 use gpui::{
@@ -15,20 +11,12 @@ use crate::ui::a11y::Accessible;
 use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
-/// Set once the card is starred or dismissed.
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
-/// The star that leads Star on GitHub: an outline at rest, filled while hovered or starring.
 const STAR: &str = "catalog/StarIcon.svg";
 const STAR_FILLED: &str = "workspace/StarIconFilled.svg";
-/// The star filling in with a small pop when the pointer reaches Star on GitHub.
 const HOVER_POP: Duration = Duration::from_millis(260);
-/// Starring: a bigger pop while small stars fly out, after which GitHub opens.
 const STARRING: Duration = Duration::from_millis(420);
-/// Directions the small stars fly while starring, from the star's centre.
 const SPARKS: [(f32, f32); 4] = [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)];
-/// Whether three meetings finished recording or have a written summary or template note, leaving
-/// out deleted ones and the onboarding demo. A summary that failed or was cancelled before any
-/// text arrived stays an empty document, so it doesn't count. It stops counting at three.
 const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
   SELECT 1 FROM sessions AS session
   WHERE session.deleted_at IS NULL
@@ -47,17 +35,11 @@ const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
 )";
 
 pub(super) struct StarPrompt {
-    /// `None` until read; once true it stays so for the launch, until answered.
     due: Option<bool>,
-    /// `github_star_prompt_shown` went out this launch.
     shown: bool,
-    /// A capture is starting, recording or saving.
     capturing: bool,
-    /// The pointer is over Star on GitHub, and how many times it has arrived, so each arrival
-    /// replays the fill-in.
     hovered: bool,
     hovers: usize,
-    /// Star on GitHub was pressed: its animation plays, then this stars.
     starring: Option<Task<()>>,
     star: FocusHandle,
     dismiss: FocusHandle,
@@ -88,13 +70,11 @@ impl WorkspaceView {
         }
     }
 
-    /// Follows the finished meetings until the card is due, unless it was already answered.
     pub(super) fn watch_star_prompt(&mut self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let answered =
                 crate::product::local::data::setting_value(&runtime, ANSWERED_KEY.into()).await;
-            // A stored answer that can't be read may be a dismissal, so it never asks.
             if !matches!(answered, Ok(None)) {
                 let _ = this.update(cx, |this, cx| {
                     this.star_prompt.due = Some(false);
@@ -120,7 +100,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Plays the starring animation, then stars. With reduced motion it stars at once.
     fn star(&mut self, cx: &mut Context<Self>) {
         if self.star_prompt.starring.is_some() {
             return;
@@ -145,7 +124,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The first answer wins, so a dismissal while starring keeps GitHub closed.
     fn answer_star_prompt(&mut self, star: bool, cx: &mut Context<Self>) {
         if self.star_prompt.due != Some(true) {
             return;
@@ -179,9 +157,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// While the card is on screen, Tab from the workspace's own focus reaches Star, then Dismiss,
-    /// then hands the keyboard back; Shift-Tab goes the other way. Tab that bubbles up from
-    /// anything else, such as the search dialog covering the card, is left alone.
     pub(super) fn tab_through_star_prompt(
         &mut self,
         event: &KeyDownEvent,
@@ -224,7 +199,6 @@ impl WorkspaceView {
             && self.recording.is_empty()
     }
 
-    /// The card above Home's timeline, while it is due and no capture is under way.
     pub(super) fn star_prompt_card(
         &mut self,
         window: &Window,
@@ -233,8 +207,6 @@ impl WorkspaceView {
         if !self.shows_star_prompt() {
             return None;
         }
-        // Hover only reports changes, so a card coming back after a capture or another page starts
-        // unhovered, as its new hover listener does.
         if !self.star_prompt.star.is_rendered(window) {
             self.star_prompt.hovered = false;
         }
@@ -302,8 +274,6 @@ impl WorkspaceView {
                         ),
                 )
                 .child(
-                    // The focus ring sits outside the filled button, where it contrasts, and
-                    // makes way for the starring animation that a click also focuses.
                     div()
                         .flex_shrink_0()
                         .p(px(2.))
@@ -379,14 +349,11 @@ impl WorkspaceView {
         )
     }
 
-    /// Star on GitHub's leading star. Every motion runs once and settles on its end state, which
-    /// GPUI shows straight away while motion is reduced.
     fn star_icon(&self, rest: Hsla, window: &Window) -> gpui::AnyElement {
         let StarPrompt {
             hovered, hovers, ..
         } = self.star_prompt;
         let starring = self.star_prompt.starring.is_some();
-        // The button inverts the theme, so the lighter amber sits on the dark button.
         let amber: Hsla = if is_dark(window) {
             rgb(0xd97706)
         } else {
@@ -446,7 +413,6 @@ fn star_glyph(path: &'static str, color: Hsla, scale: f32) -> Svg {
         .with_transformation(Transformation::scale(size(scale, scale)))
 }
 
-/// Grows by `amount` and settles back over the animation.
 fn pop(delta: f32, amount: f32) -> f32 {
     1. + amount * (PI * delta).sin()
 }
@@ -499,7 +465,6 @@ mod tests {
         open.summary.id.0.to_string()
     }
 
-    /// A note whose recording ended.
     fn finished(runtime: &RuntimeHandle, title: &str) -> String {
         let session = note(runtime, title);
         execute(
@@ -536,7 +501,6 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Shuts the runtime down on another thread while GPUI's tasks keep running.
     fn shut_down(runtime: &RuntimeHandle, cx: &mut VisualTestContext) {
         let (done, result) = std::sync::mpsc::channel();
         let runtime = runtime.clone();
@@ -548,9 +512,6 @@ mod tests {
         });
     }
 
-    /// Typed notes, the onboarding demo, deleted meetings, a recording still running and a summary
-    /// that never got its text don't count toward the three finished meetings, and a capture
-    /// starting, recording or saving hides the card.
     #[gpui::test]
     fn star_prompt_waits_for_the_third_finished_meeting_and_hides_while_recording(
         cx: &mut TestAppContext,
@@ -620,13 +581,10 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Without a mouse, Tab reaches Star and Dismiss from the workspace and back, and Space or
-    /// Enter answers. Tab inside the search dialog never reaches the card behind it.
     #[gpui::test]
     fn star_prompt_answers_from_the_keyboard(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        // Dismiss first: the test platform keeps the last opened URL.
         for (target, key, opens) in [
             ("dismiss", "space", None),
             ("star", "enter", Some(REPOSITORY)),
@@ -691,14 +649,10 @@ mod tests {
         }
     }
 
-    /// Every answer retires the card, and a relaunch doesn't bring it back. Star on GitHub plays its
-    /// starring animation before GitHub opens, or opens it at once while motion is reduced, and a
-    /// dismissal during the animation keeps GitHub closed.
     #[gpui::test]
     fn star_prompt_stays_answered_after_a_relaunch(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        // The cases that open nothing first: the test platform keeps the last opened URL.
         for (case, button, reduce_motion, dismiss_while_starring, opens) in [
             ("dismiss", "github-star-prompt-dismiss", false, false, None),
             (

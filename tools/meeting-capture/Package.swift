@@ -11,7 +11,6 @@ let package = Package(
   platforms: [.macOS("15.0")],
   products: [.executable(name: "anarlog-meeting-capture", targets: ["CaptureCLI"])],
   targets: [
-    // Catches the Objective-C exceptions AVAudioEngine raises, which would abort the helper.
     .target(
       name: "AudioEngineGuard",
       cSettings: [.unsafeFlags(["-fobjc-arc", "-fobjc-arc-exceptions"])]),

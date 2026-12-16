@@ -70,7 +70,6 @@ impl WatchRegistry {
         }
         let mut ids = self.ids.lock().await;
         if ids.contains(id) {
-            // A failed sink may already have removed the subscription.
             if self.runtime.dependency_analysis(id).await.is_some() {
                 self.runtime.unsubscribe(id).await.map_err(failure)?;
             }
@@ -100,8 +99,6 @@ impl WatchRegistry {
 #[derive(Clone, Debug)]
 pub struct WatchSnapshot {
     pub sequence: u64,
-    /// Monotonic DB observation order stamped on the serialized database worker for document
-    /// watches; `None` for generic `LiveQueryRuntime` watches.
     pub observed_seq: Option<u64>,
     pub rows: Arc<[Value]>,
 }
@@ -189,8 +186,6 @@ impl QueryWatch {
         };
         let registry = self.registry.clone();
         let id = self.registration.id.clone();
-        // Run unsubscribe on the runtime's Tokio executor so an unpolled UI task never
-        // holds the registry's async locks while the UI thread waits on the database queue.
         match self
             .registry
             .executor
@@ -202,8 +197,6 @@ impl QueryWatch {
             .await
         {
             Ok(result) => result,
-            // Shutdown closes `WatchRegistry` before stopping the executor, so a cancelled
-            // task here means every watch was already unsubscribed.
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(failure(error)),
         }
@@ -262,7 +255,6 @@ fn decode_document_snapshot(snapshot: &WatchSnapshot) -> Result<DocumentWatchEve
 pub struct DocumentWatch(pub QueryWatch);
 
 impl DocumentWatch {
-    /// Call on a background executor; decoding can copy a large document.
     pub fn snapshot(&self) -> Result<DocumentWatchEvent> {
         let snapshot = self.0.snapshots.borrow().clone();
         if let Some(error) = self.0.terminal_error() {
@@ -271,7 +263,6 @@ impl DocumentWatch {
         decode_document_snapshot(&snapshot)
     }
 
-    /// Marks the current snapshot seen and decodes it. Call on a background executor.
     pub fn snapshot_and_update(&mut self) -> Result<DocumentWatchEvent> {
         let snapshot = self.0.snapshots.borrow_and_update().clone();
         if let Some(error) = self.0.terminal_error() {
@@ -280,7 +271,6 @@ impl DocumentWatch {
         decode_document_snapshot(&snapshot)
     }
 
-    /// Completed refresh count on serialized document watches, including deduplicated refreshes.
     pub fn refresh_count(&self) -> u64 {
         self.0
             .refreshes
@@ -288,7 +278,6 @@ impl DocumentWatch {
             .map_or(0, |refreshes| *refreshes.borrow())
     }
 
-    /// Waits until a serialized watch completes at least one refresh strictly after `after`.
     pub async fn wait_for_refresh_after(&mut self, after: u64) -> Result<u64> {
         let refreshes = self.0.refreshes.as_mut().ok_or(ServiceError::Unsupported(
             "Refresh barrier is only available for serialized document watches".into(),
@@ -437,21 +426,14 @@ impl RuntimeHandle {
         )
     }
 
-    /// Observes pooled writes. Close and re-register after an external writer or sync restore;
-    /// SQLite pool hooks do not observe arbitrary writes from another process.
     pub fn watch_query(&self, sql: String, params: Vec<Value>) -> Result<Reply<QueryWatch>> {
         self.watch_query_policy(sql, params, false)
     }
 
-    /// Notifies after every write to the tables `sql` reads, even when its rows stay equal.
-    /// For results that can outgrow a watch: watch a small query over the same tables, then
-    /// [`Self::read_rows`] the full result on each notification.
     pub fn watch_changes(&self, sql: String, params: Vec<Value>) -> Result<Reply<QueryWatch>> {
         self.watch_query_policy(sql, params, true)
     }
 
-    /// Every row of `sql` in one queued read, bounded by size like a watch snapshot but not
-    /// by row count.
     pub fn read_rows(&self, sql: String, params: Vec<Value>) -> Result<Reply<Vec<Value>>> {
         self.read(
             crate::CancellationToken::new(),
@@ -561,15 +543,12 @@ impl RuntimeHandle {
                         if !triggered {
                             continue;
                         }
-                        // Coalesce rapid writes like LiveQueryRuntime.
                         tokio::select! {
                             biased;
                             _ = stop.cancelled() => break,
                             _ = snapshots.closed() => break,
                             _ = tokio::time::sleep(Duration::from_millis(10)) => {}
                         }
-                        // Drain changes committed before we enqueue the DB query; writes after
-                        // this point remain buffered for a subsequent refresh.
                         while matches!(
                             change_rx.try_recv(),
                             Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
@@ -743,12 +722,10 @@ mod tests {
             .await
             .unwrap();
         let registry = watch.registry.clone();
-        // Hold `ids` so `unsubscribe()` parks awaiting it on the caller's first poll.
         let guard = registry.ids.lock().await;
         let mut unsub = Box::pin(watch.unsubscribe());
         let mut cx = Context::from_waker(Waker::noop());
         assert!(matches!(unsub.as_mut().poll(&mut cx), Poll::Pending));
-        // Release `ids` without ever polling `unsub` again (matching a paused UI executor).
         drop(guard);
 
         let next = tokio::time::timeout(

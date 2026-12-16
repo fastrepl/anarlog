@@ -1,8 +1,3 @@
-//! Shipping's browser hand-off (`instruction/index.tsx`, `routes/app/instruction.tsx` and
-//! `openUrlWithInstruction` in `plugins/windows/js/index.ts`): while sign-in, checkout or an
-//! integration continues in the browser, the main window becomes a 340×500 card in the
-//! screen's top-right corner, then returns to its saved frame.
-
 use std::time::Duration;
 
 use desktop_runtime::deeplink::DeepLink;
@@ -24,21 +19,15 @@ use crate::{
 };
 
 pub const CARD: (f32, f32) = (340., 500.);
-/// The text column: the card less the body's `p-6` and the column's `px-10`.
 const COLUMN: f32 = CARD.0 - 2. * 24. - 2. * 40.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Wrap {
     Greedy,
-    /// `text-wrap: pretty`: a one-word last line is avoided with the least ragged lines.
     Pretty,
-    /// `text-wrap: balance`, which shipping sets on headings.
     Balance,
 }
 
-/// Wraps `text` at word boundaries by shaped widths, as the browser does (GPUI's wrapper sums
-/// unkerned advances and breaks earlier). Balancing keeps the line count at the narrowest
-/// width. Each line is its own element, so centered lines keep their underlines.
 fn lines(
     text: &str,
     size: Pixels,
@@ -106,8 +95,6 @@ fn lines(
     best.into_iter().map(Into::into).collect()
 }
 
-/// Splits `words` into `count` fitting lines, the last of at least two words, minimizing the
-/// squared slack of the other lines.
 fn least_ragged(
     words: &[&str],
     count: usize,
@@ -135,9 +122,7 @@ fn text_block(lines: Vec<SharedString>, line_height: f32) -> Div {
 }
 
 pub enum InstructionEvent {
-    /// A pasted sign-in callback link, for the deep-link handler.
     Callback(String),
-    /// The card closed; a billing card refreshes the account (shipping's `onCleanup`).
     Dismissed(Handoff),
 }
 
@@ -152,9 +137,6 @@ pub struct Instruction {
 
 impl EventEmitter<InstructionEvent> for Instruction {}
 
-/// The frame to restore after this hand-off: the one an earlier card saved, so Back returns to
-/// the real window, or the current one. `None` keeps the window and skips the card, as
-/// shipping does when it cannot save the frame.
 fn frame_to_restore(earlier: Option<SavedFrame>, window: &dyn FrameWindow) -> Option<SavedFrame> {
     earlier.or_else(|| match windows::save_frame(window) {
         Ok(saved) => Some(saved),
@@ -165,8 +147,6 @@ fn frame_to_restore(earlier: Option<SavedFrame>, window: &dyn FrameWindow) -> Op
     })
 }
 
-/// Shipping's billing refresh and successful integration callbacks close the card, whichever
-/// it shows; sign-in closes once an account is signed in.
 pub fn dismissed_by(link: &DeepLink) -> bool {
     match link {
         DeepLink::BillingRefresh => true,
@@ -175,15 +155,12 @@ pub fn dismissed_by(link: &DeepLink) -> bool {
     }
 }
 
-/// Opens `url` with the hand-off card in the main window, or plainly when the window frame
-/// cannot be driven.
 pub fn hand_off(this: WeakEntity<Instruction>, url: Url, handoff: Handoff, cx: &mut App) {
     cx.spawn(async move |cx| {
         let open = |url: &Url, cx: &mut gpui::AsyncApp| cx.update(|cx| cx.open_url(url.as_str()));
         let Ok((main, earlier)) = this.read_with(cx, |this, _| (this.main, this.saved)) else {
             return open(&url, cx);
         };
-        // AppKit resizes synchronously, so the window is driven outside any GPUI update.
         let Some(window) = main
             .update(cx, |_, window, _| windows::frame_window(window))
             .ok()
@@ -235,7 +212,6 @@ impl Instruction {
         self.card.is_some()
     }
 
-    /// Shows the card without moving the window; `saved` is the frame Back restores.
     pub fn show(
         &mut self,
         handoff: Handoff,
@@ -253,7 +229,6 @@ impl Instruction {
         cx.notify();
     }
 
-    /// Shipping's `dismissInstruction`: the app returns first, then the window grows back.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         let Some((handoff, _)) = self.card.take() else {
             return;
@@ -317,7 +292,6 @@ impl Instruction {
             )
     }
 
-    /// `Button variant="outline"` with `bg-card text-muted-foreground h-10 w-full`.
     fn reopen(&self, label: crate::i18n::LocalizedText, url: &Url, colors: &Theme) -> AnyElement {
         let url = url.to_string();
         let hover = colors.background;
@@ -405,7 +379,6 @@ impl Instruction {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    // `Input` with `h-10 font-mono text-xs`.
                     .child(
                         div()
                             .h(px(40.))
@@ -415,7 +388,6 @@ impl Instruction {
                             .items_center()
                             .border_1()
                             .border_color(if focused { colors.ring } else { colors.input })
-                            // `bg-transparent` over the card; GPUI paints shadows under the box.
                             .bg(colors.card)
                             .shadow_xs()
                             .font_family(monospace_font(cx))
@@ -472,9 +444,6 @@ impl Instruction {
 }
 
 impl super::ApplicationView {
-    /// Call whenever the main window hides (tray Hide, close-to-hide), so it re-shows at its
-    /// saved frame instead of as the hand-off card and never leaves global shortcuts paused in a
-    /// hidden shortcut recorder.
     pub fn main_window_hidden(&mut self, cx: &mut Context<Self>) {
         self.instruction.update(cx, |card, cx| card.dismiss(cx));
         if let Some(product) = &self.product {
@@ -482,7 +451,6 @@ impl super::ApplicationView {
         }
     }
 
-    /// Model list checks run only while the main window is shown and active.
     pub(super) fn sync_product_window_hidden(&self, cx: &mut Context<Self>) {
         let hidden = !self.main_window_active;
         if let Some(product) = &self.product {
@@ -490,7 +458,6 @@ impl super::ApplicationView {
         }
     }
 
-    /// The window while the card shows; quitting still works from the keyboard.
     pub(super) fn instruction_root(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .size_full()
@@ -514,7 +481,6 @@ impl super::ApplicationView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            // Shipping's `handleAuthCallback` accepts only sign-in callbacks.
             InstructionEvent::Callback(raw) => match DeepLink::parse(raw) {
                 Ok(DeepLink::Auth(_)) => self.native_event(
                     crate::native_events::NativeEvent::DeepLink {
@@ -547,7 +513,6 @@ impl super::ApplicationView {
     }
 }
 
-/// `getIntegrationInstruction`: the integrations with their own name and logo.
 fn integration(id: &str, colors: &Theme) -> Option<(&'static str, AnyElement)> {
     let logo = |path: &'static str| img(path).size(px(56.)).into_any_element();
     Some(match id {
@@ -645,7 +610,6 @@ impl Render for Instruction {
                 linear_color_stop(colors.card, 0.5),
             ))
             .text_color(colors.foreground)
-            // Shipping makes the whole card a window drag region; its controls stop the drag.
             .on_mouse_down(MouseButton::Left, |_, window, _| {
                 crate::platform::windows::start_window_move(window)
             })
@@ -763,7 +727,6 @@ mod tests {
     use super::*;
     use crate::platform::windows::Frame;
 
-    /// An AppKit-like window: zooming fills the screen and remembers the frame to return to.
     struct FakeWindow {
         frame: Cell<Frame>,
         unzoomed: Cell<Option<Frame>>,
@@ -846,7 +809,6 @@ mod tests {
         assert_eq!(window.frame.get(), card);
         assert!(window.on_top.get());
 
-        // A second hand-off while the card shows must not save the card as the window.
         assert_eq!(frame_to_restore(Some(saved), &window), Some(saved));
         windows::restore_frame(&window, Some(saved));
         assert!(window.is_maximized());

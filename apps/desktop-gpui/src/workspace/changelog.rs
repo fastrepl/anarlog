@@ -1,6 +1,3 @@
-//! Shipping's changelog tab (`changelog/{index,data,source}.tsx`): "What's new in X?", the
-//! release notes styled like `@anlg/changelog`, external links and a close button.
-
 use std::{ops::Range, sync::Arc};
 
 use anlg_http::ANARLOG_USER_AGENT;
@@ -22,13 +19,9 @@ use crate::{
     },
 };
 
-/// The newest `packages/changelog/content/desktop/<version>.md`, bundled by `build.rs`.
 pub const BUNDLED_VERSION: &str = env!("ANLG_CHANGELOG_VERSION");
 const BUNDLED: &str = include_str!(concat!(env!("OUT_DIR"), "/changelog.md"));
 
-/// The release this build is: `APP_VERSION`, which the bundle and updater report and shipping
-/// records as last seen, else `VITE_APP_VERSION`, else the newest bundled notes, as shipping's
-/// changelog plugin picks `latestVersion`.
 pub fn current_version() -> &'static str {
     release_version(option_env!("APP_VERSION"), option_env!("VITE_APP_VERSION"))
 }
@@ -41,8 +34,6 @@ fn release_version(app: Option<&'static str>, vite: Option<&'static str>) -> &'s
         .unwrap_or(BUNDLED_VERSION)
 }
 
-/// Release notes for a version that is not bundled: the raw file or GitHub release body,
-/// `None` when there is none. Tests pass a fixture; the app fetches `url`.
 pub type Fetch = Arc<dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 fn semver(version: &str) -> bool {
@@ -53,7 +44,6 @@ fn semver(version: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `changelog/source.ts`.
 pub fn url(version: &str) -> Option<String> {
     if let Some((release, build)) = version.split_once("-nightly.")
         && semver(release)
@@ -71,7 +61,6 @@ pub fn url(version: &str) -> Option<String> {
     })
 }
 
-/// Fetches `url(version)` on the runtime's service executor.
 pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
     Arc::new(move |version: String| {
         let reply = runtime.abandonable_service(move |_| async move {
@@ -103,7 +92,6 @@ pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
     })
 }
 
-/// `processContent`: the notes without their frontmatter.
 pub fn body(raw: &str) -> &str {
     let trimmed = raw.trim();
     let Some(rest) = trimmed.strip_prefix("---") else {
@@ -140,7 +128,6 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(tag[start..end].to_owned())
 }
 
-/// Markdown with `@anlg/changelog`'s `<banner title variant>` blocks split out.
 fn pieces(content: &str) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut rest = content;
@@ -263,7 +250,6 @@ struct Palette {
 }
 
 impl Palette {
-    /// `text-[#374151] dark:text-[#e7e5e4]`.
     fn strong(&self) -> Hsla {
         if self.dark {
             rgb(0xe7e5e4).into()
@@ -272,7 +258,6 @@ impl Palette {
         }
     }
 
-    /// `text-blue-600 dark:text-blue-400`.
     fn link(&self) -> Hsla {
         if self.dark {
             rgb(0x51a2ff).into()
@@ -317,8 +302,6 @@ fn styled_runs(
         .spans
         .iter()
         .flat_map(|span| {
-            // Keep inline-code padding in the proportional sans font so monospace shaping never
-            // inflates thin spaces into full character cells.
             let pad = if span.code {
                 CODE_PAD.len().min(span.range.len() / 2)
             } else {
@@ -433,7 +416,6 @@ fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElem
         .into_any_element()
 }
 
-/// One block with the component classes of `@anlg/changelog` (`mb-1` blocks, `mt-4` headings).
 fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
     let foreground = palette.colors.foreground;
     match item {
@@ -463,7 +445,6 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
             .flex()
             .flex_col()
             .gap_1()
-            // List items inherit the body's 1.5 line height.
             .line_height(px(24.))
             .children(items.iter().enumerate().map(|(index, item)| {
                 let marker = if *ordered {
@@ -486,7 +467,6 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
                         item.blocks.iter().enumerate().map(|(child, nested)| {
                             let id = format!("{id}-{index}-{child}");
                             match nested {
-                                // A tight list item's text inherits the body line height.
                                 Block::Paragraph(inline) => styled(inline, id, foreground, palette),
                                 nested => block(nested, &id, palette),
                             }
@@ -547,8 +527,6 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
     }
 }
 
-/// Top-level blocks stacked with collapsed CSS margins: 4px after each block, 16px above a
-/// heading that is not first.
 fn blocks(blocks: &[Block], id: &str, palette: &Palette) -> gpui::Div {
     div()
         .flex()
@@ -754,7 +732,6 @@ impl Render for ChangelogView {
                                             )),
                                     ),
                             )
-                            // Spans the heading too, so double-clicking it zooms.
                             .when(in_title_bar, |row| {
                                 row.child(crate::platform::windows::title_area())
                             })
@@ -820,7 +797,6 @@ impl Render for ChangelogView {
 }
 
 impl WorkspaceView {
-    /// The changelog tab's view, kept while the tab renders.
     pub(super) fn changelog(
         &mut self,
         window: &mut Window,
@@ -859,8 +835,6 @@ mod tests {
         assert_eq!(body("- No frontmatter\n"), "- No frontmatter");
     }
 
-    /// A build made with only `APP_VERSION`, as `packaging/bundle.py` documents, records the
-    /// version its bundle reports.
     #[test]
     fn the_release_version_is_the_one_the_bundle_reports() {
         assert_eq!(release_version(Some("1.5.0"), None), "1.5.0");
@@ -925,8 +899,6 @@ mod tests {
         let pad_start = code_start - CODE_PAD.len();
         let pad_end = code_end + CODE_PAD.len();
 
-        // Monospace font override applies only to the inner code text, keeping CODE_PAD in its
-        // own proportional-font runs so monospace cells never inflate surrounding whitespace.
         let blocks = markdown::parse(
             "- Upgrade **Soniox 6** (`stt-rt-v6` live) for 10\u{2009}000 users and (`managed_settings.json`).\n",
         );
@@ -970,9 +942,6 @@ mod tests {
                 .all(|(range, _)| !range.contains(&pad_start) && !range.contains(&code_end))
         );
 
-        // Verify the rendered GPUI scene quads directly against the laid-out code token rects.
-        // GPUI splits each rounded bordered quad into four border/corner strip quads sharing the
-        // same outer `bounds`, so deduplicate by bounds to inspect each painted pill.
         let bullet_bounds = painted.layout.bounds();
         let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
         let mut pills: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
@@ -1027,8 +996,6 @@ mod tests {
             assert!(pill.bottom() <= code_rect.bottom());
         }
 
-        // Dragging across literal thin-space text and inline code preserves literal `\u{2009}`
-        // while stripping synthetic inline-code padding.
         let copy_start = painted.text.find("10\u{2009}000").unwrap();
         let copy_end = painted.text.find("managed_settings.json").unwrap()
             + "managed_settings.json".len()
@@ -1071,8 +1038,6 @@ mod tests {
             .find(|p| p.text.contains("release guide"))
             .expect("paragraph painted");
 
-        // Cross-block drag starting on the heading and ending inside the link copies text
-        // without opening the link.
         let link_start = paragraph.text.find("release guide").unwrap();
         let link_end = link_start + "release guide".len();
         let heading_rect =
@@ -1097,7 +1062,6 @@ mod tests {
             .expect("copied cross-block selection");
         assert_eq!(copied, "Release highlights\nRead the release guide");
 
-        // Dragging within the link itself selects text and does not open the URL.
         let link_left = gpui::point(link_rect.left() + px(1.), link_rect.center().y);
         let link_right = gpui::point(link_rect.right() - px(1.), link_rect.center().y);
         cx.simulate_mouse_down(link_left, MouseButton::Left, gpui::Modifiers::none());
@@ -1108,8 +1072,6 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
-        // Full native two-click sequence (`count 1` down+up then `count 2` down+up) on a link word
-        // selects the word without opening the URL.
         let word_pt = selectable_text::layout_byte_rects(
             &paragraph.layout,
             link_start..link_start + "release".len(),
@@ -1155,7 +1117,6 @@ mod tests {
             Some("release".into())
         );
 
-        // Full native triple-click sequence selects the entire paragraph without opening the URL.
         for count in 1..=3 {
             cx.simulate_event(MouseDownEvent {
                 position: word_pt,
@@ -1186,7 +1147,6 @@ mod tests {
             Some("Read the release guide for details.".into())
         );
 
-        // Plain single-click on the link opens the URL once the double-click window elapses.
         let link_center = link_rect.center();
         cx.simulate_mouse_down(link_center, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(link_center, MouseButton::Left, gpui::Modifiers::none());
@@ -1196,8 +1156,6 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://anarlog.so/docs"));
 
-        // Select-all copies every block including code blocks and banners; Escape clears it so
-        // Copy leaves the clipboard unchanged.
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_keystrokes("secondary-c");
         let all = cx

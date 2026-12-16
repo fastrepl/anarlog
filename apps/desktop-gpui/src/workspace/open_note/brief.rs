@@ -1,8 +1,3 @@
-//! Shipping's pre-meeting brief (`session/insights/pre-meeting.ts`, `past-notes.ts`,
-//! `hooks/useCreatePreMeetingBrief.ts` and `pre-meeting-brief-job.ts`): earlier notes with
-//! the same series, title or people, their saved `key_facts`, and the brief the configured
-//! model streams into an upcoming meeting's empty memo.
-
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock},
@@ -48,7 +43,6 @@ const BRIEF_MAX_OUTPUT_TOKENS: u32 = 512;
 const ERROR: &str = "Could not create the pre-meeting brief. Try again.";
 const EMPTY_MEMO_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
 
-/// Shipping's `useSessionCalendarEvent` (`SESSION_EVENT_MATCH`, `SESSION_EVENT_ORDER`).
 pub(super) const SESSION_EVENT_SQL: &str =
     "SELECT event.id, event.title, event.started_at, event.ended_at,
        event.is_all_day, event.location, event.description, event.participants_json
@@ -89,7 +83,6 @@ pub(super) struct EventParticipant {
     is_current_user: bool,
 }
 
-/// Shipping's `PreMeetingBriefEvent`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct BriefEvent {
     title: String,
@@ -108,7 +101,6 @@ enum Relationship {
     SameSeries,
 }
 
-/// Shipping's `PastSessionNote`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PastNote {
     title: String,
@@ -116,25 +108,20 @@ pub(super) struct PastNote {
     participant_names: Vec<String>,
     source_summary: String,
     relationship: Relationship,
-    /// The saved `key_facts` document, when it was made from the current summaries.
     summary: Option<String>,
     date_ms: i64,
 }
 
-/// What the brief needs about the open note, loaded when it opens.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Brief {
-    /// The linked calendar event (`useSessionCalendarEvent`).
     event: Option<BriefEvent>,
     event_id: Option<Arc<str>>,
-    /// The note's title and people, briefed when there is no calendar event.
     fallback: BriefEvent,
     has_participants: bool,
     notes: Vec<PastNote>,
 }
 
 impl Brief {
-    /// Shipping's `canCreatePreMeetingBrief`.
     pub(super) fn available(&self, now: DateTime<Utc>) -> bool {
         (match &self.event {
             Some(event) => should_show(event, now),
@@ -149,7 +136,6 @@ impl Brief {
     }
 }
 
-/// Explicit lifecycle for a pre-meeting brief streaming into a session's memo.
 #[derive(Default)]
 pub(super) struct BriefJob {
     next_generation: u64,
@@ -446,7 +432,6 @@ async fn load_with_event(
         .await
 }
 
-/// Loads brief sources directly for a calendar event without creating a session row.
 pub(super) async fn load_for_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
@@ -617,7 +602,6 @@ fn title_key(row: &SessionRow) -> String {
     }
 }
 
-/// `event.started_at || created_at` as epoch milliseconds, or 0.
 fn timestamp(row: &SessionRow) -> i64 {
     let value = row.event["started_at"]
         .as_str()
@@ -626,7 +610,6 @@ fn timestamp(row: &SessionRow) -> i64 {
     parse_instant(value).map_or(0, |at| at.timestamp_millis())
 }
 
-/// date-fns `MMM d, yyyy` in local time.
 fn date_label(row: &SessionRow) -> String {
     let value = row.event["started_at"]
         .as_str()
@@ -637,14 +620,12 @@ fn date_label(row: &SessionRow) -> String {
         .unwrap_or_default()
 }
 
-/// Adds `id` unless present, keeping first-seen order like the JavaScript `Set`s shipping uses.
 fn insert<'a>(ids: &mut Vec<&'a str>, id: &'a str) {
     if !ids.contains(&id) {
         ids.push(id);
     }
 }
 
-/// Shipping's `getSessionParticipantIds`: the people other than the note's owner.
 fn participant_ids<'a>(rows: &[&'a ParticipantRow], user: Option<&str>) -> Vec<&'a str> {
     let mut ids = Vec::new();
     for row in rows {
@@ -730,8 +711,6 @@ fn candidates_for_target<'a>(
     found
 }
 
-/// The earlier notes related to `session` by series, title and people, before their summaries
-/// are known (shipping's candidate loop up to `getSessionKeyFactsSource`).
 fn candidates<'a>(
     sessions: &'a [SessionRow],
     participants: &'a [ParticipantRow],
@@ -810,8 +789,6 @@ fn past_notes_from_candidates(
     notes
 }
 
-/// Shipping's `buildPastSessionNotes`: up to eight related earlier notes with summaries, by
-/// relationship then most recent.
 fn past_notes(
     sessions: &[SessionRow],
     participants: &[ParticipantRow],
@@ -835,7 +812,6 @@ fn spaces(text: &str, with: &str) -> String {
     SPACE.replace_all(text, with).into_owned()
 }
 
-/// Shipping's `extractPlainText`: TipTap JSON's text joined by spaces, other text as is.
 fn plain_text(value: &str) -> String {
     fn node_text(node: &Value) -> String {
         match node["text"].as_str().filter(|text| !text.is_empty()) {
@@ -858,7 +834,6 @@ fn plain_text(value: &str) -> String {
     }
 }
 
-/// JavaScript's `slice`-based word truncation, counted in UTF-16 units like shipping.
 fn truncate(text: &str, max: usize, ellipsis: &str) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() <= max {
@@ -876,7 +851,6 @@ fn truncate(text: &str, max: usize, ellipsis: &str) -> String {
     )
 }
 
-/// Shipping's `getSessionKeyFactsSource`: the note's summaries as one plain text.
 fn key_facts_source(summaries: &[(i64, String)]) -> Option<String> {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| regex(r"[`*_~>#]"));
     static LIST: LazyLock<Regex> = LazyLock::new(|| regex(r"(^|\s)([-+]|[0-9]+[.)])\s+"));
@@ -899,7 +873,6 @@ fn key_facts_source(summaries: &[(i64, String)]) -> Option<String> {
     (!text.is_empty()).then(|| truncate(text, MAX_SOURCE_LENGTH, "..."))
 }
 
-/// Shipping's `createSourceHash`: 32-bit FNV-1a over UTF-16 units, in hex.
 fn source_hash(text: &str) -> String {
     let mut hash: u32 = 0x811c9dc5;
     for unit in text.encode_utf16() {
@@ -909,7 +882,6 @@ fn source_hash(text: &str) -> String {
     format!("{hash:x}")
 }
 
-/// Shipping's `compactBriefText`.
 fn compact(value: &str, max: usize) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"<[^>]*>"));
     static URL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)https?://\S+"));
@@ -925,7 +897,6 @@ fn compact(value: &str, max: usize) -> String {
     truncate(spaces(&text, " ").trim(), max, "…")
 }
 
-/// Shipping's `getPreMeetingBriefFacts`: saved key facts, else the summary itself.
 fn facts(note: &PastNote) -> Vec<String> {
     let mut generated: Vec<String> = Vec::new();
     if let Some(summary) = &note.summary {
@@ -951,7 +922,6 @@ fn facts(note: &PastNote) -> Vec<String> {
     }
 }
 
-/// Shipping's `selectBriefSourceNotes`.
 fn source_notes(notes: &[PastNote]) -> Vec<&PastNote> {
     notes
         .iter()
@@ -960,8 +930,6 @@ fn source_notes(notes: &[PastNote]) -> Vec<&PastNote> {
         .collect()
 }
 
-/// Shipping's `shouldShowPreMeetingBrief`: before the start, then until the end (or five
-/// minutes after a start without an end).
 fn should_show(event: &BriefEvent, now: DateTime<Utc>) -> bool {
     if event.is_all_day {
         return false;
@@ -992,7 +960,6 @@ fn participant_names(event: &BriefEvent) -> Vec<String> {
     names
 }
 
-/// `pre-meeting-brief.system.md.jinja`.
 fn system_prompt(language: &str) -> String {
     format!(
         "You write a 20-second pre-meeting brief from the meeting notes and CRM records in the user message only.
@@ -1284,7 +1251,6 @@ async fn fetch_crm_context_with_timeout(
     }
 }
 
-/// `pre-meeting-brief.user.md.jinja` with shipping's `getBriefPromptMeetings` plus CRM context.
 fn user_prompt(event: &BriefEvent, notes: &[&PastNote], crm: &[CrmAttendeeContext]) -> String {
     let title = match event.title.trim() {
         "" => "Untitled",
@@ -1401,7 +1367,6 @@ fn date_label_short(created_at: &str) -> &str {
     }
 }
 
-/// Shipping's zod `briefSchema`.
 fn schema() -> Value {
     json!({
         "type": "object",
@@ -1464,7 +1429,6 @@ fn instruction_leftover(text: &str) -> bool {
     LEFTOVER.is_match(plain.trim())
 }
 
-/// Shipping's `formatPreMeetingBrief` over a (partial) `{opener, bullets}` object.
 fn format_brief(brief: &Value) -> String {
     let opener = sanitize_opener(brief["opener"].as_str().unwrap_or_default());
     let bullets: Vec<String> = brief["bullets"]
@@ -1487,7 +1451,6 @@ fn format_brief(brief: &Value) -> String {
     .join("\n\n")
 }
 
-/// Shipping's `trimPreMeetingBrief`, for a reply that is Markdown instead of the object.
 fn trim_brief(text: &str) -> String {
     static HEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"^#{1,6}\s+(.+)$"));
     static BULLET: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:[-*+]|\d+[.)])\s+(.+)$"));
@@ -1521,8 +1484,6 @@ fn trim_brief(text: &str) -> String {
         .join("\n\n")
 }
 
-/// The object so far in a streamed JSON reply, like the AI SDK's partial output: open strings
-/// and containers close, and a dangling key or comma is dropped.
 fn partial_json(text: &str) -> Option<Value> {
     let mut text = text.trim_start();
     for _ in 0..8 {
@@ -1570,7 +1531,6 @@ fn partial_json(text: &str) -> Option<Value> {
     None
 }
 
-/// The streamed reply as the memo's Markdown so far.
 fn streamed_brief(text: &str) -> String {
     partial_json(text)
         .filter(Value::is_object)
@@ -1578,8 +1538,6 @@ fn streamed_brief(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The finished brief: the object when it matches the schema, else shipping's fallback that
-/// keeps a Markdown reply with exactly three bullets.
 fn final_brief(text: &str) -> Option<String> {
     let valid = serde_json::from_str::<Value>(text).ok().filter(|brief| {
         brief["opener"].is_string()
@@ -1604,8 +1562,6 @@ fn final_brief(text: &str) -> Option<String> {
     (!brief.is_empty()).then(|| brief.to_owned())
 }
 
-/// Shipping's `streamPreMeetingBrief`: the brief's Markdown (`None` when the reply holds no
-/// usable brief), with the reply's text passed to `observe` as it streams.
 pub(super) async fn generate(
     ai: &AiServices,
     session: SessionId,
@@ -1648,10 +1604,6 @@ pub(crate) enum BriefOutcome {
     DeferredMissingClient,
 }
 
-/// Only treats a memo as empty when it is blank text or a recognized empty TipTap/ProseMirror
-/// document (`{"type": "doc", ...}` containing no non-empty paragraphs or non-paragraph nodes).
-/// Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars like `"123"`)
-/// are always preserved as non-empty.
 pub(in crate::workspace) fn is_empty_memo_body(body: &str, body_format: &str) -> bool {
     fn is_empty_paragraph(node: &Value) -> bool {
         let Some(obj) = node.as_object() else {
@@ -2215,10 +2167,6 @@ async fn prepare_brief_for_session_inner(
     .await
 }
 
-/// Prepares a pre-meeting brief for a scheduled calendar event. If the event does not yet have
-/// a linked session, past notes and CRM context are checked and the brief is generated BEFORE
-/// atomically creating the session and writing its brief memo via
-/// `calendar::commit_scheduled_brief_for_event`, avoiding orphan empty notes.
 pub(crate) async fn prepare_brief_for_event(
     runtime: &RuntimeHandle,
     ai: &AiServices,
@@ -2435,7 +2383,6 @@ impl NoteView {
             })
     }
 
-    /// Shipping's `useCreatePreMeetingBrief` `available`.
     fn brief_available(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
@@ -2457,7 +2404,6 @@ impl NoteView {
                 .is_some_and(|brief| brief.available(Utc::now()))
     }
 
-    /// Shipping's `CreateBriefSuggestion`, above the memo's template suggestions.
     pub(super) fn brief_suggestion(
         &self,
         colors: Theme,
@@ -2531,9 +2477,6 @@ impl NoteView {
         )
     }
 
-    /// Stops any active brief without writing to SQLite (for writer pause / window close),
-    /// reverts any uncommitted streaming preview back to an empty memo, and releases only
-    /// [`EditorReadOnlyReason::BriefGenerating`].
     pub(super) fn abort_brief(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.brief_job.take() {
             finish_aborted_brief(job, true, cx);
@@ -2541,9 +2484,6 @@ impl NoteView {
         }
     }
 
-    /// Cancels a streaming brief for any session in `ids` so it stops mutating a deleted or held
-    /// memo, reverting any uncommitted streaming preview when no newer draft is dirty in another
-    /// window and the editor still displays what the brief last previewed.
     pub(super) fn cancel_brief(
         &mut self,
         ids: &[SessionId],
@@ -2560,7 +2500,6 @@ impl NoteView {
         None
     }
 
-    /// Points a running brief at the session's memo editor once it is shown again.
     pub(super) fn adopt_brief_editor(
         &mut self,
         editor: &Entity<EditorPane>,
@@ -2630,7 +2569,6 @@ impl NoteView {
         self.start_brief(Some(current), cx);
     }
 
-    /// Shipping's `createBrief` and `runPreMeetingBriefJob`.
     fn start_brief(&mut self, replacing: Option<String>, cx: &mut Context<Self>) {
         let (Some(session), Some(brief), Some(editor), Some(services)) = (
             self.current.as_ref().map(|s| s.summary.id.clone()),
@@ -2781,8 +2719,6 @@ impl NoteView {
         }
     }
 
-    /// Streams an uncommitted brief preview while generating (`flush == false`) and commits +
-    /// saves the final brief to SQLite once generation succeeds (`flush == true`).
     fn show_brief_for_generation(
         &mut self,
         generation: u64,
@@ -2854,8 +2790,6 @@ impl NoteView {
 
 #[cfg(test)]
 impl NoteView {
-    /// Whether the model and brief reads `show` starts have landed. A model or brief a test
-    /// sets before then is overwritten when they do.
     pub(crate) fn brief_loaded_for_test(&self) -> bool {
         self.model.is_some() && self.brief.is_some()
     }
@@ -2977,8 +2911,6 @@ fn finish_aborted_brief(job: ActiveBrief, rollback: bool, cx: &mut gpui::App) {
     brief_editor(&job.editor, false, cx);
 }
 
-/// While generating, the memo is read-only under [`EditorReadOnlyReason::BriefGenerating`] and
-/// says "Creating brief..." (shipping's `readOnly={isGenerating}` and placeholder).
 fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| {
         editor.set_placeholder(Some(
@@ -3013,7 +2945,6 @@ mod tests {
         let brief = "**Confirm the pricing decision**\n\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
         assert_eq!(shown.last().unwrap(), brief);
         assert_eq!(final_brief(reply).unwrap(), brief);
-        // Shipping's fallback keeps a Markdown reply only with exactly three bullets.
         let markdown = "## Recap:\nConfirm the pricing decision\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
         assert_eq!(final_brief(markdown).unwrap(), brief);
         assert_eq!(final_brief("Confirm pricing\n- One\n- Two"), None);
@@ -3135,8 +3066,6 @@ mod tests {
         assert_eq!(streamed_brief(&streamed.lock().unwrap()), expected);
         let (prompt, structured) = seen.lock().unwrap().clone().unwrap();
         assert!(structured);
-        // The matching-title note leads with its key facts, whose hash shipping computed; the
-        // stale facts fall back to the summary, and the later note is left out.
         assert!(prompt.contains("## Pricing sync (Mar 10, 2026)\n\nParticipants: Ana Lima\n\nAna owns the SKU list\nLegal review closes Friday\n\n"));
         assert!(prompt.contains(
             "## Kickoff (Feb 1, 2026)\n\nParticipants: Ana Lima\n\nKickoff recap: scope agreed"
@@ -3286,7 +3215,6 @@ mod tests {
             note.create_brief(cx);
         });
         assert!(note.read_with(cx, |note, _| note.brief_generating()));
-        // Wait until the initial delta actually streams into the memo before taking the hold.
         for _ in 0..400 {
             cx.run_until_parked();
             if provider.delta.lock().unwrap().is_some()
@@ -3299,7 +3227,6 @@ mod tests {
         assert!(provider.delta.lock().unwrap().is_some());
         assert!(!memo.read_with(cx, |editor, _| editor.is_pristine()));
 
-        // Holding the note (as during deletion) must cancel the job, revert partial content, and block writes.
         let hold = cx.update(|_, cx| NoteHolds::hold(vec![session.clone()], cx));
         for _ in 0..400 {
             cx.run_until_parked();
@@ -3414,7 +3341,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Reload the note with an edit saved from another window and adopt that editor.
         let mut reloaded_doc = open.note.unwrap();
         reloaded_doc.body = json!({"type": "doc", "content": [
             {"type": "paragraph", "content": [{"type": "text", "text": "Send the price sheet"}]}
@@ -3537,8 +3463,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        // 1. Lock the memo with WindowClosing while a brief is streaming; finishing the stream
-        // must NOT write into the memo or strip WindowClosing.
         note.update(cx, |note, cx| {
             note.show(open, cx);
             note.set_content(&session, memo.clone().into(), cx);
@@ -3596,8 +3520,6 @@ mod tests {
             );
         });
 
-        // 2. Pausing writers via `flush_summaries(true)` aborts an active brief without writing
-        // and preserves `WritersPaused` on the memo.
         memo.update(cx, |e, cx| {
             e.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
         });
@@ -3772,8 +3694,6 @@ mod tests {
             }
         };
 
-        // Write an earlier draft, clear it, and save so the memo is pristine while keeping the
-        // earlier draft on its undo stack.
         let earlier_doc = json!({
             "type": "doc",
             "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Earlier memo draft"}]}]
@@ -3826,7 +3746,6 @@ mod tests {
             "partial brief preview must be displayed before aborting"
         );
 
-        // Aborting a streaming preview must restore the original model with its undo history.
         note.update(cx, |note, cx| note.abort_brief(cx));
         drop(tx);
         cx.run_until_parked();
@@ -3840,8 +3759,6 @@ mod tests {
             "aborting a streaming brief preview must preserve prior memo undo history"
         );
 
-        // Clear and save again, then stream and commit a completed brief: Undo once removes the
-        // new brief, and Undo a second time recovers the earlier cleared text.
         memo.update(cx, |editor, cx| editor.replace_content(EMPTY_MEMO_DOC, cx));
         flush_clean(&memo, cx);
         note.update(cx, |note, cx| note.create_brief(cx));
@@ -4327,8 +4244,6 @@ mod tests {
             r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Existing note"}]}]}"#,
             "prosemirror_json"
         ));
-        // Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars)
-        // must never be classified as empty.
         assert!(!is_empty_memo_body(
             r#"{"type":"doc","content":[{"type":"attachment","attrs":{"attachmentId":"att-1","fileName":"deck.pdf"}}]}"#,
             "prosemirror_json"

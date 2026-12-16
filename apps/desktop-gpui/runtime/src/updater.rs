@@ -44,12 +44,10 @@ impl NativeUpdater {
         })
     }
 
-    /// `check` on the caller's Tokio runtime, for a launch that hasn't started the app's runtime.
     pub async fn check_now(&self) -> Result<Option<ResolvedRelease>> {
         self.checker.check().await.map_err(failure)
     }
 
-    /// Bytes an earlier run downloaded, verified again against `release`'s signature.
     pub fn verify(&self, release: ResolvedRelease, bytes: Vec<u8>) -> Result<VerifiedUpdate> {
         updater_core::verify_signature(&bytes, &release.signature, &self.pubkey)
             .map_err(failure)?;
@@ -84,7 +82,6 @@ impl NativeUpdater {
         self.download_with_progress(runtime, release, cancel, |_, _| {})
     }
 
-    /// `download`, reporting each chunk's length and the content length when known.
     pub fn download_with_progress(
         &self,
         runtime: &RuntimeHandle,

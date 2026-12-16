@@ -43,7 +43,6 @@ pub struct CaptureConfig {
     pub retention: Retention,
     pub memo: String,
     pub recovery: Option<RecoveryResolver>,
-    /// Why transcription can't run yet: the meeting is recorded without one, to transcribe later.
     pub setup: Option<super::config::Setup>,
     pub substituted: Option<super::config::Setup>,
 }
@@ -57,7 +56,6 @@ pub enum Phase {
     Failed,
 }
 
-/// Which capture channels the recorder reports working (`None` until it says either way).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
     pub mic: Option<bool>,
@@ -81,29 +79,22 @@ pub struct CaptureUpdate {
     pub changes: SegmentChanges,
     pub revision: u64,
     pub health: Health,
-    /// A non-channel audio error interrupted capture.
     pub audio_interrupted: bool,
     pub transcription: Transcription,
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
-    /// A saved recording whose audio stopped before the end: how far into it, in milliseconds.
     pub audio_stopped_at_ms: Option<u64>,
 }
 
-/// What the capture worker reports to the app, in the order it happened.
 pub enum CaptureEvent {
-    /// The status moved on, with its live segment changes and the recordings still saving.
     Changed(CaptureUpdate, Vec<SessionId>),
-    /// A recording began; `setup` says why it records untranscribed, `substituted` why on-device.
     Started {
         session: SessionId,
         provider: Arc<str>,
         setup: Option<super::config::Setup>,
         substituted: Option<super::config::Setup>,
     },
-    /// A recording saved, with where its audio stopped, or failed at "start", "recording" or
-    /// "finalize"; `background` says a newer recording had started while it saved.
     Ended {
         session: SessionId,
         setup: Option<super::config::Setup>,
@@ -112,36 +103,25 @@ pub enum CaptureEvent {
     },
 }
 
-/// Where a saved recording's audio stopped early, or the stage it failed at and why.
 pub type EndOutcome = std::result::Result<Option<u64>, (&'static str, ServiceError)>;
 
 #[derive(Clone)]
 struct RepairContext {
     recovery: Recovery,
-    /// Independent, cancellable repair handle for inherited targets so slow inherited batch
-    /// requests never hold `recovery`, `job`, or the capture worker at Stop.
     inherited_recovery: Recovery,
-    /// Without one, an incomplete transcript can't be repaired, but chunks are still released.
     resolver: Option<RecoveryResolver>,
     directory: PathBuf,
     started: u64,
-    /// Older chunks below this belong to finished captures, not to a pending target.
     earliest: u64,
-    /// Earlier pending captures in this note; their chunks route to their own transcripts.
     inherited: Vec<CaptureTarget>,
-    /// Whether an earlier retained archive owns this session directory.
     preserve_existing_archive: bool,
     job: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Recordings started without a signed-in library still need one consistent owner.
 const LOCAL_ACCOUNT: &str = "local";
 
-/// Why Record is refused for a note whose recording is starting or listening.
 pub(crate) const ALREADY_RECORDING: &str = "This note is already recording.";
 
-/// Serializes tests that spawn `CaptureService` so `listener-core`'s process-global
-/// `ractor::registry` actor names never collide under parallel `cargo test`.
 #[cfg(test)]
 pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -154,27 +134,15 @@ struct PendingPreparedCleanup {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RepairPass {
-    /// Background repair while capture is still recording; the recorder may not have flushed the
-    /// chunk covering a recent incident yet.
     DuringCapture,
-    /// Final repair after `SessionLifecycleEvent::Inactive` confirmed the recorder stopped and
-    /// flushed all chunks it wrote.
     Finalizing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IncidentKind {
-    /// Transcription/connection/fallback/stall incident where audio capture kept recording;
-    /// finalizing clears once recorded chunks are repaired and no `.part` files remain.
     Transcription,
-    /// Audio storage or channel/stream incident whose coverage must reach the incident timestamp.
     AudioBoundary,
-    /// Recorded audio that failed to be stored: an `AudioBoundary` that an outage ending the
-    /// recording doesn't waive.
     AudioStorage,
-    /// Total audio-source outage (`audio_capture_unavailable` or all channels unavailable), which
-    /// remains unresolved until capture resumes AND audio through the outage is repaired. One that
-    /// never resumes ends the recording where the audio stopped.
     SourceOutage,
 }
 
@@ -187,10 +155,7 @@ enum RepairProgress {
         incident_observed: bool,
         repaired_since_incident: bool,
         require_boundary_coverage: bool,
-        /// When an audio outage that hasn't recovered began, in capture milliseconds.
         source_outage_since: Option<u64>,
-        /// How far repair must reach for audio storage failures, even once an outage ends the
-        /// recording.
         storage_through_ms: u64,
         unfinalized_parts_remain: bool,
     },
@@ -252,8 +217,6 @@ impl RepairProgress {
                 *incident_observed = true;
                 *repaired_since_incident = false;
                 *require_boundary_coverage |= require_boundary;
-                // Counted whatever its order: the writer can fail while flushing audio buffered
-                // before the outage, after the outage was already reported.
                 if kind == IncidentKind::AudioStorage {
                     *storage_through_ms = (*storage_through_ms).max(elapsed_ms);
                 }
@@ -274,9 +237,6 @@ impl RepairProgress {
         }
     }
 
-    /// After a finalizing pass repaired every recorded chunk, an audio outage that never recovered
-    /// leaves nothing to recover unless recorded audio also failed to be stored: the capture
-    /// millisecond it began.
     fn stopped_at(&self) -> Option<u64> {
         match self {
             Self::Pending {
@@ -385,18 +345,14 @@ impl RepairProgress {
     }
 }
 
-/// How a capture is transcribed: audio-only from its start when transcription needs setup,
-/// otherwise as the listener's Active events say.
 #[derive(Clone, Debug)]
 pub enum Transcription {
     AwaitingListener,
     Live,
-    /// Chosen, or fallen back to from live, with why live degraded.
     Batch {
         by_choice: bool,
         degraded: Option<DegradedError>,
     },
-    /// `lost` is when its audio stopped and never came back, in capture milliseconds.
     AudioOnly {
         setup: super::config::Setup,
         lost: Option<u64>,
@@ -416,8 +372,6 @@ impl Transcription {
     }
 }
 
-/// What the listener reports: the requested and current mode with why live degraded, or the
-/// capture millisecond the audio source went away (`None` once it is back).
 enum Listener {
     Mode(TranscriptionMode, TranscriptionMode, Option<DegradedError>),
     Source(Option<u64>),
@@ -500,8 +454,6 @@ impl ActiveCapture {
 
     fn record_incident(&mut self, kind: IncidentKind) {
         let elapsed = self.capture_start.elapsed().as_millis() as u64;
-        // A recording made without transcription has no transcript to repair, only where its
-        // audio stopped.
         if self.transcription.setup().is_some() {
             if kind == IncidentKind::SourceOutage {
                 self.on_listener_mode(Listener::Source(Some(elapsed)));
@@ -512,12 +464,10 @@ impl ActiveCapture {
         self.repair.recovery.incident();
     }
 
-    /// Folds a listener audio or connection error into this capture.
     fn apply_listener_error(&mut self, error: &str, audio: bool) {
         let mut health = self.health;
         if audio && let Some(lost) = update_health(&mut health, error) {
             self.health = health;
-            // A lost channel stays a recovery incident; only its display is a warning.
             if lost {
                 let kind = if health.is_capture_unavailable() {
                     IncidentKind::SourceOutage
@@ -580,8 +530,6 @@ impl ActiveCapture {
         }
     }
 
-    /// The one place the transcription changes. Audio-only keeps its mode, and its first audio
-    /// loss until the audio returns; a mode the listener never reports changes nothing.
     fn on_listener_mode(&mut self, signal: Listener) {
         use Listener::{Mode, Source};
         use TranscriptionMode::{Batch, Live};
@@ -752,15 +700,12 @@ impl Lifecycle {
     }
 }
 
-/// How a recording that was still saving when a newer one started ended.
 #[derive(Clone)]
 pub struct SavedInBackground {
     pub session: SessionId,
     pub error: Option<ServiceError>,
 }
 
-/// Where one capture is. The slot holds the one in front, from Starting to Finalizing; an earlier
-/// one that keeps saving after a newer recording started sits in `finishing`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     Starting,
@@ -769,7 +714,6 @@ enum Stage {
     SavingInBackground,
 }
 
-/// What happens to one capture: listener events, a newer recording's start, and its save.
 enum Event {
     Active {
         requested_transcription_mode: TranscriptionMode,
@@ -777,33 +721,23 @@ enum Event {
         error: Option<DegradedError>,
     },
     Finalizing,
-    /// The listener ended, so saving begins.
     Inactive,
     NewerStart,
-    /// Saving ended with its status and where the audio stopped, or why it failed.
     Finished(Result<(Arc<str>, Option<u64>)>),
     Failed(ServiceError),
 }
 
-/// What the caller does after [`State::on`]. It is moved once, straight out of the lock, so
-/// boxing the capture would only add indirection.
 #[allow(clippy::large_enum_variant)]
 enum Effect {
-    /// The capture still records, so the recorder stops.
     Stop,
-    /// Saving begins from this snapshot.
     Finish(FinishSnapshot),
-    /// The capture left the state; its leases go when the caller drops it.
     Ended(ActiveCapture),
 }
 
 #[derive(Default)]
 struct State {
     lifecycle: Lifecycle,
-    /// Earlier recordings that keep saving after a newer one started.
     finishing: Vec<ActiveCapture>,
-    /// How those ended, newest last, so a quit that waited on them finds each note's last
-    /// failure. Past 16 only those failures stay.
     ended: VecDeque<SavedInBackground>,
     #[cfg(test)]
     reported: usize,
@@ -817,10 +751,8 @@ struct State {
     post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
     #[cfg(test)]
     before_root_start_hook: Option<Box<dyn FnOnce() + Send>>,
-    /// Stops finishing right after the recovery chunks are released, as an app exit would.
     #[cfg(test)]
     exit_after_release: bool,
-    /// Holds the next finish until released, as a slow save would.
     #[cfg(test)]
     finish_gate: Option<oneshot::Receiver<()>>,
 }
@@ -858,8 +790,6 @@ impl State {
                 .any(|active| &active.session == session)
     }
 
-    /// Each note's last background save that failed, oldest first; a later save of the note
-    /// clears it.
     fn failures(&self) -> impl DoubleEndedIterator<Item = &SavedInBackground> {
         self.ended
             .iter()
@@ -888,8 +818,6 @@ impl State {
         }
     }
 
-    /// Claims the slot for a recording in `session`. A note that already records, or still saves
-    /// (Busy), is refused before anything moves.
     fn claim(&mut self, session: &SessionId) -> Result<()> {
         if self.lifecycle.is_active_session(session) && self.lifecycle.phase() != Phase::Finalizing
         {
@@ -898,8 +826,6 @@ impl State {
         if self.is_active(session) {
             return Err(ServiceError::Busy);
         }
-        // Saving the last recording can outlast the gap to the next meeting, so it carries on in
-        // the background instead of holding up the new recording.
         if let Some(capture_id) = self
             .lifecycle
             .active()
@@ -918,7 +844,6 @@ impl State {
         Ok(())
     }
 
-    /// Fails `session`'s start if it is still the one starting, handing back its capture.
     fn fail_start(&mut self, session: &SessionId, error: ServiceError) -> Option<ActiveCapture> {
         let aborted = match std::mem::take(&mut self.lifecycle) {
             Lifecycle::Preparing { session: s, .. } if &s == session => None,
@@ -943,7 +868,6 @@ impl State {
         aborted
     }
 
-    /// Moves the status on and reports it with the live segments that changed.
     fn changed(&mut self, changes: SegmentChanges) {
         self.revision += 1;
         self.report_status(changes);
@@ -961,7 +885,6 @@ impl State {
         }
     }
 
-    /// Moves the status on past `active`, which ended, and reports how.
     fn report_end(&mut self, active: &ActiveCapture, background: bool, outcome: EndOutcome) {
         self.changed(Default::default());
         self.report(CaptureEvent::Ended {
@@ -972,8 +895,6 @@ impl State {
         });
     }
 
-    /// The one place a capture changes stage. An event for a capture that already ended, or one
-    /// its stage doesn't take, is logged and changes nothing.
     fn on(&mut self, capture_id: &str, event: Event) -> Option<Effect> {
         let Some(stage) = self.stage(capture_id) else {
             tracing::debug!(capture_id, "ignored an event for an ended capture");
@@ -1060,7 +981,6 @@ impl State {
                     status: active.status.clone(),
                     error: error.clone(),
                 });
-                // Finalizing that nobody asked for means the recorder ended where it was.
                 let at = match (stage, active.live_at, active.stopped_at) {
                     (Stage::Starting, ..) | (Stage::Finalizing, None, None) => "start",
                     (Stage::Listening, ..) | (Stage::Finalizing, _, None) => "recording",
@@ -1104,7 +1024,6 @@ impl State {
         None
     }
 
-    /// The status now, with `changes` to the live segments.
     fn update(&self, changes: SegmentChanges) -> CaptureUpdate {
         let stalled = self.lifecycle.is_stalled();
         let (session, status, error, audio_stopped_at_ms) = match &self.lifecycle {
@@ -1173,7 +1092,6 @@ impl State {
         }
     }
 
-    /// Takes the capture out of the slot, where [`Self::stage`] found it.
     fn take_front(&mut self) -> ActiveCapture {
         match std::mem::take(&mut self.lifecycle) {
             Lifecycle::Starting(active)
@@ -1228,7 +1146,6 @@ impl ListenerRuntime for Adapter {
     fn emit_capture_lifecycle(&self, event: SessionLifecycleEvent, capture_id: Option<&str>) {
         match &event {
             SessionLifecycleEvent::Finalizing { .. } => {
-                // The recording stopped: nothing may act for it any more, even while it finalizes.
                 finish_recorded(
                     &self.meeting_router,
                     capture_id,
@@ -1247,8 +1164,6 @@ impl ListenerRuntime for Adapter {
                 );
             }
             SessionLifecycleEvent::Active { session_id, .. } => {
-                // Final words can land before the worker takes this event off the queue, so the
-                // capture counts as live from here.
                 let mut state = self
                     .state
                     .lock()
@@ -1403,9 +1318,6 @@ impl ListenerRuntime for Adapter {
     }
 }
 
-/// The listener reports channel health on the audio error channel; shipping folds these into
-/// `captureHealth` (`updateCaptureHealth`) instead of treating them as errors. Returns whether
-/// the signal reports a lost channel, or `None` for anything else.
 fn update_health(health: &mut Health, error: &str) -> Option<bool> {
     match error {
         "audio_capture_ready" => health.unavailable = false,
@@ -1429,10 +1341,6 @@ fn update_health(health: &mut Health, error: &str) -> Option<bool> {
 }
 
 impl Adapter {
-    /// Fails one capture and stops it if it is still recording. A capture that already stopped,
-    /// including one still saving after a newer recording started, only keeps the error, so it
-    /// can never stop the newer recording. A failure that names no capture can't say which
-    /// recording it belongs to, so it is kept for recovery but stops nothing.
     fn fail_capture(&self, capture_id: Option<&str>, error: ServiceError) {
         let Some(capture_id) = capture_id else {
             return self.fail(error);
@@ -1677,8 +1585,6 @@ mod callback_tests {
         assert!(active.error.is_some());
     }
 
-    /// A lifecycle event that names no capture can't say which recording it belongs to, so
-    /// losing one must not stop the recording that runs now.
     #[test]
     fn a_failure_without_a_capture_never_stops_the_current_recording() {
         use futures::FutureExt;
@@ -1712,8 +1618,6 @@ mod callback_tests {
         assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Listening);
     }
 
-    /// Runs one event for the slot's capture through [`State::on`], for the tests that hold only
-    /// the slot.
     impl Lifecycle {
         fn on(
             &mut self,
@@ -1764,7 +1668,6 @@ mod callback_tests {
         }
     }
 
-    /// A capture "cap" in `stage`; one saving in the background has "cap-newer" recording in front.
     fn state_in(stage: Stage, activities: &Activities) -> State {
         let mut state = sync_listening_state(SessionId("note".into()), "cap", activities);
         let active = state.take_front();
@@ -1780,7 +1683,6 @@ mod callback_tests {
         state
     }
 
-    /// A recorder that ends on its own fails the recording; one that was stopped fails its save.
     #[test]
     fn a_recorder_that_fails_while_listening_reports_the_recording_stage() {
         let failed_at = |stopped: bool| {
@@ -1808,8 +1710,6 @@ mod callback_tests {
         assert_eq!(failed_at(true), Some("finalize"));
     }
 
-    /// Every stage against every event, including the pairs a stage ignores: where the capture
-    /// goes, what the caller must do, and what the slot shows after.
     #[test]
     fn capture_stage_transition_table() {
         let event = |name: &str| match name {
@@ -1857,7 +1757,6 @@ mod callback_tests {
                 table.push(format!("{stage:?} + {name} -> {after}, {effect}, {slot:?}"));
             }
         }
-        // A capture saving in the background leaves the newer recording in front as it was.
         let expected = "\
 Starting + Active -> Listening, -, Listening
 Starting + Finalizing -> Finalizing, -, Finalizing
@@ -1896,7 +1795,6 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
     }
 
     impl Transcription {
-        /// Whether the listener last reported live, as the flag this replaced did.
         fn live_active(&self) -> Option<bool> {
             match self {
                 Self::AwaitingListener => None,
@@ -1913,8 +1811,6 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         }
     }
 
-    /// Every transcription state against every listener report, including the ones the listener
-    /// never sends: where the transcription goes, and whether batch left the repair pending.
     #[test]
     fn transcription_mode_follows_listener_events() {
         use TranscriptionMode::{Batch, Live};
@@ -2025,8 +1921,6 @@ AudioOnlyLost + AudioLost -> AudioOnly { setup: Provider, lost: Some(500) }, rep
 AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair complete";
         assert_eq!(table.join("\n"), expected);
 
-        // Reconnecting after a fallback goes live and keeps the repair the fallback left; a report
-        // the listener never sends keeps the mode but still records its error.
         let activities = Activities::default();
         let mut active =
             sync_listening_state(SessionId("note".into()), "cap", &activities).take_front();
@@ -2042,8 +1936,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(active.error.is_some() && active.repair_progress.is_incomplete());
     }
 
-    /// An earlier recording that fails while it saves in the background keeps the failure to
-    /// itself: the newer recording neither stops nor shows it.
     #[test]
     fn a_background_save_failure_never_stops_the_current_recording() {
         use futures::FutureExt;
@@ -2084,8 +1976,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         );
     }
 
-    /// Record for a note that still saves, in front or in the background, is Busy before anything
-    /// moves (#8696): both saving recordings stay where they are.
     #[test]
     fn a_same_note_restart_while_saving_is_busy_and_moves_nothing() {
         let activities = Activities::default();
@@ -2118,8 +2008,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(state.lifecycle.phase(), Phase::Loading);
     }
 
-    /// A stale Record for a note that already records said the runtime's queue was full; it now
-    /// says the note is already recording, and the recording carries on.
     #[test]
     fn a_same_note_start_while_recording_says_it_is_already_recording() {
         let (starting, listening) = (Activities::default(), Activities::default());
@@ -2141,8 +2029,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         }
     }
 
-    /// A quit that waited on a failed background save still sees the failure after the app took
-    /// it and other notes saved since; only a later save of the same note clears it.
     #[test]
     fn a_background_failure_outlives_later_saves_of_other_notes() {
         let (sender, _commands) = mpsc::channel(1);
@@ -2179,8 +2065,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(capture.failed_in_background(&failed).is_none());
     }
 
-    /// A listener event counts only when its capture records the note it names, as before the
-    /// capture stages moved into one transition.
     #[tokio::test]
     async fn a_listener_event_naming_another_note_leaves_the_capture_alone() {
         let directory = tempfile::tempdir().unwrap();
@@ -2246,7 +2130,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(adapter.capture_is_current(&capture.capture_id));
         assert!(!adapter.capture_is_current("stale-capture"));
 
-        // A late event for a different capture must not end the current one.
         adapter.emit_capture_lifecycle(
             SessionLifecycleEvent::Finalizing {
                 session_id: "fixture".into(),
@@ -2296,7 +2179,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             Some("cap-live"),
         );
         std::thread::sleep(Duration::from_millis(20));
-        // The first words arrive before the worker takes the Active event off the queue.
         adapter.emit_data(SessionDataEvent::TranscriptDelta {
             session_id: "fixture".into(),
             delta: Box::new(anlg_listener_core::LiveTranscriptDelta {
@@ -2370,7 +2252,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         .await;
         let (_meeting_runtime, meeting_router) = test_meeting();
         let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
-        // Stop handles this itself when the session ended before it drained the queue.
         let ended = SessionLifecycleEvent::Inactive {
             session_id: "fixture".into(),
             audio_path: None,
@@ -2658,14 +2539,12 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .begin_recording_for_account("acct-1", LOCAL_ACCOUNT, "s1", None)
             .unwrap();
 
-        // Saturate the bounded command queue so normal `stop_capture` returns `Busy`.
         capture.devices().unwrap();
         assert!(matches!(
             capture.stop_capture(active.clone()),
             Err(ServiceError::Busy)
         ));
 
-        // Account switch must still deliver the exact capture-specific stop without dropping it.
         capture.set_account(Some("acct-2".into()));
         let delivered = urgent_rx
             .try_recv()
@@ -2679,7 +2558,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let (meeting_runtime, meeting_router) = test_meeting();
         let session = SessionId("s1".into());
 
-        // Signed-out state accepts LOCAL_ACCOUNT and rejects a signed-in snapshot.
         assert!(
             begin_capture(&meeting_runtime, &meeting_router, &session, "acct-1", None).is_err()
         );
@@ -2694,7 +2572,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(local.account_id, LOCAL_ACCOUNT);
         meeting_router.finish_capture(&local, CaptureEndReason::UserStopped);
 
-        // Switching accounts invalidates an earlier account snapshot before capture starts.
         meeting_runtime.set_account(Some("acct-1".into()));
         meeting_runtime.set_account(Some("acct-2".into()));
         assert!(
@@ -2763,8 +2640,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         }
     }
 
-    /// Mock audio whose captures open but never deliver a frame, so a recording leaves no chunk
-    /// however long it runs.
     struct SilentAudio(anlg_audio_mock::MockAudio);
 
     impl AudioProvider for SilentAudio {
@@ -2903,8 +2778,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let session = SessionId(session_id.as_str().into());
         capture.set_account(Some("acct-1".into()));
 
-        // Switch accounts right after `prepare` commits the transcript & pending marker, before
-        // `RootMsg::StartCapture` is dispatched.
         let switch_capture = capture.clone();
         capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
             switch_capture.set_account(Some("acct-2".into()));
@@ -2928,7 +2801,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "aborted pre-dispatch start must delete unused transcript"
         );
 
-        // Retrying the same note under acct-2 must succeed cleanly.
         capture
             .start(session.clone())
             .unwrap()
@@ -2939,7 +2811,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(active.account_id, "acct-2");
         assert_eq!(active.session_id, session_id);
 
-        // Stop and shut down cleanly.
         capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
@@ -3009,7 +2880,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let session = SessionId(session_id.as_str().into());
         capture.set_account(Some("acct-1".into()));
 
-        // Abort the retry right after `prepare` overwrites the pending marker.
         let switch_capture = capture.clone();
         capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
             switch_capture.set_account(Some("acct-2".into()));
@@ -3087,7 +2957,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         .unwrap();
         let session = SessionId(session_id.as_str().into());
 
-        // Signed out (`None`) reserves the Meet start under `LOCAL_ACCOUNT`.
         assert_eq!(capture.meeting_runtime().account(), None);
         capture
             .meeting_runtime()
@@ -3099,7 +2968,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             )
             .unwrap();
 
-        // Sign-in completes during `prepare` before audio opens.
         let sign_in_capture = capture.clone();
         capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
             sign_in_capture.set_account(Some("acct-signed-in".into()));
@@ -3136,7 +3004,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "aborted local extension start must delete unused transcript"
         );
 
-        // Retrying under the newly signed-in account succeeds cleanly.
         capture
             .start(session.clone())
             .unwrap()
@@ -3194,8 +3061,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let session = SessionId(session_id.as_str().into());
         capture.set_account(Some("acct-1".into()));
 
-        // Switch accounts AFTER the worker's last `is_current` check so `RootActor` refuses
-        // `StartCapture` with `StartSessionError::CaptureEnded` before spawning the recorder.
         let switch_capture = capture.clone();
         capture.state.lock().unwrap().before_root_start_hook = Some(Box::new(move || {
             switch_capture.set_account(Some("acct-2".into()));
@@ -3228,7 +3093,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "RootActor CaptureEnded refusal must delete unused transcript"
         );
 
-        // Retrying the same note under acct-2 must succeed without a duplicate-marker failure.
         capture
             .start(session.clone())
             .unwrap()
@@ -3288,9 +3152,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         )
         .unwrap();
 
-        // 1. Saturate the runtime queue right before `RootActor` rejects with `CaptureEnded`, so
-        // every inline cleanup attempt returns `ServiceError::Busy`. Cleanup must remain pending
-        // and finish in the background once the DB queue drains, allowing retry on the same note.
         let session1 = SessionId(s1.as_str().into());
         capture.set_account(Some("acct-1".into()));
 
@@ -3337,7 +3198,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "RootActor refusing CaptureEnded must not open audio"
         );
 
-        // Drain the DB queue and verify the background worker cleans up the marker & transcript.
         let (release_tx, blocker, fillers) = hold.lock().unwrap().take().unwrap();
         let _ = release_tx.send(());
         blocker.receive().await.unwrap();
@@ -3380,9 +3240,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
-        // 2. Starting a recording on a session with a pending prepared cleanup drains that exact
-        // `(session, transcript)` before `prepare` runs, so retrying succeeds immediately even
-        // before a background timer wakes.
         let session2 = SessionId(s2.as_str().into());
         let stale_t2: Arc<str> = "stale-prepared-t2".into();
         let (s2_insert, t2_insert) = (s2.clone(), stale_t2.clone());
@@ -3468,9 +3325,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
-        // 3. Preserves the `transcriptId` predicate: a pending cleanup for an earlier rejected
-        // transcript must NOT delete a recovery marker belonging to a different transcript (such
-        // as one retained after a startup timeout where a recorder might have started).
         let session3 = SessionId(s3.as_str().into());
         let retained_t3 = "retained-timeout-t3".to_string();
         let (s3_insert, t3_insert) = (s3.clone(), retained_t3.clone());
@@ -3585,7 +3439,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                 None,
                 true,
             );
-            // A lost channel leaves no transcript to repair when none is being made.
             active.record_incident(IncidentKind::AudioBoundary);
             assert!(!active.repair_progress.is_incomplete());
         }
@@ -3917,8 +3770,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .unwrap()
         };
 
-        // Startup turned an unfinished part into a tail the archive never saved, so it's the only
-        // copy of that audio, and a retry still measures it from the attempt's first chunk.
         let tail = audio_dir
             .join("audio-recovery")
             .join(format!("{}-1000-1500-1000.mp3", prepared.started));
@@ -4275,8 +4126,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let (_meeting_runtime, meeting_router) = test_meeting();
         let activities = Activities::default();
 
-        // 1. An incomplete stop still catalogs the retained recording on disk as `processing` so
-        // retention will not remove it before recovery completes.
         let incomplete_state = prepare_listening_state(
             &runtime,
             &session,
@@ -4341,8 +4190,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(row[0]["status"], "processing");
         assert_eq!(row[0]["availability"], "present");
 
-        // Share audio eligibility depends on the cataloged local recording, not transcription
-        // completion, so it already qualifies as soon as cataloging succeeds.
         let query_id = session_id.clone();
         let share_attachments_processing = runtime
             .submit(move |services| async move {
@@ -4374,8 +4221,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(share_audio_before_complete.available);
         assert!(!share_audio_before_complete.included);
 
-        // 2. Clean finalization independently marks transcription complete while keeping the
-        // recording eligible for Share popover's "Share audio" toggle.
         let complete_state = prepare_listening_state(
             &runtime,
             &session,
@@ -4437,8 +4282,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(share_audio.available);
         assert!(!share_audio.included);
 
-        // 3. Manual deletion tombstones `session_attachments`, deletes the file, marks local state
-        // absent, and removes the recording from "Share audio" eligibility.
         super::super::upload::delete_audio(&runtime, audio_dir, session.clone())
             .await
             .unwrap();
@@ -4512,7 +4355,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let audio_bytes = b"ID3-nested-recording-payload";
         std::fs::write(&audio_file, audio_bytes).unwrap();
 
-        // An audio path outside the resolved vault session directory must be rejected.
         let outside_file = dir.path().join("audio.mp3");
         std::fs::write(&outside_file, b"outside-vault-audio").unwrap();
         let (_meeting_runtime, meeting_router) = test_meeting();
@@ -4556,8 +4398,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .unwrap();
         assert_eq!(escaped_count, 0);
 
-        // Finalizing with the nested vault recording catalogs `session_audio` and makes it
-        // shareable via `share_audio_item`.
         let nested_state = prepare_listening_state(
             &runtime,
             &session,
@@ -4708,8 +4548,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert!(!capture.is_active(&session));
         assert!(!(capture.active_probe())());
 
-        // Deliver late/queued Active events for the aborted capture (both tagged and untagged):
-        // neither may resurrect zombie Phase::Listening or block the next start.
         for candidate_id in [Some(aborted_id.clone()), None] {
             handle_lifecycle(
                 &runtime,
@@ -4731,8 +4569,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             assert!(!(capture.active_probe())());
         }
 
-        // Starting a fresh capture on the same session must succeed cleanly and stay immune to
-        // stale lifecycle events carrying the aborted capture's id.
         capture
             .start(session.clone())
             .unwrap()
@@ -4828,8 +4664,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         )
         .unwrap();
 
-        // Trigger 18 consecutive non-CaptureEnded RootActor start failures after PersistenceGroup
-        // membership has been acquired, exceeding the 16-member cap.
         for session_id in &session_ids[..18] {
             let toggle = fail_vault.clone();
             capture.state.lock().unwrap().before_root_start_hook = Some(Box::new(move || {
@@ -4849,7 +4683,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             assert_eq!(capture.take_update(0).phase, Phase::Failed);
         }
 
-        // The 19th start must succeed cleanly instead of being bricked by PersistenceGroup::Busy.
         let final_session = SessionId(session_ids[18].as_str().into());
         capture
             .start(final_session.clone())
@@ -4874,8 +4707,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         runtime.shutdown().await.unwrap();
     }
 
-    /// Back-to-back meetings: Record right after Stop failed with Busy ("queue full") until the
-    /// last recording had finished saving.
     #[tokio::test]
     async fn record_starts_while_the_previous_recording_is_still_saving() {
         use crate::meeting::live::{LiveState, SessionMode};
@@ -4967,7 +4798,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .receive()
             .await
             .unwrap();
-        // A recording that runs long under load has audio to transcribe at Stop.
         let (provider_url, provider) = serve_transcribing_provider().await;
         let recovery = deepgram_resolver(provider_url);
         let batch = batch_fixture_resolver();
@@ -4978,7 +4808,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             Arc::new(DirStorage(dir.path().to_path_buf())),
             Arc::new(move |session| {
                 let config = batch(session);
-                // The first recording has no batch recovery adapter, so its save fails.
                 let recovery = (starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0)
                     .then(|| recovery.clone());
                 Box::pin(async move {
@@ -5000,8 +4829,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         );
         capture.stop_and_wait_settled_for_test().await;
 
-        // The same note saves in the background again, so a quit waiting on it must not see the
-        // earlier failure.
         let saved = record_then_start(&capture, &first, &third).await;
         assert_eq!(saved.session, first);
         assert!(saved.error.is_none(), "{:?}", saved.error);
@@ -5095,8 +4922,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         .unwrap();
         ready.receive().await.unwrap();
 
-        // 1. Zero-chunk stop in batch mode with a configured recovery adapter must finalize to
-        // Phase::Idle rather than stranding the session as incomplete.
         let zero_session_id = format!("s-zero-chunk-{}", uuid::Uuid::new_v4());
         let insert_zero = zero_session_id.clone();
         runtime
@@ -5187,9 +5012,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(zero_markers, 0);
         drop(capture);
 
-        // 2. Exact boundary (`recovered_through == through`) clears incomplete during capture, and
-        // a late incident (`through > gap.end`) clears incomplete once Finalizing drains every
-        // chunk on disk.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server_url = format!("http://{}", listener.local_addr().unwrap());
         let server_task = tokio::spawn(async move {
@@ -5313,7 +5135,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             writer.finalize().unwrap();
         };
 
-        // Chunk ends at exact boundary `gap.end == 1_000 == through_ms`.
         write_wav(&chunks_dir.join(format!("{started}-0-1000-0.mp3")));
         repair_current_once(&runtime, &state, RepairPass::DuringCapture)
             .await
@@ -5330,8 +5151,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "recovered_through == through must clear incomplete"
         );
 
-        // Late incident (`through_ms == 2_500 > gap.end == 2_000`) must still finalize cleanly once
-        // the stopped recorder's final chunk has been repaired.
         write_wav(&chunks_dir.join(format!("{started}-1000-2000-1000.mp3")));
         {
             let mut guard = state.lock().unwrap();
@@ -5456,8 +5275,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let (_meeting_runtime, meeting_router) = test_meeting();
         let activities = Activities::default();
 
-        // 1. With a batch recovery adapter, Finalizing -> matching batch-fallback Active -> Inactive
-        // stays in Finalizing without overwriting its status and repairs the untranscribed chunk.
         let repaired_session = SessionId(format!("s-fin-repair-{}", uuid::Uuid::new_v4()).into());
         let repaired_dir =
             session_directory(&storage.vault_base().unwrap(), &repaired_session).unwrap();
@@ -5566,8 +5383,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(snapshot.words.len(), 1);
         assert_eq!(snapshot.words[0].text.trim(), "repaired");
 
-        // 2. Without a batch recovery adapter, the same ordering fails finalization and preserves
-        // both the untranscribed audio chunk and the recovery marker rather than releasing them.
         let preserved_session =
             SessionId(format!("s-fin-preserve-{}", uuid::Uuid::new_v4()).into());
         let preserved_dir =
@@ -5656,8 +5471,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
     type SentryReports = Arc<std::sync::Mutex<Vec<::sentry::protocol::Event<'static>>>>;
 
-    /// A hub of the test's own, bound with `SentryFutureExt::bind_hub`, so reports from other
-    /// tests running at the same time never reach this test's sink.
     fn capture_sentry_reports() -> (SentryReports, Arc<::sentry::Hub>) {
         let reports = SentryReports::default();
         let sink = reports.clone();
@@ -5675,7 +5488,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         (reports, hub)
     }
 
-    /// A batch provider that answers every request with 503 once it has read the body.
     async fn serve_unavailable_provider() -> (String, tokio::task::JoinHandle<()>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -5709,7 +5521,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         (url, task)
     }
 
-    /// A batch provider that answers every request with a one-word Deepgram transcript.
     async fn serve_transcribing_provider() -> (String, tokio::task::JoinHandle<()>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -6070,7 +5881,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                 .map(String::as_str),
             Some("inherited_repair")
         );
-        // The repair runs on the current provider settings, not the earlier capture's provider.
         assert_eq!(reports[0].tags.get("anarlog.stt.provider.name"), None);
         assert_eq!(
             reports[0].tags.get("error.code").map(String::as_str),
@@ -6301,8 +6111,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             let mut guard = state.lock().unwrap();
             let active = guard.lifecycle.active_mut().unwrap();
             active.repair.resolver = Some(resolver);
-            // Simulate 15 s elapsed when the watchdog reports audio_capture_unavailable after
-            // frames stopped at 10 s.
             active.capture_start = Instant::now()
                 .checked_sub(Duration::from_secs(15))
                 .unwrap_or_else(Instant::now);
@@ -6521,8 +6329,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let (_meeting_runtime, meeting_router) = test_meeting();
         let activities = Activities::default();
 
-        // 1. DuringCapture finishes to the incident boundary BEFORE Stop while a same-capture
-        // `.part` exists: Stop must still scan for `.part` files and preserve the recovery marker.
         let session_a = SessionId(format!("s-part-before-stop-{}", uuid::Uuid::new_v4()).into());
         let dir_a = session_directory(&storage.vault_base().unwrap(), &session_a).unwrap();
         let chunks_a = dir_a.join("audio-recovery");
@@ -6610,9 +6416,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "Stop must preserve capture_lifecycle_pending when a same-capture .part remains after DuringCapture completed"
         );
 
-        // 2. DuringCapture finishes to the incident boundary WHILE Finalizing waits on `repair.job`,
-        // followed by a stray DuringCapture pass and Stop: Finalizing must still detect the `.part`,
-        // preserve `is_incomplete() == true`, and keep the recovery marker.
         let session_b = SessionId(format!("s-part-during-stop-{}", uuid::Uuid::new_v4()).into());
         let dir_b = session_directory(&storage.vault_base().unwrap(), &session_b).unwrap();
         let chunks_b = dir_b.join("audio-recovery");
@@ -6699,7 +6502,6 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             "Finalizing must preserve is_incomplete() when a same-capture .part exists after DuringCapture resolves"
         );
 
-        // A stray DuringCapture pass after Finalizing observed unfinalized parts cannot clear it.
         repair_current_once(&runtime, &state_b, RepairPass::DuringCapture)
             .await
             .unwrap();
@@ -6768,9 +6570,6 @@ struct UrgentStop {
     reply: Option<oneshot::Sender<Result<bool>>>,
 }
 
-/// What in-process tests record meetings with: `audio` instead of this computer's microphone
-/// and speakers, and provider keys from settings alone instead of the OS keychain. Set before the
-/// main window opens; debug builds only, so shipping always uses the real devices and keychain.
 #[cfg(debug_assertions)]
 #[derive(Clone)]
 pub struct TestCapture {
@@ -6831,8 +6630,6 @@ impl CaptureService {
         let meeting_runtime = MeetingRuntime::new(staging_root);
         let meeting_router = MeetingAudioRouter::new(audio, meeting_runtime.clone());
 
-        // Weak sender: the router is owned by the worker, so a strong sender would prevent the
-        // command channel from closing when the last `CaptureService` handle drops.
         let helper_stops = urgent_stops.downgrade();
         meeting_router.on_helper_end(move |capture, reason| {
             tracing::info!(?reason, "meeting_capture_ended_by_helper");
@@ -7101,9 +6898,6 @@ impl CaptureService {
             .unwrap_or_else(|| LOCAL_ACCOUNT.to_string())
     }
 
-    /// Updates the signed-in account on the meeting runtime; signing out or switching accounts
-    /// ends any active recording for the previous account, delivering the capture-specific stop
-    /// even when the bounded command queue is saturated.
     pub fn set_account(&self, account_id: Option<String>) {
         let account_id = account_id.filter(|id| !id.is_empty());
         if let Some(capture) = self.meeting_router.set_account(account_id) {
@@ -7115,9 +6909,6 @@ impl CaptureService {
         }
     }
 
-    /// Delivers an automatic capture-specific stop without being dropped by a full bounded
-    /// command queue, preserving the capture-ID check so delayed stops cannot affect a later
-    /// recording.
     pub fn enqueue_urgent_stop(&self, capture: CaptureIdentity) {
         let _ = self.urgent_stops.send(UrgentStop {
             capture,
@@ -7125,9 +6916,6 @@ impl CaptureService {
         });
     }
 
-    /// Like [`Self::stop_capture`], but routes through the unbounded urgent-stop channel so
-    /// automatic extension stops (such as tab detach or confirmation failure) still land when the
-    /// bounded command queue is saturated.
     pub fn stop_capture_reliable(
         &self,
         capture: CaptureIdentity,
@@ -7182,8 +6970,6 @@ impl CaptureService {
         Ok(receive)
     }
 
-    /// Holds the next recording's save until the returned sender fires or drops, as a slow save
-    /// would.
     #[cfg(test)]
     pub(crate) fn hold_finish(&self) -> oneshot::Sender<()> {
         let (release, gate) = oneshot::channel();
@@ -7218,8 +7004,6 @@ impl CaptureService {
         Ok(receive)
     }
 
-    /// Once the worker reaches this request, after any start queued before it, stops the capture
-    /// in front if it belongs to one of these notes, and leaves any other note's capture alone.
     pub fn stop_sessions(&self, sessions: Vec<SessionId>) -> Result<oneshot::Receiver<Result<()>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
@@ -7256,7 +7040,6 @@ impl CaptureService {
         let state = self.state.clone();
         Arc::new(move || {
             let Ok(state) = state.lock() else {
-                // Treat a poisoned lock conservatively as active so destructive model actions stay blocked.
                 return true;
             };
             state.lifecycle.is_busy() || !state.finishing.is_empty()
@@ -7270,7 +7053,6 @@ impl CaptureService {
             .is_active(session)
     }
 
-    /// Earlier recordings still saving after a newer one started.
     pub fn saving_in_background(&self) -> Vec<SessionId> {
         let state = self
             .state
@@ -7283,7 +7065,6 @@ impl CaptureService {
             .collect()
     }
 
-    /// Why one of `sessions` failed to save in the background, if its last save there did.
     pub fn failed_in_background(&self, sessions: &[SessionId]) -> Option<ServiceError> {
         let state = self
             .state
@@ -7296,7 +7077,6 @@ impl CaptureService {
             .and_then(|saved| saved.error.clone())
     }
 
-    /// How earlier recordings that saved in the background ended, since the last call.
     #[cfg(test)]
     pub(crate) fn take_saved_in_background(&self) -> Vec<SavedInBackground> {
         let mut state = self
@@ -7315,7 +7095,6 @@ impl CaptureService {
         saved
     }
 
-    /// What the worker reports from its start, its status first; only the first caller gets it.
     pub fn events(&self) -> Option<futures::channel::mpsc::UnboundedReceiver<CaptureEvent>> {
         self.state
             .lock()
@@ -7324,7 +7103,6 @@ impl CaptureService {
             .take()
     }
 
-    /// The status now. Live segment changes reach the app only through [`Self::events`].
     pub fn take_update(&self, _after: u64) -> CaptureUpdate {
         self.state
             .lock()
@@ -7333,7 +7111,6 @@ impl CaptureService {
     }
 }
 
-/// `error_code` names the failed step where the call site knows it better than the error does.
 fn report_start_failure(
     stage: &'static str,
     error_code: Option<&'static str>,
@@ -7467,7 +7244,6 @@ fn begin_capture(
     match attempt() {
         Ok(capture) => Ok(capture),
         Err(MeetingError::CaptureActive) if extension_start.is_none() => {
-            // A stale capture the recorder no longer runs must not block the next user recording.
             if let Some(stale) = meeting_runtime.active() {
                 meeting_router.finish_capture(&stale.identity, CaptureEndReason::CaptureFailed);
             }
@@ -7636,11 +7412,7 @@ async fn start(
         let has_calendar_event = prepared.has_calendar_event;
         let previous_marker = prepared.previous_marker;
         let preserve_existing_archive = prepared.preserve_existing_archive;
-        // The recorder stamps recovery chunks with the marker's start time so recovery can match a
-        // chunk to its attempt even when the wall clock moves between attempts.
         config.params.capture_started_at_ms = Some(started);
-        // Tell listener-core when an earlier retained recording owns the shared archive so a
-        // "Don't save" retry never writes `.delete-audio-on-stop` or unlinks the archive at stop.
         config.params.preserve_existing_archive = preserve_existing_archive;
         let earliest = prepared
             .inherited
@@ -7816,9 +7588,6 @@ async fn start(
                     transcript.clone(),
                     Duration::from_secs(5),
                 ));
-                // Process inherited chunks on an independent, cancellable task that never holds the
-                // current attempt's repair lock or the capture worker. Stop cancels it immediately and
-                // leaves any remaining or failed inherited chunks in the marker for startup recovery.
                 if !repair_context.inherited.is_empty() && repair_context.resolver.is_some() {
                     let inherited_runtime = runtime.clone();
                     let inherited_state = shared.clone();
@@ -7876,8 +7645,6 @@ async fn start(
                 Ok(())
             }
             Err(anlg_listener_core::StartSessionError::CaptureEnded) => {
-                // Release capture and persistence membership before deleting the prepared transcript,
-                // while holding the session's activity lease until cleanup finishes.
                 let detached = shared
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
@@ -8075,9 +7842,6 @@ pub(super) async fn prepare_at(
             inherited_entries.sort_by_key(|(_, target)| target.started);
         }
         let mut started = now;
-        // Guarantee a distinct chunk stamp even if the wall clock steps back to the exact same
-        // millisecond as a still-pending attempt or an existing recovery chunk on disk, while
-        // keeping the 4-part numeric chunk filename format downgrade-compatible with stable builds.
         while occupied_stamps.contains(&started) {
             started = started
                 .checked_add(1)
@@ -8102,8 +7866,6 @@ pub(super) async fn prepare_at(
         if audio_only {
             marker["audioOnly"] = json!(true);
         }
-        // Recovery keeps an archive holding audio recorded without transcription out of
-        // retention even when the capture stopped before cataloging it.
         if audio_only || previous_untranscribed {
             marker["untranscribedAudio"] = json!(true);
         }
@@ -8277,8 +8039,6 @@ fn enqueue_pending_prepared_cleanup(
     });
 }
 
-/// Drains any deferred prepared-start cleanup for `session` before preparing a new recording on it,
-/// keeping the `transcriptId`-scoped check intact so an unrelated recovery marker is untouched.
 async fn drain_pending_prepared_cleanups(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -8324,11 +8084,6 @@ async fn drain_pending_prepared_cleanups(
     Ok(())
 }
 
-/// Transactionally removes the pending marker (or restores any prior pending marker) and unused
-/// transcript created by `prepare` when a start is rejected before spawning a recorder. If the
-/// database queue is saturated (`Busy`), keeps this exact `(session, transcript)` cleanup pending
-/// in the background until the database accepts it (or the runtime closes) and drains it before any
-/// new `prepare` on the same session.
 async fn cleanup_prepared_start(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -8373,8 +8128,6 @@ async fn cleanup_prepared_start(
     }
 }
 
-/// Saving a stopped recording can take minutes, so it runs beside the worker's command loop
-/// and a new recording can start meanwhile.
 async fn dispatch_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -8407,7 +8160,6 @@ async fn dispatch_lifecycle(
     Ok(())
 }
 
-/// Only a finish fails, and [`finish`] reports its failures, so callers may drop the result.
 async fn handle_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -8419,7 +8171,6 @@ async fn handle_lifecycle(
     let (SessionLifecycleEvent::Active { session_id, .. }
     | SessionLifecycleEvent::Finalizing { session_id }
     | SessionLifecycleEvent::Inactive { session_id, .. }) = &event;
-    // An event never counts for another note's capture; State::on logs one for an ended capture.
     let Some(capture_id) = capture_id.filter(|capture_id| {
         shared
             .lock()
@@ -8601,7 +8352,6 @@ async fn finish(
     .map_err(|error| match error {
         FinishError::Reported(error) => error,
         FinishError::Unreported(error) => {
-            // A cancelled finish isn't a failure, and quit reports one it interrupted.
             if !matches!(error, ServiceError::Cancelled | ServiceError::Closed) {
                 tracing::error!(%error, "capture_finish_failed");
             }
@@ -8609,7 +8359,6 @@ async fn finish(
         }
     });
     if let Err(ref error) = result {
-        // A capture that fails to finish must not stay busy or retain its activity/persistence leases.
         let ended = shared
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -8622,7 +8371,6 @@ async fn finish(
     result
 }
 
-/// A failed finish, and whether `emit_capture_finish_events` already reported it.
 enum FinishError {
     Reported(ServiceError),
     Unreported(ServiceError),
@@ -8645,8 +8393,6 @@ async fn finish_inner(
     error: Option<String>,
     snapshot: &FinishSnapshot,
 ) -> std::result::Result<(), FinishError> {
-    // Cancel any in-flight background inherited repair immediately so Stop never waits on slow
-    // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
     let session = SessionId(session_id.as_str().into());
     snapshot.retirer.retire().await?;
@@ -8719,12 +8465,10 @@ async fn finish_inner(
     }
     snapshot.repair.inherited_recovery.stop().await;
     snapshot.repair.recovery.stop().await;
-    // An outage that never recovered leaves nothing to repair, so what was recorded is kept.
     let (incomplete, audio_stopped_at_ms) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         match state.capture_mut(&snapshot.capture_id) {
             Some(active) => {
-                // Unfinished parts keep an audio-only capture for recovery, as they do others.
                 let stopped_at = match active.transcription {
                     Transcription::AudioOnly { lost, .. } => {
                         lost.filter(|_| !active.repair_progress.is_incomplete())
@@ -8745,7 +8489,6 @@ async fn finish_inner(
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
         return Err(FinishError::Reported(failure(error)));
     }
-    // Without a transcript, the recovery chunks are the only copy until the archive is cataloged.
     if snapshot.transcription.setup().is_some() && !audio_cataloged {
         let error = "Recording stopped before its audio was saved; it is kept for recovery.";
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
@@ -8767,17 +8510,12 @@ async fn finish_inner(
         .iter()
         .map(|target| target.transcript.clone())
         .collect();
-    // An earlier retained attempt owns the shared archive; a "Don't save" retry must not delete
-    // it. Only the retry's own recovery chunks go (released above).
     let settles_retained_inherited = snapshot
         .repair
         .inherited
         .iter()
         .any(|target| target.retained);
     let preserve_archive = snapshot.repair.preserve_existing_archive || settles_retained_inherited;
-    // "Don't save" counts as saved only once its audio is gone. Earlier pending audio keeps the
-    // shared archive until startup recovery finishes it.
-    // Invalidate in-flight restores before unlinking local audio.
     if !snapshot.retained && !unresolved && !preserve_archive {
         let _audio_guard = snapshot.audio_locks.lock(session.0.as_ref()).await;
         let eviction_sha = super::upload::resolve_session_audio_eviction_sha(
@@ -8805,14 +8543,9 @@ async fn finish_inner(
                 .await?;
         }
     }
-    // Defense-in-depth: clear any legacy deletion marker left alongside a retained archive.
     if preserve_archive {
         let _ = remove_delete_on_stop(snapshot.repair.directory.clone()).await?;
     }
-    // Only mark the primary session audio catalog row complete when this finish finalized the
-    // current retained archive or settled a pending retained attempt that owned it — never merely
-    // because an older (for example, discarded) archive on disk was preserved.
-    // Audio recorded without transcription stays `processing`, so retention keeps it until then.
     if snapshot.transcription.setup().is_none()
         && (validated_audio.is_some() || settles_retained_inherited)
         && !unresolved
@@ -8918,8 +8651,6 @@ async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) 
     .await
 }
 
-/// Repairs only the active capture's chunks. Inherited targets run on a separate, cancellable
-/// background task so slow or failing inherited batch requests never delay current repair or Stop.
 async fn repair_current_once(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -9014,8 +8745,6 @@ async fn repair_capture_once(
         };
         let mut cursor: Option<(u64, u64)> = None;
         loop {
-            // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
-            // hide the current capture's later chunks.
             let chunks = Recovery::chunks_after(repair.directory.clone(), cursor).await?;
             if chunks.is_empty() {
                 break;
@@ -9077,9 +8806,6 @@ async fn repair_capture_once(
     Ok(())
 }
 
-/// Repairs and releases recovery chunks every `interval` while `capture` records. A failed pass
-/// ends it: rerunning the same chunk fails the same way for the rest of the recording, so the error
-/// stays on the capture and the finalizing pass at stop transcribes what remains once.
 async fn repair_while_capturing(
     runtime: RuntimeHandle,
     shared: Arc<Mutex<State>>,
@@ -9116,8 +8842,6 @@ async fn repair_while_capturing(
     }
 }
 
-/// Best-effort, cancellable background repair for inherited targets while a retry is recording.
-/// Chunks it cannot transcribe stay in the marker for startup recovery.
 async fn repair_inherited_once(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -9157,7 +8881,6 @@ async fn repair_inherited_once(
             let Some(target) = resolve_chunk_target(&chunk, primary, &repair.inherited) else {
                 continue;
             };
-            // Audio recorded without transcription stays with the marker for startup recovery.
             if target.transcript == primary.transcript || target.audio_only.is_some() {
                 continue;
             }
@@ -9208,9 +8931,6 @@ async fn repair_inherited_once(
     }
 }
 
-/// Shipping's `createCaptureAudioRecovery`: a complete capture releases each recovery chunk once
-/// its speech is persisted, and the rest after its final flush (`settled`). Incomplete captures
-/// keep theirs for `repair_current_once`.
 async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()> {
     let capture_id = shared
         .lock()
@@ -9282,16 +9002,12 @@ pub(super) async fn release_attempt_chunks(
         .unwrap_or(primary.started.max(0) as u64);
     let mut cursor: Option<(u64, u64)> = None;
     loop {
-        // Page with a cursor so a full page of inherited-owned chunks cannot hide the current
-        // capture's chunks on later pages. Examined chunks are never re-read.
         let chunks = Recovery::chunks_after(directory.to_path_buf(), cursor).await?;
         if chunks.is_empty() {
             return Ok(());
         }
         for chunk in chunks {
             cursor = Some((chunk.capture_started_at, chunk.start_ms));
-            // Classify by the owning target, not by start time alone: a backward clock
-            // adjustment can make an inherited chunk's start land after the current one.
             match resolve_chunk_target(&chunk, primary, inherited) {
                 Some(target) if target.transcript == primary.transcript => {
                     if !settled && chunk_interval(&chunk, primary.started).end > through {
@@ -9299,11 +9015,8 @@ pub(super) async fn release_attempt_chunks(
                     }
                     release(directory, chunk.id).await?;
                 }
-                Some(_) => {
-                    // An inherited target still owns this chunk; keep it for its own transcript.
-                }
+                Some(_) => {}
                 None if chunk.capture_started_at < earliest => {
-                    // Older than every known pending capture: a leftover from a finished one.
                     release(directory, chunk.id).await?;
                 }
                 None => {}

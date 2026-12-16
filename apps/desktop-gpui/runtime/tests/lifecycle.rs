@@ -76,7 +76,6 @@ async fn a_schema_from_a_newer_app_is_rejected_before_bootstrap() {
     assert!(blocked.shutdown().await.is_err());
 }
 
-/// Most CloudSync users' `app.db` ran sqlite-sync; its triggers need the extension loaded.
 #[tokio::test]
 async fn shipping_data_with_sqlite_sync_state_opens_in_place() {
     let dir = tempfile::tempdir().unwrap();
@@ -119,9 +118,6 @@ async fn shipping_data_with_sqlite_sync_state_opens_in_place() {
     runtime.shutdown().await.unwrap();
 }
 
-/// An update relaunch starts this app while the replaced one still holds its locks, and a
-/// "Start fresh" the shipping app requested moves the database aside like shipping does.
-/// Staging shares its database with no other channel, yet its app holds its own lock too.
 #[tokio::test]
 async fn shipping_data_waits_for_the_replaced_app_then_applies_its_reset() {
     let dir = tempfile::tempdir().unwrap();
@@ -163,8 +159,6 @@ async fn shipping_data_waits_for_the_replaced_app_then_applies_its_reset() {
     runtime.shutdown().await.unwrap();
 }
 
-/// Quitting while the replaced app still holds the profile ends the wait at once, without
-/// opening the database or applying its reset.
 #[tokio::test]
 async fn quitting_while_waiting_for_the_replaced_app_stops_without_opening() {
     let dir = tempfile::tempdir().unwrap();
@@ -197,9 +191,6 @@ async fn quitting_while_waiting_for_the_replaced_app_stops_without_opening() {
     assert!(!dir.path().join("app.db").exists());
 }
 
-/// Notes shipping has yet to move from an older storage folder keep the library closed: nothing
-/// is opened, reset, moved or marked. Once shipping has moved them, the library opens and the
-/// takeover is recorded.
 #[tokio::test]
 async fn shipping_data_with_an_unfinished_storage_move_stays_closed_and_untouched() {
     let dir = tempfile::tempdir().unwrap();
@@ -247,7 +238,6 @@ async fn shipping_data_with_an_unfinished_storage_move_stays_closed_and_untouche
     assert!(custom.join("sessions/s1/audio.wav").exists());
     drop(runtime);
 
-    // What shipping's consolidation leaves once it has moved the notes.
     std::fs::write(base.join("global.json"), "{}").unwrap();
     let (runtime, ready) = start();
     ready.receive().await.unwrap();
@@ -258,8 +248,6 @@ async fn shipping_data_with_an_unfinished_storage_move_stays_closed_and_untouche
     runtime.shutdown().await.unwrap();
 }
 
-// Service jobs hold their own database sender, so dropping the last handle has to request
-// shutdown itself, or the runtime keeps running and its profile stays locked.
 #[tokio::test]
 async fn dropping_the_last_handle_releases_the_profile_while_a_service_waits() {
     let dir = tempfile::tempdir().unwrap();
@@ -552,8 +540,6 @@ async fn document_watch_deduplicates_unrelated_writes_and_stamps_monotonic_obser
     assert!(initial_seq > doc_a.observed_seq.unwrap());
     let before_watch_seq = watch.0.snapshots.borrow().sequence;
 
-    // Editing another document in `session_documents` must be deduplicated without waking or
-    // advancing `sequence` / `observed_seq`, verified after the refresh deterministically completes.
     let before_refreshes = watch.refresh_count();
     runtime
         .save_document(SaveDocument {
@@ -577,9 +563,6 @@ async fn document_watch_deduplicates_unrelated_writes_and_stamps_monotonic_obser
     assert_eq!(watch.0.snapshots.borrow().sequence, before_watch_seq);
     assert_eq!(watch.0.snapshots.borrow().observed_seq, Some(initial_seq));
 
-    // Coalesced A -> B -> A before a watch refresh runs: the watch reads identical rows [A]
-    // compared to cached [A], yet must still publish a newer observed_seq (> saved_b) because
-    // this watched document had a newer runtime observation since the last publish.
     let (gate_entered_tx, gate_entered_rx) = oneshot::channel::<()>();
     let (gate_release_tx, gate_release_rx) = oneshot::channel::<()>();
     let gate = runtime
@@ -636,8 +619,6 @@ async fn document_watch_deduplicates_unrelated_writes_and_stamps_monotonic_obser
     assert!(watched_coalesced_a.same_revision_content(&doc_a));
     assert!(watched_coalesced_a.observed_seq.unwrap() > coalesced_b.observed_seq.unwrap());
 
-    // Updating the watched document produces strictly increasing observed_seq across save,
-    // watch, load, revert, tombstone absence, and restore.
     let saved_b = runtime
         .save_document(SaveDocument {
             base: watched_coalesced_a.clone(),

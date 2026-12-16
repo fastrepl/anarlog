@@ -1,7 +1,3 @@
-//! Anarlog Camera (`anlg-camera-watermark-core`) host for GPUI: preference path resolution,
-//! lifecycle wiring, GPUI global access for Preferences, and guidance toast copy matching
-//! `apps/desktop/src/services/camera-guidance.tsx`.
-
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -17,9 +13,6 @@ use crate::application::toasts::{self, Toast};
 
 const APP_STORE_IDENTIFIER: &str = "com.hyprnote.desktop";
 
-/// Preference file path matching shipping's `app.path().app_data_dir()/camera-watermark.json`
-/// for channel-storage runs, or `<storage_root>/camera-watermark.json` for sandbox / `--profile`
-/// runs (even when launched from a packaged channel binary).
 pub fn prefs_path(
     storage_channel: Option<Channel>,
     storage_root: Option<&Path>,
@@ -65,7 +58,6 @@ pub fn guidance_toast_id(guidance: &CameraGuidance) -> String {
     )
 }
 
-/// Exact guidance copy from `apps/desktop/src/services/camera-guidance.tsx`.
 pub fn guidance_message(guidance: &CameraGuidance) -> String {
     guidance_message_for_locale(guidance, crate::i18n::SOURCE_LOCALE)
 }
@@ -150,7 +142,6 @@ mod tests {
     #[test]
     fn prefs_path_keeps_explicit_profile_isolated_from_channel_storage() {
         let profile = tempfile::tempdir().unwrap();
-        // Explicit `--profile` sets `storage_channel = None` even on a Stable binary.
         assert_eq!(
             prefs_path(None, Some(profile.path())),
             Some(profile.path().join(PREFS_FILE))
@@ -164,7 +155,6 @@ mod tests {
             assert!(!stable.starts_with(profile.path()));
         }
 
-        // CameraService keeps preferences inside `--profile` even when package_channel is Stable.
         let (service, _rx) = CameraService::new(Some(Channel::Stable), None, Some(profile.path()));
         service.watermark().set_auto_switch(false).unwrap();
         assert!(profile.path().join(PREFS_FILE).is_file());
