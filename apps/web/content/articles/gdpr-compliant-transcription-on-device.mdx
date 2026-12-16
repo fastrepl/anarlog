@@ -54,7 +54,7 @@ Walk the stages, not the marketing word "on-device":
 
 Anarlog documents this split on the [data-and-privacy](https://docs.anarlog.so/data-and-privacy) page and the [offline](https://docs.anarlog.so/offline) page. A hosted Transcription provider is sent the audio it needs for a transcript. If Intelligence is hosted, that provider is sent the transcript text plus the prompt for the recap or chat turn. [Cloud API & Connectors](https://docs.anarlog.so/data-and-privacy), when enabled, uploads a server-readable duplicate covering the meeting title, the memo, the recap, attendees, action items, and the transcript.
 
-Hosted Anarlog Cloud is operated in the US. Fastrepl does not offer a certified European cloud SKU. If any of those hosted hops is on, "the audio never leaves the laptop" is the wrong sentence.
+Hosted Anarlog Cloud is operated in the US. Fastrepl does not offer a certified European cloud SKU. If any of those hosted hops is on, "meeting content never leaves the laptop" is the wrong sentence. Hosted Intelligence takes transcript text, not the recording.
 
 ## Do you still need a DPA if transcription runs on the device?
 
@@ -134,7 +134,7 @@ Do not query `app.db` while the app is running. The packet and the [privacy docs
 
 ## How do you set up transcription that keeps audio on the laptop in Anarlog?
 
-**Only a fully local configuration keeps meeting audio on the laptop.** On-device speech-to-text is built in on Apple Silicon Macs. Windows, Linux, and Intel Macs do not have that built-in path. Pair local transcription with local intelligence, then turn off the hosted hops.
+**Local STT can keep the recording on the laptop. A fully local configuration is what keeps meeting content there too.** On-device speech-to-text is built in on Apple Silicon Macs. Windows, Linux, and Intel Macs do not have that built-in path. Pair local transcription with local intelligence, then turn off the hosted hops.
 
 ### Apple Silicon Mac
 
