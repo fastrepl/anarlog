@@ -13,14 +13,12 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, radius, theme},
     },
-    workspace::{
-        resource_list::{
-            self as list, MenuItem, drawn_context_menu, native_context_menu, sidebar_input,
-        },
-        sidebar::{floating_panel, floating_panel_body},
+    workspace::resource_list::{
+        self as list, MenuItem, drawn_context_menu, native_context_menu, sidebar_input,
     },
 };
 
@@ -532,7 +530,8 @@ impl ContactsList {
                     view.child(dropdown(
                         true,
                         32.,
-                        floating_panel(128., colors)
+                        floating::ring(colors)
+                            .w(px(128.))
                             .id("contacts-sort-menu")
                             .a11y_group(gpui::Role::Menu, sort_options.text)
                             .a11y_language(sort_options.locale)
@@ -542,7 +541,7 @@ impl ContactsList {
                                 this.sort_dismissal.record(event);
                                 cx.notify();
                             }))
-                            .child(floating_panel_body(colors).children(
+                            .child(floating::menu(colors).children(
                                 SortOption::ALL.into_iter().map(|(option, label)| {
                                     radio_item(
                                         SharedString::from(format!("sort-{label}")),

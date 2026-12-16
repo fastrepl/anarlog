@@ -37,6 +37,7 @@ enum Command {
     Sidebar,
     Fullscreen,
     Link(&'static str),
+    About,
 }
 
 struct Entry {
@@ -158,6 +159,12 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
                 shortcut: "",
                 command: Command::Link("https://anarlog.so/discord"),
             }),
+            None,
+            Some(Entry {
+                label: "About Anarlog",
+                shortcut: "",
+                command: Command::About,
+            }),
         ],
     ),
 ];
@@ -217,6 +224,7 @@ impl ApplicationView {
                 .update(cx, |view, cx| view.toggle_sidebar(cx)),
             Command::Fullscreen => window.toggle_fullscreen(),
             Command::Link(url) => cx.open_url(url),
+            Command::About => self.show_about(cx),
         }
     }
 

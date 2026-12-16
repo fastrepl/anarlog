@@ -10,6 +10,7 @@ use super::{
     resource_list::{Glyph, icon},
 };
 use crate::ui::{
+    components::floating,
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
 };
@@ -463,35 +464,22 @@ impl Render for IconPicker {
         } else {
             self.render_icons(colors, cx)
         };
-        div()
-            .w(px(420.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .shadow_lg()
-            .child(
-                div()
-                    .rounded(radius::LG)
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .text_color(colors.popover_foreground)
-                    .child(
-                        div()
-                            .h(px(48.))
-                            .px_4()
-                            .flex()
-                            .items_end()
-                            .gap_6()
-                            .border_b_1()
-                            .border_color(colors.border)
-                            .child(tab("Icons", false, !self.emojis, cx))
-                            .child(tab("Emojis", true, self.emojis, cx)),
-                    )
-                    .child(content),
-            )
+        floating::ring(colors).w(px(420.)).child(
+            floating::panel(colors)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h(px(48.))
+                        .px_4()
+                        .flex()
+                        .items_end()
+                        .gap_6()
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(tab("Icons", false, !self.emojis, cx))
+                        .child(tab("Emojis", true, self.emojis, cx)),
+                )
+                .child(content),
+        )
     }
 }

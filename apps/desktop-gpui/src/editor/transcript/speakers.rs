@@ -17,6 +17,7 @@ use crate::{
         store::{SpeakerAssignment, SpeakerScope, SpeakerSplit, TranscriptStore},
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, radius},
     },
@@ -810,18 +811,11 @@ impl TranscriptView {
         let scope = matches!(picker.kind, PickerKind::Segment { .. });
         let can_confirm = picker.selected.is_some() && !picker.assigning;
         Some(
-            div()
+            floating::ring(colors)
                 .id("speaker-picker")
                 .when(scope, |view| view.ml_2())
                 .w(px(320.))
                 .occlude()
-                .p(px(2.))
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
                 .font_weight(FontWeight::NORMAL)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -844,14 +838,10 @@ impl TranscriptView {
                         .flex_col()
                         .gap_1()
                         .child(
-                            div()
+                            floating::panel(colors)
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
-                                .rounded(radius::LG)
-                                .border_1()
-                                .border_color(colors.app_floating_border)
-                                .bg(colors.app_floating_panel)
                                 .child(
                                     div().border_b_1().border_color(colors.border).py_1().child(
                                         div()

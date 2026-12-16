@@ -10,10 +10,7 @@ use gpui::{
 use super::{
     folders::{self, Library, Material, MaterialCommand, Update},
     icon_picker::{IconPicker, IconPickerEvent},
-    resource_list::{
-        self as list, Glyph, MenuOwner, dropdown, floating_menu, floating_menu_body,
-        ghost_icon_button, icon, menu_item,
-    },
+    resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
 };
 use crate::ui::a11y::Accessible;
 use crate::{
@@ -26,6 +23,7 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, radius, theme},
     },
@@ -931,8 +929,8 @@ impl FoldersView {
                                     .when(self.actions_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
-                                            floating_menu(128., colors).child(
-                                                floating_menu_body(colors).child(
+                                            floating::ring(colors).w(px(128.)).child(
+                                                floating::menu(colors).child(
                                                     menu_item(
                                                         "delete-folder",
                                                         crate::i18n::t("Delete", cx),

@@ -1998,76 +1998,70 @@ impl ProviderView {
         let reply = self
             .services
             .runtime
-            .service(move |runtime_services| async move {
-                let cancel = runtime_services.shutdown_requested;
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => Ok((Vec::new(), None::<String>, true)),
-                    models = async {
-                        let (api_key, cloud_token, reauth_reason, retryable_failure) = if provider_for_task == "anarlog" {
-                            let token = (services.cloud)()
+            .abandonable_service(move |runtime_services| async move {
+                let (api_key, cloud_token, reauth_reason, retryable_failure) = if provider_for_task
+                    == "anarlog"
+                {
+                    let token = (services.cloud)()
+                        .await
+                        .ok()
+                        .map(|access| access.access_token)
+                        .filter(|token| !token.is_empty());
+                    (None, token, None, false)
+                } else {
+                    let raw_key = (services.secret)(kind, provider_for_task.clone())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|key| key.trim().to_owned())
+                        .filter(|key| !key.is_empty())
+                        .or(saved_api_key);
+                    if kind == ProviderKind::Llm
+                        && subscription::is_oauth_provider(&provider_for_task)
+                    {
+                        match raw_key {
+                            Some(raw) => {
+                                match subscription::resolve_in_service(
+                                    &services,
+                                    &runtime_services,
+                                    &provider_for_task,
+                                    raw,
+                                    &endpoints,
+                                )
                                 .await
-                                .ok()
-                                .map(|access| access.access_token)
-                                .filter(|token| !token.is_empty());
-                            (None, token, None, false)
-                        } else {
-                            let raw_key = (services.secret)(kind, provider_for_task.clone())
-                                .await
-                                .ok()
-                                .flatten()
-                                .map(|key| key.trim().to_owned())
-                                .filter(|key| !key.is_empty())
-                                .or(saved_api_key);
-                            if kind == ProviderKind::Llm
-                                && subscription::is_oauth_provider(&provider_for_task)
-                            {
-                                match raw_key {
-                                    Some(raw) => {
-                                        match subscription::resolve_with_endpoints(
-                                            &services,
-                                            &provider_for_task,
-                                            raw,
-                                            &endpoints,
-                                        )
-                                        .await
-                                        {
-                                            Ok(resolved) => (Some(resolved), None, None, false),
-                                            Err(_) => {
-                                                let reauth = (services.secret)(
-                                                    kind,
-                                                    provider_for_task.clone(),
-                                                )
+                                {
+                                    Ok(resolved) => (Some(resolved), None, None, false),
+                                    Err(_) => {
+                                        let reauth =
+                                            (services.secret)(kind, provider_for_task.clone())
                                                 .await
                                                 .ok()
                                                 .flatten()
                                                 .and_then(|s| subscription::is_reauth_required(&s));
-                                                let transient = reauth.is_none();
-                                                (None, None, reauth, transient)
-                                            }
-                                        }
+                                        let transient = reauth.is_none();
+                                        (None, None, reauth, transient)
                                     }
-                                    None => (None, None, None, false),
                                 }
-                            } else {
-                                (raw_key, None, None, false)
                             }
-                        };
-                        let fetched = if reauth_reason.is_some() || retryable_failure {
-                            Vec::new()
-                        } else {
-                            super::provider_models::fetch_models(
-                                kind,
-                                &provider_for_task,
-                                &base_for_task,
-                                api_key.as_deref(),
-                                cloud_token.as_deref(),
-                            )
-                            .await
-                        };
-                        Ok((fetched, reauth_reason, retryable_failure))
-                    } => models,
-                }
+                            None => (None, None, None, false),
+                        }
+                    } else {
+                        (raw_key, None, None, false)
+                    }
+                };
+                let fetched = if reauth_reason.is_some() || retryable_failure {
+                    Vec::new()
+                } else {
+                    super::provider_models::fetch_models(
+                        kind,
+                        &provider_for_task,
+                        &base_for_task,
+                        api_key.as_deref(),
+                        cloud_token.as_deref(),
+                    )
+                    .await
+                };
+                Ok((fetched, reauth_reason, retryable_failure))
             });
         cx.spawn(async move |this, cx| {
             let (models, reauth_reason, retryable_failure) = match reply {

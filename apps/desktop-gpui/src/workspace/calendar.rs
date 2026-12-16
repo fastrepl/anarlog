@@ -29,7 +29,10 @@ use super::{
     templates::{self, Library as TemplateLibrary},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, monospace_font, radius, theme};
+use crate::ui::{
+    components::floating,
+    theme::{Theme, monospace_font, radius, theme},
+};
 
 const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
@@ -40,6 +43,7 @@ const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
 const ALL_DAY_CHIP_HEIGHT: f32 = 19.;
 const CHIP_GAP: f32 = 2.;
+const PICKER_PADDING: Pixels = px(8.);
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 pub fn visible_columns(width: f32) -> usize {
@@ -1264,9 +1268,13 @@ impl CalendarView {
     pub fn new(runtime: RuntimeHandle, sync: Entity<CalendarSync>, cx: &mut Context<Self>) -> Self {
         let clock = Clock::default();
         let today = clock.today();
-        let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
+        let folder_picker = cx.new(|cx| {
+            FolderPicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let search = cx.subscribe(&folder_picker, |this, _, event, cx| this.picked(event, cx));
-        let template_picker = cx.new(|cx| SeriesTemplatePicker::new(runtime.clone(), cx));
+        let template_picker = cx.new(|cx| {
+            SeriesTemplatePicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
             this.picked_template(event, cx)
         });
@@ -1943,27 +1951,6 @@ fn separator(colors: Theme) -> gpui::Div {
     div().h(px(1.)).flex_shrink_0().bg(colors.accent)
 }
 
-fn floating(width: f32, colors: Theme, content: impl IntoElement) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .text_color(colors.popover_foreground)
-        .shadow_lg()
-        .child(
-            div()
-                .rounded(radius::LG)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_panel)
-                .overflow_hidden()
-                .child(content),
-        )
-}
-
 fn meeting_domain(link: &str) -> Option<String> {
     let url = url::Url::parse(link).ok()?;
     url.host_str()
@@ -2257,11 +2244,11 @@ impl CalendarView {
             .a11y_dialog(item.title(cx))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-            .child(floating(
-                if item.note { 280. } else { 320. },
-                colors,
-                content,
-            ))
+            .child(
+                floating::ring(colors)
+                    .w(px(if item.note { 280. } else { 320. }))
+                    .child(floating::panel(colors).overflow_hidden().child(content)),
+            )
     }
 
     fn folder_button(
@@ -2608,7 +2595,7 @@ impl CalendarView {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .child(
                 self.back_link("calendar-folder-back", colors, cx)
                     .px_2()
@@ -2622,7 +2609,7 @@ impl CalendarView {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .child(
                 self.back_link("calendar-template-back", colors, cx)
                     .px_2()
@@ -2647,25 +2634,27 @@ impl CalendarView {
             .a11y_dialog(day.format("%A, %B %-d").to_string())
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-            .child(floating(
-                220.,
-                colors,
-                div()
-                    .id("calendar-more-list")
-                    .max_h(px(296.))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .child(
+            .child(
+                floating::ring(colors).w(px(220.)).child(
+                    floating::panel(colors).overflow_hidden().child(
                         div()
-                            .mb_2()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(colors.foreground)
-                            .child(day.format("%b %-d, %Y").to_string()),
-                    )
-                    .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
-            ))
+                            .id("calendar-more-list")
+                            .max_h(px(296.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .child(
+                                div()
+                                    .mb_2()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(day.format("%b %-d, %Y").to_string()),
+                            )
+                            .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
+                    ),
+                ),
+            )
     }
 
     fn day_cell(

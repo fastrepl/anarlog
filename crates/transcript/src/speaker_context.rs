@@ -313,17 +313,60 @@ impl SpeakerContext {
             }
         }
 
-        let mut unknown = std::collections::HashMap::new();
-        for segment in &mut result {
-            if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
-                let next = unknown.len() + 1;
-                let number = unknown
-                    .entry((segment.key.channel, segment.key.speaker_index))
-                    .or_insert(next);
-                segment.speaker_label = format!("Speaker {number}");
-            }
-        }
+        renumber_unknown_speakers(&mut result);
         result
+    }
+}
+
+pub fn label_separated_owner_microphone(
+    segments: &mut [RenderedTranscriptSegment],
+    context: Option<&SpeakerContext>,
+    self_human_id: Option<&str>,
+    humans: &[RenderTranscriptHuman],
+) {
+    if context.is_some_and(|context| !context.intervals.is_empty())
+        || !segments
+            .iter()
+            .any(|segment| segment.key.channel == ChannelProfile::RemoteParty)
+    {
+        return;
+    }
+    let self_human_id = self_human_id.map(str::trim).filter(|id| !id.is_empty());
+    let name = self_human_id
+        .and_then(|id| humans.iter().find(|human| human.human_id == id))
+        .map(|human| human.name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("You");
+    let mut labeled_any = false;
+    for segment in segments.iter_mut() {
+        if segment.key.channel == ChannelProfile::DirectMic
+            && segment.key.speaker_human_id.is_none()
+            && segment.provisional_speaker.is_none()
+        {
+            segment.speaker_label = name.to_owned();
+            segment.provisional_speaker = Some(ProvisionalSpeakerLabel {
+                name: name.to_owned(),
+                human_id: self_human_id.map(str::to_owned),
+                reason: SpeakerResolutionReason::PersonalMicrophone,
+            });
+            labeled_any = true;
+        }
+    }
+    if labeled_any {
+        renumber_unknown_speakers(segments);
+    }
+}
+
+fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
+    let mut unknown = HashMap::new();
+    for segment in segments {
+        if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
+            let next = unknown.len() + 1;
+            let number = unknown
+                .entry((segment.key.channel, segment.key.speaker_index))
+                .or_insert(next);
+            segment.speaker_label = format!("Speaker {number}");
+        }
     }
 }
 

@@ -25,6 +25,7 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -1171,8 +1172,7 @@ impl AutomationsView {
                                 .anchor(gpui::Anchor::TopRight)
                                 .snap_to_window()
                                 .child(
-                                    list::floating_menu(128., colors)
-                                        .w_auto()
+                                    floating::ring(colors)
                                         .min_w(px(128.))
                                         .id("automation-actions-menu")
                                         .occlude()
@@ -1180,7 +1180,7 @@ impl AutomationsView {
                                             cx.stop_propagation()
                                         })
                                         .child(
-                                            list::floating_menu_body(colors).child(
+                                            floating::menu(colors).child(
                                                 list::menu_item(
                                                     "automation-delete",
                                                     label,

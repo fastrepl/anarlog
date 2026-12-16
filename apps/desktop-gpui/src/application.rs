@@ -115,6 +115,7 @@ pub struct ApplicationView {
     meeting_host: MeetingHost,
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
+    pending_floating_bar: Option<gpui::Task<()>>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
@@ -131,6 +132,7 @@ pub struct ApplicationView {
     storage_root: PathBuf,
     editor_vault: PathBuf,
     writers_paused: bool,
+    activities_frozen: Option<retention::Freeze>,
     #[cfg(test)]
     host_effects: Arc<Effects>,
     background_cancel: desktop_runtime::CancellationToken,
@@ -236,7 +238,17 @@ impl ApplicationView {
                         product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_product_window_hidden(cx);
-                    this.sync_floating_bar(cx);
+                    if active {
+                        this.pending_floating_bar = None;
+                        this.sync_floating_bar(cx);
+                    } else {
+                        this.pending_floating_bar = Some(cx.spawn(async move |this, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.pending_floating_bar = None;
+                                this.sync_floating_bar(cx);
+                            });
+                        }));
+                    }
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
@@ -525,27 +537,14 @@ impl ApplicationView {
             });
             let audio_vault = vault.clone();
             let recovery_runtime = startup_runtime.clone();
-            let resolver = native.providers.recovery_resolver();
-            let recovery_result = match startup_runtime.service(move |_| async move {
-                recovery::recover_startup(
-                    &recovery_runtime,
-                    vault,
-                    retention::Activities::default(),
-                    resolver,
-                )
-                .await
+            let prepared = match startup_runtime.service(move |_| async move {
+                recovery::prepare_startup(&recovery_runtime, vault).await
             }) {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            let (interrupted, recovery_error) = match recovery_result {
-                Ok(reports) => (
-                    reports
-                        .into_iter()
-                        .filter(|report| report.result.is_err())
-                        .collect::<Vec<_>>(),
-                    None,
-                ),
+            let (interrupted, recovery_error) = match prepared {
+                Ok(sessions) => (sessions, None),
                 Err(error) => {
                     tracing::error!(%error, "interrupted capture recovery failed on startup");
                     (Vec::new(), Some(error))
@@ -664,9 +663,7 @@ impl ApplicationView {
                             cx,
                         );
                     }
-                    for capture in interrupted {
-                        this.offer_discard(capture, vault.clone(), cx);
-                    }
+                    lock::recover_interrupted(this.runtime.clone(), interrupted, cx);
                     lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
@@ -733,6 +730,7 @@ impl ApplicationView {
             meeting_host,
             welcome_demo: None,
             main_window_active: window.is_window_active(),
+            pending_floating_bar: None,
             floating_pinned_session: None,
             automation,
             dictation,
@@ -749,6 +747,7 @@ impl ApplicationView {
             storage_root,
             editor_vault,
             writers_paused: false,
+            activities_frozen: None,
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
@@ -1104,6 +1103,7 @@ impl ApplicationView {
 
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
+        self.activities_frozen = None;
         self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {
             cx.notify();
@@ -1407,6 +1407,15 @@ impl ApplicationView {
         {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
+        let Ok(frozen) = self
+            .services
+            .as_ref()
+            .map(|services| services.capture.activities.freeze())
+            .transpose()
+        else {
+            return Box::pin(async { Err(ServiceError::Busy) });
+        };
+        self.activities_frozen = frozen;
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
@@ -1607,20 +1616,6 @@ impl ApplicationView {
             }
         })
         .detach();
-    }
-
-    fn offer_discard(
-        &self,
-        capture: recovery::InterruptedCapture,
-        vault: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        let activities = self
-            .services
-            .as_ref()
-            .map(|services| services.capture.activities.clone())
-            .unwrap_or_default();
-        offer_discard(self.runtime.clone(), vault, activities, capture, cx);
     }
 
     fn status(&mut self, message: &str, cx: &mut Context<Self>) {
@@ -1856,7 +1851,7 @@ impl ApplicationView {
         }
         let enabled = !self.lifecycle.quit_hidden
             && self.notifications.floating_bar_enabled()
-            && (!self.main_window_active
+            && ((!self.main_window_active && self.pending_floating_bar.is_none())
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));
         if let Err(error) = self

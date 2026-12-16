@@ -4,8 +4,8 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, Hsla, KeyDownEvent, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px, rgb,
+    Context, Entity, EventEmitter, Hsla, KeyDownEvent, Pixels, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
@@ -26,12 +26,14 @@ use crate::{
         widgets::spinner,
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
 const CONTENT_WIDTH: f32 = 248.;
+const PICKER_PADDING: Pixels = px(8.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Clock {
@@ -284,7 +286,9 @@ impl MeetingInfo {
             InputEvent::Submitted => this.add_selected(cx),
             InputEvent::Rejected => {}
         });
-        let template_picker = cx.new(|cx| SeriesTemplatePicker::new(runtime.clone(), cx));
+        let template_picker = cx.new(|cx| {
+            SeriesTemplatePicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
             this.picked_template(event, cx)
         });
@@ -1144,7 +1148,7 @@ impl MeetingInfo {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.picking_template {
                     this.picking_template = false;
@@ -1598,14 +1602,10 @@ impl Render for MeetingInfo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let event = self.event.clone();
-        div()
+        floating::panel(colors)
             .id("meeting-info")
             .max_h(window.viewport_size().height * 0.8)
-            .rounded(radius::LG)
             .overflow_y_scroll()
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_panel)
             .text_color(colors.popover_foreground)
             .map(|panel| {
                 if self.picking_template && !self.series_id.is_empty() {

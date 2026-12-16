@@ -312,6 +312,17 @@ pub fn capture_operational_error_with_code(
     sentry::capture_operational_error(operation, stage, error, provider, None, error_code);
 }
 
+pub fn capture_operational_error_with_status_and_code(
+    operation: &'static str,
+    stage: Option<&'static str>,
+    error: &str,
+    provider: Option<&str>,
+    status_code: Option<u16>,
+    error_code: Option<&'static str>,
+) {
+    sentry::capture_operational_error(operation, stage, error, provider, status_code, error_code);
+}
+
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
     analytics::track(event, props);
 }

@@ -15,7 +15,7 @@ pub use meeting_speakers::{
 };
 pub use speaker_context::{
     ProvisionalSpeakerLabel, SpeakerContext, SpeakerContextInterval, SpeakerResolutionReason,
-    segment_options_for_assignments,
+    label_separated_owner_microphone, segment_options_for_assignments,
 };
 pub use synthetic_render::{sort_rendered_transcript_segments, synthetic_timing_from_metadata};
 mod types;

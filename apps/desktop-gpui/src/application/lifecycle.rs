@@ -3719,6 +3719,183 @@ mod tests {
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
+
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", provider.local_addr().unwrap());
+            let (requested, request) = std::sync::mpsc::channel();
+            let (answer, unanswered) = std::sync::mpsc::channel::<()>();
+            let provider = std::thread::spawn(move || {
+                let held = provider.accept();
+                let _ = requested.send(());
+                let _ = unanswered.recv();
+                drop(held);
+            });
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            let session = futures::executor::block_on(
+                runtime.create_note("Interrupted".into()).unwrap().receive(),
+            )
+            .unwrap()
+            .summary
+            .id;
+            let transcript = uuid::Uuid::new_v4().to_string();
+            let marker = format!("capture_lifecycle_pending:{}", session.0);
+            let settings = [
+                ("current_stt_provider".to_owned(), json!("custom")),
+                ("current_stt_model".to_owned(), json!("nova-3")),
+                ("spoken_languages".to_owned(), json!("[\"en\"]")),
+                (
+                    "ai_provider:stt:custom".to_owned(),
+                    json!({ "base_url": url }),
+                ),
+                (
+                    marker.clone(),
+                    json!({
+                        "version": 1,
+                        "sessionId": session,
+                        "transcriptId": transcript,
+                        "retainAudio": true,
+                        "startedAt": 1000,
+                    }),
+                ),
+            ];
+            let note = session.0.to_string();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        let failed = |error: sqlx::Error| ServiceError::Failed(error.to_string().into());
+                        for (id, value) in settings {
+                            sqlx::query(
+                                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                            )
+                            .bind(id)
+                            .bind(value.to_string())
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failed)?;
+                        }
+                        sqlx::query(
+                            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, 1000)",
+                        )
+                        .bind(transcript)
+                        .bind(note)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(failed)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            let chunks = profile
+                .path()
+                .join("vault/sessions")
+                .join(session.0.as_ref())
+                .join("audio-recovery");
+            std::fs::create_dir_all(&chunks).unwrap();
+            let chunk = chunks.join("1000-0-1000-0.mp3");
+            let mut writer = hound::WavWriter::create(
+                &chunk,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for sample in 0..32_000 {
+                writer
+                    .write_sample((sample % 64 - 32) as i16 * 256)
+                    .unwrap();
+            }
+            writer.finalize().unwrap();
+
+            release.send(Ok(())).unwrap();
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app.read(cx);
+                    app.native_ready() && app.services.is_some()
+                })
+            });
+            request
+                .recv_timeout(Duration::from_secs(30))
+                .expect("recovery sends the chunk to its provider");
+            wait_until(cx, |cx| cx.read(crate::application::lock::note_lock_known));
+            for _ in 0..5 {
+                cx.update(|cx| {
+                    crate::application::lock::resume_deferred_recovery(session.clone(), cx)
+                });
+                cx.run_until_parked();
+            }
+            use crate::product::services::{ProductServices, RequestGate, Surface};
+            let mut gate = RequestGate::default();
+            let mut panel = cx.read(|cx| {
+                app.read(cx)
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .local
+                    .load(Surface::Storage, gate.next(Default::default()))
+            });
+            wait_until(cx, |_| {
+                futures::FutureExt::now_or_never(panel.as_mut()).is_some_and(|panel| {
+                    panel.expect("Settings loads while the provider is held");
+                    true
+                })
+            });
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("general"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).product.is_some())
+            });
+            cx.read(|cx| assert!(app.read(cx).startup_error.is_none()));
+            assert!(chunk.exists());
+            let pending = futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT id FROM app_settings WHERE id = ?".into(),
+                                vec![json!(marker)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            assert_eq!(pending.len(), 1);
+            drop(answer);
+            provider.join().unwrap();
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
     }
 
     #[gpui::test]
@@ -3747,6 +3924,21 @@ mod tests {
             });
         });
         cx.run_until_parked();
+        cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
+
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|cx| {
+            let closed = closed.clone();
+            cx.on_window_closed(move |_, _| closed.set(true))
+        });
+        cx.update(|cx| {
+            for window in [fixture.detached_window, fixture.main_window] {
+                cx.update_window(window, |_, window, _| window.activate_window())
+                    .unwrap();
+            }
+        });
+        cx.run_until_parked();
+        assert!(!closed.get(), "a stale blur must not flash a floating bar");
         cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
 
         activate(fixture.detached_window, cx);

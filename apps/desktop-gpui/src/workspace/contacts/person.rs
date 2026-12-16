@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, SharedString, Subscription,
-    Window, div, prelude::*, px, svg,
+    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, Pixels, SharedString,
+    Subscription, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -11,12 +11,10 @@ use super::{
     radio_item, red, related_note_label, text_sm, text_xs,
 };
 use crate::ui::a11y::Accessible;
-use crate::{
-    ui::{
-        input::{InputEvent, TextInput},
-        theme::{Theme, radius, theme},
-    },
-    workspace::sidebar::{floating_panel, floating_panel_body},
+use crate::ui::{
+    components::floating,
+    input::{InputEvent, TextInput},
+    theme::{Theme, radius, theme},
 };
 
 const FIELDS: [(Field, &str, &str); 6] = [
@@ -32,6 +30,7 @@ const FIELDS: [(Field, &str, &str); 6] = [
     (Field::Memo, "Notes", "Add notes about this contact..."),
 ];
 
+const PICKER_PADDING: Pixels = px(12.);
 const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes.";
 
 struct EmailRow {
@@ -821,7 +820,7 @@ impl Contacts {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(radius::MD)
+            .rounded(floating::inner_radius(PICKER_PADDING))
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -895,7 +894,8 @@ impl Contacts {
                         ),
                 )
             });
-        floating_panel(288., colors)
+        floating::ring(colors)
+            .w(px(288.))
             .id("organization-picker")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
@@ -906,7 +906,7 @@ impl Contacts {
                 cx.notify();
             }))
             .child(
-                floating_panel_body(colors).p_3().child(
+                floating::menu(colors).p(PICKER_PADDING).child(
                     div()
                         .flex()
                         .flex_col()
@@ -1449,7 +1449,8 @@ impl Contacts {
                                     view.child(dropdown(
                                         false,
                                         32.,
-                                        floating_panel(128., colors)
+                                        floating::ring(colors)
+                                            .w(px(128.))
                                             .id("related-sort-menu")
                                             .occlude()
                                             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
@@ -1460,7 +1461,7 @@ impl Contacts {
                                                 cx.notify();
                                             }))
                                             .child(
-                                                floating_panel_body(colors).children(
+                                                floating::menu(colors).children(
                                                     [(true, "Newest"), (false, "Oldest")]
                                                         .into_iter()
                                                         .map(|(value, label)| {

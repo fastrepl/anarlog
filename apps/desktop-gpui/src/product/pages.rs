@@ -6,7 +6,10 @@ use serde_json::json;
 
 use crate::{
     i18n,
-    ui::theme::{Theme, radius, theme},
+    ui::{
+        components::floating,
+        theme::{Theme, inset, radius, theme},
+    },
 };
 
 use super::{
@@ -1440,91 +1443,78 @@ impl PreferencesView {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();
-            div()
-                .p(px(2.))
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .text_color(colors.popover_foreground)
-                .shadow_lg()
-                .occlude()
-                .child(
-                    div()
-                        .rounded(radius::LG)
-                        .border_1()
-                        .border_color(colors.app_floating_border)
-                        .bg(colors.app_floating_panel)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h(px(40.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .border_b_1()
-                                .border_color(colors.border)
-                                .text_sm()
-                                .child(controls::icon(
-                                    "Search01Icon.svg",
-                                    16.,
-                                    colors.foreground.opacity(0.5),
-                                ))
-                                .child(div().flex_1().h(px(20.)).child(self.menu_search.clone())),
-                        )
-                        .when(empty, |view| {
-                            view.child(
-                                div().py_6().flex().justify_center().child(
-                                    div()
-                                        .id("no-excluded-apps")
-                                        .a11y_text(no_apps.text)
-                                        .a11y_language(no_apps.locale)
-                                        .px_2()
-                                        .py(px(6.))
-                                        .text_sm()
-                                        .text_color(colors.muted_foreground)
-                                        .child(no_apps.text),
-                                ),
-                            )
-                        })
-                        .when(!empty, |view| {
-                            view.child(
+            floating::ring(*colors).occlude().child(
+                floating::panel(*colors)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h(px(40.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .text_sm()
+                            .child(controls::icon(
+                                "Search01Icon.svg",
+                                16.,
+                                colors.foreground.opacity(0.5),
+                            ))
+                            .child(div().flex_1().h(px(20.)).child(self.menu_search.clone())),
+                    )
+                    .when(empty, |view| {
+                        view.child(
+                            div().py_6().flex().justify_center().child(
                                 div()
-                                    .id("excluded-apps-options")
-                                    .max_h(px(250.))
-                                    .overflow_y_scroll()
-                                    .p_1()
-                                    .flex()
-                                    .flex_col()
-                                    .children(apps.into_iter().enumerate().map(|(index, app)| {
-                                        let hover = colors.accent;
-                                        div()
-                                            .id(("excluded-app-option", index))
-                                            .a11y_option(app.name.clone(), false)
-                                            .px_3()
-                                            .py(px(6.))
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .rounded(radius::FULL)
-                                            .text_sm()
-                                            .cursor_pointer()
-                                            .hover(move |style| style.bg(hover))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .child(app.name.clone()),
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.toggle_excluded(&app.id, cx)
-                                            }))
-                                    })),
-                            )
-                        }),
-                )
+                                    .id("no-excluded-apps")
+                                    .a11y_text(no_apps.text)
+                                    .a11y_language(no_apps.locale)
+                                    .px_2()
+                                    .py(px(6.))
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .child(no_apps.text),
+                            ),
+                        )
+                    })
+                    .when(!empty, |view| {
+                        view.child(
+                            div()
+                                .id("excluded-apps-options")
+                                .max_h(px(250.))
+                                .overflow_y_scroll()
+                                .p(inset::MENU)
+                                .flex()
+                                .flex_col()
+                                .children(apps.into_iter().enumerate().map(|(index, app)| {
+                                    let hover = colors.accent;
+                                    div()
+                                        .id(("excluded-app-option", index))
+                                        .a11y_option(app.name.clone(), false)
+                                        .px_3()
+                                        .py(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .rounded(floating::inner_radius(inset::MENU))
+                                        .text_sm()
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(hover))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(app.name.clone()),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_excluded(&app.id, cx)
+                                        }))
+                                })),
+                        )
+                    }),
+            )
         });
         div()
             .relative()

@@ -28,9 +28,11 @@ use ops::{Kind, Write};
 use organization::OrganizationPage;
 use person::PersonPage;
 
-use super::sidebar::{floating_panel, floating_panel_body};
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, radius, theme};
+use crate::ui::{
+    components::floating,
+    theme::{Theme, radius, theme},
+};
 
 pub enum ContactsEvent {
     Back,
@@ -187,7 +189,7 @@ pub(super) fn radio_item(
         .py(px(6.))
         .pl(px(32.))
         .pr_3()
-        .rounded(radius::FULL)
+        .rounded(floating::inner_radius(floating::MENU_PADDING))
         .flex()
         .items_center()
         .text_color(colors.popover_foreground)
@@ -734,7 +736,7 @@ impl Contacts {
                 .group(id)
                 .h(px(32.))
                 .px_3()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -763,7 +765,8 @@ impl Contacts {
         };
         let is_self = kind == Kind::Human && self.data.is_self(&id);
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
-        floating_panel(192., colors)
+        floating::ring(colors)
+            .w(px(192.))
             .id("contact-options-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
@@ -772,7 +775,7 @@ impl Contacts {
                 cx.notify();
             }))
             .child(
-                floating_panel_body(colors)
+                floating::menu(colors)
                     .child(
                         item(
                             "contact-pin",

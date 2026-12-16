@@ -2359,6 +2359,7 @@ impl NoteView {
 
     pub(super) fn regenerate_brief_row(&self, cx: &gpui::App) -> Option<bool> {
         (self.memo_holds_brief()
+            && !self.is_viewing_kept_version()
             && self
                 .brief
                 .as_ref()
@@ -2368,6 +2369,7 @@ impl NoteView {
 
     fn brief_regenerable(&self, cx: &gpui::App) -> bool {
         self.memo_holds_brief()
+            && !self.is_viewing_kept_version()
             && self.brief_available(cx)
             && self
                 .brief
@@ -3950,6 +3952,122 @@ mod tests {
         });
         assert!(body_of(&reopened, cx).contains("Brief number 2"));
         drop((memo, reopened, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn regenerate_brief_is_hidden_while_another_devices_version_is_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::executor::block_on;
+
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        struct CountingProvider(AtomicUsize);
+
+        impl ProviderAdapter for CountingProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let reply = r#"{"opener": "Confirm pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#;
+                Box::pin(async move {
+                    Ok(
+                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
+                            .boxed(),
+                    )
+                })
+            }
+        }
+
+        let provider = Arc::new(CountingProvider(AtomicUsize::new(0)));
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-kept-version.sqlite");
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        let conflict_session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                             VALUES ('title', 'sessions', ?, 'title', '\"Their title\"')"
+                                .into(),
+                            vec![json!(conflict_session)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(
+            cx,
+            "the brief inputs and the other version to load",
+            &|cx| {
+                note.read_with(cx, |note, _| {
+                    note.brief_loaded_for_test() && note.version_conflicts_len() == 1
+                })
+            },
+        );
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        note.update(cx, |note, _| {
+            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            let mut event = brief.fallback.clone();
+            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+            brief.event = Some(event);
+            brief.event_id = Some("ev-upcoming".into());
+            note.brief = Some(Arc::new(brief));
+        });
+        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.menu_items(cx)
+                    .into_iter()
+                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
+                    .map(|item| item.disabled)
+            })
+        };
+        assert_eq!(regenerate_row(cx), Some(false));
+
+        note.update_in(cx, |note, window, cx| note.view_kept_version(window, cx));
+        assert!(note.read_with(cx, |note, _| note.is_viewing_kept_version()));
+        assert_eq!(regenerate_row(cx), None);
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        cx.run_until_parked();
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+
+        note.update(cx, |note, cx| note.close_kept_version(cx));
+        assert_eq!(regenerate_row(cx), Some(false));
+        drop((memo, note));
         block_on(runtime.shutdown()).unwrap();
     }
 

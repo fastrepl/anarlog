@@ -69,28 +69,6 @@ pub(crate) fn nav_item(
         })
 }
 
-pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .shadow_lg()
-}
-
-pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
-    div()
-        .p(px(6.))
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_panel)
-        .flex()
-        .flex_col()
-}
-
 impl WorkspaceView {
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);

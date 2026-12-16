@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
+    components::floating,
     input::TextInput,
     theme::{Theme, is_dark, radius},
 };
@@ -366,29 +367,6 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
         )
 }
 
-pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .shadow_lg()
-}
-
-pub fn floating_menu_body(colors: Theme) -> gpui::Div {
-    div()
-        .p(px(6.))
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_panel)
-        .text_color(colors.popover_foreground)
-        .flex()
-        .flex_col()
-}
-
 pub fn menu_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -408,7 +386,7 @@ pub fn menu_item(
         .a11y_disabled(disabled)
         .h(px(32.))
         .px_3()
-        .rounded(radius::FULL)
+        .rounded(floating::inner_radius(floating::MENU_PADDING))
         .flex()
         .items_center()
         .text_sm()

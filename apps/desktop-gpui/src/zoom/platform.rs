@@ -159,6 +159,8 @@ struct ZoomWindow {
     hwnd: windows::Win32::Foundation::HWND,
     #[cfg(target_os = "windows")]
     foreground: ForegroundExecutor,
+    #[cfg(target_os = "windows")]
+    panel_show: Option<Task<()>>,
     #[cfg(target_os = "linux")]
     x_window: Option<u32>,
 }
@@ -315,6 +317,12 @@ impl Platform for ZoomPlatform {
             options.bounds.size = options.bounds.size.max(&minimum);
             self.min_sizes.borrow_mut().push((handle, base));
         }
+        #[cfg(target_os = "windows")]
+        let panel = (options.kind == gpui::WindowKind::PopUp && !options.focus && options.show)
+            .then(|| {
+                options.show = false;
+                (options.bounds, options.display_id)
+            });
         let native = self.native.open_window(handle, options)?;
         let raw_handle = HasWindowHandle::window_handle(&*native)
             .ok()
@@ -325,6 +333,15 @@ impl Platform for ZoomPlatform {
         }
         #[cfg(target_os = "windows")]
         let hwnd = native.get_raw_handle();
+        #[cfg(target_os = "windows")]
+        let panel_show = if let Some((bounds, display)) = panel {
+            crate::platform::windows::prepare_floating_panel(hwnd, bounds, display)?;
+            Some(self.foreground_executor().spawn(async move {
+                crate::platform::windows::show_floating_panel(hwnd);
+            }))
+        } else {
+            None
+        };
         #[cfg(target_os = "windows")]
         if let Some(overridden) = self.appearance.override_value() {
             crate::platform::windows::apply_dark_mode(hwnd, is_dark(overridden));
@@ -354,6 +371,8 @@ impl Platform for ZoomPlatform {
             hwnd,
             #[cfg(target_os = "windows")]
             foreground: self.native.foreground_executor(),
+            #[cfg(target_os = "windows")]
+            panel_show,
             #[cfg(target_os = "linux")]
             x_window,
         }))
@@ -827,6 +846,20 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
+        #[cfg(target_os = "windows")]
+        if self.panel_show.is_some() {
+            let scale = self.scale_factor();
+            let target = size.to_device_pixels(scale);
+            if self.content_size().to_device_pixels(scale) != target {
+                let hwnd = self.hwnd;
+                self.foreground
+                    .spawn(async move {
+                        crate::platform::windows::resize_floating_panel(hwnd, target);
+                    })
+                    .detach();
+            }
+            return;
+        }
         let factor = self.factor.get();
         self.native.resize(size.map(|length| length * factor))
     }
@@ -962,6 +995,16 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn activate(&self) {
+        #[cfg(target_os = "windows")]
+        if self.panel_show.is_some() {
+            let hwnd = self.hwnd;
+            self.foreground
+                .spawn(async move {
+                    crate::platform::windows::raise_floating_panel(hwnd);
+                })
+                .detach();
+            return;
+        }
         self.native.activate()
     }
 

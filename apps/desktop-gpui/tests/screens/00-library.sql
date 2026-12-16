@@ -37,17 +37,21 @@ VALUES
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+2 days',
       'start of day',
-      '+14 hours'
+      '+14 hours',
+      'utc'
     ),
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+2 days',
       'start of day',
       '+14 hours',
-      '+45 minutes'
+      '+45 minutes',
+      'utc'
     ),
     'apple'
   ),
@@ -58,17 +62,21 @@ VALUES
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+3 days',
       'start of day',
-      '+10 hours'
+      '+10 hours',
+      'utc'
     ),
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+3 days',
       'start of day',
       '+10 hours',
-      '+30 minutes'
+      '+30 minutes',
+      'utc'
     ),
     'apple'
   ),
@@ -87,18 +95,22 @@ VALUES
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+1 day',
       'start of day',
       '+9 hours',
-      '+30 minutes'
+      '+30 minutes',
+      'utc'
     ),
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+1 day',
       'start of day',
       '+9 hours',
-      '+45 minutes'
+      '+45 minutes',
+      'utc'
     ),
     'apple'
   ),
@@ -109,18 +121,22 @@ VALUES
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+1 day',
       'start of day',
       '+18 hours',
-      '+30 minutes'
+      '+30 minutes',
+      'utc'
     ),
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
       'now',
+      'localtime',
       '+1 day',
       'start of day',
       '+19 hours',
-      '+30 minutes'
+      '+30 minutes',
+      'utc'
     ),
     'apple'
   );

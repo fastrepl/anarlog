@@ -30,6 +30,7 @@ impl SessionAudioLocks {
 pub struct Activities {
     state: Arc<Mutex<ActivityState>>,
     audio_locks: SessionAudioLocks,
+    released: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
@@ -38,11 +39,11 @@ struct ActivityState {
     frozen: bool,
 }
 
-pub struct StartupLease(Activities);
+pub struct Freeze(Activities);
 
 pub struct Activity {
-    registry: Activities,
-    session: SessionId,
+    pub(super) registry: Activities,
+    pub(super) session: SessionId,
 }
 
 impl Activities {
@@ -66,6 +67,15 @@ impl Activities {
             .is_some_and(|lock| Arc::strong_count(lock) > 2)
     }
 
+    pub fn freeze(&self) -> Result<Freeze> {
+        let mut state = self.state.lock().map_err(failure)?;
+        if state.frozen || !state.sessions.is_empty() {
+            return Err(ServiceError::Busy);
+        }
+        state.frozen = true;
+        Ok(Freeze(self.clone()))
+    }
+
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.insert(session.clone()) {
@@ -77,13 +87,14 @@ impl Activities {
         })
     }
 
-    pub fn startup(&self) -> Result<StartupLease> {
-        let mut state = self.state.lock().map_err(failure)?;
-        if state.frozen || !state.sessions.is_empty() {
-            return Err(ServiceError::Busy);
+    pub(crate) async fn acquire_for_recovery(&self, session: &SessionId) -> Result<Activity> {
+        loop {
+            let released = self.released.notified();
+            match self.acquire(session.clone()) {
+                Err(ServiceError::Busy) => released.await,
+                result => return result,
+            }
         }
-        state.frozen = true;
-        Ok(StartupLease(self.clone()))
     }
 }
 
@@ -93,13 +104,14 @@ impl Activity {
     }
 }
 
-impl Drop for StartupLease {
+impl Drop for Freeze {
     fn drop(&mut self) {
         self.0
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .frozen = false;
+        self.0.released.notify_waiters();
     }
 }
 
@@ -111,6 +123,7 @@ impl Drop for Activity {
             .unwrap_or_else(|poison| poison.into_inner())
             .sessions
             .remove(&self.session);
+        self.registry.released.notify_waiters();
     }
 }
 
