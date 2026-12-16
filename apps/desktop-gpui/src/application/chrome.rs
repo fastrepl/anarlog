@@ -678,8 +678,6 @@ fn symbolic_glyph(button: WindowButton, maximized: bool, color: Hsla) -> impl In
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use desktop_runtime::{Profile, RuntimeState, ServiceError};
     use gpui::Focusable;
 
@@ -733,16 +731,24 @@ mod tests {
             )
         });
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !cx.read(|cx| app.read(cx).native_ready()) {
-            assert!(Instant::now() < deadline, "native services never started");
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
         let draw = |cx: &mut gpui::TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
                 .unwrap()
         };
+        window
+            .update(cx, |app, _, cx| {
+                app.force_window_chrome = true;
+                cx.notify();
+            })
+            .unwrap();
+        crate::test_support::wait_until(cx.executor(), "a rendered workspace", || {
+            draw(cx);
+            window
+                .update(cx, |app, window, cx| {
+                    app.native_ready() && app.workspace.focus_handle(cx).is_rendered(window)
+                })
+                .unwrap()
+        });
         window
             .update(cx, |app, window, cx| {
                 app.workspace.focus_handle(cx).focus(window, cx)
@@ -753,11 +759,22 @@ mod tests {
             .update(cx, |app, window, cx| app.open_menu(0, window, cx))
             .unwrap();
         draw(cx);
-        cx.simulate_keystrokes(window.into(), "secondary-\\");
+        let before = cx.read(|cx| {
+            let app = app.read(cx);
+            assert_eq!(app.chrome.menu, Some(0));
+            app.workspace.read(cx).sidebar_expanded()
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            let stroke =
+                gpui::Keystroke::parse_with_os("secondary-\\", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(stroke, cx);
+        })
+        .unwrap();
         cx.read(|cx| {
             let app = app.read(cx);
-            assert!(
+            assert_ne!(
                 app.workspace.read(cx).sidebar_expanded(),
+                before,
                 "the shortcut ran"
             );
             assert_eq!(app.chrome.menu, None, "and closed the menu");
