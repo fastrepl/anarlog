@@ -467,6 +467,9 @@ pub fn overlay(
                 .min_h_0()
                 .overflow_hidden()
                 .rounded(radius::LG + px(PANEL_INSET))
+                .when(state.model_ready(cx) == Some(true), |panel| {
+                    panel.rounded_b(radius::WRAPPING_FIELD + px(PANEL_INSET))
+                })
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .border_t_1()
