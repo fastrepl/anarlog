@@ -59,7 +59,7 @@ function Send($keys) {
 
 if (Launch 'first') { Start-Sleep -Seconds 12 }
 StopApp
-$db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$db = Get-Item -LiteralPath $env:DIAG_DB -ErrorAction SilentlyContinue
 if (-not $db) { Check 'seed' 'FAIL' 'no app.db after the first launch'; exit 1 }
 python -I (Join-Path $here 'seed.py') settings $db.FullName 18089 | Out-Host
 if (-not (Launch 'menu')) { Check 'launch' 'FAIL' 'no main window'; exit 1 }

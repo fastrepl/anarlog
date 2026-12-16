@@ -146,7 +146,7 @@ Note "exe $($exeInfo.FullName) $($exeInfo.Length) bytes, mode $Mode"
 Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object { Note "sound device: $($_.Name) ($($_.Status))" }
 if (Launch 'first') { Start-Sleep -Seconds 12; Shot '00-first-launch' }
 StopApp
-$db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$db = Get-Item -LiteralPath $env:DIAG_DB -ErrorAction SilentlyContinue
 if (-not $db) { Check 'seed' 'FAIL' 'no app.db after the first launch'; exit 1 }
 Note "db=$($db.FullName)"
 Seed settings $db.FullName 18089 | Out-Null

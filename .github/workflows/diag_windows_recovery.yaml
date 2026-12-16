@@ -155,7 +155,12 @@ jobs:
       - shell: pwsh
         env:
           SCRIPT: ${{ matrix.script }}
+          CHANNEL: ${{ matrix.channel }}
         run: |
+          $folder = if ($env:CHANNEL -eq 'stable') { 'anarlog' } else { 'com.hyprnote.staging' }
+          $profile = Join-Path $env:APPDATA $folder
+          $env:DIAG_DB = Join-Path $profile 'app.db'
+          if (Test-Path $env:DIAG_DB) { throw 'Expected a clean Windows runner' }
           if ($env:SCRIPT -eq 'menu') {
             & .diag/.github/diag/recovery-windows/menu.ps1 -Exe $env:EXE -Out "$env:RUNNER_TEMP/out/menu"
             exit 0
@@ -164,9 +169,8 @@ jobs:
             & .diag/.github/diag/recovery-windows/repro.ps1 -Exe $env:EXE -Out "$env:RUNNER_TEMP/out/$mode" -Mode $mode -Providers .diag/scripts/desktop-e2e-linux
             Get-Process | Where-Object { $_.Path -eq $env:EXE } | Stop-Process -Force -ErrorAction SilentlyContinue
             Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like '*mock_stt.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($db -and $db.Directory.Name -in @('com.hyprnote.staging','com.hyprnote','com.hyprnote.stable')) {
-              Remove-Item -Recurse -Force $db.Directory.FullName -ErrorAction Stop
+            if ($mode -eq 'stall' -and (Test-Path $env:DIAG_DB)) {
+              Rename-Item -LiteralPath $profile -NewName "$folder.diag-stall" -ErrorAction Stop
             }
           }
       - if: ${{ !cancelled() }}
