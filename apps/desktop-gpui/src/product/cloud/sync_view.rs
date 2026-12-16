@@ -1176,16 +1176,13 @@ impl SyncView {
             .justify_between()
             .gap_4()
             .child(
-                div()
+                controls::section_title(i18n::t("Devices", cx))
                     .flex()
                     .items_baseline()
-                    .child(controls::section_title(i18n::t("Devices", cx)))
+                    .gap_2()
                     .children(loaded.map(|devices| {
                         div()
-                            .ml_2()
-                            .text_size(px(18.))
-                            .line_height(px(28.))
-                            .text_color(colors.muted_foreground)
+                            .font_weight(FontWeight::NORMAL)
                             .child(devices.used().to_string())
                     })),
             )

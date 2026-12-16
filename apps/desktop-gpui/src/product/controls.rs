@@ -31,9 +31,10 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("section-title:{title}")))
         .a11y_heading(title.clone(), 2)
-        .text_size(px(18.))
-        .line_height(px(28.))
+        .text_size(px(13.))
+        .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
+        .opacity(0.62)
         .child(title)
 }
 
