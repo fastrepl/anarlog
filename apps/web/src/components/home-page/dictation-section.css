@@ -119,6 +119,10 @@
   animation: speech-flow-pulse 920ms ease-in-out infinite;
 }
 
+#dictation .speech-flow-bars[data-playing="false"] span {
+  animation-play-state: paused;
+}
+
 #dictation .speech-flow-bars span:nth-child(1),
 #dictation .speech-flow-bars span:nth-child(3) {
   height: 18px;

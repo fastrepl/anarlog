@@ -76,9 +76,14 @@ function SpeechFlowVisual() {
   const stageRef = useRef<HTMLDivElement>(null);
   const playing = useMotionInView(stageRef);
   const svgRef = useRef<SVGSVGElement>(null);
-  const [edges, setEdges] = useState({ left: -80, right: 1180 });
+  const [geometry, setGeometry] = useState({
+    left: -80,
+    right: 1180,
+    compact: false,
+  });
 
   useMountEffect(() => {
+    const compactLayout = window.matchMedia("(max-width: 760px)");
     const measure = () => {
       if (stageRef.current && svgRef.current) {
         const scale = svgRef.current.clientWidth / 1180;
@@ -87,10 +92,13 @@ function SpeechFlowVisual() {
         const viewport = document.documentElement.clientWidth;
         const left = Math.min(-80, 590 - center / scale - 32);
         const right = Math.max(1180, 590 + (viewport - center) / scale + 32);
-        setEdges((previous) =>
-          previous.left === left && previous.right === right
+        const compact = compactLayout.matches;
+        setGeometry((previous) =>
+          previous.left === left &&
+          previous.right === right &&
+          previous.compact === compact
             ? previous
-            : { left, right },
+            : { left, right, compact },
         );
       }
     };
@@ -101,7 +109,8 @@ function SpeechFlowVisual() {
     return () => observer.disconnect();
   });
 
-  const ribbonTail = edges.right - 1180;
+  const { left, right, compact } = geometry;
+  const ribbonTail = right - 1180;
 
   return (
     <div
@@ -121,28 +130,32 @@ function SpeechFlowVisual() {
       >
         <path
           id={`${id}-raw`}
-          d={`M${edges.left} 226 H-80 C -10 226 20 184 90 184 C 160 184 170 266 240 250 C 310 234 330 156 400 166 C 442 172 466 176 500 176`}
+          d={`M${left} 226 H-80 C -10 226 20 184 90 184 C 160 184 170 266 240 250 C 310 234 330 156 400 166 C 442 172 466 176 500 176`}
         />
         <path
           id={`${id}-polished`}
           className="speech-flow-ribbon"
-          d={`M650 176 C 730 176 750 204 820 196 C 890 188 910 132 980 124 C 1050 116 1110 144 1180 96 C ${1180 + ribbonTail / 3} ${96 - (ribbonTail * 48) / 210} ${1180 + (2 * ribbonTail) / 3} ${96 - ribbonTail / 2} ${edges.right} ${96 - ribbonTail * 0.65}`}
+          d={`M650 176 C 730 176 750 204 820 196 C 890 188 910 132 980 124 C 1050 116 1110 144 1180 96 C ${1180 + ribbonTail / 3} ${96 - (ribbonTail * 48) / 210} ${1180 + (2 * ribbonTail) / 3} ${96 - ribbonTail / 2} ${right} ${96 - ribbonTail * 0.65}`}
         />
         <SpeechStream
-          key={`raw-${edges.left}-${playing}`}
+          key={`raw-${left}-${playing}`}
           pathId={`${id}-raw`}
           raw
           playing={playing}
         />
         <SpeechStream
-          key={`polished-${edges.right}-${playing}`}
+          key={`polished-${right}-${compact}-${playing}`}
           pathId={`${id}-polished`}
           playing={playing}
         />
       </svg>
 
       <Link className="speech-flow-control" to="/download/">
-        <span className="speech-flow-bars" aria-hidden="true">
+        <span
+          className="speech-flow-bars"
+          data-playing={playing}
+          aria-hidden="true"
+        >
           <span />
           <span />
           <span />
