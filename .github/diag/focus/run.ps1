@@ -13,6 +13,7 @@ function Note($line) {
     Add-Content "$Out/actions.txt" $line
 }
 function WindowHandle($process) {
+    Note "Waiting for window from $($process.ProcessName) pid=$($process.Id)"
     $until = (Get-Date).AddSeconds(60)
     do {
         $process.Refresh()
@@ -100,8 +101,17 @@ function KillProcess($process) {
     }
 }
 try {
-    $peer = Start-Process pwsh -ArgumentList @('-NoProfile','-STA','-File',"$PSScriptRoot/peer.ps1") -WindowStyle Hidden -PassThru
-    $other = WindowHandle $peer
+    $handleFile = "$env:RUNNER_TEMP/peer.hwnd"
+    Remove-Item $handleFile -ErrorAction SilentlyContinue
+    $peer = Start-Process pwsh -ArgumentList @('-NoProfile','-STA','-File',"$PSScriptRoot/peer.ps1") -NoNewWindow -PassThru
+    $until = (Get-Date).AddSeconds(25)
+    do {
+        Start-Sleep -Milliseconds 200
+        if ($peer.HasExited) { throw 'Scratchpad exited' }
+    } while (!(Test-Path $handleFile) -and (Get-Date) -lt $until)
+    $other = [IntPtr]::new([long](Get-Content $handleFile))
+    Note "Scratchpad hwnd=$other"
+    [Probe]::ShowWindowAsync($other,5) | Out-Null
     $mock = Start-Process python -ArgumentList @('-I','scripts/desktop-e2e-linux/fake_providers.py','--port','18089','--state',"$env:RUNNER_TEMP/mock.json") -WindowStyle Hidden -PassThru
     $env:NO_PROXY = '127.0.0.1,localhost'
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'

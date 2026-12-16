@@ -11,4 +11,6 @@ $text.Font = [System.Drawing.Font]::new('Segoe UI',15)
 $text.Text = 'Meeting agenda'
 $text.Dock = 'Fill'
 $form.Controls.Add($text)
+$form.Show()
+$form.Handle.ToInt64().ToString() | Set-Content "$env:RUNNER_TEMP/peer.hwnd"
 [System.Windows.Forms.Application]::Run($form)
