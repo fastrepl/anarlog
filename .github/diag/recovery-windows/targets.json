@@ -1,3 +1,3 @@
 [
-  { "side": "installed-control", "run_id": "49501708362", "channel": "stable", "version": "2.0.17", "expect": "fail" }
+  { "side": "fix", "ref": "5267f1d0c5c1213902f36dcfbfb8ab3812aa2663", "expect": "pass" }
 ]
