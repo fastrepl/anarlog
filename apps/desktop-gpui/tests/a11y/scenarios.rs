@@ -395,8 +395,13 @@ fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
 #[test]
 fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
     let app = Harness::start();
-    app.scroll(-800.);
-    app.scroll(-800.);
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-timeline.height() as f32 - 10.);
     let button = app
         .tree()
         .find(Role::Button, "Scroll to top")
@@ -404,7 +409,9 @@ fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
         .bounds()
         .unwrap();
     let point = center(button);
-    scroll_until(&app, point, |tree| note_at(tree, point).is_some());
+    scroll_until(&app, center(timeline), |tree| {
+        note_at(tree, point).is_some()
+    });
     app.click(point);
     assert_eq!(current_route(&app), Route::Home);
     let tree = app.tree();
