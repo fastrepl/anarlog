@@ -13,14 +13,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - side: baseline
-            commit: f0b80f1177f4ec9e3293d766126b0d1812601989
+          - side: fixed
+            commit: 31ffa3e444a19615322d63072226a0b69b41995a
     env:
       TARGET: x86_64-pc-windows-msvc
       ANARLOG_CHANNEL: staging
       VITE_API_URL: http://127.0.0.1:18089
       VITE_APP_URL: http://127.0.0.1:18089
       ANARLOG_DISABLE_SENTRY: "1"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -38,9 +40,6 @@ jobs:
       - if: steps.binary.outputs.cache-hit != 'true'
         shell: bash
         working-directory: apps/desktop-gpui
-        env:
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
@@ -60,7 +59,7 @@ jobs:
         timeout-minutes: 7
         run: |
           $exe = (Resolve-Path "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe").Path
-          New-NetFirewallRule -DisplayName 'Offline app' -Program $exe -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff' | Out-Null
+          New-NetFirewallRule -DisplayName 'Offline app' -Program $exe -Direction Outbound -Action Block | Out-Null
           & .diag/.github/diag/focus/run.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/out"
       - if: ${{ !cancelled() }}
         shell: pwsh
@@ -71,4 +70,42 @@ jobs:
         with:
           name: focus-${{ matrix.side }}
           path: ${{ runner.temp }}/out
+          retention-days: 3
+      - if: ${{ !cancelled() && matrix.side == 'fixed' && steps.binary.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        working-directory: apps/desktop-gpui
+        run: |
+          $src = 'src/platform/windows.rs'
+          $text = Get-Content $src -Raw
+          $line = '        exclude_from_capture(window);'
+          if (($text.Split($line, [System.StringSplitOptions]::None)).Count -ne 2) { throw 'Unexpected capture calls' }
+          Set-Content $src -Value $text.Replace($line,'') -NoNewline
+          cargo build --locked --release --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build synthetic screenshot app' }
+          git diff --stat
+          Copy-Item "target/$env:TARGET/release/desktop-gpui.exe" "target/$env:TARGET/release/renderer.exe"
+      - if: ${{ !cancelled() && matrix.side == 'fixed' && steps.binary.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/desktop-gpui/target/${{ env.TARGET }}/release/renderer.exe
+          key: diag-renderer-${{ matrix.commit }}-v1
+      - if: ${{ !cancelled() && matrix.side == 'fixed' && steps.binary.outputs.cache-hit == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/desktop-gpui/target/${{ env.TARGET }}/release/renderer.exe
+          key: diag-renderer-${{ matrix.commit }}-v1
+      - if: ${{ !cancelled() && matrix.side == 'fixed' }}
+        shell: pwsh
+        timeout-minutes: 7
+        run: |
+          $exe = (Resolve-Path "apps/desktop-gpui/target/$env:TARGET/release/renderer.exe").Path
+          New-NetFirewallRule -DisplayName 'Offline screenshot app' -Program $exe -Direction Outbound -Action Block | Out-Null
+          $profileDir = Join-Path $env:APPDATA 'com.hyprnote.staging'
+          if (Test-Path $profileDir) { Rename-Item $profileDir 'stock-profile' }
+          & .diag/.github/diag/focus/run.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/render"
+      - if: ${{ !cancelled() && matrix.side == 'fixed' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: render-${{ matrix.side }}
+          path: ${{ runner.temp }}/render
           retention-days: 3
