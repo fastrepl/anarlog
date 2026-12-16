@@ -4,11 +4,8 @@
   verdict.py ab <control-dir> <candidate-dir>                  a Markdown A/B table of both runs' checks.txt
                                                                and build.txt; exit 1 unless both are as expected
 
-ANAR-96 drag-anchor run: the control is main cbdc65eb0 (desktop 2.0.16), whose title-bar move
-starts from the first drag event and trails the pointer by one step, so its window drags are
-expected to miss the 4-point tolerance. The candidate (fix/titlebar-drag-anchor) starts the move
-from the press and is expected to pass everything. The Settings stack's checks (ANAR-106) are
-reported without judging.
+Release check: the control is the previous stable release and the candidate its next rc.
+Both already move the window from the press (#8878), so both are expected to pass everything.
 """
 
 import pathlib
@@ -77,12 +74,7 @@ CHECKS = [
     "tabs-standalone-title-drag-select",
     "tabs-standalone-summary-click",
 ]
-INFO = {
-    "settings-header-drag",
-    "settings-providers-drag-select",
-    "settings-tab-click",
-    "settings-back-click",
-}
+INFO = set()
 
 
 CONTROL_INFO = set()
@@ -108,8 +100,6 @@ DRAGS = {
 def expected(target, name):
     if name in INFO or (target == "control" and name in CONTROL_INFO):
         return "INFO"
-    if target == "control" and name in DRAGS:
-        return "FAIL"
     return "PASS"
 
 
