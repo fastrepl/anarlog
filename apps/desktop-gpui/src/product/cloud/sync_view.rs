@@ -1162,6 +1162,7 @@ impl SyncView {
                 })
                 .label(i18n::t("Disconnect", cx))
                 .disabled(any_pending)
+                .a11y_disabled(any_pending)
                 .when(!any_pending, |view| {
                     view.on_click(
                         cx.listener(move |this, _, _, cx| this.disconnect(device.clone(), cx)),
