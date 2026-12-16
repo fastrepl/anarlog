@@ -124,6 +124,7 @@ pub struct ApplicationView {
     /// the page's completion address when that recording ends.
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
+    pending_floating_bar: Option<gpui::Task<()>>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
@@ -248,7 +249,17 @@ impl ApplicationView {
                         product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_product_window_hidden(cx);
-                    this.sync_floating_bar(cx);
+                    if active {
+                        this.pending_floating_bar = None;
+                        this.sync_floating_bar(cx);
+                    } else {
+                        this.pending_floating_bar = Some(cx.spawn(async move |this, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.pending_floating_bar = None;
+                                this.sync_floating_bar(cx);
+                            });
+                        }));
+                    }
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
@@ -746,6 +757,7 @@ impl ApplicationView {
             meeting_host,
             welcome_demo: None,
             main_window_active: window.is_window_active(),
+            pending_floating_bar: None,
             floating_pinned_session: None,
             automation,
             dictation,
@@ -1876,7 +1888,7 @@ impl ApplicationView {
         }
         let enabled = !self.lifecycle.quit_hidden
             && self.notifications.floating_bar_enabled()
-            && (!self.main_window_active
+            && ((!self.main_window_active && self.pending_floating_bar.is_none())
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));
         if let Err(error) = self
