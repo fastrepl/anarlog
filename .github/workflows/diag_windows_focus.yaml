@@ -50,3 +50,25 @@ jobs:
         with:
           path: apps/desktop-gpui/target/${{ env.TARGET }}/release/desktop-gpui.exe
           key: diag-focus-${{ matrix.commit }}-v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/focus
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
+      - shell: pwsh
+        timeout-minutes: 7
+        run: |
+          $exe = (Resolve-Path "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe").Path
+          New-NetFirewallRule -DisplayName 'Offline app' -Program $exe -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff' | Out-Null
+          & .diag/.github/diag/focus/run.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/out"
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python -I .diag/.github/diag/focus/summary.py "$env:RUNNER_TEMP/out" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: focus-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
