@@ -485,15 +485,11 @@ impl Harness {
     }
 
     pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
-        self.swipe(position, y, gpui::TouchPhase::Moved);
-    }
-
-    pub fn swipe(&self, position: gpui::Point<gpui::Pixels>, y: f32, phase: gpui::TouchPhase) {
         self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: gpui::Modifiers::default(),
-            touch_phase: phase,
+            touch_phase: gpui::TouchPhase::Moved,
             source: gpui::ScrollSource::Pointer,
         })]);
     }

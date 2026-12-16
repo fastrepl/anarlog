@@ -6,8 +6,8 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    AnimationExt, Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState,
-    Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
+    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 use super::resource_list::{MenuItem, native_context_menu};
@@ -19,10 +19,6 @@ use crate::meeting::{
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
-const CALENDAR_PULL: f32 = 120.;
-const CALENDAR_POP: gpui::SpringConfig = gpui::SpringConfig::new(576., 24., 1.);
-const CALENDAR_ROW_HEIGHT: f32 = 40.;
-const LABEL_TOP: f32 = 4.;
 const LABEL_HEIGHT: f32 = 16.;
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
@@ -41,12 +37,9 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
-    shows_calendar: bool,
     title_row: Option<Pixels>,
-    pulled: Pixels,
-    scroll_top: Pixels,
-    touching: Option<bool>,
     top_focus: FocusHandle,
+    calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
@@ -196,7 +189,13 @@ fn row_keys(timeline: &Timeline, page: &LibraryPage, events: &EventWindow) -> Ve
 
 impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let scroll = ListState::new(0, ListAlignment::Top, px(256.));
+        let max_viewport_height = cx
+            .displays()
+            .iter()
+            .map(|display| display.bounds().size.height / crate::zoom::STEPS[0])
+            .max()
+            .unwrap_or(px(256.));
+        let scroll = ListState::new(0, ListAlignment::Top, max_viewport_height);
         let entity = cx.entity().downgrade();
         scroll.set_scroll_handler(move |_, _, cx| {
             let _ = entity.update(cx, |this, cx| {
@@ -221,12 +220,9 @@ impl LibraryView {
             opening: None,
             scroll,
             focus: cx.focus_handle(),
-            shows_calendar: false,
             title_row: None,
-            pulled: px(0.),
-            scroll_top: px(0.),
-            touching: None,
             top_focus: cx.focus_handle().tab_stop(true),
+            calendar_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
             menu: None,
             menu_index: 0,
@@ -392,7 +388,8 @@ impl LibraryView {
         let viewport = self.scroll.viewport_bounds();
         let margin = px(12.);
         let visible = self.scroll.bounds_for_item(row).is_some_and(|item| {
-            item.top() >= viewport.top() + margin && item.bottom() <= viewport.bottom() - margin
+            item.top() >= viewport.top() + self.header_height()
+                && item.bottom() <= viewport.bottom() - margin
         });
         if !visible {
             self.scroll_row_to(row, 0.45);
@@ -1230,128 +1227,65 @@ impl LibraryView {
             .into_any_element()
     }
 
-    fn label_top(&self, row: usize) -> f32 {
-        match (row, self.title_row) {
-            (0, Some(title_row)) => (f32::from(title_row) - LABEL_HEIGHT) / 2.,
-            (0, None) => LABEL_TOP,
-            _ => SECTION_GAP,
-        }
-    }
-
-    fn heading_height(&self) -> Pixels {
-        px(self.label_top(0) + LABEL_HEIGHT + 8.)
+    pub(super) fn header_height(&self) -> Pixels {
+        self.title_row.unwrap_or(px(40.))
     }
 
     fn label_row(&self, label: Arc<str>, row: usize, colors: Theme) -> gpui::Div {
-        section_label(label, self.label_top(row), colors)
-            .when_some(self.title_row.filter(|_| row == 0), |label, title_row| {
-                label.min_h(title_row)
-            })
+        if row == 0 {
+            div().h(self.header_height())
+        } else {
+            section_label(label, colors).pt(px(SECTION_GAP)).pb_2()
+        }
     }
 
-    fn sticky_heading(&self, colors: Theme) -> Option<gpui::Div> {
+    fn sticky_heading(&self, height: Pixels, colors: Theme) -> (gpui::Div, f32) {
         let top = self.scroll.logical_scroll_top();
-        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
-            return None;
-        }
-        let (index, label, end) = self.timeline.sticky(top.item_ix)?;
-        let gap = px(self.label_top(index) - self.label_top(0));
-        let (below, fade_in) = if index == top.item_ix && gap > px(0.) {
-            let below = (gap - top.offset_in_item).max(px(0.));
-            (below, 1. - below / gap)
-        } else {
-            (px(0.), 1.)
+        let mut slot = div().flex_1().min_w_0().h_full().overflow_hidden();
+        let Some((index, mut label)) = self.timeline.label_for(top.item_ix.saturating_sub(1))
+        else {
+            return (slot, 0.);
         };
-        let viewport = self.scroll.viewport_bounds();
-        let shift = end
-            .and_then(|end| self.scroll.bounds_for_item(end))
-            .map_or(px(0.), |bounds| {
-                (bounds.top() - viewport.top() - self.heading_height()).min(px(0.))
-            });
-        Some(
-            div().absolute().inset_0().overflow_hidden().child(
-                div()
+        let mut fade = if top.item_ix == 0 {
+            (top.offset_in_item / px(FADE_HEIGHT)).clamp(0., 1.)
+        } else {
+            1.
+        };
+        let pin = (height - px(LABEL_HEIGHT)) / 2.;
+        let line = |index| {
+            self.scroll
+                .bounds_for_item(index)
+                .map(|bounds| bounds.top() - self.scroll.viewport_bounds().top() + px(SECTION_GAP))
+        };
+        let mut y = pin;
+        let mut next = self.timeline.label_after(index);
+        while let Some((index, text)) = next {
+            let Some(incoming) = line(index) else { break };
+            if incoming > pin {
+                y = y.min(incoming - height);
+                fade = fade.min(((incoming - height) / px(FADE_HEIGHT)).clamp(0., 1.));
+                if incoming < height {
+                    slot = slot.child(
+                        section_label(text.clone(), colors)
+                            .absolute()
+                            .top(incoming)
+                            .w_full(),
+                    );
+                }
+                break;
+            }
+            label = text;
+            next = self.timeline.label_after(index);
+        }
+        (
+            slot.child(
+                section_label(label.clone(), colors)
                     .absolute()
-                    .top(below + shift)
-                    .left_0()
-                    .right_0()
-                    .child(
-                        section_label(label.clone(), self.label_top(0), colors)
-                            .bg(colors.card)
-                            .block_mouse_except_scroll(),
-                    )
-                    .child(fade(colors.card, true).opacity(fade_in)),
+                    .top(y)
+                    .w_full(),
             ),
+            fade,
         )
-    }
-
-    fn pull_past_top(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match event.touch_phase {
-            gpui::TouchPhase::Started => {
-                self.touching = Some(true);
-                self.pulled = px(0.);
-            }
-            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => self.touching = Some(false),
-            gpui::TouchPhase::Moved => {}
-        }
-        let coasting =
-            self.touching == Some(false) && matches!(event.delta, gpui::ScrollDelta::Pixels(_));
-        let delta = event.delta.pixel_delta(px(20.)).y;
-        let top = -self.scroll.scroll_px_offset_for_scrollbar().y;
-        let before = std::mem::replace(&mut self.scroll_top, top);
-        let shows = if delta < px(0.) || top > px(0.) {
-            self.pulled = px(0.);
-            false
-        } else {
-            if !coasting {
-                self.pulled += (delta - before).max(px(0.));
-            }
-            self.shows_calendar || self.pulled >= px(CALENDAR_PULL)
-        };
-        if shows != self.shows_calendar {
-            self.shows_calendar = shows;
-            cx.notify();
-        }
-    }
-
-    fn open_calendar_button(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let label = crate::i18n::t_resolved("Open calendar", cx);
-        let row = div()
-            .id("open-calendar-row")
-            .flex_shrink_0()
-            .overflow_hidden()
-            .flex()
-            .justify_center()
-            .items_end()
-            .pb_1()
-            .child(
-                Button::new("open-calendar", ButtonVariant::Outline, &colors)
-                    .label(label.text)
-                    .a11y_language(label.locale)
-                    .block_mouse_except_scroll()
-                    .child(
-                        svg()
-                            .path("workspace/Calendar03Icon.svg")
-                            .size(px(14.))
-                            .text_color(colors.muted_foreground),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shows_calendar = false;
-                        cx.emit(OpenNote::Calendar);
-                    })),
-            );
-        if cx.reduce_motion() {
-            return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
-        }
-        row.with_spring(
-            "open-calendar-pop",
-            gpui::SpringAnimation::new(CALENDAR_POP)
-                .to(1.)
-                .from(0.)
-                .with_epsilon(0.01),
-            |row, pop| row.h(px(CALENDAR_ROW_HEIGHT * pop)),
-        )
-        .into_any_element()
     }
 
     fn shows_scroll_top(&self) -> bool {
@@ -1390,45 +1324,54 @@ impl LibraryView {
         window.request_animation_frame();
     }
 
-    fn scroll_top_button(
-        &self,
-        colors: Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let label = crate::i18n::t_resolved("Scroll to top", cx);
-        Button::new("timeline-scroll-top", ButtonVariant::Outline, &colors)
-            .label(label.text)
+    fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let height = self.header_height();
+        let scroll_top = self.shows_scroll_top();
+        let (id, text, icon, focus, hidden) = if scroll_top {
+            (
+                "timeline-scroll-top",
+                "Scroll to top",
+                "workspace/ArrowUp02Icon.svg",
+                &self.top_focus,
+                &self.calendar_focus,
+            )
+        } else {
+            (
+                "open-calendar",
+                "Open calendar",
+                "workspace/Calendar03Icon.svg",
+                &self.calendar_focus,
+                &self.top_focus,
+            )
+        };
+        if hidden.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        let label = crate::i18n::t_resolved(text, cx);
+        let button = Button::new(id, ButtonVariant::Outline, &colors)
+            .max_w_full()
+            .a11y_button(label.text)
+            .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
-            .track_focus(&self.top_focus)
-            .when(self.top_focus.is_focused(window), |button| {
+            .track_focus(focus)
+            .when(focus.is_focused(window), |button| {
                 button.border_color(colors.ring)
             })
             .block_mouse_except_scroll()
             .child(
                 svg()
-                    .path("workspace/ArrowUp02Icon.svg")
+                    .path(icon)
                     .size(px(14.))
                     .text_color(colors.muted_foreground),
             )
-            .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx)))
-            .into_any_element()
-    }
-
-    fn title_band(
-        &self,
-        title_row: Pixels,
-        colors: Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let shown = (self.scroll_top / px(FADE_HEIGHT)).clamp(0., 1.);
-        let names = (shown > 0.)
-            .then(|| self.title_names(title_row, shown, colors))
-            .flatten();
-        let scroll_top = self
-            .shows_scroll_top()
-            .then(|| self.scroll_top_button(colors, window, cx));
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if scroll_top {
+                    this.scroll_to_top(window, cx);
+                } else {
+                    cx.emit(OpenNote::Calendar);
+                }
+            }));
+        let (heading, opacity) = self.sticky_heading(height, colors);
         div()
             .absolute()
             .top_0()
@@ -1436,67 +1379,24 @@ impl LibraryView {
             .right_0()
             .child(
                 div()
-                    .h(title_row)
-                    .px_2()
+                    .h(height)
+                    .pr_2()
                     .flex()
                     .items_center()
-                    .bg(colors.card.opacity(shown))
+                    .bg(colors.card)
                     .block_mouse_except_scroll()
-                    .child(crate::platform::windows::title_area().absolute().inset_0())
-                    .child(div().flex_1())
-                    .children(names)
-                    .child(div().flex_1().flex().justify_end().children(scroll_top)),
+                    .when(self.title_row.is_some(), |row| {
+                        row.child(crate::platform::windows::title_area().absolute().inset_0())
+                    })
+                    .child(heading)
+                    .child(button),
             )
-            .when(shown > 0., |band| {
-                band.child(fade(colors.card, true).opacity(shown))
+            .when(opacity > 0., |band| {
+                band.child(fade(colors.card, true).opacity(opacity))
             })
     }
 
-    fn title_names(&self, title_row: Pixels, shown: f32, colors: Theme) -> Option<gpui::Div> {
-        let viewport = self.scroll.viewport_bounds();
-        let line = |index: usize| {
-            self.scroll
-                .bounds_for_item(index)
-                .map(|bounds| bounds.top() - viewport.top() + px(self.label_top(index)))
-        };
-        let top = self.scroll.logical_scroll_top();
-        let (index, mut label) = self.timeline.label_for(top.item_ix)?;
-        let mut next = self.timeline.label_after(index);
-        while let Some((index, text)) =
-            next.filter(|(index, _)| line(*index).is_some_and(|y| y < title_row))
-        {
-            label = text;
-            next = self.timeline.label_after(index);
-        }
-        let leaving = next
-            .and_then(|(index, _)| line(index))
-            .map_or(1., |y| ((y - title_row) / px(FADE_HEIGHT)).clamp(0., 1.));
-        let name = |label: &Arc<str>, opacity: f32| {
-            div()
-                .truncate()
-                .text_center()
-                .opacity(shown * opacity)
-                .child(gpui::SharedString::from(label.clone()))
-        };
-        Some(
-            div()
-                .min_w_0()
-                .px_2()
-                .flex()
-                .flex_col()
-                .text_xs()
-                .line_height(px(LABEL_HEIGHT))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(name(label, leaving))
-                .children(
-                    next.filter(|_| leaving < 1.)
-                        .map(|(_, next)| name(next, 1. - leaving).mt(px(-LABEL_HEIGHT))),
-                ),
-        )
-    }
-
-    fn tab_to_scroll_top(
+    fn tab_to_header(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
@@ -1509,14 +1409,18 @@ impl LibraryView {
             || modifiers.platform
             || modifiers.function
             || self.menu.is_some()
-            || !self.shows_scroll_top()
         {
             return;
         }
-        let next = if self.top_focus.is_focused(window) {
-            self.focus.clone()
+        let header = if self.shows_scroll_top() {
+            &self.top_focus
+        } else {
+            &self.calendar_focus
+        };
+        let next = if header.is_focused(window) {
+            &self.focus
         } else if self.focus.is_focused(window) {
-            self.top_focus.clone()
+            header
         } else {
             return;
         };
@@ -1526,11 +1430,10 @@ impl LibraryView {
     }
 }
 
-fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
+fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
     div()
         .pl_3()
-        .pt(px(top))
-        .pb_2()
+        .truncate()
         .text_xs()
         .line_height(px(LABEL_HEIGHT))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -1573,43 +1476,6 @@ impl Render for LibraryView {
         self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
-        let top = self.scroll.logical_scroll_top();
-        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
-        let sticky = self
-            .title_row
-            .is_none()
-            .then(|| self.sticky_heading(colors))
-            .flatten();
-        self.scroll_top = -self.scroll.scroll_px_offset_for_scrollbar().y;
-        if self.scroll_top > px(0.) {
-            self.shows_calendar = false;
-        }
-        let open_calendar = self
-            .shows_calendar
-            .then(|| self.open_calendar_button(colors, cx));
-        let shows_scroll_top = self.shows_scroll_top();
-        if !shows_scroll_top && self.top_focus.is_focused(window) {
-            self.focus.focus(window, cx);
-        }
-        let scroll_top = (shows_scroll_top && self.title_row.is_none()).then(|| {
-            div()
-                .absolute()
-                .top(px(8.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(self.scroll_top_button(colors, window, cx))
-        });
-        let band = self
-            .title_row
-            .map(|title_row| self.title_band(title_row, colors, window, cx));
-        let (under_calendar, band) = if self.shows_calendar {
-            (band, None)
-        } else {
-            (None, band)
-        };
-        let in_title_row = self.title_row.is_some();
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
@@ -1702,18 +1568,6 @@ impl Render for LibraryView {
                         .bottom_0(),
                 )
             })
-            .map(|view| match sticky {
-                Some(top) => view.child(top),
-                None => view.when(scrolled && !in_title_row, |view| {
-                    view.child(
-                        fade(colors.card, true)
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .top_0(),
-                    )
-                }),
-            })
             .when_some(self.menu.clone(), |view, menu| {
                 view.child(gpui::deferred(
                     gpui::anchored()
@@ -1769,13 +1623,9 @@ impl Render for LibraryView {
             .relative()
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(Self::tab_to_scroll_top))
-            .on_scroll(cx.listener(Self::pull_past_top))
-            .children(under_calendar)
-            .children(open_calendar)
+            .on_key_down(cx.listener(Self::tab_to_header))
             .child(timeline)
-            .children(scroll_top)
-            .children(band)
+            .child(self.title_band(colors, window, cx))
     }
 }
 
