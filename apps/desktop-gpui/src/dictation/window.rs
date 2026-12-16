@@ -1,7 +1,3 @@
-//! Where the dictation panel opens: like shipping's `FloatingBarManager` in dictation mode,
-//! bottom center of the screen under the pointer, 8px above its edge, without taking focus
-//! from the field being dictated into.
-
 use gpui::{
     App, Bounds, Pixels, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, point, px,
@@ -66,7 +62,6 @@ fn pointer_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDisplay>> {
         fn CFRelease(value: *const c_void);
     }
 
-    // SAFETY: a null-source event only reads the current pointer location; it is released here.
     let location = unsafe {
         let event = CGEventCreate(std::ptr::null());
         if event.is_null() {
@@ -78,7 +73,6 @@ fn pointer_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDisplay>> {
     };
     let mut display = 0_u32;
     let mut count = 0_u32;
-    // SAFETY: room for exactly one display id is provided.
     let status = unsafe { CGGetDisplaysWithPoint(location, 1, &mut display, &mut count) };
     (status == 0 && count == 1)
         .then(|| cx.find_display(gpui::DisplayId::new(u64::from(display))))
@@ -90,8 +84,6 @@ fn pointer_display(_: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDisplay>> {
     None
 }
 
-/// Clicks on the panel must not make it key, or the dictated app would lose its focused field
-/// (shipping's `FloatingBarPanel.canBecomeKey` is false while dictating).
 #[cfg(target_os = "macos")]
 pub fn keep_focus_elsewhere(window: &Window) {
     use objc2::{msg_send, runtime::AnyObject, runtime::Bool};
@@ -103,7 +95,6 @@ pub fn keep_focus_elsewhere(window: &Window) {
         return;
     };
     let view = handle.ns_view.as_ptr().cast::<AnyObject>();
-    // SAFETY: the view belongs to this open window; NSPanel accepts this setter.
     unsafe {
         let panel: *mut AnyObject = msg_send![view, window];
         if !panel.is_null() {

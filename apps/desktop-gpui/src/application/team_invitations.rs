@@ -1,6 +1,3 @@
-//! Shipping's `WorkspaceInvitationToasts`: checks the account's workspace invitations every
-//! 60 seconds and announces each new one once per launch.
-
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use gpui::{App, Context, WeakEntity};
@@ -68,8 +65,6 @@ pub(super) fn watch(cx: &mut Context<ApplicationView>) {
     .detach();
 }
 
-/// The invitation's toast, whose View opens Teams settings, where the invitation also waits, and
-/// the OS notification shipping posts when the app window is inactive.
 fn announce(invitation: &MyInvitation, view: &WeakEntity<ApplicationView>, cx: &mut App) {
     let (title, title_locale) = crate::i18n::tf_resolved(
         "You've been invited to join {0}",

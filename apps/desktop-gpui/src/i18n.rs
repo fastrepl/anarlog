@@ -1,6 +1,3 @@
-//! Runtime i18n catalog lookup, placeholder formatting, rich-text spans, and reactive
-//! `LocaleState` matching `apps/desktop/src/i18n/{locales.ts, catalogs.ts, provider.tsx}`.
-
 use std::{
     borrow::Cow,
     io::Read,
@@ -44,8 +41,6 @@ const fn find_source_locale_index() -> usize {
 
 const EN_LOCALE_INDEX: usize = find_source_locale_index();
 
-/// Process-wide mirror of the active locale for native surfaces built without a GPUI `App`
-/// handle (such as `TrayModel::new`). UI views always read `LocaleState` from `cx`.
 static ACTIVE_LOCALE_INDEX: AtomicUsize = AtomicUsize::new(EN_LOCALE_INDEX);
 
 const COMPRESSED_CATALOGS: &[u8] =
@@ -183,8 +178,6 @@ pub fn catalog_msgid_count() -> usize {
     catalog().msgids.len()
 }
 
-/// Resolves a stored or OS locale tag to a supported display catalog, matching
-/// `apps/desktop/src/i18n/locales.ts::resolveDisplayLocale`.
 pub fn resolve_display_locale(raw: &str) -> &'static str {
     if raw.is_empty() {
         return SOURCE_LOCALE;
@@ -237,7 +230,6 @@ fn locale_index(locale: &'static str) -> usize {
         .unwrap_or(EN_LOCALE_INDEX)
 }
 
-/// Whether `locale` renders right-to-left in the bundled catalogs.
 pub fn is_rtl(locale: &str) -> bool {
     matches!(
         resolve_display_locale(locale),
@@ -245,7 +237,6 @@ pub fn is_rtl(locale: &str) -> bool {
     )
 }
 
-/// Active display locale stored as a reactive GPUI global, defaulting to `"en"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocaleState {
     locale: &'static str,
@@ -290,8 +281,6 @@ pub fn active_locale() -> &'static str {
         .unwrap_or(SOURCE_LOCALE)
 }
 
-/// Updates the reactive `LocaleState` global, mirrors the active locale for tray surfaces,
-/// and refreshes all windows when the resolved display locale changes.
 pub fn set_locale(raw: &str, cx: &mut App) -> &'static str {
     let next = resolve_display_locale(raw);
     let previous = cx.try_global::<LocaleState>().map(LocaleState::locale);
@@ -304,8 +293,6 @@ pub fn set_locale(raw: &str, cx: &mut App) -> &'static str {
     next
 }
 
-/// A resolved catalog lookup paired with the actual BCP 47 locale of the returned text
-/// (`SOURCE_LOCALE` when the active catalog fell back to English).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalizedText {
     pub text: &'static str,
@@ -321,8 +308,6 @@ impl LocalizedText {
     }
 }
 
-/// Translates a static `msgid` for an explicit `locale` and returns both the translated string
-/// and the actual resolved locale (`SOURCE_LOCALE` on fallback).
 pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
     let locale = resolve_display_locale(locale);
     match catalog().lookup_resolved(locale, msgid) {
@@ -334,18 +319,14 @@ pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
     }
 }
 
-/// Translates `msgid` using the active `LocaleState` from `cx` and returns its resolved locale.
 pub fn t_resolved(msgid: &'static str, cx: &App) -> LocalizedText {
     t_resolved_for(current_locale(cx), msgid)
 }
 
-/// Translates a static `msgid` for an explicit `locale`, returning a `'static` string slice
-/// directly from the decompressed catalog (or `msgid` on fallback).
 pub fn t_static(locale: &str, msgid: &'static str) -> &'static str {
     t_resolved_for(locale, msgid).text
 }
 
-/// Translates `msgid` for an explicit `locale`: active locale -> `en` override -> `msgid`.
 pub fn t_for(locale: &str, msgid: &str) -> Cow<'static, str> {
     let locale = resolve_display_locale(locale);
     match catalog().lookup_resolved(locale, msgid) {
@@ -358,7 +339,6 @@ pub fn t_for_shared(locale: &str, msgid: &'static str) -> SharedString {
     SharedString::new_static(t_static(locale, msgid))
 }
 
-/// Translates `msgid` using the active `LocaleState` from `cx`.
 pub fn t(msgid: &'static str, cx: &App) -> &'static str {
     t_static(current_locale(cx), msgid)
 }
@@ -367,8 +347,6 @@ pub fn t_shared(msgid: &'static str, cx: &App) -> SharedString {
     SharedString::new_static(t(msgid, cx))
 }
 
-/// Translates `msgid` for `locale`, substitutes `{key}` placeholders in a single pass, and
-/// returns both the formatted text and its actual resolved locale.
 pub fn tf_resolved_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> (String, &'static str) {
     let locale = resolve_display_locale(locale);
     let (template, resolved_locale) = match catalog().lookup_resolved(locale, msgid) {
@@ -382,9 +360,6 @@ pub fn tf_resolved(msgid: &str, args: &[(&str, &str)], cx: &App) -> (String, &'s
     tf_resolved_for(current_locale(cx), msgid, args)
 }
 
-/// Translates `msgid` for `locale` and substitutes only passed `{key}` placeholders in a single
-/// pass. Literal Jinja2 `{{ variable }}` / `{% if condition %}` and values containing `{other}`
-/// pass through untouched.
 pub fn tf_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> String {
     tf_resolved_for(locale, msgid, args).0
 }
@@ -454,8 +429,6 @@ pub enum RichSegment {
     Tagged { index: usize, text: String },
 }
 
-/// Parses Lingui rich-text `<0>...</0>` spans into ordered plain and tagged segments.
-/// Unclosed or non-numeric tags are preserved as literal text.
 pub fn rich_segments(translated: &str) -> Vec<RichSegment> {
     let mut segments = Vec::new();
     let mut plain = String::new();
@@ -501,8 +474,6 @@ pub fn rich_segments(translated: &str) -> Vec<RichSegment> {
     segments
 }
 
-/// Wraps an element in a transparent AccessKit container tagged with `locale` and its text
-/// direction without altering visual layout.
 pub fn locale_scope(
     id: impl Into<ElementId>,
     locale: &'static str,
@@ -517,8 +488,6 @@ pub fn locale_scope(
     }
 }
 
-/// Transparent subtree wrapper that attaches the active BCP 47 language tag and text
-/// direction to its AccessKit container so localized subtrees inherit the active locale.
 pub struct LocalizedRoot<V: 'static> {
     id: ElementId,
     inner: Entity<V>,
@@ -644,7 +613,6 @@ mod tests {
         }
         assert_eq!(loaded_locale_count(), SUPPORTED_DISPLAY_LOCALES.len());
         assert!(catalog_msgid_count() > 0);
-        // Native overlay translations are bundled alongside `.po` catalogs.
         assert_eq!(t_for("ko", "File"), "파일");
     }
 
@@ -674,10 +642,8 @@ mod tests {
         let override_msgid = "Notes stay in All notes. Materials in this folder will be deleted.";
         let override_expected = "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted.";
         assert_eq!(t_for("en", override_msgid), override_expected);
-        // Untranslated keys in another locale fall back through the `en` override.
         assert_eq!(t_for("ko", override_msgid), override_expected);
 
-        // Real translations across ko, es, and ja.
         assert_eq!(t_for("ko", "Main language"), "기본 언어");
         assert_eq!(t_for("ko-KR", "Language & Region"), "언어 및 지역");
         assert_eq!(
@@ -689,12 +655,9 @@ mod tests {
         assert_eq!(t_for("ja", "Language & Region"), "言語と地域");
         assert_eq!(t_for("ja-JP", "Add language"), "言語を追加");
 
-        // Untranslated key in ko falls back to English source string.
         assert_eq!(t_for("ko", "General"), "General");
-        // Unknown key falls back to msgid verbatim.
         assert_eq!(t_for("ko", "Nonexistent key"), "Nonexistent key");
 
-        // Resolved lookups report the actual language of the returned text.
         assert_eq!(
             t_resolved_for("ko", "Main language"),
             LocalizedText {
@@ -702,7 +665,6 @@ mod tests {
                 locale: "ko",
             }
         );
-        // Explicit non-English translations that match English text keep their catalog locale.
         assert_eq!(
             t_resolved_for("fr", "Notifications"),
             LocalizedText {
@@ -741,10 +703,8 @@ mod tests {
             jinja
         );
 
-        // Real translated string with placeholder.
         assert_eq!(tf_for("ko", "Invite {slot}", &[("slot", "2")]), "초대권 2");
 
-        // Never recursively re-substitutes values containing another placeholder.
         assert_eq!(
             tf_for(
                 "en",
@@ -754,7 +714,6 @@ mod tests {
             "{total} of 10 collected"
         );
 
-        // Unmatched placeholders remain intact.
         assert_eq!(
             tf_for("en", "{count} of {total} collected", &[("count", "3")]),
             "3 of {total} collected"

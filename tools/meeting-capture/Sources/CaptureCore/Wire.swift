@@ -1,7 +1,5 @@
 import Foundation
 
-/// One `event=<name> key=value ...` line. Values are percent-encoded so a line never holds a space,
-/// `=` or newline of its own. Anarlog's adapter parses it without a JSON dependency.
 public struct EventLine: Equatable {
   public private(set) var fields: [(key: String, value: String)]
 
@@ -42,7 +40,6 @@ public struct EventLine: Equatable {
     value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
   }
 
-  /// The inverse of `text`, for tests and journal readers.
   public static func parse(_ text: String) -> EventLine? {
     var pairs: [(String, String)] = []
     for token in text.split(separator: " ", omittingEmptySubsequences: true) {
@@ -62,12 +59,9 @@ public struct EventLine: Equatable {
   }
 }
 
-/// The stdout framing: `kind: u8`, `length: u32 LE`, `payload`. `E` carries one event line,
-/// `P` one run of 48 kHz mono PCM: `track: u8`, `frame: u64 LE`, then f32 LE samples.
 public enum WireFrame {
   public static let event: UInt8 = 0x45
   public static let pcm: UInt8 = 0x50
-  /// Keeps each message well under the adapter's 1 MiB payload limit.
   public static let maxSamples = 65_536
 
   public static func encode(_ line: EventLine) -> Data {
@@ -100,9 +94,6 @@ public enum WireFrame {
   }
 }
 
-/// Live output to Anarlog, off the audio writer's queue so a slow reader never stalls the tracks.
-/// Bounded: when Anarlog falls `capacity` messages behind, `send` refuses and the capture fails
-/// loudly rather than dropping live audio in silence. The CAF tracks keep everything up to then.
 public final class LiveOutput: @unchecked Sendable {
   private let queue = DispatchQueue(label: "so.anarlog.meeting-capture.live")
   private let slots: DispatchSemaphore
@@ -113,7 +104,6 @@ public final class LiveOutput: @unchecked Sendable {
     self.write = write
   }
 
-  /// A closed pipe means Anarlog is gone; the helper notices through stdin EOF and stops.
   public static func standardOutput(_ data: Data) {
     try? FileHandle.standardOutput.write(contentsOf: data)
   }
@@ -133,6 +123,5 @@ public final class LiveOutput: @unchecked Sendable {
     send(WireFrame.encode(line), wait: wait)
   }
 
-  /// Every message sent before this call has been written.
   public func flush() { queue.sync {} }
 }

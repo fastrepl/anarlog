@@ -1,7 +1,3 @@
-//! Contact records and the list, duplicate and related-note rules from shipping's
-//! `contacts/queries.ts`, `sidebar/contacts.tsx`, `contacts/index.tsx`, `contacts/details.tsx`
-//! and `contacts/related-notes.tsx`.
-
 use std::{cmp::Ordering, collections::HashSet};
 
 use gpui::SharedString;
@@ -28,7 +24,6 @@ pub struct Human {
 }
 
 impl Human {
-    /// Seed and label for the generated avatar.
     pub fn avatar_name(&self) -> SharedString {
         [&self.name, &self.email, &self.id]
             .into_iter()
@@ -81,9 +76,7 @@ pub struct Organization {
 pub struct ContactsData {
     pub humans: Vec<Human>,
     pub organizations: Vec<Organization>,
-    /// Shipping's `useOwnerUserId`: the local library owner when nobody is signed in.
     pub local_owner: SharedString,
-    /// The contact chosen via "This is me" (`app_settings['self_human_id']`).
     pub self_human_id: Option<SharedString>,
 }
 
@@ -149,7 +142,6 @@ pub struct Sections<'a> {
     pub others: Vec<Item<'a>>,
 }
 
-/// JavaScript's `localeCompare` for names: case-insensitive first, lowercase before uppercase.
 fn locale_compare(a: &str, b: &str) -> Ordering {
     a.to_lowercase()
         .cmp(&b.to_lowercase())
@@ -186,7 +178,6 @@ impl ContactsData {
             .find(|organization| organization.id == id)
     }
 
-    /// The sidebar's self row, team workspaces, pinned items and everything else.
     pub fn sections(&self, owner: &str, search: &str, sort: SortOption) -> Sections<'_> {
         let query = search.trim().to_lowercase();
         let mut humans = self
@@ -243,8 +234,6 @@ impl ContactsData {
         }
     }
 
-    /// `ContactView`'s fallback when nothing is selected: yourself, then the first person, then
-    /// the first organization.
     pub fn effective_selection(
         &self,
         selected: Option<&Selection>,
@@ -262,7 +251,6 @@ impl ContactsData {
         })
     }
 
-    /// Other people sharing an email address or the exact name with `human`.
     pub fn duplicates(&self, human: &Human, owner: &str) -> Vec<&Human> {
         let emails = human.emails();
         let name = human.name.trim().to_lowercase();
@@ -297,7 +285,6 @@ fn timestamp(value: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// `sortAndFilterRelatedNotes`.
 pub fn visible_notes<'a>(
     notes: &'a [RelatedNote],
     search: &str,
@@ -317,7 +304,6 @@ pub fn visible_notes<'a>(
     visible
 }
 
-/// `toLocaleDateString()` in the en-US locale.
 pub fn note_date(value: &str) -> Option<String> {
     let date = chrono::DateTime::parse_from_rfc3339(value)
         .ok()?
@@ -356,7 +342,6 @@ fn strings(value: &Value) -> Vec<SharedString> {
         .collect()
 }
 
-/// `parseContactSummary`: only complete, saved summaries are shown.
 fn summary(row: &Value) -> Vec<SharedString> {
     let Some(value) = row
         .get("summary")
@@ -372,7 +357,6 @@ fn summary(row: &Value) -> Vec<SharedString> {
     facts
 }
 
-/// Reads the tables `CONTACTS_SQL` reads, so it notifies on every change to them.
 pub const CONTACTS_CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM humans) AS humans,
     EXISTS(SELECT 1 FROM organizations) AS organizations,
     EXISTS(SELECT 1 FROM sessions) AS sessions,
@@ -467,7 +451,6 @@ pub fn decode(rows: &[Value]) -> ContactsData {
     {
         data.self_human_id = None;
     }
-    // Shipping's `ORDER BY name, email, id` decides the fallback selection.
     data.humans
         .sort_by(|a, b| (&a.name, &a.email, &a.id).cmp(&(&b.name, &b.email, &b.id)));
     data.organizations

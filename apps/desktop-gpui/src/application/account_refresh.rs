@@ -1,6 +1,3 @@
-//! Periodic background cloud account refresh with bounded exponential backoff,
-//! error deduplication, and immediate reset on sign-in or manual refresh.
-
 use std::{pin::pin, time::Duration};
 
 use desktop_runtime::ServiceError;
@@ -55,8 +52,6 @@ impl AccountRefreshState {
         self.needs_reauth = false;
     }
 
-    /// Keeps the last surfaced error: a failure that comes back between successful refreshes,
-    /// such as one tied to the periodic credential renewal, would otherwise toast every time.
     pub(crate) fn record_success(&mut self) -> RefreshOutcome {
         self.consecutive_failures = 0;
         self.next_delay = BASE_INTERVAL;
@@ -139,8 +134,6 @@ pub(crate) fn should_publish_account(
     }
 }
 
-/// Shipping's session-expired toast: it stays, even after its action starts sign-in, until the
-/// session renews or the account changes, because every cloud feature fails until then.
 fn show_session_expired(cloud: CloudServices, cx: &mut App) {
     let message =
         crate::i18n::t_resolved("Your session has expired. Sign in again to reconnect.", cx);
@@ -183,7 +176,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
         let mut run_now = true;
         let mut was_signed_in = identities.borrow().account_id.is_some();
         let mut had_failure = false;
-        // The identity generation whose session-expired toast is showing.
         let mut expired_generation = None;
         loop {
             let paused = this
@@ -208,9 +200,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     let result = cloud.refresh(false).await;
                     let identity_changed = identities.has_changed().unwrap_or(false)
                         || cloud.identity().generation != identity.generation;
-                    // Publish account claims even when CloudSync resumption fails (for example,
-                    // after Pro lapses or replica credentials return 502) so plan-gated screens
-                    // stay aligned with the renewed token.
                     let recovered = result.is_ok() && had_failure;
                     if should_publish_account(&result, identity_changed) {
                         let _ = this.update(cx, |this, cx| {
@@ -392,7 +381,6 @@ mod tests {
             );
         }
 
-        // A meaningfully different error surfaces once, then deduplicates again while staying capped.
         let offline = failed("Cloud request failed; retry when online");
         let changed = state.record_failure(&offline);
         assert_eq!(
@@ -410,7 +398,6 @@ mod tests {
             }
         );
 
-        // Success resets delay immediately to 60s; the same error coming back stays quiet.
         assert_eq!(
             state.record_success(),
             RefreshOutcome {
@@ -426,7 +413,6 @@ mod tests {
             }
         );
 
-        // Fresh sign-in / manual refresh resets delay immediately to 60s and re-arms reporting.
         state.reset();
         assert_eq!(state.next_delay(), BASE_INTERVAL);
         assert_eq!(
@@ -458,7 +444,6 @@ mod tests {
             );
         }
 
-        // Session expiry after a recovery still asks to sign in again.
         state.record_success();
         assert_eq!(
             state.record_failure(&failed(SESSION_EXPIRED)).surface_error,
@@ -475,7 +460,6 @@ mod tests {
     fn background_refresh_surfaces_auth_expiry_once_and_ignores_signed_out_or_cancelled() {
         let mut state = AccountRefreshState::new();
 
-        // Signed-out and cancellation errors never surface toasts or escalate backoff.
         assert_eq!(
             state.record_failure(&failed(SIGN_IN_TO_CONTINUE)),
             RefreshOutcome {
@@ -498,7 +482,6 @@ mod tests {
             }
         );
 
-        // Session expiry surfaces once and jumps directly to the max backoff cap.
         let expired = failed(SESSION_EXPIRED);
         assert_eq!(
             state.record_failure(&expired),
@@ -508,8 +491,6 @@ mod tests {
             }
         );
 
-        // Repeated auth expiry (even via alternate expiry messages) or transient errors
-        // while needing re-auth do not re-emit toasts.
         for error in [
             expired.clone(),
             failed("Cloud request failed; retry when online"),
@@ -526,7 +507,6 @@ mod tests {
             );
         }
 
-        // Fresh sign-in / manual refresh re-arms notifications and restores the 60s interval.
         state.reset();
         assert_eq!(
             state.record_failure(&expired),
@@ -542,15 +522,12 @@ mod tests {
         assert!(should_publish_account(&Ok(()), false));
         assert!(!should_publish_account(&Ok(()), true));
 
-        // CloudSync permission rejection (e.g. lapsed Pro) and gateway 502 still publish
-        // renewed account claims for the unchanged identity.
         let lapsed_pro_sync = Err(failed("This account does not have permission"));
         let gateway_502 = Err(failed("Cloud service returned HTTP 502 Bad Gateway"));
         assert!(should_publish_account(&lapsed_pro_sync, false));
         assert!(should_publish_account(&gateway_502, false));
         assert!(!should_publish_account(&lapsed_pro_sync, true));
 
-        // Cancelled, closed, signed-out, and expired-session errors skip publication.
         assert!(!should_publish_account(
             &Err(ServiceError::Cancelled),
             false
@@ -804,8 +781,6 @@ mod tests {
             "sign-in can be retried until the session renews"
         );
 
-        // Supabase never accepts a rejected refresh token again, so the session renews with a new
-        // one, stored by a finished sign-in or another app sharing the session.
         drop(revoked);
         let mut renewed = session(now.saturating_sub(300));
         renewed["refresh_token"] = json!("renewed-refresh");

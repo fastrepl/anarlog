@@ -1,9 +1,3 @@
-//! User-configured capture lifecycle hooks (`anlg-hooks`).
-//!
-//! Reads `"hooks"` from `<vault_base>/settings.json` on each trigger so edits take effect without
-//! restarting, matching `plugins/hooks` and `general-live.ts`. App Store builds skip hooks
-//! entirely because the sandbox forbids launching arbitrary user commands.
-
 use std::path::{Path, PathBuf};
 
 use anlg_desktop_identity::Channel;
@@ -85,8 +79,6 @@ fn log_results(event: &'static str, results: &[HookResult]) {
     }
 }
 
-/// Runs `beforeListeningStarted` hooks before capture starts. Errors are logged and never block
-/// recording.
 pub async fn before_listening_started(vault_base: &Path, resource_dir: &Path) {
     if !enabled() {
         return;
@@ -117,7 +109,6 @@ pub async fn before_listening_started(vault_base: &Path, resource_dir: &Path) {
     log_results("beforeListeningStarted", &results);
 }
 
-/// Runs `afterListeningStopped` hooks asynchronously after capture ends.
 pub fn spawn_after_listening_stopped(vault_base: PathBuf, resource_dir: PathBuf) {
     if !enabled() {
         return;

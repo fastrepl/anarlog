@@ -4,9 +4,6 @@ import CaptureCore
 import Foundation
 import MeetingAccessibility
 
-/// Anarlog's meeting capture helper. stdout carries framed events and live PCM (see README.md);
-/// stdin takes `pause`, `resume` and `stop`. It never prompts, never changes the default input,
-/// and never broadens an app-scoped recording to the whole Mac.
 @main
 struct CaptureCLI {
   static let live = LiveOutput()
@@ -30,8 +27,6 @@ struct CaptureCLI {
     live.flush()
   }
 
-  /// Every running app whose call windows the helper can read, and whether it shows a call.
-  /// One read per app; nothing is kept, and only a call's own Meet link leaves the reader.
   static func calls() {
     for app in NSWorkspace.shared.runningApplications {
       guard let id = app.bundleIdentifier, MeetingAXAdapter.supports(bundleID: id) else {
@@ -57,7 +52,6 @@ struct CaptureCLI {
 
   static let platforms: Set<String> = ["google-meet", "zoom", "teams", "webex"]
 
-  /// The scope a recording taps, chosen once at its start from one native read.
   @MainActor
   static func scope(_ options: [String: String]) throws -> Scope {
     switch options["--scope"] ?? "discover" {
@@ -73,8 +67,6 @@ struct CaptureCLI {
           snapshot: MeetingAXReader(processID: app.processIdentifier, bundleID: id).snapshot()
         )
       }
-      // Exactly one confirmed call scopes the recording to its app; none or several leave the
-      // whole Mac, as Anarlog records without the native engine. The choice is reported.
       guard let call = MeetingAXAdapter.soleCall(reads) else { return Scope(tap: .system) }
       let (app, id) = apps[call.index]
       return Scope(
@@ -85,7 +77,6 @@ struct CaptureCLI {
         let bundleID = options["--bundle-id"], !bundleID.isEmpty,
         let platform = options["--platform"], platforms.contains(platform)
       else { throw CaptureError.invalid("--scope call needs --pid, --bundle-id and --platform") }
-      // A re-opened capture keeps exactly the app it confirmed; it never becomes system-wide.
       guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
         app.bundleIdentifier == bundleID
       else {
@@ -132,7 +123,6 @@ struct CaptureCLI {
     guard let path = options["--output"], !path.isEmpty, let captureID = options["--capture-id"],
       !captureID.isEmpty
     else { throw CaptureError.invalid(usage) }
-    // Only `automatic` is qualified; the rest are for device trials.
     guard
       let processing = MicrophoneProcessing(
         rawValue: options["--microphone-processing"] ?? "automatic")
@@ -174,7 +164,6 @@ struct CaptureCLI {
     let (commands, continuation) = AsyncStream<String>.makeStream()
     let input = Task.detached {
       while let line = readLine() { continuation.yield(line.trimmingCharacters(in: .whitespaces)) }
-      // Anarlog went away: finish the tracks rather than leave them open.
       continuation.yield("stop")
     }
     signal(SIGINT, SIG_IGN)
@@ -218,7 +207,6 @@ struct CaptureCLI {
         break
       }
       do {
-        // `paused` and `resumed` in the journal are the acknowledgements.
         switch command {
         case "pause": try output.pause()
         case "resume": try output.resume()

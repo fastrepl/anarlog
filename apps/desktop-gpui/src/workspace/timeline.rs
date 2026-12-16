@@ -1,6 +1,3 @@
-//! Home's timeline model: upcoming calendar events and notes by day, then the notes that have
-//! started in date buckets, with the upcoming-meeting status.
-
 use std::{sync::Arc, time::Duration};
 
 use anlg_fs_sync_core::normalize_folder_path;
@@ -16,7 +13,6 @@ use serde_json::Value;
 use super::mutations::failure;
 
 const UPCOMING_WINDOW_MS: i64 = 5 * 60 * 1000;
-/// Upcoming lists today and the three days after it.
 const UPCOMING_DAYS: u64 = 4;
 
 macro_rules! event_filter {
@@ -34,13 +30,6 @@ macro_rules! event_filter {
     };
 }
 
-/// Events Upcoming can show: not over yet and starting before the end of its last day in any
-/// timezone. An all-day event is over once its last date is before `?1`, the viewer's local
-/// date. Events that already have a note, matched as Calendar matches them, are shown through
-/// that note instead. A note without the provider's ids is scoped to its linked event's
-/// calendar, else the one it saved; only a note with neither still matches by tracking id alone.
-/// The outer join always returns a row, so the watch also sees a calendar being connected or
-/// removed.
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -75,22 +64,17 @@ pub struct TimelineEvent {
     pub start: DateTime<Utc>,
     pub end: Option<DateTime<Utc>>,
     pub all_day: bool,
-    /// The provider's id for hiding the event; empty when it has none.
     pub tracking: Arc<str>,
-    /// Recurring series; empty for one-off events.
     pub series: Arc<str>,
-    /// Its calendar's colour; empty when unknown.
     pub color: Arc<str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventWindow {
     pub events: Arc<[TimelineEvent]>,
-    /// An enabled calendar exists, so Home keeps its Upcoming section even when it is empty.
     pub connected: bool,
 }
 
-/// Upcoming's events as of `today`, the viewer's local date.
 pub fn load_events(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
@@ -113,7 +97,6 @@ pub fn load_events(
     })
 }
 
-/// Fires whenever events, notes linked to them or ignored-event settings change.
 pub fn watch_events(runtime: &RuntimeHandle, today: NaiveDate) -> Result<Reply<QueryWatch>> {
     runtime.watch_query(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
 }
@@ -142,7 +125,6 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
     })
 }
 
-/// Shipping's event menu (`useIgnoredEvents`): hide one occurrence, or its whole series.
 pub fn event_menu_labels_for(recurring: bool, locale: &str) -> Vec<String> {
     if recurring {
         vec![
@@ -154,7 +136,6 @@ pub fn event_menu_labels_for(recurring: bool, locale: &str) -> Vec<String> {
     }
 }
 
-/// Hides an event by its tracking id, or a recurring series by its id.
 pub fn ignore(
     runtime: &RuntimeHandle,
     kind: anlg_db_app::IgnoredCalendarItemKind,
@@ -168,7 +149,6 @@ pub fn ignore(
     })
 }
 
-/// Accepts RFC 3339 timestamps and the date-only form all-day events can use.
 pub fn parse_time(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|date| date.with_timezone(&Utc))
@@ -180,8 +160,6 @@ pub fn parse_time(value: &str) -> Option<DateTime<Utc>> {
         })
 }
 
-/// An all-day event's days as Calendar reads them, wherever the provider wrote them: its first
-/// day and the day after its last, each as that date's UTC midnight.
 fn all_day_span(start: &str, end: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let first = NaiveDate::parse_from_str(start.trim().get(..10)?, "%Y-%m-%d").ok()?;
     let end = end.trim();
@@ -194,7 +172,6 @@ fn all_day_span(start: &str, end: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)
                 .ok()
                 .and_then(|end| end.and_hms_opt(0, 0, 0))
         });
-    // An end at midnight is exclusive; one later in the day (EventKit's 23:59:59) is its last day.
     let last = written.map_or(first, |end| (end - TimeDelta::seconds(1)).date());
     let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).map(|day| day.and_utc());
     Some((
@@ -327,8 +304,6 @@ fn bucket_for_locale(
     (label, resolved_locale, Precision::Time)
 }
 
-/// The item time; date precision (week and month buckets, folder grouping) adds the date and,
-/// outside the current year, the year.
 pub fn timestamp(
     date: DateTime<FixedOffset>,
     precision: Precision,
@@ -348,8 +323,6 @@ pub fn timestamp(
     format!("{}, {time}", day_label(date.date_naive(), current_year))
 }
 
-/// A Past notes row's time. An all-day item has no clock time: it shows its date where its
-/// bucket needs one, else nothing.
 pub fn item_time(
     item: &Item,
     all_day: bool,
@@ -397,16 +370,13 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// A section's label: Upcoming.
     Section {
         label: Arc<str>,
         locale: &'static str,
     },
-    /// The Upcoming card.
     Upcoming,
     Heading {
         label: Arc<str>,
-        /// Resolved BCP 47 locale for translated headings (`None` for user-named folders).
         locale: Option<&'static str>,
     },
     Item {
@@ -423,7 +393,6 @@ impl Row {
     }
 }
 
-/// One day of the Upcoming card, with its items in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpcomingDay {
     pub date: NaiveDate,
@@ -434,15 +403,12 @@ pub struct UpcomingDay {
 pub struct Timeline {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
-    /// The Upcoming card's days; `None` leaves the section out.
     pub upcoming: Option<Vec<UpcomingDay>>,
-    /// The meeting in progress, or else one starting within five minutes.
     pub meeting: Option<usize>,
     pub now: Option<DateTime<Utc>>,
 }
 
 impl Timeline {
-    /// Items in the order Home shows them: Upcoming, then Past notes.
     pub fn order(&self) -> impl Iterator<Item = usize> + '_ {
         let upcoming = self.upcoming.iter().flatten();
         upcoming
@@ -470,8 +436,6 @@ impl Timeline {
             .find_map(|(index, row)| row.label().map(|label| (index, label)))
     }
 
-    /// When the clock next changes what the timeline shows: the next minute, or sooner when an
-    /// item starts, ends or comes within five minutes of starting.
     pub fn next_refresh(&self) -> Duration {
         let Some(now) = self.now else {
             return Duration::from_secs(60);
@@ -511,10 +475,6 @@ pub struct SessionActivity<'a> {
     pub has_content: bool,
 }
 
-/// Whether a session has no user content and its meeting (or creation time) is already in the past.
-///
-/// Event-linked notes carry their calendar event's title by default, so title alone does not count
-/// as meeting notes taken. Non-event notes with a manually edited title stay visible.
 pub fn is_empty_past_session_fields(
     activity: SessionActivity<'_>,
     now: DateTime<Utc>,
@@ -532,7 +492,6 @@ pub fn is_empty_past_session_fields(
     end.or(start).is_some_and(|until| until <= now)
 }
 
-/// Whether a session holds nothing but its event's title or a default one.
 fn is_untouched(activity: &SessionActivity<'_>, locale: &str) -> bool {
     if activity.has_content {
         return false;
@@ -585,8 +544,6 @@ pub fn build_for_locale(
     let today = local_time(now, timezone).date_naive();
     let last = today + chrono::Days::new(UPCOMING_DAYS);
     let upper = day_start(last, timezone);
-    // All-day items hold their days as UTC midnights, so they compare by date: one stays until
-    // its last day ends here.
     let ahead = |item: &Item, all_day: bool| {
         if all_day {
             item.end.is_some_and(|end| end.date_naive() > today)
@@ -607,7 +564,6 @@ pub fn build_for_locale(
     let mut upcoming = Vec::new();
     let mut past = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
-        // Notes created from a calendar event sit at the event's time, like shipping.
         let all_day = session.event_all_day;
         let span = all_day
             .then(|| all_day_span(&session.event_start, &session.event_end))
@@ -625,7 +581,6 @@ pub fn build_for_locale(
             end,
             precision: Precision::Date,
         };
-        // An all-day note's last day ends at midnight here, as Upcoming reads it.
         let empty_past = match span {
             Some(_) => !ahead(&item, true) && is_untouched(&activity(session), locale),
             None => is_empty_past_session_fields(activity(session), now, locale),
@@ -672,7 +627,6 @@ pub fn build_for_locale(
         }
     };
 
-    // A meeting in progress leads Today, then soonest first.
     let day = |item: &Item| {
         item.start
             .map_or(today, |start| date(item, start).max(today))
@@ -698,7 +652,6 @@ pub fn build_for_locale(
         }
     }
 
-    // An all-day note has no time of its own, so it goes by its date, at the start of it.
     past.sort_by(|&left, &right| {
         let (left, right) = (&items[left], &items[right]);
         let on = |item: &Item| item.start.map(|start| date(item, start));
@@ -759,7 +712,6 @@ pub fn build_for_locale(
     }
 }
 
-/// Start of a local day.
 fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap();
     let local = match timezone {
@@ -775,7 +727,6 @@ fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
     local.unwrap_or_else(|| midnight.and_utc())
 }
 
-/// The meeting in progress that ends first, or else the next one starting within five minutes.
 fn meeting(items: &[Item], now: DateTime<Utc>, all_day: impl Fn(&Item) -> bool) -> Option<usize> {
     let mut active: Option<(usize, DateTime<Utc>)> = None;
     let mut nearest: Option<(usize, i64)> = None;
@@ -851,7 +802,6 @@ mod tests {
         }
     }
 
-    /// Section labels as `##`, Upcoming items as `MM-DD title`, bucket headings as `#`.
     fn labels(
         timeline: &Timeline,
         sessions: &[SessionSummary],
@@ -908,8 +858,6 @@ mod tests {
             event("Finished", "2026-11-16T08:00:00Z", "2026-11-16T09:00:00Z"),
         ]);
         let timeline = build(&sessions, &events, now, UTC);
-        // Today and the three days after it, not just through tomorrow; Prep notes stays out
-        // of Past notes until its meeting is over.
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
@@ -953,16 +901,12 @@ mod tests {
                 "11-16 Lunch",
             ]
         );
-        // The meeting that ends first marks the sidebar badge.
         assert_eq!(timeline.meeting, Some(0));
     }
 
-    /// All-day dates were read as UTC instants, so west of UTC an all-day event left Upcoming
-    /// during its own day and a note made from one sat under the day before.
     #[test]
     fn all_day_events_and_their_notes_keep_their_dates_outside_utc() {
         let los_angeles = Some(chrono_tz::America::Los_Angeles);
-        // 23:00 on December 10 in Los Angeles.
         let now = at("2026-12-11T07:00:00Z");
         let mut retreat = session("a", "Retreat notes", "2026-12-01T10:00:00Z", "");
         retreat.has_event = true;
@@ -986,8 +930,6 @@ mod tests {
         );
     }
 
-    /// Empty notes from all-day events were judged past by their bounds as UTC instants: west of
-    /// UTC one left during its own day, and one with Outlook's offsetless bounds never left.
     #[test]
     fn empty_all_day_notes_leave_once_their_last_day_ends_here() {
         let los_angeles = Some(chrono_tz::America::Los_Angeles);
@@ -1008,7 +950,6 @@ mod tests {
             let timeline = build(&sessions, &events, at(now), los_angeles);
             labels(&timeline, &sessions, &events)
         };
-        // The last second of December 10 in Los Angeles, then its midnight.
         assert_eq!(
             shown("2026-12-11T07:59:59Z"),
             ["## Upcoming", "12-10 Holiday", "12-10 Offsite"]
@@ -1016,12 +957,9 @@ mod tests {
         assert_eq!(shown("2026-12-11T08:00:00Z"), Vec::<String>::new());
     }
 
-    /// Past notes sorted an all-day note by its date's UTC midnight among real times, so west of
-    /// UTC its date's heading came twice and its row showed that midnight as a local time.
     #[test]
     fn all_day_past_notes_sit_on_their_own_date_without_a_time() {
         let los_angeles = Some(chrono_tz::America::Los_Angeles);
-        // Noon on December 12 in Los Angeles.
         let now = at("2026-12-12T20:00:00Z");
         let sessions = [
             (
@@ -1077,7 +1015,6 @@ mod tests {
         events_on(Utc::now().date_naive(), statements)
     }
 
-    /// Upcoming's event titles after `statements`, for a viewer whose local date is `today`.
     fn events_on(today: NaiveDate, statements: &[&'static str]) -> Vec<String> {
         use futures::executor::block_on;
 
@@ -1111,8 +1048,6 @@ mod tests {
             .collect()
     }
 
-    /// Upcoming hid every event sharing a note's tracking id, so the same meeting id in another
-    /// calendar vanished along with the event the note was made from.
     #[test]
     fn a_note_hides_only_its_own_event_when_calendars_share_a_tracking_id() {
         let titles = events_after(&[
@@ -1142,16 +1077,12 @@ mod tests {
                 ('evt-saved-home', 'saved', 'cal-home', 'google', 'Saved home',
                     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
                     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))",
-            // One note made here from the work event, and one synced from another device for
-            // the gym event, whose local event id it never had.
             "INSERT INTO sessions (id, title, event_id, external_event_id, external_provider, event_json)
              VALUES
                 ('work-notes', 'Work review', 'evt-work', 'shared', 'google',
                     '{\"tracking_id\":\"shared\",\"calendar_id\":\"cal-work\"}'),
                 ('gym-notes', 'Gym', '', 'gym', 'google',
                     '{\"tracking_id\":\"gym\",\"calendar_id\":\"cal-home\"}')",
-            // Older notes without the provider's ids: one linked to its event but saved with the
-            // tracking id alone, and one saved with its calendar but no event link.
             "INSERT INTO sessions (id, title, event_id, event_json) VALUES
                 ('linked-notes', 'Linked work', 'evt-linked-work', '{\"tracking_id\":\"linked\"}'),
                 ('saved-notes', 'Saved work', '',
@@ -1160,8 +1091,6 @@ mod tests {
         assert_eq!(titles, ["Home review", "Linked home", "Saved home"]);
     }
 
-    /// Upcoming read 200 events before dropping the finished ones, so a day of finished
-    /// meetings hid the next one behind "No upcoming events".
     #[test]
     fn finished_events_do_not_crowd_the_next_one_out_of_upcoming() {
         let titles = events_after(&[
@@ -1179,8 +1108,6 @@ mod tests {
         assert_eq!(titles, ["Next"]);
     }
 
-    /// Upcoming gave every all-day event a day's grace before its 200-event limit, so all-day
-    /// events already over in every timezone could still hide the next meeting.
     #[test]
     fn ended_all_day_events_do_not_crowd_the_next_one_out_of_upcoming() {
         let titles = events_after(&[
@@ -1197,12 +1124,8 @@ mod tests {
         assert_eq!(titles, ["Next"]);
     }
 
-    /// Upcoming cut all-day events at the oldest date current anywhere, up to a day before the
-    /// viewer's own: for a UTC viewer at 11:59:59 on December 11, 200 all-day events that ended
-    /// at that day's midnight still hid its 14:00 meeting.
     #[test]
     fn all_day_events_over_on_the_viewers_date_do_not_crowd_out_its_meetings() {
-        // The viewer's date is a day past the database clock's, so the old cutoff always lags.
         let today = Utc::now().date_naive() + chrono::Days::new(1);
         let titles = events_on(
             today,
@@ -1219,8 +1142,6 @@ mod tests {
         assert_eq!(titles, ["Meeting"]);
     }
 
-    /// The event query read an all-day event without an end as over the day before it started,
-    /// while Upcoming shows it through its start day.
     #[test]
     fn an_all_day_event_without_an_end_stays_through_its_start_day() {
         let titles = events_after(&[
@@ -1242,7 +1163,6 @@ mod tests {
             timeline.items[timeline.meeting.unwrap()].start,
             Some(at("2026-11-16T11:59:00Z"))
         );
-        // Later comes within five minutes at 11:56.
         assert_eq!(timeline.next_refresh(), Duration::from_secs(30));
 
         let quiet = build(&[], &EventWindow::default(), now, UTC);
@@ -1483,7 +1403,6 @@ mod tests {
             ]
         );
 
-        // An empty past event stays visible while actively open/recording, then disappears once left.
         let active_id = SessionId("past-empty".into());
         let kept_while_active = build_for_locale(
             &sessions,

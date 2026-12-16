@@ -76,10 +76,6 @@ fn parse_response_body(status: StatusCode, bytes: &[u8]) -> Result<Value> {
     if status.is_success() {
         serde_json::from_slice(bytes).map_err(|_| failure("Malformed cloud response"))
     } else {
-        // Non-success responses from proxies/gateways (e.g. Cloudflare 502/503 HTML or
-        // plain-text 401/403/404) are often not JSON; parse best-effort and preserve trimmed
-        // text so callers can match known plain-text error codes (like `subscription_required`)
-        // or map the HTTP status instead of misreporting a malformed response.
         Ok(serde_json::from_slice(bytes).unwrap_or_else(|_| {
             let text = String::from_utf8_lossy(bytes);
             let trimmed = text.trim();
@@ -241,9 +237,6 @@ impl Transport {
         }
     }
 
-    /// `checked` for PostgREST and API calls whose client-error rejections reach the user as
-    /// written (seat limits, permissions, or explicit API errors). Sign-in, Pro entitlement,
-    /// conflict and rate-limit responses keep their own handling.
     pub fn checked_reason(response: Response) -> Result<Value> {
         if is_session_expired_response(response.status, &response.body) {
             return Err(failure(SESSION_EXPIRED));

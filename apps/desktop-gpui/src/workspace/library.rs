@@ -20,12 +20,10 @@ use crate::meeting::{
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const LABEL_HEIGHT: f32 = 16.;
-/// The space above a section label that follows other rows.
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
 const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
-/// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
 
 pub struct LibraryView {
@@ -36,14 +34,11 @@ pub struct LibraryView {
     selection: Selection,
     active: Option<SessionId>,
     recording: HashSet<SessionId>,
-    /// The calendar event whose note is being created or found.
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
     title_row: Option<Pixels>,
-    /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
     top_focus: FocusHandle,
-    /// Scroll to top's animation: when it started and how far it had to go.
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
@@ -51,10 +46,7 @@ pub struct LibraryView {
     timezone: Option<Tz>,
     show_folder: bool,
     show_tags: bool,
-    /// A row `scroll_row_to` anchored at the top, centred once its neighbours are measured.
     centring: Option<(usize, f32, bool)>,
-    /// The open note's row has not loaded yet; reveal it when it does, like shipping's
-    /// selected-row ref.
     reveal_active: bool,
     _locale_subscription: gpui::Subscription,
 }
@@ -64,9 +56,7 @@ struct NoteMenu {
     position: gpui::Point<gpui::Pixels>,
     ids: Arc<[SessionId]>,
     bulk: bool,
-    /// An event row's tracking id and series, for its delete menu.
     event: Option<(Arc<str>, Arc<str>)>,
-    /// The note's Lock / Unlock Note label, when device authentication is available.
     lock: Option<&'static str>,
 }
 
@@ -108,22 +98,16 @@ pub enum OpenNote {
     Current(SessionId),
     Window(SessionId),
     Reveal(SessionId),
-    /// Deletes at once with an Undo toast.
     Delete(Arc<[SessionId]>),
-    /// A multi-selection's delete, which asks first.
     DeleteSelected(Arc<[SessionId]>),
-    /// Files notes into `folder` ("" takes them out); `create` makes the folder first.
     Move {
         ids: Arc<[SessionId]>,
         folder: Arc<str>,
         create: bool,
     },
-    /// A calendar event without a note yet; the workspace creates or finds its note.
     Event(Arc<str>),
-    /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
     Calendar,
-    /// The live item's stop control, for that item's note.
     StopListening(SessionId),
 }
 impl EventEmitter<OpenNote> for LibraryView {}
@@ -166,14 +150,12 @@ impl Selection {
     }
 }
 
-/// Stable row identity, so a new note or a passing minute does not reset the scroll.
 #[derive(Clone, PartialEq)]
 enum RowKey {
     Heading(Arc<str>),
     Session(SessionId),
     Event(Arc<str>),
     Section(Arc<str>),
-    /// The Upcoming card, by its days and items, so a changed card is measured again.
     Upcoming(Vec<RowKey>),
 }
 
@@ -208,8 +190,6 @@ impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // The sticky heading, the fades and Scroll to top depend on the scroll position. Scrolling
-        // by hand stops a scroll to the top.
         scroll.set_scroll_handler(move |_, _, cx| {
             let _ = entity.update(cx, |this, cx| {
                 this.scrolling_to_top = None;
@@ -296,23 +276,19 @@ impl LibraryView {
         }
     }
 
-    /// The viewer's local date.
     pub fn today(&self) -> chrono::NaiveDate {
         local_time(Utc::now(), self.timezone).date_naive()
     }
 
-    /// Re-derives time-dependent rows and returns when to call again.
     pub fn tick(&mut self, cx: &mut Context<Self>) -> std::time::Duration {
         self.rebuild(false, cx);
         self.timeline.next_refresh()
     }
 
-    /// Whether Home has no Upcoming section and no past notes, so it shows its shortcuts.
     pub fn is_empty(&self) -> bool {
         self.timeline.rows.is_empty()
     }
 
-    /// The meeting the collapsed sidebar badge points at, unless it is the open note.
     pub fn has_upcoming_meeting(&self) -> bool {
         self.timeline
             .meeting
@@ -345,9 +321,6 @@ impl LibraryView {
             .count();
         let (replaced, inserted) = (prefix..old.len() - suffix, keys.len() - prefix - suffix);
         if self.timeline.rows.is_empty() || inserted > BULK_ROWS {
-            // GPUI counts a row it hasn't drawn as zero height and stops each scroll at the
-            // drawn rows, so one multi-notch wheel event moved about a screen. Rows that arrive
-            // in bulk get an estimated height instead, and the top row stays where it was.
             let top = self.scroll.logical_scroll_top();
             self.scroll
                 .reset_with_uniform_height(keys.len(), px(NOTE_ROW_HEIGHT));
@@ -367,7 +340,6 @@ impl LibraryView {
                 });
             }
         } else {
-            // Splice only the rows that changed, so refreshes keep the scroll position.
             if !replaced.is_empty() || inserted > 0 {
                 self.scroll.splice(replaced, inserted);
             }
@@ -404,8 +376,6 @@ impl LibraryView {
         }
     }
 
-    /// Shipping's `scrollTimelineItemIntoView`: only a row outside, or within 12px of an edge
-    /// of, the viewport moves, and it lands centred a little above the middle.
     fn reveal_row(&mut self, row: usize) {
         let viewport = self.scroll.viewport_bounds();
         let margin = px(12.);
@@ -493,7 +463,6 @@ impl LibraryView {
             .collect()
     }
 
-    /// Session ids in Home's order, for keyboard and range selection.
     fn visible_sessions(&self) -> Vec<SessionId> {
         self.timeline
             .order()
@@ -504,10 +473,6 @@ impl LibraryView {
             .collect()
     }
 
-    /// Scrolls a row so its middle sits at `ratio` of the viewport height.
-    /// Puts `row`'s centre at `ratio` of the viewport height. Rows the list has not laid out
-    /// yet have no height, so the row is anchored first and centred on the next frame, after
-    /// the anchored layout measured it and the rows above it.
     fn scroll_row_to(&mut self, row: usize, ratio: f32) {
         self.scroll.scroll_to(ListOffset {
             item_ix: row,
@@ -522,8 +487,6 @@ impl LibraryView {
                 self.centring = Some((row, ratio, true));
                 window.request_animation_frame();
             }
-            // Measured from where the row landed: near the end the list clamps the anchor, so
-            // the row is not necessarily at the top.
             Some((row, ratio, true)) => {
                 if let Some(bounds) = self.scroll.bounds_for_item(row) {
                     let viewport = self.scroll.viewport_bounds();
@@ -538,7 +501,6 @@ impl LibraryView {
         }
     }
 
-    /// How far the timeline can still scroll down.
     fn remaining_scroll(&self) -> Pixels {
         let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
         self.scroll.max_offset_for_scrollbar().y - offset
@@ -584,7 +546,6 @@ impl LibraryView {
             .to_string()
     }
 
-    /// The Upcoming card: one row per day, the date beside that day's meetings and notes.
     fn upcoming_card(
         &mut self,
         colors: Theme,
@@ -601,8 +562,6 @@ impl LibraryView {
             .rounded(radius::XL)
             .border_1()
             .border_color(colors.border)
-            // A step lighter than Home's `card` canvas. In light mode that canvas is already
-            // white, so the card stays white and its hairline sets it apart.
             .bg(if dark { colors.muted } else { colors.card });
         if days.is_empty() {
             let none = crate::i18n::t_resolved("No upcoming events", cx);
@@ -643,12 +602,8 @@ impl LibraryView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        // With the card's border and the row's padding, the day starts where
-                        // the section labels do.
                         .pl(px(3.))
                         .child(
-                            // Today's circle fits two digits; every day takes its width, so the
-                            // weekdays line up.
                             div()
                                 .size(px(36.))
                                 .flex_shrink_0()
@@ -691,7 +646,6 @@ impl LibraryView {
         .into_any_element()
     }
 
-    /// A meeting or note in the Upcoming card, opened like a timeline row.
     fn upcoming_entry(
         &mut self,
         item: usize,
@@ -882,8 +836,6 @@ impl LibraryView {
             .into_any_element()
     }
 
-    /// A timeline item's mouse handling: open on click, the note or event menu on right-click,
-    /// and dragging a note into chat or another note.
     fn interactive(
         &self,
         view: gpui::Stateful<gpui::Div>,
@@ -926,7 +878,6 @@ impl LibraryView {
                 }),
             )
         })
-        // Shipping's timeline items drag into chat (as context) and into notes (as a mention).
         .when_some(session, |view, session| {
             view.on_drag(
                 crate::editor::drop::SessionDrag::localized(session, &title, cx),
@@ -1050,7 +1001,6 @@ impl LibraryView {
             .as_ref()
             .map(|id| LiveState::mode(cx, id))
             .unwrap_or_default();
-        // Shipping turns only an actively listening note red; finalizing shows a spinner.
         let live = match LiveState::global(cx) {
             Some(_) => mode == SessionMode::Active,
             None => session
@@ -1067,13 +1017,11 @@ impl LibraryView {
             .as_ref()
             .is_some_and(|id| self.selection.ids.contains(id) || self.active.as_ref() == Some(id));
         let spinner = event_opening || !selected && !live && mode == SessionMode::Finalizing;
-        // Shipping's row puts the lock before the spinner, inside the item's padding.
         let lock_glyph = session
             .as_ref()
             .and_then(|id| super::note_lock::glyph(id, colors.muted_foreground, cx));
         let lock_right = if live { 40. } else { 12. } + if spinner { 22. } else { 0. };
         let extra_rows = usize::from(!folder.is_empty()) + usize::from(!tags.is_empty());
-        // Shipping's row is a `<button>` named by its visible text.
         let untitled = crate::i18n::t("Untitled", cx);
         let locked_note = crate::i18n::t("Locked note", cx);
         let label = [
@@ -1092,9 +1040,6 @@ impl LibraryView {
         .collect::<Vec<_>>()
         .join(", ");
         let cursor = session.is_some() && self.selection.cursor == session;
-        // Shipping's stylesheet never generates the item's `bg-destructive/8`, `bg-destructive/20`
-        // and `text-destructive-foreground/65` classes, so upcoming items have no tint or gauge
-        // track and live metadata stays full white. Match what ships.
         let secondary = if live {
             colors.destructive_foreground
         } else {
@@ -1338,14 +1283,11 @@ impl LibraryView {
         )
     }
 
-    /// Scroll to top shows once Home has scrolled more than a screen.
     fn shows_scroll_top(&self) -> bool {
         let screen = self.scroll.viewport_bounds().size.height;
         screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
     }
 
-    /// Back to the top of Home: an eased scroll, or a jump when motion is reduced. The keyboard
-    /// lands back in the timeline.
     fn scroll_to_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cx.reduce_motion() {
             self.scroll.scroll_to(ListOffset::default());
@@ -1357,7 +1299,6 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// Moves a scroll to the top along by the time since it started, easing out.
     fn step_scroll_to_top(&mut self, window: &Window, cx: &gpui::App) {
         let Some((start, distance)) = self.scrolling_to_top else {
             return;
@@ -1446,7 +1387,6 @@ impl LibraryView {
             })
     }
 
-    /// Tab moves between the timeline and Scroll to top while it shows.
     fn tab_to_scroll_top(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1488,8 +1428,6 @@ fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
         .child(gpui::SharedString::from(label))
 }
 
-/// An Upcoming day's name for screen readers, and the words beside its number: the weekday,
-/// under the month only when that isn't today's, as for Jan 2 seen in December.
 fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, Vec<String>) {
     let name = date.format("%A, %B %-d").to_string();
     let name = if date == today {
@@ -1506,8 +1444,6 @@ fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, 
     (name, caption)
 }
 
-/// Rows fading into the canvas at an edge instead of being cut: downwards from the top edge or a
-/// pinned label, or upwards to the bottom edge.
 fn fade(color: Hsla, top: bool) -> gpui::Div {
     let (from, to) = if top {
         (color, color.opacity(0.))
@@ -1745,7 +1681,6 @@ mod tests {
                 );
             });
         };
-        // The last rows cannot scroll to the top, so they are centred from where they land.
         library.update(cx, |library, cx| {
             library.set_active(Some(SessionId("note-58".into())), cx)
         });
@@ -1755,8 +1690,6 @@ mod tests {
             "a hidden row scrolls into view"
         );
         assert_shown("note-58", cx);
-        // A note opened before its row loads, like one created from a calendar event, is
-        // revealed once the row arrives.
         library.update(cx, |library, cx| {
             library.set_active(Some(SessionId("note-2".into())), cx);
             library.set_active(Some(SessionId("note-59".into())), cx);
@@ -1807,10 +1740,8 @@ mod tests {
             });
             cx.run_until_parked();
         };
-        // Startup shows an empty page before the library query returns.
         set_page(0, cx);
         set_page(500, cx);
-        // One Windows wheel event for 32 notches at three lines each.
         cx.simulate_event(gpui::ScrollEvent {
             position: gpui::point(px(140.), px(200.)),
             delta: gpui::ScrollDelta::Lines(gpui::point(0., -96.)),
@@ -1821,18 +1752,15 @@ mod tests {
             library.read_with(cx, |library, _| library.scroll.logical_scroll_top())
         };
         let scrolled = top(cx);
-        // 1,920 px passes roughly 23 rows of 54 px notes and 28 px headings.
         assert!(
             scrolled.item_ix >= 18,
             "the list stopped at row {}",
             scrolled.item_ix
         );
-        // Older notes arriving in bulk below the viewport leave the visible rows in place.
         set_page(700, cx);
         assert_eq!(top(cx), scrolled);
     }
 
-    /// Every Upcoming day repeated today's month beside its number, and nothing set today apart.
     #[test]
     fn upcoming_marks_today_and_names_only_another_month() {
         let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();

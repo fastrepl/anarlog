@@ -1,6 +1,3 @@
-//! Abandonable service jobs: quit drops them at once instead of waiting out the shutdown grace,
-//! except for the `shielded` sections they are inside.
-
 use std::{
     future::Future,
     sync::{
@@ -48,8 +45,6 @@ impl Drop for Hold {
     }
 }
 
-/// Runs `section` to the end even when quit abandons the job it runs in, such as a token
-/// refresh and its save. Outside an abandonable job it just runs `section`.
 pub async fn shielded<F: Future>(section: F) -> F::Output {
     let _hold = SHIELD
         .try_with(|shield| {
@@ -60,7 +55,6 @@ pub async fn shielded<F: Future>(section: F) -> F::Output {
     section.await
 }
 
-/// `work` until `shutdown`, then dropped as soon as it is outside every `shielded` section.
 pub(crate) async fn abandon_on_shutdown<T>(
     shutdown: CancellationToken,
     work: impl Future<Output = Result<T>>,

@@ -1,9 +1,3 @@
-//! What the shipping app kept only in its web view's localStorage, as its bridge release mirrored
-//! it (`anlg_desktop_identity::webview_storage`). A channel run merges it into this app's own
-//! state at launch, once the replaced app has exited: Cloud API progress and the accounts whose
-//! initial sync was already announced. Trial dialogs (`product/trial.rs`) and the zoom factor
-//! (`main.rs`) read the mirror where they load.
-
 use std::path::Path;
 
 use anlg_desktop_identity::webview_storage::{CLOUDSYNC_INITIAL_SYNC_COMPLETED, WebviewStorage};

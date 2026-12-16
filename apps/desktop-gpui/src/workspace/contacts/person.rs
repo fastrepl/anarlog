@@ -1,6 +1,3 @@
-//! `DetailsColumn` from shipping's `contacts/details.tsx`, with `RelatedNotesSection`,
-//! `ContactOrganizationSelector` and the CRM `EnrichContactButton`.
-
 use gpui::{
     AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, Pixels, SharedString,
     Subscription, Window, div, prelude::*, px, svg,
@@ -51,7 +48,6 @@ struct OrganizationPicker {
 pub(super) struct PersonPage {
     pub id: SharedString,
     fields: Vec<(Field, Entity<TextInput>)>,
-    /// The stored contact the inputs last showed, to tell edits from refreshes.
     synced: Human,
     emails: Vec<EmailRow>,
     new_email: Option<EmailRow>,
@@ -149,8 +145,6 @@ impl PersonPage {
         page
     }
 
-    /// Shows a refreshed contact (for example a merge into it) in each input the user has not
-    /// edited since the last refresh, so a later edit does not write the old value back.
     pub fn sync_fields(&mut self, human: &Human, window: &Window, cx: &mut Context<Contacts>) {
         for (field, input) in &self.fields {
             let (next, previous) = (stored(human, *field), stored(&self.synced, *field));
@@ -164,7 +158,6 @@ impl PersonPage {
         self.synced = human.clone();
     }
 
-    /// Keeps one input per stored additional email, reusing inputs whose value is unchanged.
     pub fn sync_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
         if self
             .emails
@@ -220,7 +213,6 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
         this.commit_email(entity, cx)
     });
-    // Enter leaves the field, which commits it.
     let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
             this.focus.focus(window, cx);
@@ -241,7 +233,6 @@ impl Contacts {
         }
     }
 
-    /// `EditableAdditionalEmailRow`'s blur: rename, remove when emptied, or add the new row.
     fn commit_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
@@ -372,7 +363,6 @@ impl Contacts {
         cx.notify();
     }
 
-    /// `OrganizationControl`'s matches and whether "Create" is offered.
     fn picker_options(
         &self,
         cx: &gpui::App,
@@ -695,7 +685,6 @@ impl Contacts {
                             .child(crate::i18n::t("Notes", cx)),
                     )
                     .child(
-                        // `Textarea rows={3} min-h-[80px] py-2`: the text scrolls inside.
                         text_sm(div())
                             .flex_1()
                             .min_w_0()
@@ -706,7 +695,6 @@ impl Contacts {
             )
     }
 
-    /// `ContactOrganizationSelector`.
     fn company(&self, human: &Human, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let Page::Person(page) = &self.page else {
             return div();
@@ -985,7 +973,6 @@ impl Contacts {
             )
     }
 
-    /// The red "Duplicate Contact Found" banner.
     fn duplicates(
         &self,
         duplicates: &[Human],
@@ -1095,7 +1082,6 @@ impl Contacts {
         }
     }
 
-    /// `useCrmEnrichment`: whether any CRM is connected; signed out, none is.
     pub(super) fn load_crm(&mut self, cx: &mut Context<Self>) {
         let service = crate::product::integrations::installed(cx)
             .filter(|_| crate::product::account::current(cx).signed_in());
@@ -1117,7 +1103,6 @@ impl Contacts {
         .detach();
     }
 
-    /// `enrichHumanFromCrm`, then the filled fields show in the page's inputs.
     fn enrich_contact(&mut self, human: Human, cx: &mut Context<Self>) {
         let Some(service) = crate::product::integrations::installed(cx) else {
             return;
@@ -1162,7 +1147,6 @@ impl Contacts {
                             &before.linkedin,
                         ),
                     ] {
-                        // An input edited while the lookup ran keeps what was typed.
                         if let (Some(value), Some((_, input))) =
                             (value, page.fields.iter().find(|(f, _)| *f == field))
                             && input.read(cx).buffer.text == *original
@@ -1179,7 +1163,6 @@ impl Contacts {
         cx.notify();
     }
 
-    /// `EnrichContactStatus`: the last enrichment's outcome for this contact.
     fn enrich_status(
         &self,
         human: &Human,
@@ -1300,7 +1283,6 @@ impl Contacts {
             }))
     }
 
-    /// `EnrichContactButton`: disabled with a connect prompt on hover until a CRM is connected.
     fn enrich(&self, human: &Human, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let loading = self.crm.connected.is_none();
         let connected = self.crm.connected == Some(true);
@@ -1412,7 +1394,6 @@ impl Contacts {
             })
     }
 
-    /// `RelatedNotesSection`.
     fn related_notes(
         &self,
         notes: &[RelatedNote],
@@ -1657,7 +1638,6 @@ fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
         )
 }
 
-/// A borderless shipping `Input` (`h-7 border-none p-0`).
 fn input_box(input: Entity<TextInput>) -> gpui::Div {
     div()
         .flex_1()
@@ -1668,7 +1648,6 @@ fn input_box(input: Entity<TextInput>) -> gpui::Div {
         .child(input)
 }
 
-/// `ContactSummarySection` with a saved summary or shipping's placeholder.
 fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoElement {
     div()
         .p_6()
@@ -1699,7 +1678,6 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
                                 .child(crate::i18n::t(SUMMARY_PLACEHOLDER, cx)),
                         )
                     } else {
-                        // Shipping's `space-y-2` does not separate these items; they sit 22.75px apart.
                         view.child(div().flex().flex_col().children(facts.iter().map(|fact| {
                             div()
                                 .flex()
@@ -1736,8 +1714,6 @@ mod tests {
 
     use super::{super::data::ContactsData, super::data::Selection, *};
 
-    /// After a merge into the shown contact its inputs kept the old values, so the next edit
-    /// wrote them back and erased what the merge brought in.
     #[gpui::test]
     fn a_refreshed_contact_replaces_untouched_inputs_and_keeps_edits(
         cx: &mut gpui::TestAppContext,
@@ -1787,7 +1763,6 @@ mod tests {
             contacts.update(cx, |contacts, cx| {
                 contacts.selected = Some(Selection::Person("ada".into()));
                 show(contacts, &before, window, cx);
-                // An edit whose write has not been read back yet.
                 input(contacts, Field::Phone)
                     .update(cx, |input, cx| input.set_text("555".into(), cx));
                 show(contacts, &merged, window, cx);

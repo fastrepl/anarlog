@@ -553,7 +553,6 @@ fn apply_stored_preferences_waits_for_starting_runtime(cx: &mut gpui::TestAppCon
     let held =
         std::fs::File::create(directory.path().join("com.hyprnote.staging.running.lock")).unwrap();
     held.try_lock().unwrap();
-    // Guarantee the runtime stays Starting on the profile lock while apply_stored_preferences runs.
     let (runtime, _ready) = RuntimeHandle::start_with(
         profile,
         desktop_runtime::Startup {

@@ -1,10 +1,3 @@
-//! Cloud API & Connectors (shipping's `cloud-api/client.ts`): the opt-in server-readable copy of
-//! each meeting, its API keys, and the snapshot uploads that keep that copy current.
-//!
-//! Per-account progress (backfill done, pending uploads/deletes, last seen revisions) is kept in a
-//! profile file, like shipping's localStorage, so interrupted work resumes on the next launch. A
-//! channel run first merges in the progress the shipping app's bridge release mirrored.
-
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -27,7 +20,6 @@ use sqlx::SqlitePool;
 
 use super::{CloudServices, transport::failure};
 
-/// The per-account progress, in the profile.
 pub const PROGRESS_FILE: &str = "cloud-api.json";
 const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const BACKFILL_RETRY: Duration = Duration::from_secs(30);
@@ -48,7 +40,6 @@ pub struct CreatedCloudApiKey {
     pub key: String,
 }
 
-/// The toggle's result: shipping's success/failure toast depends on all three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Toggled {
     pub enabled: bool,
@@ -56,7 +47,6 @@ pub struct Toggled {
     pub backfill_failed: bool,
 }
 
-/// A session's change marker: `deleted:<at>` once deleted, else its newest related row update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Revision {
     pub id: String,
@@ -70,7 +60,6 @@ pub struct Changes {
     pub upserts: Vec<String>,
 }
 
-/// The local revision query from shipping's `CloudApiBackfillLifecycle`.
 pub const REVISIONS_SQL: &str = "SELECT session.id, session.deleted_at AS deletedAt, max(\
     session.updated_at, \
     COALESCE((SELECT max(document.updated_at) FROM session_documents AS document WHERE document.session_id = session.id), ''), \
@@ -87,11 +76,8 @@ struct Account {
     upserts: BTreeSet<String>,
     deletes: BTreeSet<String>,
     revisions: Option<HashMap<String, String>>,
-    /// The shipping app's last mirror merged into this account, so a launch merges each once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shipping_mirror: Option<String>,
-    /// How often each session changed since launch: an upload clears its pending entry only if
-    /// no newer revision arrived while it was in flight.
     #[serde(skip)]
     changes: HashMap<String, u64>,
 }
@@ -99,7 +85,6 @@ struct Account {
 #[derive(Default)]
 struct State {
     accounts: HashMap<String, Account>,
-    /// The signed-in account's last known setting, like shipping's `cachedEnabled`.
     enabled: Option<(String, bool)>,
 }
 
@@ -116,7 +101,6 @@ impl ApiError {
         }
     }
 
-    /// Shipping's `shouldRetry`: these errors cannot succeed by retrying later.
     fn retryable(&self) -> bool {
         !matches!(
             self.code.as_str(),
@@ -141,7 +125,6 @@ pub struct CloudApi {
     cloud: CloudServices,
     path: PathBuf,
     state: Arc<std::sync::Mutex<State>>,
-    /// Serializes snapshot uploads and deletes, like shipping's request queue.
     queue: Arc<tokio::sync::Mutex<()>>,
     retrying: Arc<AtomicBool>,
 }
@@ -166,7 +149,6 @@ impl CloudApi {
         }
     }
 
-    /// Shipping's `CLOUD_API_BASE_URL` and `CLOUD_MCP_URL`.
     pub fn endpoints(&self) -> (String, String) {
         let api = &self.cloud.core.auth.transport.config.api;
         let url = |path| {
@@ -184,7 +166,6 @@ impl CloudApi {
         })
     }
 
-    /// Turns the readable copy on (then uploads every meeting) or off (the server deletes it).
     pub fn set_enabled(&self, enabled: bool) -> BoxFuture<'static, Result<Toggled>> {
         self.run(move |this, services| async move {
             let user = this.user()?;
@@ -264,8 +245,6 @@ impl CloudApi {
         })
     }
 
-    /// Shipping's `initializeCloudApiBackfill`, run at sign-in: finishes the first upload or the
-    /// pending changes. Failures retry every 30 seconds.
     pub fn initialize(&self) -> BoxFuture<'static, Result<()>> {
         self.run(|this, services| async move {
             let result = async {
@@ -291,8 +270,6 @@ impl CloudApi {
         })
     }
 
-    /// Records the library's latest revisions for `user` and returns what changed since the
-    /// last snapshot, marking those sessions pending.
     pub fn observe(&self, user: &str, revisions: &[Revision]) -> Changes {
         let mut changes = Changes::default();
         self.edit(user, |account| {
@@ -313,8 +290,6 @@ impl CloudApi {
         changes
     }
 
-    /// Uploads or deletes `user`'s pending sessions. `Ok(true)` means a snapshot was rejected as
-    /// invalid and may succeed shortly (shipping retries those after 5 and 15 seconds).
     pub fn sync(&self, user: String, deletes_only: bool) -> BoxFuture<'static, Result<bool>> {
         self.run(move |this, services| async move {
             match this.flush(&services, &user, deletes_only).await {
@@ -364,7 +339,6 @@ impl CloudApi {
         self.save();
     }
 
-    /// Changes progress in memory only; flushes save once at the end instead of per meeting.
     fn update(&self, user: &str, change: impl FnOnce(&mut Account)) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         change(state.accounts.entry(user.into()).or_default());
@@ -419,7 +393,6 @@ impl CloudApi {
         tokio::spawn(async move {
             tokio::time::sleep(BACKFILL_RETRY).await;
             this.retrying.store(false, Ordering::SeqCst);
-            // `initialize` schedules the next attempt itself when this one fails.
             let _ = this.initialize().await;
         });
     }
@@ -465,8 +438,6 @@ impl CloudApi {
         let mut first_error = None;
         let pool = services.db.pool();
         for id in self.with(user, |account| account.deletes.clone()) {
-            // A delete queued before an Undo restored the note, here or in the shipping app whose
-            // queue was imported, would remove a live note's copy: upload it instead.
             match is_live(pool, &id).await {
                 Ok(false) => {}
                 Ok(true) => {
@@ -513,7 +484,6 @@ impl CloudApi {
                             .await
                             .map(|_| ())
                     }
-                    // A session deleted locally since it was queued: remove its copy instead.
                     Err(_) if local_ids(pool).await.is_ok_and(|ids| !ids.contains(&id)) => {
                         self.update(user, |account| {
                             account.deletes.insert(id.clone());
@@ -549,7 +519,6 @@ impl CloudApi {
             .map(|_| ())
     }
 
-    /// One authenticated request: renews the session once on 401 and waits once on 429.
     async fn request(
         &self,
         method: Method,
@@ -611,14 +580,8 @@ impl CloudApi {
     }
 }
 
-/// Merges the progress the shipping app kept in localStorage (`client.ts`, `lifecycle.tsx`), as its
-/// bridge release mirrored it, into the progress file at `path`, once per mirror. Pending changes
-/// are a union in which a delete wins, so neither app's pending delete is lost; this app's own
-/// revisions are kept when it has them. A mirror merged again after this app finished some of its
-/// work only repeats those uploads and deletes.
 pub fn import_shipping(path: &Path, mirror: &Snapshot) -> std::io::Result<()> {
     let mut accounts: HashMap<String, Account> = match std::fs::read(path) {
-        // `CloudApi::new` also starts over from an unreadable file.
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::default(),
         Err(error) => return Err(error),
@@ -634,7 +597,6 @@ pub fn import_shipping(path: &Path, mirror: &Snapshot) -> std::io::Result<()> {
             continue;
         }
         let entry = |prefix: &str| mirror.get(&format!("{prefix}{user}"));
-        // Shipping's `readPendingChanges`: anything unreadable is no pending change.
         let pending: Value = entry(CLOUD_API_PENDING)
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
@@ -652,7 +614,6 @@ pub fn import_shipping(path: &Path, mirror: &Snapshot) -> std::io::Result<()> {
         account.upserts.retain(|id| !deletes.contains(id));
         account.backfilled |= entry(CLOUD_API_BACKFILL) == Some("complete");
         if account.revisions.is_none() {
-            // `readStoredSnapshotRevisions`: `[[id, revision], ...]`, the same markers as here.
             account.revisions = entry(CLOUD_API_REVISIONS)
                 .and_then(|json| serde_json::from_str::<Vec<(String, String)>>(json).ok())
                 .map(|pairs| pairs.into_iter().collect());
@@ -667,8 +628,6 @@ pub fn import_shipping(path: &Path, mirror: &Snapshot) -> std::io::Result<()> {
     anlg_storage::fs::atomic_write(path, &json)
 }
 
-/// `cloudApiSnapshotChanges`: deleted or vanished sessions become deletes, new or changed ones
-/// upserts. Without a previous snapshot, every live session is an upsert.
 pub fn snapshot_changes(
     previous: Option<&HashMap<String, String>>,
     revisions: &[Revision],
@@ -713,7 +672,6 @@ async fn is_live(pool: &SqlitePool, id: &str) -> std::result::Result<bool, Strin
         .map_err(|error| error.to_string())
 }
 
-/// `list_cloud_snapshot_ids`: every meeting the local API lists.
 async fn local_ids(pool: &SqlitePool) -> std::result::Result<Vec<String>, String> {
     let mut ids = Vec::new();
     let mut offset = 0;
@@ -738,7 +696,6 @@ async fn local_ids(pool: &SqlitePool) -> std::result::Result<Vec<String>, String
     }
 }
 
-/// `get_cloud_snapshot`: the meeting export, without word timings when it is too large.
 async fn local_snapshot(pool: &SqlitePool, id: &str) -> std::result::Result<Value, String> {
     let mut export = anlg_agent_access::get_meeting_export(pool, id.into())
         .await
@@ -760,7 +717,6 @@ async fn local_snapshot(pool: &SqlitePool, id: &str) -> std::result::Result<Valu
     Ok(snapshot)
 }
 
-/// The hosted limit measures `jsonb::text`, with separator spaces and expanded exponents.
 fn jsonb_len(value: &Value) -> usize {
     match value {
         Value::Array(values) => {
@@ -803,7 +759,6 @@ mod tests {
 
     use super::*;
 
-    /// What the bridge release writes for these localStorage entries, read back as this app does.
     fn mirror(dir: &Path, entries: &[(&str, &str)]) -> Snapshot {
         let storage = WebviewStorage::at(dir.join(FILENAME));
         storage
@@ -894,7 +849,6 @@ mod tests {
             )],
         );
         import_shipping(&path, &first).unwrap();
-        // This app deletes `a` from the server copy and queues its own delete.
         let mut saved = accounts(&path);
         let account = saved.get_mut("user-1").unwrap();
         account.deletes = BTreeSet::from(["own".to_owned()]);
@@ -903,7 +857,6 @@ mod tests {
         import_shipping(&path, &first).unwrap();
         assert_eq!(ids(&accounts(&path)["user-1"].deletes), ["own"]);
 
-        // After a rollback the shipping app runs again and mirrors its own pending delete.
         let after_rollback = mirror(
             dir.path(),
             &[(

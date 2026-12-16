@@ -1,6 +1,3 @@
-//! Shipping's empty memo (`RawEditor`'s `TemplateEmptyState`): favorite and suggested
-//! templates over a pristine memo, and "New template".
-
 use std::sync::LazyLock;
 
 use desktop_runtime::SessionId;
@@ -23,7 +20,6 @@ const DEFAULT_SUGGESTIONS: [&str; 3] = [
     "default-one-on-one-meeting",
 ];
 
-/// Shipping's `contextualTemplateRules`, matched against the event's title and description.
 static CONTEXTUAL: LazyLock<[(&str, Regex); 4]> = LazyLock::new(|| {
     let rule = |pattern: &str| Regex::new(&format!("(?i){pattern}")).expect("template rule");
     [
@@ -55,7 +51,6 @@ fn has_sections(template: &Template) -> bool {
         .any(|section| !section.title.trim().is_empty())
 }
 
-/// Shipping's `getFavoriteTemplates` and `getSuggestedTemplates`.
 pub(super) fn memo_templates(
     library: &Library,
     event_text: &str,
@@ -108,12 +103,10 @@ pub(super) fn memo_templates(
 }
 
 impl NoteView {
-    /// The memo editor when it is the one this note shows.
     pub(super) fn memo_editor(&self) -> Option<Entity<EditorPane>> {
         self.content.clone()?.downcast::<EditorPane>().ok()
     }
 
-    /// Shipping's `TemplateEmptyState`, over a pristine memo of a note without a transcript.
     pub(super) fn memo_templates_overlay(
         &self,
         colors: Theme,
@@ -175,9 +168,6 @@ impl NoteView {
             let label_resolved = crate::i18n::t_resolved(label_msgid, cx);
             let untitled = crate::i18n::t_shared("Untitled", cx);
             (!templates.is_empty()).then(|| {
-                // Full width, like shipping's fragment: a fit-content section would size itself to
-                // its rows' margin boxes, and each row's `max_w_full` would then cut 12px (its
-                // negative margin) off the widest title.
                 div()
                     .id(label_msgid)
                     .a11y_group(gpui::Role::Group, label_resolved.text)
@@ -217,7 +207,6 @@ impl NoteView {
         Some(
             div()
                 .absolute()
-                // `inset-x-0 top-8` inside the memo's `px-3 pt-2` scroll box.
                 .top(px(40.))
                 .left(px(12.))
                 .right(px(12.))
@@ -262,8 +251,6 @@ impl NoteView {
         crate::telemetry::track("template_applied", &[("entry_point", json!("memo"))]);
     }
 
-    /// Shipping saves the applied template's id with the memo (`raw_template_id`), which later
-    /// summaries use; written once the memo exists.
     pub(super) fn memo_saved(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         let Some((pending, template)) = self.memo_template.take() else {
             return;
@@ -276,7 +263,6 @@ impl NoteView {
             services
                 .executor
                 .execute(
-                    // updated_at stays: the open editor's next save compares against it.
                     "UPDATE session_documents SET template_id = ? WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL"
                         .into(),
                     vec![json!(template), json!(session)],
@@ -330,9 +316,6 @@ mod tests {
             .collect()
     }
 
-    /// Template rows once came out 8px short of their titles, cutting "Project Kickoff" to
-    /// "Project Kickof" without an ellipsis at every window width. Titles show in full when
-    /// they fit and stay inside the pane when they don't.
     #[gpui::test]
     fn template_rows_show_titles_that_fit_in_full(cx: &mut gpui::TestAppContext) {
         use crate::contracts::{EditorInit, LaneContext};
@@ -404,7 +387,6 @@ mod tests {
                     .width
             })
         };
-        // Wide, too narrow for the title, then wide again after the resize.
         for width in [900., 140., 700.] {
             cx.simulate_resize(gpui::size(px(width), px(600.)));
             for (selector, title) in [

@@ -39,7 +39,6 @@ impl NotificationAdapter for NativeNotifications {
 }
 
 impl NativeNotifications {
-    /// Install once on the native UI thread; drain actions through `Notifications::action`.
     pub fn install_actions(send: Arc<dyn Fn(String, Action) + Send + Sync>) {
         #[cfg(target_os = "linux")]
         Self::install_portable_actions(send);
@@ -101,7 +100,6 @@ impl NativeNotifications {
     }
 }
 
-/// Closes every shown notification, like shipping's `clearNotifications`.
 pub fn dismiss_all() {
     #[cfg(target_os = "macos")]
     anlg_notification_macos::dismiss_all();
@@ -109,7 +107,6 @@ pub fn dismiss_all() {
     native_notifications::dismiss_all();
 }
 
-/// Shipping's detect plugin `is_do_not_disturb`: whether a Focus mode is on (macOS only).
 pub fn do_not_disturb() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -128,14 +125,11 @@ pub fn do_not_disturb() -> bool {
     false
 }
 
-/// An informational Dock bounce (`requestUserAttention(Informational)`); other platforms
-/// have no native equivalent in GPUI yet.
 pub fn request_attention() {
     #[cfg(target_os = "macos")]
     {
         use objc2::{class, msg_send, runtime::AnyObject};
         const INFORMATIONAL_REQUEST: isize = 10;
-        // SAFETY: called on the main thread; NSApplication is the running shared instance.
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: isize = msg_send![app, requestUserAttention: INFORMATIONAL_REQUEST];
@@ -201,8 +195,6 @@ impl<A: NotificationAdapter> Notifications<A> {
         {
             return Err(ServiceError::Conflict);
         }
-        // Mirrors the shipping notification crate: the primary button carries the notification's
-        // action and a menu choice carries the menu's action.
         let action = match action {
             Action::Accept => notification.action,
             Action::Option(_) => notification.action_menu.as_ref().map(|menu| menu.action),

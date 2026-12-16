@@ -1,5 +1,3 @@
-// Regenerates the meeting surfaces' checked-in Hugeicons SVGs (the shipping app's icon set):
-// node apps/desktop-gpui/src/meeting/export-icons.mjs
 import {
   AlertCircleIcon,
   ArrowDown02Icon,

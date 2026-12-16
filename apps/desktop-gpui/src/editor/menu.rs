@@ -12,8 +12,6 @@ pub enum BlockCommand {
 }
 
 impl BlockCommand {
-    /// Shipping's slash commands, in its order. Tables stay insertable through paste and
-    /// existing documents, but shipping's slash menu does not offer them.
     pub const ALL: [(Self, &'static str); 10] = [
         (Self::Paragraph, "Text"),
         (Self::Heading(1), "Heading 1"),
@@ -60,9 +58,6 @@ impl BlockCommand {
     }
 }
 
-/// Shipping's `findSlashCommand` over the text from the block start to the caret: the last "/"
-/// opens the menu when it starts the block or follows whitespace, and the query after it has
-/// no whitespace. Returns the byte offset of the "/" and the query.
 pub fn slash_query(text: &str) -> Option<(usize, &str)> {
     let slash = text.rfind('/')?;
     let query = &text[slash + 1..];
@@ -117,13 +112,9 @@ pub struct MentionCandidate {
 
 #[derive(Clone, Debug)]
 pub enum EditorRequest {
-    MentionSearch {
-        query: String,
-        generation: u64,
-    },
+    MentionSearch { query: String, generation: u64 },
     OpenSession(String),
     OpenOrganization(String),
-    /// A GitHub issue or pull request chip: the task route for it and its siblings.
     OpenTask(crate::workspace::navigation::Route),
 }
 

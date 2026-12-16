@@ -1,6 +1,3 @@
-//! Settings › Ticket (`settings/todo/*`): GitHub with its repository filter and private-repo
-//! connection, and Apple Reminders access on macOS. Reached after OAuth with `return_to=todo`.
-
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
@@ -33,13 +30,11 @@ pub enum Access {
     NotDetermined,
 }
 
-/// Reminders authorization (`usePermission("reminders")`).
 pub trait Reminders: Send + Sync {
     fn status(&self) -> Access;
     fn request(&self) -> Access;
 }
 
-/// Replaces the system Reminders permission (tests and screenshots).
 #[derive(Clone)]
 pub struct RemindersOverride(pub Arc<dyn Reminders>);
 
@@ -80,7 +75,6 @@ fn reminders(cx: &App) -> Arc<dyn Reminders> {
         .unwrap_or_else(|| Arc::new(SystemReminders))
 }
 
-/// `isGitHubRepository`.
 pub fn is_repository(value: &str) -> bool {
     let valid = |part: &str| {
         !part.is_empty()
@@ -145,7 +139,6 @@ impl Ticket {
 }
 
 impl PreferencesView {
-    /// Refreshes the GitHub connection and Reminders access when the page opens.
     pub(super) fn load_ticket(&mut self, cx: &mut Context<Self>) {
         let reminders = reminders(cx);
         let status = cx
@@ -190,7 +183,6 @@ impl PreferencesView {
         cx.notify();
     }
 
-    /// Debounced by 300 ms like shipping's repository search.
     fn search_repositories(&mut self, cx: &mut Context<Self>) {
         self.ticket.search += 1;
         self.ticket.show_suggestions = true;
@@ -222,7 +214,6 @@ impl PreferencesView {
         .detach();
     }
 
-    /// `openIntegration` for GitHub, returning to this page.
     fn open_github(
         &mut self,
         action: &'static str,
@@ -514,8 +505,6 @@ impl PreferencesView {
         let muted = colors.muted_foreground;
         let foreground = colors.foreground;
         let accent = colors.accent;
-        // A non-modal `Popover` that leaves focus in the input: a press outside or Escape in
-        // the input closes it.
         let open = self.ticket.show_suggestions && !self.ticket.suggestions.is_empty();
         let suggestions = open.then(|| {
             div().absolute().top_full().left_0().child(
@@ -627,7 +616,6 @@ impl PreferencesView {
             )
     }
 
-    /// `AccessPermissionRow` until Reminders is authorized, then `TroubleShootingLink`.
     fn apple_reminders(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let authorized = self.ticket.reminders == Some(Access::Authorized);
         let trouble = self.troubleshooting(colors, cx);
@@ -689,7 +677,6 @@ impl PreferencesView {
             )
     }
 
-    /// `TroubleShootingLink`; the native permission service has no reset.
     fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let foreground = colors.foreground;
         let link = |id: &'static str, label: &'static str| {

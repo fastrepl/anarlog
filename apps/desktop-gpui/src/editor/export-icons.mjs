@@ -1,5 +1,3 @@
-// Regenerates the editor's checked-in Hugeicons SVGs (the shipping app's icon set):
-// node apps/desktop-gpui/src/editor/export-icons.mjs
 import {
   AlertCircleIcon,
   AppWindowIcon,

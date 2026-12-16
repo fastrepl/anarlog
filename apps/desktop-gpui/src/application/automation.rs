@@ -8,7 +8,6 @@ use crate::{
 };
 
 impl ApplicationView {
-    /// Carries out what a notification button or meeting detection asks of the app.
     pub(super) fn automation_request(
         &mut self,
         request: &Request,
@@ -65,7 +64,6 @@ impl ApplicationView {
         }
     }
 
-    /// Detection's microphone and notification events drive scheduling's auto-stop.
     pub(super) fn meeting_observed(&mut self, observed: &Observed, cx: &mut Context<Self>) {
         match observed {
             Observed::MicDetected { apps, .. } => self.meeting_mic_started(apps, cx),

@@ -1,7 +1,3 @@
-//! First-run onboarding, ported from `apps/desktop/src/onboarding`: the step order, which
-//! sections show, and the decisions each step makes. `view` renders it and `bgm` plays its
-//! background music.
-
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
@@ -15,12 +11,10 @@ mod view;
 
 pub use view::{OnboardingPreview, OnboardingView, State};
 
-/// `packages/pricing/src/trial-policy.json`.
 pub const PRO_TRIAL_DAYS: u32 = 7;
 pub const WORK_EMAIL_TRIAL_DAYS: u32 = 30;
 pub const REFERRAL_TRIAL_DAYS: u32 = 30;
 
-/// Only a just-created account is offered a retry with a work email (`trial-start.ts`).
 const SWITCHABLE_ACCOUNT_AGE_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +43,6 @@ impl TrialOffer {
     }
 }
 
-/// Parsed response from `GET /subscription/can-start-trial`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrialEligibility {
     pub can_start_trial: bool,
@@ -71,7 +64,6 @@ pub fn parse_trial_eligibility(value: &serde_json::Value) -> TrialEligibility {
     }
 }
 
-/// Parsed response from `POST /subscription/start-trial`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrialStartOutcome {
     Started {
@@ -100,7 +92,6 @@ pub fn parse_trial_start(value: &serde_json::Value) -> Option<TrialStartOutcome>
     }
 }
 
-/// Pure switchability check against the timestamp when this app session first saw `account`.
 pub fn is_switchable_at(created_at: Option<&str>, first_seen_ms: i64) -> bool {
     let Some(created_at) = created_at else {
         return false;
@@ -112,8 +103,6 @@ pub fn is_switchable_at(created_at: Option<&str>, first_seen_ms: i64) -> bool {
     (0..SWITCHABLE_ACCOUNT_AGE_MS).contains(&age)
 }
 
-/// Measured from when this app session first saw the user, so the work-email choice does not
-/// expire while it is on screen (shipping `isSwitchableAccount`).
 pub fn is_switchable_account(user_id: &str, created_at: Option<&str>) -> bool {
     static FIRST_SEEN_AT: LazyLock<Mutex<HashMap<String, i64>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -131,16 +120,12 @@ pub fn is_switchable_account(user_id: &str, created_at: Option<&str>) -> bool {
     is_switchable_at(created_at, seen_at)
 }
 
-/// `app_settings` key; a fresh profile has no row and needs onboarding (shipping's
-/// `OnboardingNeeded2` store key defaults to true).
 pub const NEEDED_KEY: &str = "onboarding_needed";
 
 pub fn needed(stored: Option<&serde_json::Value>) -> bool {
     stored.and_then(serde_json::Value::as_bool).unwrap_or(true)
 }
 
-/// Finishes onboarding, and in a channel run also records it in `store.json`, where the
-/// shipping app reads it after a rollback.
 pub async fn complete(
     runtime: &desktop_runtime::RuntimeHandle,
     shipping: Option<std::sync::Arc<anlg_desktop_identity::store_json::StoreJson>>,
@@ -156,8 +141,6 @@ pub async fn complete(
     Ok(welcome)
 }
 
-/// A channel run counts an onboarding the shipping app finished, which it records only in
-/// `store.json`. Run before anything reads [`NEEDED_KEY`].
 pub async fn import_shipping(
     runtime: &desktop_runtime::RuntimeHandle,
     store: std::sync::Arc<anlg_desktop_identity::store_json::StoreJson>,
@@ -192,7 +175,6 @@ pub enum Step {
     Final,
 }
 
-/// `config.tsx`: only macOS asks for permissions up front.
 pub fn steps(macos: bool) -> &'static [Step] {
     const MACOS: &[Step] = &[
         Step::Permissions,
@@ -216,7 +198,6 @@ pub enum Section {
     Upcoming,
 }
 
-/// `getStepStatus`; `None` for a step this platform does not have.
 pub fn section(steps: &[Step], step: Step, current: Step) -> Option<Section> {
     let index = steps.iter().position(|candidate| *candidate == step)?;
     let current = steps.iter().position(|candidate| *candidate == current)?;
@@ -227,7 +208,6 @@ pub fn section(steps: &[Step], step: Step, current: Step) -> Option<Section> {
     })
 }
 
-/// `PermissionStatus` from the permissions plugin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Access {
     #[default]
@@ -245,7 +225,6 @@ pub enum Permission {
 }
 
 impl Permission {
-    /// Row and target ids of the product permission service.
     pub fn id(self) -> &'static str {
         match self {
             Self::Microphone => "microphone",
@@ -262,8 +241,6 @@ pub enum PermissionAction {
     OpenSettings,
 }
 
-/// `handleAction` in `permissions.tsx`. On macOS a denied microphone or system-audio grant can
-/// only be changed in System Settings; elsewhere the runtime retries the request.
 pub fn permission_action(permission: Permission, access: Access, macos: bool) -> PermissionAction {
     let opens_settings_when_denied = macos && permission != Permission::Accessibility;
     if opens_settings_when_denied && access == Access::Denied {
@@ -273,7 +250,6 @@ pub fn permission_action(permission: Permission, access: Access, macos: bool) ->
     }
 }
 
-/// The permissions step continues by itself once every listed grant is authorized.
 pub fn permissions_complete(
     microphone: Access,
     system_audio: Access,
@@ -284,7 +260,6 @@ pub fn permissions_complete(
         .all(|access| *access == Access::Authorized)
 }
 
-/// The completed account section's title.
 pub fn login_completed_title(signed_in: bool, skipped: bool) -> &'static str {
     if signed_in {
         "Signed in"
@@ -295,12 +270,10 @@ pub fn login_completed_title(signed_in: bool, skipped: bool) -> &'static str {
     }
 }
 
-/// An optional section's completed title: what it set up, or "Skipped" when it set up nothing.
 pub fn optional_completed_title(done: bool, title: &'static str) -> &'static str {
     if done { title } else { "Skipped" }
 }
 
-/// `TrialPhase` from `account/trial.tsx`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrialPhase {
     Checking,
@@ -314,8 +287,6 @@ pub enum TrialPhase {
 }
 
 impl TrialPhase {
-    /// How long the result stays on screen before the step continues; `None` while working
-    /// or waiting for the user's personal-email vs work-email choice.
     pub fn continue_after_ms(&self) -> Option<u64> {
         match self {
             Self::Checking | Self::Starting | Self::Choose { .. } => None,
@@ -326,14 +297,12 @@ impl TrialPhase {
     }
 }
 
-/// Entitlement claims of the signed-in account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Billing {
     pub paid: bool,
     pub trialing: bool,
 }
 
-/// What the account step does once it knows the account's billing state and trial offer.
 pub fn trial_decision(
     billing: Billing,
     eligibility: TrialEligibility,
@@ -354,13 +323,10 @@ pub fn trial_decision(
     }
 }
 
-/// A calendar provider button's click (`handleConnect` in `calendar.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectAction {
-    /// Signed out: go back to the account step and start sign-in.
     SignIn,
     Connect,
-    /// A connect flow is already opening.
     Ignore,
 }
 
@@ -374,12 +340,9 @@ pub fn connect_action(signed_in: bool, opening: bool) -> ConnectAction {
     }
 }
 
-/// The account step's other way to transcripts and summaries, offered where both run on the
-/// Mac: Apple Speech and Apple Intelligence, with no account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnDevice {
     Offered,
-    /// Waiting for Apple Speech's models, with download progress when macOS reports one.
     Preparing(Option<u8>),
     Failed,
     Chosen,
@@ -392,7 +355,6 @@ const AI_KEYS: [&str; 4] = [
     "current_llm_model",
 ];
 
-/// The rows [`use_on_device`] writes, the same ones Settings' model choices write.
 const ON_DEVICE: [(&str, &str); 5] = [
     ("current_stt_provider", "apple_speech"),
     (
@@ -407,9 +369,6 @@ const ON_DEVICE: [(&str, &str); 5] = [
     ("current_llm_reasoning_effort", "default"),
 ];
 
-/// Whether to offer [`OnDevice`]: Apple Speech can transcribe the language recordings use,
-/// Apple Intelligence is on, Anarlog's AI isn't turned off, and managed settings lock neither
-/// model choice.
 pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
@@ -467,7 +426,6 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
     checked.await.unwrap_or(false)
 }
 
-/// Anarlog's effective "AI off" setting, which leaves summaries unconfigured whatever the model.
 async fn intelligence_disabled(
     runtime: &desktop_runtime::RuntimeHandle,
 ) -> desktop_runtime::Result<bool> {
@@ -477,10 +435,6 @@ async fn intelligence_disabled(
         == &serde_json::Value::Bool(true))
 }
 
-/// The locale Apple Speech records in: the app's meeting languages matched against the
-/// languages added in System Settings, as a recording resolves them. Recording checks the
-/// primary System Settings language's model before it starts, so a meeting language other
-/// than that one gets `None`: one download couldn't make both ready.
 async fn apple_speech_locale(
     runtime: &desktop_runtime::RuntimeHandle,
 ) -> desktop_runtime::Result<Option<String>> {
@@ -506,7 +460,6 @@ async fn apple_speech_locale(
         .await
 }
 
-/// What a check of one locale's Apple Speech model leads to.
 #[derive(Debug, PartialEq)]
 enum SpeechModel {
     Ready,
@@ -515,9 +468,6 @@ enum SpeechModel {
     Failed(String),
 }
 
-/// After this offer `started` the download, a model that is neither installed nor downloading
-/// failed: macOS reports a failed download as idle on the next check, which must not start it
-/// again.
 fn speech_model(
     status: &str,
     progress: Option<u8>,
@@ -534,8 +484,6 @@ fn speech_model(
     }
 }
 
-/// Checks Apple Speech's model for [`apple_speech_locale`] and starts its download when nothing
-/// is fetching it. Returns `None` once it's installed, else the download's progress.
 pub async fn prepare_apple_speech(
     runtime: &desktop_runtime::RuntimeHandle,
     started: bool,
@@ -565,8 +513,6 @@ pub async fn prepare_apple_speech(
         .await
 }
 
-/// The rows [`use_on_device`] writes, as they stand now. Fails when Anarlog's AI is turned
-/// off, since the welcome note couldn't end in a summary.
 async fn on_device_rows(
     runtime: &desktop_runtime::RuntimeHandle,
 ) -> desktop_runtime::Result<Vec<Option<String>>> {
@@ -600,11 +546,6 @@ async fn on_device_rows(
         .collect())
 }
 
-/// Saves Apple Speech and Apple Intelligence as the transcription and language models, unless
-/// `signed_in` reports an account once the rows are read: signing in applies the account's
-/// models instead, and returns `false`. Each row is written only while it still holds what was
-/// read and managed settings lock neither model, otherwise nothing is written and it fails, so
-/// models a sign-in applied after the read, or managed ones, stand.
 pub async fn use_on_device(
     runtime: &desktop_runtime::RuntimeHandle,
     signed_in: impl FnOnce() -> bool,
@@ -743,7 +684,6 @@ mod tests {
         let ineligible = TrialEligibility::default();
         let email: Option<Arc<str>> = Some("alex@gmail.com".into());
 
-        // New personal-email account sees the switch choice and waits for user input.
         let choose = trial_decision(free, personal, true, false, email.clone());
         assert_eq!(
             choose,
@@ -753,17 +693,14 @@ mod tests {
         );
         assert_eq!(choose.continue_after_ms(), None);
 
-        // Keeping the personal trial proceeds immediately to starting.
         assert_eq!(
             trial_decision(free, personal, true, true, email.clone()),
             TrialPhase::Starting
         );
-        // Older personal-email accounts (>30 min) start directly without offering a switch.
         assert_eq!(
             trial_decision(free, personal, false, false, email.clone()),
             TrialPhase::Starting
         );
-        // Work-email and referral accounts already get 30 days and start directly.
         assert_eq!(
             trial_decision(free, work, true, false, Some("alex@acme.com".into())),
             TrialPhase::Starting
@@ -772,7 +709,6 @@ mod tests {
             trial_decision(free, referral, true, false, email.clone()),
             TrialPhase::Starting
         );
-        // Ineligible, already paid, and already trialing states skip starting.
         assert_eq!(
             trial_decision(free, ineligible, true, false, email.clone()),
             TrialPhase::NotEligible

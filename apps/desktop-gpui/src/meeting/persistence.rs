@@ -14,8 +14,6 @@ use super::store;
 const BATCH_WINDOW: Duration = Duration::from_millis(250);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(20);
-/// A channel whose final words trail the furthest channel's by more than this has gone quiet
-/// rather than awaiting a response; capture treats 90 s without final words as a stall.
 const CHANNEL_LAG_MS: i64 = 90_000;
 
 type FinalEnds = Arc<Mutex<BTreeMap<i32, i64>>>;
@@ -30,8 +28,6 @@ enum Command {
     Flush(oneshot::Sender<Result<()>>),
 }
 
-/// Accepting admits deltas; Retired refuses new ones while the worker journals those already
-/// admitted; Drained means every admitted delta is journaled. A member never moves back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Phase {
@@ -65,7 +61,6 @@ impl Admission {
         }
     }
 
-    /// Moves `from` to `to` only while the member is still in `from`.
     pub(super) fn advance(&self, from: Phase, to: Phase) -> bool {
         use Phase::{Accepting, Drained, Retired};
         match (from, to) {
@@ -254,9 +249,6 @@ impl Persistence {
         Ok(())
     }
 
-    /// Through when every channel's speech is durably journaled (shipping's
-    /// `persisted_through_ms`, per channel): final words arrive per channel, so audio a slower
-    /// channel hasn't finalized yet stays.
     pub fn persisted_through(&self) -> i64 {
         let ends = self
             .final_ends
@@ -379,9 +371,6 @@ struct GroupMember {
     persistence: Persistence,
 }
 
-/// Owned membership lease in a [`PersistenceGroup`]. Dropping the lease closes admission and
-/// frees its active-capture slot immediately so failed or aborted starts never leak capacity,
-/// while preserving any still-undrained accepted writes in the group's bounded draining set.
 pub struct PersistenceLease {
     persistence: Persistence,
     group: PersistenceGroup,
@@ -497,7 +486,6 @@ impl PersistenceGroup {
                 let mut live = Ok(());
                 if member.persistence.admission.phase() == Phase::Accepting {
                     live = member.persistence.flush_with_timeout(timeout).await;
-                    // Retiring during that flush can leave deltas behind its barrier; drain them.
                     if member.persistence.admission.phase() == Phase::Accepting {
                         return live;
                     }
@@ -537,7 +525,6 @@ impl PersistenceGroup {
         })
     }
 
-    /// Removes drained members, which have nothing left to flush, and returns the rest locked.
     fn prune(&self) -> MutexGuard<'_, Vec<GroupMember>> {
         let mut members = self
             .members
@@ -547,7 +534,6 @@ impl PersistenceGroup {
         members
     }
 
-    /// Removes member `id`, re-adding it when `keep` and it still has admitted deltas to drain.
     fn settle(&self, id: u64, persistence: &Persistence, keep: bool) {
         let mut members = self.prune();
         members.retain(|member| member.id != id);
@@ -568,8 +554,6 @@ impl PersistenceGroup {
     }
 }
 
-/// Accepting members hold active-capture slots; retired ones still draining count only toward
-/// the overall cap.
 fn has_room(members: &[GroupMember]) -> bool {
     let active = members
         .iter()

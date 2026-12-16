@@ -1,6 +1,3 @@
-//! Shipping's shadcn `Button`: a primary fill, an outline or a ghost, at `size="sm"` unless
-//! [`Button::large`] picks the default size.
-
 use gpui::{
     AnyElement, App, Div, ElementId, Hsla, InteractiveElement, Interactivity, IntoElement,
     ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
@@ -19,7 +16,6 @@ pub enum ButtonVariant {
     Ghost,
 }
 
-/// The variant's colors are set when the button is made, so the caller's own styles override them.
 #[derive(IntoElement)]
 pub struct Button {
     base: Stateful<Div>,
@@ -71,13 +67,11 @@ impl Button {
         self
     }
 
-    /// The button's text, also its accessible name.
     pub fn label(self, label: impl Into<SharedString>) -> Self {
         let label = label.into();
         self.a11y_button(label.clone()).child(label)
     }
 
-    /// Dims the button and drops its hover and pointer. It doesn't block clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

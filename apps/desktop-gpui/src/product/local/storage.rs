@@ -117,7 +117,6 @@ impl PreparedMove {
         })
     }
 
-    /// The host must hold its writer/recording pause until relaunch, including after this call.
     pub fn commit(&self, pointer: &Path, cancel: &CancellationToken) -> Result<CommittedMove> {
         let parent = pointer
             .parent()

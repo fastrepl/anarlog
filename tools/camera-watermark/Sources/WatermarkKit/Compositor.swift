@@ -2,27 +2,16 @@ import CoreImage
 import CoreVideo
 import Foundation
 
-/// Turns a camera frame into an Anarlog Camera frame: scaled to fill 1280x720, cropped to its
-/// middle, the person's background replaced when they chose one, and `overlay` drawn on top when
-/// there is one, so nothing behind the person can hide it. The live helper and
-/// `anarlog-camera render` both go through here.
 public final class Compositor {
-  /// Vision's quality level for finding the person. Fast's 256x192 mask stair-steps and haloes
-  /// at 1280x720; balanced's 512x384 holds a clean edge, and run every other frame (the mask
-  /// reused and smoothed in between) it costs about what fast did every frame (README).
   public static let segmentation = "balanced"
 
   private let context = CIContext(options: [.cacheIntermediates: false])
   private var pool: CVPixelBufferPool?
   private let segmenter: PersonSegmenter
-  /// The last image background, filled to the frame once rather than for every frame.
   private var backdrop: (key: WatermarkBackground, image: CIImage)?
 
-  /// Vision finds the person every this many frames; the mask is reused in between.
   public static let segmentationInterval = 2
 
-  /// `segmentation` is `fast`, `balanced` or `accurate` (Vision's quality levels); unknown is the
-  /// default. Vision runs every `segmentationInterval` frames.
   public init(
     segmentation: String = Compositor.segmentation,
     segmentationInterval: Int = Compositor.segmentationInterval
@@ -39,8 +28,6 @@ public final class Compositor {
     CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
   }
 
-  /// `time` is seconds into the overlay's loop (`WatermarkMotion`): the live camera passes each
-  /// frame's timestamp; 0 is the still frame.
   public func compose(
     _ image: CIImage, overlay: WatermarkStyle?, background: WatermarkBackground = .none,
     time: Double = 0
@@ -52,11 +39,9 @@ public final class Compositor {
     if background == .none {
       context.render(filled, to: output, bounds: target, colorSpace: space)
     } else {
-      // Vision reads the frame as the camera sends it; the blend then writes the output.
       guard let frame = makeBuffer() else { return nil }
       context.render(filled, to: frame, bounds: target, colorSpace: space)
       let camera = CIImage(cvPixelBuffer: frame)
-      // Nobody found yet: the background alone, never the room the person asked to hide.
       let mask = segmenter.mask(frame)
       let behind = self.behind(camera, background, mask: mask)
       let composed =
@@ -81,10 +66,8 @@ public final class Compositor {
     return buffer
   }
 
-  /// How strongly Blur softens the room: a share of the frame's height.
   static let blurRadius: Double = 0.03
 
-  /// What goes behind the person in `camera`, at its size; `mask` is where the person is.
   private func behind(_ camera: CIImage, _ background: WatermarkBackground, mask: CIImage?)
     -> CIImage
   {
@@ -97,9 +80,6 @@ public final class Compositor {
       guard let mask else {
         return camera.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: extent)
       }
-      // The room alone, blurred: the person is cut out first (transparent), and dividing by the
-      // blurred coverage fills their place from the room around them, so no dark halo of hair
-      // spreads into the blur.
       let room = CIImage(color: .clear).cropped(to: extent).applyingFilter(
         "CIBlendWithMask",
         parameters: [kCIInputBackgroundImageKey: camera, kCIInputMaskImageKey: mask])
@@ -110,7 +90,6 @@ public final class Compositor {
     case .image(let image):
       if let backdrop, backdrop.key == background { return backdrop.image }
       let filled = Self.fill(CIImage(cgImage: image), extent.size)
-      // Drawn to pixels once, so each frame only blends it.
       let image =
         context.createCGImage(filled, from: filled.extent).map { CIImage(cgImage: $0) } ?? filled
       backdrop = (background, image)
@@ -118,7 +97,6 @@ public final class Compositor {
     }
   }
 
-  /// Scales `image` to cover `size` and centres it, cropping what overflows.
   static func fill(_ image: CIImage, _ size: CGSize) -> CIImage {
     let extent = image.extent
     let scale = max(size.width / extent.width, size.height / extent.height)
@@ -129,8 +107,6 @@ public final class Compositor {
       .cropped(to: CGRect(origin: .zero, size: size))
   }
 
-  /// `frame` as a PNG, scaled down to `size` first when given: a meeting app shrinks the
-  /// camera's 1280x720 the same way for a small tile.
   public func png(_ frame: CVPixelBuffer, size: CGSize? = nil) -> Data? {
     var image = CIImage(cvPixelBuffer: frame)
     if let size, size.width > 0, size.height > 0 { image = Self.scaled(image, to: size) }
@@ -138,7 +114,6 @@ public final class Compositor {
     return context.pngRepresentation(of: image, format: .RGBA8, colorSpace: space)
   }
 
-  /// `image` scaled down to fit `size` the way a meeting app shrinks the camera for a tile.
   static func scaled(_ image: CIImage, to size: CGSize) -> CIImage {
     let scale = min(size.width / image.extent.width, size.height / image.extent.height)
     guard scale != 1 else { return image }

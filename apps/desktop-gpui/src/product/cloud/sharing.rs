@@ -38,11 +38,6 @@ use crate::{
     },
 };
 
-/// Outcome of flushing editor drafts via `CloudHost::flush_editor` before entering a
-/// `Core::mutations` or `ShareReconciliationCoordinator` critical section. Keeping draft flushes
-/// outside `Core::mutations` prevents lock cycles with the single-threaded host dispatcher during
-/// `pause_writers` / `cloud.shutdown()`, while the snapshotted edit epoch ensures unsaved edits
-/// arriving after the flush cannot be clobbered or omitted.
 pub(super) struct EditorFlush {
     session: Option<SessionId>,
     result: Option<Result<u64>>,
@@ -135,9 +130,6 @@ async fn ticket_cancelled_or_pending(ticket: Option<&SyncTicket>) {
     }
 }
 
-/// Holds the active `Core::mutations` guard alongside the cancellation/account context needed to
-/// temporarily drop `Core::mutations` for a fresh host editor flush (such as after replaying a
-/// pending share snapshot or creating a share) without risking host-dispatcher lock cycles.
 pub(super) struct MutationSession<'a> {
     guard: Option<MutexGuard<'a, ()>>,
     cancel: Option<&'a CancellationToken>,
@@ -211,13 +203,6 @@ impl<'a> MutationSession<'a> {
         self.auto_publish_follow_up.take()
     }
 
-    /// Releases `Core::mutations`, performs a fresh `EditorFlush::run` outside all cloud locks,
-    /// re-acquires `Core::mutations`, and revalidates shutdown, cancellation, teardown ticket, and
-    /// signed-in account before returning. Callers must drop any `ShareReconciliationGuard` first.
-    ///
-    /// Interactive callers use a bounded blocking reacquire and return `ReflushOutcome::Contended`
-    /// if another mutation keeps `Core::mutations` busy, so an already-committed retried snapshot
-    /// is never reported to the user as `ServiceError::Busy`.
     async fn reflush_editor(
         &mut self,
         core: &'a Core,
@@ -313,29 +298,19 @@ pub(super) struct Publication {
     pub workspace_id: String,
     pub revision: u64,
     pub pending: Option<Value>,
-    /// Local desktop draft baseline captured when `pending` carries a kept web snapshot
-    /// (such as an audio toggle after Keep Web), so both replay paths preserve the
-    /// unchanged-draft fingerprint instead of fingerprinting the web payload.
     #[serde(default)]
     pub pending_local_baseline: Option<LocalSourceBaseline>,
     pub conflict: Option<Value>,
     #[serde(default)]
     pub attachments: Vec<Value>,
-    /// Fingerprint of the local content last published or kept, so sharing actions republish
-    /// only after the note changes.
     #[serde(default)]
     pub source: Option<String>,
-    /// Local summary document ID confirmed as the published snapshot's source.
     #[serde(default)]
     pub summary_id: Option<String>,
-    /// Local summary document ID captured when constructing `pending`.
     #[serde(default)]
     pub pending_summary_id: Option<String>,
-    /// Durable copy of the accepted web snapshot at `revision` when Keep Web diverged from the
-    /// local desktop draft, surviving ephemeral shared-cache eviction across account switches.
     #[serde(default)]
     pub kept_web_snapshot: Option<KeptWebSnapshot>,
-    /// Monotonic local journal version used for optimistic CAS writes to `app_settings`.
     #[serde(default)]
     pub journal_version: u64,
 }
@@ -578,7 +553,6 @@ impl Core {
         let owner: String = session_row
             .try_get("owner_user_id")
             .map_err(|_| failure("Invalid meeting owner"))?;
-        // Workspace owners and admins share any note; other active members share their own.
         let local_access: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND (m.role IN ('owner', 'admin') OR (w.kind = 'shared' AND m.role <> '' AND ?)) AND m.deleted_at IS NULL AND w.deleted_at IS NULL)")
             .bind(&workspace).bind(account(lease)?).bind(owner == account(lease)?).fetch_one(services.db.pool()).await
@@ -1016,8 +990,6 @@ impl Core {
         Ok(url.to_string())
     }
 
-    /// Builds the outbound snapshot payload from a pre-read `ShareSource` and its projected body
-    /// (with local `attachmentId` values mapped back to `sharedAttachmentId`).
     pub(super) fn draft_from_projected_body(
         source: &ShareSource,
         projected_body: Value,
@@ -1054,8 +1026,6 @@ impl Core {
         })))
     }
 
-    /// The snapshot `publish` would send for the note's current local content, paired with its
-    /// legacy raw-body fingerprint and the summary document ID it came from.
     async fn draft_with_legacy_fingerprint(
         &self,
         services: &Services,
@@ -1265,14 +1235,10 @@ impl Core {
                 "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
             ));
         }
-        // A mutation left pending by a failed attempt is retried as it was, then we perform a
-        // fresh editor flush outside `Core::mutations` and `share_reconciliation` before checking
-        // whether edits made while the retry was in flight still need to be published.
         let mut sent_any = false;
         loop {
             let retried = state.pending.is_some();
             if retried {
-                // Re-read the local source after an HTTP retry so edits made in flight are not missed.
                 initial_source = None;
             } else {
                 let (pending, legacy_raw_fingerprint, summary_id) =
@@ -1367,8 +1333,6 @@ impl Core {
         }
     }
 
-    /// Publishes the desktop copy to resolve a reviewed conflict while keeping the reviewed
-    /// snapshot and retryable mutation intact until the snapshot PUT returns 200 OK.
     pub(super) async fn publish_conflict_resolution_locked<'a>(
         &'a self,
         services: &Services,
@@ -1674,7 +1638,6 @@ impl Core {
     }
 }
 
-/// The published fields of a pending snapshot, without its revision base or mutation id.
 pub(super) fn fingerprint(pending: &Value) -> String {
     use sha2::{Digest, Sha256};
     let fields = json!([
@@ -1883,8 +1846,6 @@ async fn persist_snapshot_tx(
         .ok_or_else(|| failure("Invalid published snapshot"))?;
     let parsed_attachments = super::shared_view::parse_attachments(&value["attachments"]).ok();
 
-    // A strictly newer desktop publish clears server-side pending web edits; an explicit conflict
-    // review may also persist the reviewed remote revision while clearing its pending web-edit base.
     let sql = if allow_overwrite_pending_at_same_revision {
         "INSERT INTO shared_session_cache
           (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision, title, body_json, capability, manage_access, access_version, published_at, attachments_json, web_editable)
@@ -1956,10 +1917,8 @@ async fn persist_snapshot_tx(
     Ok(())
 }
 
-/// One change from the note's share popover.
 #[derive(Clone, Debug)]
 pub enum ShareCommand {
-    /// Invites each address as a viewer.
     Invite(Vec<String>),
     CopyLink,
     Access(GeneralAccess),
@@ -1967,13 +1926,8 @@ pub enum ShareCommand {
     Remove(AccessEntry),
     Resend(AccessEntry),
     Review(AccessEntry, bool),
-    /// Publishes the desktop copy over the web edits that paused sharing.
     KeepDesktop,
-    /// Opens the shared note's web copy in the browser.
     OpenWebCopy,
-    /// Invites each address that has no access yet as a viewer, then emails the published
-    /// summary to every address (`deliverSessionShareRecapEmail`), ending with the
-    /// "Made with Anarlog" line when `footer` is set.
     EmailRecap {
         recipients: Vec<String>,
         footer: bool,
@@ -1987,7 +1941,6 @@ pub const RECAP_RECIPIENT_NOT_INVITED: &str =
 pub const EMAIL_QUOTA_EXCEEDED: &str = "You've reached today's email limit. Try again tomorrow.";
 
 impl CloudServices {
-    /// Starts browser sign-in, as the share surfaces' Sign in buttons do.
     pub fn sign_in(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
@@ -2004,7 +1957,6 @@ impl CloudServices {
         })
     }
 
-    /// The note's published share as its owner manages it, or `None` before it is shared.
     pub fn share_overview(&self, scope: Scope) -> BoxFuture<'static, Result<Option<ManagedShare>>> {
         let this = self.clone();
         Box::pin(async move {
@@ -2022,8 +1974,6 @@ impl CloudServices {
         })
     }
 
-    /// Of the recipients, those a recap of the note reaches without an invitation, none before
-    /// the note is shared. `None` when the API predates that rule, so nobody is invited.
     pub fn recap_recipients(
         &self,
         scope: Scope,
@@ -2052,9 +2002,6 @@ impl CloudServices {
         })
     }
 
-    /// Shipping's draft panel shares the note on its first action; later actions manage it.
-    /// The outer result is the command's; the inner one is the share read back after it, whose
-    /// failure doesn't undo a command that already took effect, such as a sent email.
     pub fn share_command(
         &self,
         scope: Scope,
@@ -2155,10 +2102,6 @@ impl CloudServices {
 }
 
 impl CloudServices {
-    /// Shipping's `revokeManagedShare`: deletes the published shares and cached copies of
-    /// deleted notes, once their undo window has ended. Admitted now, behind the notes' queued
-    /// database work, so quitting still waits for it. Nothing is revoked while signed out or for
-    /// a note that is no longer deleted. Every note is tried; the first failure is returned.
     pub fn revoke_deleted_shares(
         &self,
         sessions: Vec<SessionId>,
@@ -2219,17 +2162,12 @@ impl CloudServices {
                 )
                 .await;
         }
-        // Only the publishing device keeps a journal, so the server finds a share published from
-        // another device by its note. A note outside a cloud workspace was never shared.
         let workspace = anlg_db_app::local_library_remote_workspace(services.db.pool(), &workspace)
             .await
             .map_err(|_| failure("Cannot verify local library routing"))?;
         if uuid(&workspace).is_err() {
             return Ok(());
         }
-        // Best effort: without a journal this device doesn't know the note was ever shared (shipping
-        // wouldn't ask the server at all), so a failure, such as being offline, is only logged
-        // rather than warning on every deletion.
         if let Err(error) = self
             .core
             .rpc(
@@ -2312,9 +2250,6 @@ impl Core {
         }))
     }
 
-    /// Of the recipients, those a recap reaches without an invitation: grants, pending
-    /// invitations, the share's managers and members of the workspace the note is shared with,
-    /// lowercased. `None` when the API predates that rule and emails any recipient.
     async fn recap_recipients(
         &self,
         lease: &AuthLease,
@@ -2409,9 +2344,6 @@ impl Core {
             .share_state(services, lease, session)
             .await?
             .ok_or_else(|| failure("Create a share first"))?;
-        // Like shipping's `publishLatest`: whoever gains access sees the note as it is now.
-        // Narrowing access and opening the web copy skip it, so they still work while a web
-        // edit conflict pauses publishing.
         let publishes = match &command {
             ShareCommand::Remove(_)
             | ShareCommand::Review(_, false)
@@ -2469,8 +2401,6 @@ impl Core {
                     return Err(failure("Email between 1 and 20 people at a time"));
                 }
                 let (title, body) = self.recap_content(services, lease, share).await?;
-                // The API only emails people who can open the note, so the rest are invited
-                // first and nothing is sent when an invitation fails.
                 if let Some(eligible) = self.recap_recipients(lease, share, &recipients).await? {
                     let owner = lease.identity.email.as_deref().unwrap_or_default();
                     let invitees = recap_invitees(&recipients, owner, &eligible);
@@ -2597,7 +2527,6 @@ impl Core {
             .await
     }
 
-    /// Invites each address as a viewer and emails them the invitation.
     async fn invite_viewers(
         &self,
         services: &Services,
@@ -2643,7 +2572,6 @@ impl Core {
         Ok(())
     }
 
-    /// The published title and summary, as Markdown, that a recap carries.
     async fn recap_content(
         &self,
         services: &Services,
@@ -2670,8 +2598,6 @@ impl Core {
         Ok((title, body.to_owned()))
     }
 
-    /// `deliverSessionShareRecapEmail`: the recap, sent by the API from the account's address.
-    /// Newer APIs build the email from the published note and ignore the content fields.
     async fn email_recap(
         &self,
         lease: &AuthLease,
@@ -2700,7 +2626,6 @@ impl Core {
         }
     }
 
-    /// `copySessionShareUrl`: the account URL people with access open.
     async fn copy_share_url(&self, lease: &AuthLease, share: &str) -> Result<()> {
         let scheme = self.auth.transport.config.callback.scheme().to_owned();
         let url = self.share_url(lease, share, &scheme).await?;
@@ -2725,8 +2650,6 @@ impl Core {
     }
 }
 
-/// `buildAccountSessionShareUrl`: `/share/<id>/`, on the workspace's subdomain of anarlog.so,
-/// with the desktop scheme for non-production builds.
 pub(super) fn account_share_url(
     web: &Url,
     share: &str,
@@ -2884,8 +2807,6 @@ async fn update_cached_share_snapshot(
     .await
     .map_err(unwritable)?;
     if updated.rows_affected() > 0 {
-        // Save/conflict receipts omit `web_edit_base_*`; mark this revision provisional so the
-        // next authoritative refresh repairs the pending-edit base for owner reconciliation.
         super::shared_view::mark_provisional_web_edit_base_tx(
             &mut tx,
             account,
@@ -2924,7 +2845,6 @@ struct SyncStateRow {
 }
 
 impl CloudServices {
-    /// Typed listing of all comments on a shared note in chronological order.
     pub fn list_comments(&self, share_id: String) -> BoxFuture<'static, Result<Vec<ShareComment>>> {
         let this = self.clone();
         let runtime = self.runtime.clone();
@@ -2944,8 +2864,6 @@ impl CloudServices {
         })
     }
 
-    /// Creates a note-level or text-anchored comment, enforcing the Postgres check constraint
-    /// that either all 5 `p_anchor_*` fields are null or the anchor fields satisfy all bounds.
     pub fn create_comment(
         &self,
         share_id: String,
@@ -3092,12 +3010,8 @@ enum ShareEditPhase {
 #[derive(Default)]
 struct ShareEditSlot {
     base_revision: u64,
-    /// Cached attachment IDs paired with the exact acknowledged revision they came from, so they
-    /// are only substituted when rebasing a draft onto that specific save receipt.
     latest_attachment_ids: Option<(u64, Vec<String>)>,
     latest_generation: u64,
-    /// Highest draft generation already committed (or explicitly cleared on conflict reload).
-    /// Prevents a stale `Drop` enqueue from rebasing an already-saved draft onto a newer revision.
     acknowledged_generation: u64,
     phase: ShareEditPhase,
     listeners: Vec<mpsc::UnboundedSender<SharedNoteSaveUpdate>>,
@@ -3185,13 +3099,8 @@ struct PersistedAutoPublish {
 #[derive(Default)]
 struct AutoPublishState {
     pending: HashMap<(String, String), Instant>,
-    /// Consecutive stale-flush reschedules per key; reset on any fresh schedule or completed run.
     stale_retries: HashMap<(String, String), u8>,
-    /// Key currently being processed by the background worker, cleared once finished or moved to
-    /// `interrupted` on shutdown/teardown so in-flight work is never dropped silently.
     in_flight: Option<(String, String)>,
-    /// Queued or in-flight keys cancelled by `pause_pending_auto_publishes()` / shutdown, to be
-    /// persisted to SQLite under `Core::mutations` before storage pauses.
     interrupted: HashSet<(String, String)>,
     running: bool,
 }
@@ -3218,9 +3127,6 @@ fn auto_publish_coordinator(core: &Arc<Core>) -> Arc<AutoPublishCoordinator> {
         .get_or_init(core)
 }
 
-/// Stops active in-memory auto-publish timers before storage pause / shutdown without discarding
-/// queued publish intent; `persist_interrupted_auto_publishes` writes the interrupted entries to
-/// SQLite under `Core::mutations` so they replay safely on resume or restart.
 pub(super) fn pause_pending_auto_publishes(core: &Arc<Core>) {
     let coordinator = auto_publish_coordinator(core);
     {
@@ -3261,10 +3167,6 @@ async fn has_managed_share_for_account(
     .await
 }
 
-/// Persists any queued or interrupted auto-publish entries that belong to a managed share into
-/// `app_settings` before storage pauses or the process exits. Failed entries are retained in
-/// memory for retry and surfaced as an error so shutdown never reports success after losing a
-/// pending publication.
 pub(super) async fn persist_interrupted_auto_publishes(
     core: &Arc<Core>,
     pool: &SqlitePool,
@@ -3413,8 +3315,6 @@ fn shared_draft_fingerprint(
 }
 
 impl CloudServices {
-    /// Saves collaborator/owner edits to a shared note through the web-edit CAS endpoint
-    /// (`PUT /sync/shares/{share_id}/web-edit`).
     pub fn edit_shared_note_cas(
         &self,
         share_id: String,
@@ -3462,8 +3362,6 @@ impl CloudServices {
         })
     }
 
-    /// Reads the current serialized save / conflict-recovery state for `(account_id, share_id)`
-    /// and subscribes to live updates for the same account and share.
     pub fn subscribe_shared_note_saves(
         &self,
         account_id: &str,
@@ -3483,7 +3381,6 @@ impl CloudServices {
         (slot.snapshot(), rx)
     }
 
-    /// Reads the current serialized save / conflict-recovery state for `(account_id, share_id)`.
     pub fn shared_note_save_snapshot(
         &self,
         account_id: &str,
@@ -3497,7 +3394,6 @@ impl CloudServices {
             .unwrap_or_default()
     }
 
-    /// Clears a preserved shared-note conflict or error after the user reloads the latest copy.
     pub fn clear_shared_note_conflict(&self, account_id: &str, share_id: &str) {
         let coordinator = shared_note_edit_coordinator(&self.core);
         let mut slots = coordinator.slots.lock().unwrap_or_else(|e| e.into_inner());
@@ -3508,10 +3404,6 @@ impl CloudServices {
         }
     }
 
-    /// Enqueues a shared-note CAS save onto the per-`(account_id, share_id)` serialized runner.
-    /// At most one `PUT /web-edit` request runs in flight per share; newer edits coalesce behind
-    /// it and automatically rebase onto the acknowledged revision even after `SharedNoteView`
-    /// drops. Genuine `409 snapshot_conflict` responses preserve the unsaved draft for recovery.
     pub fn enqueue_shared_note_save(
         &self,
         account_id: String,
@@ -3559,8 +3451,6 @@ impl CloudServices {
             if matches!(slot.phase, ShareEditPhase::Conflict(_)) {
                 return;
             }
-            // Never re-enqueue a draft generation that was already committed (for example when
-            // `SharedNoteView::drop` fires before the UI task polls a completed `Saved` event).
             if draft.generation > 0 && draft.generation <= slot.acknowledged_generation {
                 return;
             }
@@ -3842,7 +3732,6 @@ impl CloudServices {
         }
     }
 
-    /// Calls `acknowledge_session_share_web_edits` after the owner imports or resolves web edits.
     pub fn acknowledge_web_edits(
         &self,
         share_id: String,
@@ -3913,10 +3802,6 @@ impl CloudServices {
         })
     }
 
-    /// Ports shipping's `reconcileManagedShareSnapshot`: cleanly imports unacknowledged web edits
-    /// into local `sessions` / `session_documents` when the local copy matches `web_edit_base`
-    /// (or the recorded clean baseline), and records `status = 'conflict'` in
-    /// `session_share_sync_state` without clobbering local edits on divergence.
     pub fn reconcile_managed_share_snapshot(
         &self,
         snapshot: ManagedShareSnapshotInput,
@@ -3937,8 +3822,6 @@ impl CloudServices {
             }
             runtime
                 .service(move |services| async move {
-                    // Bind reconciliation to the exact account that supplied the managed-share
-                    // snapshot so an account switch before execution never imports across accounts.
                     if this.scope().account_id.as_deref() != Some(snapshot.account_id.as_str()) {
                         return Ok(ReconciliationOutcome::Skipped);
                     }
@@ -3969,9 +3852,6 @@ impl CloudServices {
         })
     }
 
-    /// Schedules debounced owner auto-publish outside any `NoteView`, keyed by
-    /// `(account_id, session_id)` so switching notes within the debounce window does not cancel
-    /// the pending publish while repeated saves to the same note coalesce.
     pub fn schedule_managed_share_auto_publish(&self, session_id: SessionId, delay: Duration) {
         let Some(account_id) = self.scope().account_id else {
             return;
@@ -3984,8 +3864,6 @@ impl CloudServices {
         );
     }
 
-    /// Replays a persisted auto-publish strictly bound to the account that persisted it,
-    /// skipping enqueue if the account or teardown ticket is no longer current.
     pub(super) fn schedule_replayed_managed_share_auto_publish(
         &self,
         account_id: &str,
@@ -4005,9 +3883,6 @@ impl CloudServices {
         );
     }
 
-    /// Schedules a follow-up auto-publish continuation after a reflush could not complete
-    /// synchronously (for example due to lock contention or sustained editing), skipping enqueue
-    /// if shutdown, teardown, or an account switch has already invalidated this run.
     pub(super) fn schedule_auto_publish_follow_up(
         &self,
         services: &Services,
@@ -4153,7 +4028,6 @@ impl CloudServices {
                                 state.stale_retries.remove(&key);
                                 return;
                             }
-                            // Coalesce with any newer queued save rather than overwriting its deadline.
                             if state.pending.contains_key(&key) {
                                 state.stale_retries.remove(&key);
                                 return;
@@ -4401,9 +4275,6 @@ impl CloudServices {
         }
     }
 
-    /// Owner auto-publish helper (`OwnedSharedNotePublisher` equivalent): publishes local note
-    /// changes when the note has a managed share, no pending web-edit base or conflict exists, and
-    /// the canonical title/body hash has changed since `session_share_sync_state`.
     pub fn publish_managed_share_if_changed(
         &self,
         session_id: SessionId,
@@ -4498,8 +4369,6 @@ impl CloudServices {
                             Ok(outcome)
                         }
                         InternalAutoPublishOutcome::PublishedNeedsFollowUp => {
-                            // Keep the durable auto-publish row committed with the retried
-                            // receipt until the follow-up worker confirms the saved summary.
                             Ok(AutoPublishOutcome::Published)
                         }
                     }
@@ -4778,8 +4647,6 @@ impl Core {
         Ok(())
     }
 
-    /// Atomically advances `session_share_sync_state` and the matching publication journal
-    /// (including its attachment manifest) when local text already matches a newer remote revision.
     async fn accept_matching_revision(
         &self,
         services: &Services,
@@ -4876,8 +4743,6 @@ impl Core {
         Ok((ReconciliationOutcome::UpToDate, true))
     }
 
-    /// Records a reconciliation conflict only if no newer reconciliation has advanced
-    /// `acknowledged_content_revision` since `observed_sync_state` was read.
     async fn record_reconciliation_conflict_if_current(
         &self,
         services: &Services,
@@ -4993,9 +4858,6 @@ impl Core {
                 }
             }
             None => {
-                // Second device reconciling from synced cache without an existing journal:
-                // persist a reviewable conflict journal entry atomically while keeping the
-                // acknowledged revision distinct from the conflicting revision.
                 let mut pub_state = Publication {
                     share_id: snapshot.share_id.clone(),
                     workspace_id: snapshot.workspace_id.clone(),
@@ -5053,8 +4915,6 @@ impl Core {
             return Ok(ReconciliationOutcome::Skipped);
         };
 
-        // Read the matching publication journal BEFORE selecting the summary target so a deleted
-        // recorded summary never silently falls back to overwriting a different summary row.
         let existing_journal = self
             .share_state(services, lease, &session)
             .await?
@@ -5096,8 +4956,6 @@ impl Core {
             .read_sync_state(services, viewer, &snapshot.share_id)
             .await?;
 
-        // Never regress sync state or fabricate a conflict for an out-of-order snapshot whose
-        // revision is older than (or already cleanly acknowledged at) `acknowledged_content_revision`.
         if let Some(state) = &sync_state {
             if snapshot.content_revision < state.acknowledged_content_revision {
                 return Ok(ReconciliationOutcome::UpToDate);
@@ -5120,8 +4978,6 @@ impl Core {
         }
 
         let Some(doc_row) = doc_row else {
-            // The journal's recorded summary row is gone/tombstoned: do not fall back to another
-            // summary; retain any pending web edit for conflict review instead.
             let Some(base) = &snapshot.web_edit_base else {
                 return Ok(ReconciliationOutcome::UpToDate);
             };
@@ -5544,8 +5400,6 @@ impl Core {
             ));
         };
 
-        // Serialize owner auto-publish + reconciliation against concurrent shared-note cache
-        // sync and foreground owner reconciliation for the same `(viewer, share_id)`.
         let mut share_guard = Some(self.share_reconciliation.lock(viewer, &share_id).await);
         let mut journal = self.share_state(services, lease, session).await?;
         let mut cached = self
@@ -5576,9 +5430,6 @@ impl Core {
             ));
         }
 
-        // If a pending web edit is waiting in the cache (for example because an earlier
-        // reconciliation was deferred during IME composition or its acknowledgement RPC failed),
-        // retry reconciliation BEFORE blocking or publishing.
         if let Some(row) = &cached
             && row.has_web_edit_base
         {
@@ -5637,8 +5488,6 @@ impl Core {
                         ));
                     }
                     if cached.as_ref().is_some_and(|row| row.has_web_edit_base) {
-                        // Acknowledgement retry did not clear the pending web-edit base; stay
-                        // blocked instead of publishing over an unacknowledged web revision.
                         return Ok(InternalAutoPublishOutcome::Completed(
                             AutoPublishOutcome::Skipped,
                         ));
@@ -5657,8 +5506,6 @@ impl Core {
             }
         }
 
-        // Guard against overwriting unacknowledged remote/web revisions (including on a second
-        // device that has no local publication journal). Matches shipping's OwnedSharedNotePublisher.
         if let Some(row) = &cached {
             if let Some(state) = &sync_state {
                 if state.acknowledged_content_revision != row.content_revision {
@@ -5758,12 +5605,9 @@ impl Core {
             )
             .await
         {
-            Ok(PublishTrackOutcome::Published) => {
-                // `send_pending` already committed cache, journal, and sync_state atomically.
-                Ok(InternalAutoPublishOutcome::Completed(
-                    AutoPublishOutcome::Published,
-                ))
-            }
+            Ok(PublishTrackOutcome::Published) => Ok(InternalAutoPublishOutcome::Completed(
+                AutoPublishOutcome::Published,
+            )),
             Ok(PublishTrackOutcome::PublishedNeedsFollowUp) => {
                 Ok(InternalAutoPublishOutcome::PublishedNeedsFollowUp)
             }

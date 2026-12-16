@@ -2,15 +2,12 @@ import AVFoundation
 import CoreImage
 import WatermarkKit
 
-/// What one frame gets: the background behind the person, and the style while Anarlog records.
-/// `backgroundID` is the Background request the frame is drawn for (`ProtectedOutput`).
 struct FrameLook {
   var background: WatermarkBackground = .none
   var backgroundID = ""
   var overlay: WatermarkStyle?
 }
 
-/// Reads the person's real camera and writes Anarlog Camera frames to the sink.
 final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   private let sink: SinkClient
   private let look: () -> FrameLook
@@ -20,7 +17,6 @@ final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   private var observers: [NSObjectProtocol] = []
   private(set) var cameraName: String?
 
-  /// `look` is read for every frame: what goes behind the person, and the style to draw on top.
   init(sink: SinkClient, look: @escaping () -> FrameLook) {
     self.sink = sink
     self.look = look
@@ -28,9 +24,6 @@ final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
   var isRunning: Bool { session != nil }
 
-  /// The camera Anarlog Camera wraps: the one macOS prefers (the last one the person chose),
-  /// else the built-in one. Never a virtual camera (`CameraIdentity.canWrap`). iPhones through
-  /// Continuity Camera are left out, as they would be picked up whenever one comes near.
   static func pickCamera() -> AVCaptureDevice? {
     let candidates = AVCaptureDevice.DiscoverySession(
       deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified
@@ -45,7 +38,6 @@ final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     return candidates.first { $0.deviceType == .builtInWideAngleCamera } ?? candidates.first
   }
 
-  /// Starts reading the camera; returns why it can't.
   func start() -> String? {
     guard session == nil else { return nil }
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
@@ -69,8 +61,6 @@ final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     session.startRunning()
     self.session = session
     cameraName = camera.localizedName
-    // A session that dies (the webcam unplugged, the camera taken) is dropped here and rebuilt
-    // on the helper's next tick, with whichever camera is there then.
     let center = NotificationCenter.default
     observers = [
       center.addObserver(
@@ -101,7 +91,6 @@ final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     _ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
     from connection: AVCaptureConnection
   ) {
-    // The frame's own timestamp drives the watermark's motion, so it moves with the video.
     let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
     let look = look()
     guard let pixels = CMSampleBufferGetImageBuffer(sampleBuffer),

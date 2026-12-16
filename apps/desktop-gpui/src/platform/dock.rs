@@ -1,11 +1,5 @@
-//! 1.x's recording badge on the macOS Dock icon (`plugins/icon` `set_recording_indicator`):
-//! the listener set it on capture's `started` event and cleared it on `stopped`, drawn over
-//! whichever icon `set_dock_icon` chose. Quitting needs no reset because macOS drops a running
-//! app's icon image when it exits. Other platforms have no Dock badge.
-
 use crate::meeting::capture::Phase;
 
-/// Whether the Dock shows the badge, applied once per change rather than on every poll.
 #[derive(Default)]
 pub struct DockIndicator {
     shown: bool,
@@ -22,7 +16,6 @@ impl DockIndicator {
         let _ = show;
     }
 
-    /// Finalizing keeps the badge, as 1.x cleared it only once capture stopped.
     fn change(&mut self, phase: Phase) -> Option<bool> {
         let show = matches!(phase, Phase::Listening | Phase::Finalizing);
         (self.shown != show).then(|| {
@@ -68,7 +61,6 @@ mod native {
         size: CGSize,
     }
 
-    // SAFETY: these match CoreGraphics' 64-bit layouts and encodings.
     unsafe impl Encode for CGPoint {
         const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
     }
@@ -83,18 +75,15 @@ mod native {
     const COMPOSITING_OPERATION_COPY: usize = 1;
 
     thread_local! {
-        /// The icon `set_dock_icon` last chose; `None` keeps the bundle's.
         static ICON: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         static RECORDING: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Called on the main thread with the icon `set_dock_icon` loaded.
     pub fn set_icon(icon: Retained<AnyObject>) {
         ICON.set(Some(icon));
         apply();
     }
 
-    /// Called on the main thread when the badge changes.
     pub fn set_recording(show: bool) {
         RECORDING.set(show);
         apply();
@@ -102,14 +91,12 @@ mod native {
 
     fn apply() {
         let icon = ICON.with_borrow(Clone::clone);
-        // SAFETY: called on the main thread; NSApplication is the running shared instance.
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let badged = if RECORDING.get() {
                 let base: Option<Retained<AnyObject>> = match &icon {
                     Some(icon) => Some(icon.clone()),
                     None => {
-                        // After nil, AppKit reports the bundle's icon rather than a badged one.
                         let _: () = msg_send![app, setApplicationIconImage: None::<&AnyObject>];
                         msg_send![app, applicationIconImage]
                     }
@@ -123,10 +110,6 @@ mod native {
         }
     }
 
-    /// 1.x's `draw_recording`: a white-ringed red dot with a white center in the icon's
-    /// bottom-right corner.
-    ///
-    /// SAFETY: `base` is a live NSImage.
     unsafe fn badged(base: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe {
             let size: CGSize = msg_send![base, size];
@@ -159,7 +142,6 @@ mod native {
         }
     }
 
-    /// SAFETY: `color` is a live NSColor and an image has focus.
     unsafe fn fill_circle(color: *mut AnyObject, x: f64, y: f64, diameter: f64) {
         let rect = CGRect {
             origin: CGPoint { x, y },

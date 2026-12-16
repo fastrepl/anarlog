@@ -1,6 +1,3 @@
-//! Contact avatars: shipping's generated `Avatar` from `@anlg/ui/lib/avatar.ts` (a dithered
-//! gradient with initials), uploaded photos (`ContactImage`) and the organization placeholder.
-
 use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 
 use base64::Engine;
@@ -24,7 +21,6 @@ fn hash(value: &str) -> u32 {
     })
 }
 
-/// `mulberry32`.
 struct Random(u32);
 
 impl Random {
@@ -73,13 +69,11 @@ fn palette(random: &mut Random, count: usize) -> Vec<Rgb> {
 
 fn quantize(value: f64) -> u8 {
     let steps = 6.;
-    // Uint8ClampedArray rounds half to even.
     ((value.clamp(0., 255.) / 255. * steps).round() * (255. / steps))
         .clamp(0., 255.)
         .round_ties_even() as u8
 }
 
-/// `createAvatarPixels` with the `Avatar` defaults: four colours, four spheres, 0.3 dither.
 pub fn pixels(seed: &str) -> Vec<[u8; 3]> {
     let mut random = Random(hash(seed));
     let colors = palette(&mut random, 4);
@@ -122,7 +116,6 @@ pub fn pixels(seed: &str) -> Vec<[u8; 3]> {
     pixels
 }
 
-/// `avatarInitials`.
 pub fn initials(label: &str) -> String {
     label
         .split_whitespace()
@@ -134,7 +127,6 @@ pub fn initials(label: &str) -> String {
 
 struct Generated {
     image: Arc<RenderImage>,
-    /// White initials under `mix-blend-mode: overlay`, resolved against the avatar's centre.
     initials: Hsla,
 }
 
@@ -222,7 +214,6 @@ fn photo(data_url: &str) -> Option<Arc<Image>> {
     })
 }
 
-/// `ContactFacehash` / `Avatar`.
 pub fn facehash(name: &str, size: f32) -> gpui::Div {
     let generated = generated(name);
     let initials = initials(name);
@@ -272,8 +263,6 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
         )
 }
 
-/// `ContactImage`: an uploaded photo, falling back to the generated avatar when it cannot be
-/// decoded.
 pub fn contact_image(data_url: &str, fallback: &str, size: f32) -> gpui::Div {
     let Some(image) = photo(data_url) else {
         return facehash(fallback, size);
@@ -316,7 +305,6 @@ pub fn person(avatar: Option<&SharedString>, name: &str, size: f32) -> gpui::Div
     }
 }
 
-/// The `Buildings` placeholder; `muted` behind it in lists, `accent` on the details page.
 pub fn organization(
     avatar: Option<&SharedString>,
     name: &str,
@@ -349,7 +337,6 @@ mod tests {
 
     #[test]
     fn generated_avatars_match_shipping_pixels_and_initials() {
-        // Reference values from shipping's `createAvatarPixels` for the `Avatar` defaults.
         let pixels = pixels("Maya Chen");
         let checksum = pixels
             .iter()

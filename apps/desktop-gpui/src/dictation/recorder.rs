@@ -1,6 +1,3 @@
-//! Shipping's dictation recorder (`plugins/dictation/src/recorder.rs`): one owner records the
-//! microphone into a temporary 16 kHz WAV, reporting its level and an optional live preview.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -30,7 +27,6 @@ pub type Updates = Arc<dyn Fn(Update) + Send + Sync>;
 pub struct Recorded {
     pub path: PathBuf,
     pub duration_ms: u64,
-    /// The live preview's final text, when it finished cleanly.
     pub transcript: Option<String>,
 }
 
@@ -85,7 +81,6 @@ impl Recorder {
         }
     }
 
-    /// Opens the microphone; blocks while the device starts.
     pub fn start(
         &self,
         audio: Arc<dyn AudioProvider>,
@@ -98,7 +93,6 @@ impl Recorder {
         if !matches!(*state, RecorderState::Idle) {
             return Err(already_recording());
         }
-        // Capture streams spawn their reader on the current Tokio runtime.
         let _runtime = self.runtime.enter();
         let stream = audio
             .open_mic_capture(microphone, SAMPLE_RATE, CHUNK_SIZE)
@@ -172,7 +166,6 @@ impl Recorder {
         Ok(())
     }
 
-    /// Deletes a finished recording; only files this recorder produced can be removed.
     pub fn discard(&self, path: &Path) -> Result<()> {
         if !self
             .completed
@@ -209,7 +202,6 @@ impl Recorder {
     }
 }
 
-/// Microphone level as shipping reports it: frame RMS, scaled and clamped to 0..1.
 pub fn amplitude(samples: &[f32]) -> f32 {
     let sum: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
     let rms = (sum / samples.len().max(1) as f64).sqrt();
@@ -301,7 +293,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         runtime.block_on(async {
-            // Simultaneous deadline expiry must still honor a queued Finalize.
             for attempt in 0..32 {
                 let path = dir.path().join(format!("deadline-finalize-{attempt}.wav"));
                 let (stop_tx, stop_rx) = oneshot::channel();
@@ -323,7 +314,6 @@ mod tests {
                 );
             }
 
-            // Explicit Discard queued at deadline must still discard the preview.
             for attempt in 0..16 {
                 let path = dir.path().join(format!("deadline-discard-{attempt}.wav"));
                 let (stop_tx, stop_rx) = oneshot::channel();
@@ -342,7 +332,6 @@ mod tests {
                 assert_eq!(recorded.transcript, None);
             }
 
-            // Clean stream exit must also honor a queued Finalize.
             for attempt in 0..32 {
                 let path = dir.path().join(format!("stream-finalize-{attempt}.wav"));
                 let (stop_tx, stop_rx) = oneshot::channel();

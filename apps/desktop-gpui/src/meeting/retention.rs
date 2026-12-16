@@ -12,8 +12,6 @@ use super::config;
 use super::model::{Retention, failure};
 use super::store::{integer, string};
 
-/// Per-session async mutex serializing local session audio filesystem mutations across retention
-/// unlinks, manual deletions, capture cleanup, and cloud attachment restore/delete-guard commits.
 #[derive(Clone, Default)]
 pub struct SessionAudioLocks(Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
 
@@ -164,7 +162,6 @@ fn find_session_dir_safe(dir: &Path, session_id: &str) -> Result<Option<PathBuf>
                 return Ok(Some(path));
             }
         }
-        // `file_type.is_dir()` never follows symlinks; skip UUID session folders.
         if file_type.is_dir() && !anlg_fs_sync_core::is_uuid(name) {
             subdirs.push(path);
         }
@@ -291,9 +288,6 @@ pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
     Ok(directory)
 }
 
-/// Validates that a finalized recording path reported by capture lifecycle lies directly inside
-/// the session's resolved vault directory (supporting nested vault subfolders) and is a regular
-/// non-symlink audio file.
 pub fn validate_session_audio_path(
     vault: &Path,
     session: &SessionId,
@@ -350,9 +344,6 @@ fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Removes every local recording format and capture auxiliary artifact in `directory` for
-/// session-wide deletion (explicit manual deletion or synced tombstone cleanup). Callers must hold
-/// the per-session audio lock so a concurrent restore cannot publish into `directory`.
 pub(crate) fn unlink_all_session_audio(directory: &Path) -> Result<bool> {
     if std::fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
     {
@@ -361,9 +352,6 @@ pub(crate) fn unlink_all_session_audio(directory: &Path) -> Result<bool> {
     anlg_fs_sync_core::audio::delete_all(directory).map_err(failure)
 }
 
-/// Revalidates primary session audio files in `directory` against `expected_sha256` and removes
-/// only artifacts belonging to that version, leaving any concurrently restored replacement
-/// recording (same or different format) untouched.
 pub(crate) fn unlink_session_audio_version(
     directory: &Path,
     expected_sha256: Option<&str>,
@@ -377,9 +365,7 @@ pub(crate) fn unlink_session_audio_version(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum UnlinkTarget {
-    /// Session-wide deletion (synced tombstone): remove every recording format and capture artifact.
     All,
-    /// Version-specific local eviction: remove only artifacts belonging to the targeted SHA-256.
     Version(Option<String>),
 }
 
@@ -412,18 +398,9 @@ struct RetentionCandidate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RetentionAction {
     Skip,
-    /// Synced or manual tombstone: fence catalog hash (if any) and remove all local audio artifacts.
-    UnlinkTombstone {
-        fence_sha256: String,
-    },
-    /// Resume an unfinished version-scoped unlink (even under `Retention::Forever`).
-    ResumePendingUnlink {
-        target_sha256: String,
-    },
-    /// Evict an expired primary audio version (or leftover uncataloged capture artifacts).
-    EvictExpired {
-        target_sha256: Option<String>,
-    },
+    UnlinkTombstone { fence_sha256: String },
+    ResumePendingUnlink { target_sha256: String },
+    EvictExpired { target_sha256: Option<String> },
 }
 
 impl RetentionAction {
@@ -451,7 +428,6 @@ impl RetentionAction {
 impl RetentionCandidate {
     fn from_row(row: &Value, retention: Retention, cutoff: i64) -> Result<Self> {
         let id = string(row, "id")?.to_owned();
-        // Like shipping, "Don't save" waits for a transcript and trashed notes keep theirs.
         let tombstone = integer(row, "tombstone")? != 0;
         let pending_unlink = integer(row, "pending_unlink")? != 0;
         let local_present = integer(row, "local_present")? != 0;
@@ -545,10 +521,8 @@ impl RetentionCandidate {
     }
 }
 
-/// Shipping sweeps retention every minute, so a changed policy applies within one.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// One retention pass under the current policy; an unreadable policy keeps every recording.
 pub async fn sweep(runtime: &RuntimeHandle, vault: PathBuf, activities: Activities) -> Result<()> {
     let preferences = config::preferences(runtime).await?;
     let retention = Retention::from_setting(preferences.value("audio_retention"))?;
@@ -557,8 +531,6 @@ pub async fn sweep(runtime: &RuntimeHandle, vault: PathBuf, activities: Activiti
     Ok(())
 }
 
-/// Deletes local audio whose retention expired, and tombstoned or pending-unlink audio under any
-/// policy. Active recordings and uploads hold an activity, and pending recovery a lifecycle marker.
 pub async fn cleanup(
     runtime: &RuntimeHandle,
     vault: PathBuf,
@@ -661,12 +633,8 @@ where
                 Err(ServiceError::Busy) => continue,
                 Err(error) => return Err(error),
             };
-            // Serialize retention inspection, DB fencing, and version-targeted unlink against
-            // concurrent cloud attachment restore publication for the same session.
             let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
 
-            // Re-read eligibility and eviction state under the per-session audio lock so a
-            // concurrent restore that committed right before we acquired the lock is observed.
             let fresh_id = session.clone();
             let fresh_query = single_sql.clone();
             let fresh_rows = runtime
@@ -766,10 +734,6 @@ where
             }
             let target_sha256 = action.fence_sha256().map(str::to_owned);
             let unlink_target = action.unlink_target();
-            // Invalidate in-flight uploads and restores and record pending unlink for the exact
-            // evicted version BEFORE unlinking on disk so neither a concurrent restore nor a
-            // concurrent upload can commit stale state after unlink, while an interrupted or
-            // failed unlink remains retryable.
             if let Some(target_sha) = target_sha256.clone() {
                 let id = session.clone();
                 runtime

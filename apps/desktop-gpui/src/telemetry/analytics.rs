@@ -21,7 +21,6 @@ const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
 const FIRST_SUMMARY_VIEWED_STORE_KEY: &str = "FirstSummaryViewed";
 const DEVICE_ID_STORE_KEY: &str = "DeviceId";
 const DEVICE_LINK_STORE_KEY: &str = "DeviceLink";
-/// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
 const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
 struct SessionTracker {
@@ -108,10 +107,7 @@ impl Drop for InFlightGuard {
 struct Account {
     user_id: String,
     internal: bool,
-    /// What identify sets on the account's person, known once the account is loaded.
     profile: Option<Profile>,
-    /// The install id whose signed-out history identify joins to the account, set only when the
-    /// account signed in on an id no other account may own.
     alias: Option<String>,
 }
 
@@ -122,27 +118,20 @@ struct Profile {
     created_at: Option<String>,
 }
 
-/// The account an identify linked the install id to, kept in app data so a sign-out or account
-/// switch made while the app was closed, such as from the CLI, still retires the id.
 #[derive(Clone, PartialEq)]
 enum DeviceLink {
     Unlinked,
     Account(String),
-    /// The saved link couldn't be read, so the id may belong to any account.
     Unknown,
 }
 
-/// Who events are sent as. Each event reads it once, so its distinct id and account group agree.
 struct Identity {
-    /// A random id kept in app data, so signed-out events identify an install, never the machine.
     device_id: String,
     link: DeviceLink,
     account: Option<Account>,
 }
 
 impl Identity {
-    /// The signed-in account's user id, so events join the account's person even on devices whose
-    /// own person can no longer merge into it; this install's random id while signed out.
     fn distinct_id(&self) -> String {
         self.account
             .as_ref()
@@ -150,7 +139,6 @@ impl Identity {
     }
 }
 
-/// A distinct id and the settings sent to it.
 type SentSettings = (String, Map<String, Value>);
 
 struct AnalyticsCore {
@@ -163,18 +151,15 @@ struct AnalyticsCore {
     internal_build: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
-    /// Persisted, or already attempted in this launch; a failed delivery retries next launch.
     first_summary_viewed: AtomicBool,
     session: Mutex<SessionTracker>,
     last_identify: Arc<Mutex<Option<String>>>,
     last_settings: Arc<Mutex<Option<SentSettings>>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
-    /// Set once startup has restored the saved sign-in or found none; settings wait for it.
     identity_restored: AtomicBool,
     build_channel: Option<&'static str>,
     runtime: tokio::runtime::Handle,
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Called once a send has replaced a linked install id and released the identity lock.
     install_id_replaced: fn(),
 }
 
@@ -219,8 +204,6 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     });
 }
 
-/// This install's analytics id, kept in app data and created on first use; without a store, a
-/// fresh id for this run.
 fn device_id(store: Option<&StoreJson>) -> String {
     if let Some(store) = store
         && let Ok(Some(Value::String(id))) = store.get(ANALYTICS_STORE_SCOPE, DEVICE_ID_STORE_KEY)
@@ -246,7 +229,6 @@ fn device_link(store: Option<&StoreJson>, device_id: &str) -> DeviceLink {
     }
 }
 
-/// A fresh install id, kept in app data so later runs use it too.
 fn new_device_id(store: Option<&StoreJson>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     if let Some(store) = store
@@ -261,9 +243,6 @@ fn new_device_id(store: Option<&StoreJson>) -> String {
     id
 }
 
-/// The distinct id events go out under now, once analytics has started. `Some(None)` while a
-/// signed-out install id that an identify linked to an account waits for the next event to
-/// replace it, which this leaves to that event.
 pub(super) fn distinct_id() -> Option<Option<String>> {
     let identity = ANALYTICS
         .get()?
@@ -276,8 +255,6 @@ pub(super) fn distinct_id() -> Option<Option<String>> {
 }
 
 impl AnalyticsCore {
-    /// The client checks `enabled` again before each request, so a call that sends several stops
-    /// as soon as usage data is turned off.
     fn new(
         client: AnalyticsClientBuilder,
         runtime: tokio::runtime::Handle,
@@ -330,15 +307,11 @@ impl AnalyticsCore {
         }
     }
 
-    /// Like PostHog's reset: later signed-out events and settings don't join the person the old
-    /// id was linked to.
     fn replace_device_id(&self, identity: &mut Identity) {
         identity.device_id = new_device_id(self.store.as_deref());
         identity.link = DeviceLink::Unlinked;
     }
 
-    /// Who to send as now, read once so an event's distinct id and account group agree. A
-    /// signed-out send never uses an id an identify linked to an account.
     fn sender(&self) -> (String, Option<Account>) {
         let mut identity = self
             .identity
@@ -360,7 +333,6 @@ impl AnalyticsCore {
         self.sender().0
     }
 
-    /// Adds the shared properties and returns the distinct id to send the event as.
     fn enrich(&self, payload: &mut AnalyticsPayload) -> String {
         let app_version = crate::platform::package::VERSION;
         let app_id = crate::platform::package::AppIds::current().app_user_model_id;
@@ -370,9 +342,6 @@ impl AnalyticsCore {
             .unwrap_or_else(|poison| poison.into_inner())
             .session_id(SystemTime::now());
         let (distinct_id, account) = self.sender();
-        // Absent until the account's plan loads, or until startup finds no saved sign-in. A trial
-        // that has since ended is left out until the account refreshes, as billing no longer
-        // counts it.
         let now = crate::product::account::now();
         let plan = match &account {
             Some(account) => account
@@ -538,9 +507,6 @@ impl AnalyticsCore {
         true
     }
 
-    /// Follows the local sign-in, so events carry the account as soon as it is known, before its
-    /// plan loads. Leaving an account, or signing in to one the install id may not belong to,
-    /// first replaces the id.
     fn set_account(&self, user_id: Option<&str>, internal: bool) -> bool {
         let user_id = user_id.filter(|id| !id.is_empty());
         {
@@ -619,9 +585,6 @@ impl AnalyticsCore {
         self.sync_identity()
     }
 
-    /// Sends the loaded account's properties once per change. The install id is sent as the alias
-    /// that joins its earlier signed-out events to the account only once its link to this account
-    /// is saved, so a failed write never leaves an alias the next launch can't see.
     fn sync_identity(&self) -> bool {
         if !(self.enabled)() {
             return false;
@@ -671,8 +634,6 @@ impl AnalyticsCore {
             match &identity.link {
                 DeviceLink::Account(owner) => *owner == user_id,
                 DeviceLink::Unlinked => {
-                    // If replacing the stored id failed, it may be one an earlier identify linked.
-                    // Saving this id first keeps the link describing the id on disk.
                     let saved = self.store.as_ref().is_none_or(|store| {
                         store
                             .set(
@@ -768,8 +729,6 @@ impl AnalyticsCore {
         self.send_settings_properties(map)
     }
 
-    /// Startup has restored the saved sign-in or found none. Settings wait for it, so they reach
-    /// the person the session belongs to rather than whoever this install id was last linked to.
     fn restore_identity_finished(&self) -> bool {
         self.identity_restored.store(true, Ordering::Release);
         self.sync_settings_properties_if_pending()
@@ -878,7 +837,6 @@ impl AnalyticsCore {
         true
     }
 
-    /// Whether `first_summary_viewed` can still be sent, so callers skip deciding it otherwise.
     fn first_summary_viewed_pending(&self) -> bool {
         self.store.is_some()
             && !self.first_summary_viewed.load(Ordering::Acquire)
@@ -933,7 +891,6 @@ impl AnalyticsCore {
     }
 }
 
-/// `$identify` sets only the person properties the schema lists, and names the account group.
 fn identify_payload(mut person: PropertiesPayload, group: AnalyticsGroup) -> PropertiesPayload {
     person
         .set
@@ -1802,8 +1759,6 @@ mod tests {
 
         assert!(core.identify("user-1", false, "pro", None, None));
         assert!(core.flush(Duration::from_secs(5)));
-        // A send drops its in-flight guard before its permit, so flush can return while the
-        // identify still holds a permit.
         let saturated = rt
             .block_on(
                 core.permits
@@ -2162,7 +2117,6 @@ mod tests {
         );
         assert!(!core.track_first_open_if_needed(Some(&store)));
 
-        // Pre-existing legacy installs that already aliased at startup mark first-open without emitting.
         let legacy_dir = tempfile::tempdir().unwrap();
         let legacy_store = Arc::new(StoreJson::at(legacy_dir.path().join("store.json")));
         legacy_store

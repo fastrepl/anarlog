@@ -107,21 +107,14 @@ pub struct SessionSummary {
     pub created_at: Arc<str>,
     pub folder_path: Arc<str>,
     pub tag_line: Arc<str>,
-    /// Start and end of the calendar event the note was created from (the live event when it
-    /// still exists, else the copy saved on the note); empty for notes without one.
     pub event_start: Arc<str>,
     pub event_end: Arc<str>,
-    /// Whether that event lasts all day, so its bounds are calendar dates rather than instants.
     pub event_all_day: bool,
-    /// Whether this note is linked to a calendar event (even if its live event was removed).
     pub has_event: bool,
-    /// Whether this note has any persisted content beyond its title (memo text/media, summary,
-    /// transcript words, attachments/audio, manual participants, tags, lock, or pending capture).
     pub has_content: bool,
 }
 
 impl SessionSummary {
-    /// When the note happened: its event's start, else its creation time (shipping's timeline key).
     pub fn starts_at(&self) -> &str {
         if self.event_start.is_empty() {
             &self.created_at
@@ -135,9 +128,7 @@ impl SessionSummary {
 pub struct LibraryQuery {
     pub search: Arc<str>,
     pub offset: u32,
-    /// Up to 200 rows are served from the page cache; larger requests read straight through.
     pub limit: u32,
-    /// Orders the whole library oldest first instead of newest first.
     pub oldest: bool,
 }
 
@@ -164,19 +155,13 @@ pub struct DocumentSnapshot {
     pub id: DocumentId,
     pub session_id: SessionId,
     pub body_format: Arc<str>,
-    /// Exact stored bytes, including unknown nodes, marks and attributes.
     pub body: Arc<str>,
     pub updated_at: Arc<str>,
-    /// Monotonic runtime DB observation order assigned by the serialized database worker.
-    /// `None` for unsaved notes or synthetic snapshots.
     #[serde(skip)]
     pub observed_seq: Option<u64>,
 }
 
 impl DocumentSnapshot {
-    /// The memo of a session that has none yet, as shipping's empty editor shows it. The first
-    /// save creates the document (id = session id, as shipping's memo upsert does); it never
-    /// replaces a memo that exists by then.
     pub fn unsaved_note(session: SessionId) -> Self {
         Self {
             id: DocumentId(session.0.clone()),
@@ -188,13 +173,10 @@ impl DocumentSnapshot {
         }
     }
 
-    /// Not stored yet: see [`Self::unsaved_note`].
     pub fn is_unsaved(&self) -> bool {
         self.updated_at.is_empty()
     }
 
-    /// Whether `self` and `other` hold identical stored document fields, ignoring runtime
-    /// observation order.
     pub fn same_revision_content(&self, other: &Self) -> bool {
         self.id == other.id
             && self.session_id == other.session_id
@@ -203,9 +185,6 @@ impl DocumentSnapshot {
             && self.updated_at == other.updated_at
     }
 
-    /// Compares two snapshots of the same document by `updated_at` revision ordering.
-    /// Unsaved snapshots sort strictly before any saved snapshot; RFC 3339 timestamps compare
-    /// chronologically, with lexicographic fallback for synthetic or non-RFC 3339 values.
     pub fn cmp_revision(&self, other: &Self) -> std::cmp::Ordering {
         match (self.is_unsaved(), other.is_unsaved()) {
             (true, true) => std::cmp::Ordering::Equal,
@@ -221,14 +200,6 @@ impl DocumentSnapshot {
         }
     }
 
-    /// Whether `self` is strictly newer than `other`.
-    ///
-    /// When both snapshots carry a runtime DB observation sequence, strict DB observation order
-    /// takes precedence over wall-clock `updated_at` and stored content so synced rollbacks,
-    /// same-millisecond writes, and reverts back to an earlier body/timestamp still advance;
-    /// callers should check [`Self::same_revision_content`] only to skip redundant rebuilds.
-    /// Synthetic snapshots without an observation sequence fall back to [`Self::cmp_revision`]
-    /// and treat identical stored content as not newer.
     pub fn is_newer_than(&self, other: &Self) -> bool {
         if self.is_unsaved() || other.is_unsaved() {
             return !self.is_unsaved();

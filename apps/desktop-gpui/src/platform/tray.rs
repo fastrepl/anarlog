@@ -1,6 +1,3 @@
-//! Shipping's menu-bar tray (`plugins/tray/src/ext.rs`): agenda, menu-bar title and icon
-//! states, built as a [`TrayModel`] that the native adapter renders.
-
 mod schedule;
 
 use std::{
@@ -16,11 +13,8 @@ use desktop_runtime::{Result, ServiceError};
 
 pub use schedule::{ScheduleEvent, agenda_sections, menu_bar_title};
 
-/// Shipping's tray ID. Linux names the indicator by it, and macOS keeps the menu-bar position
-/// under it (`NSStatusItem Preferred Position anlg-tray`), so both carry over from shipping.
 const TRAY_ID: &str = "anlg-tray";
 
-/// The `show_tray_icon` setting; the tray owner applies it on its next poll.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 
 pub fn set_visible(visible: bool) {
@@ -39,7 +33,6 @@ static MENU_EVENTS: std::sync::LazyLock<MenuEvents> = std::sync::LazyLock::new(|
     (sender, std::sync::Mutex::new(receiver))
 });
 
-/// The tray menu's Quit runs `quit` as the click arrives, not on the next poll.
 pub fn on_quit(quit: impl Fn() + Send + 'static) {
     *QUIT.lock().unwrap_or_else(|error| error.into_inner()) = Some(Box::new(quit));
 }
@@ -67,21 +60,16 @@ pub enum TrayAction {
     CheckUpdate,
     Hide,
     Quit,
-    /// A calendar event from the agenda: start its note and open its meeting link.
     Agenda(Arc<str>),
 }
 
-/// The one update state: the tray and app menu render it as shipping's `UpdateMenuState`, the
-/// sidebar toast as shipping's `DesktopUpdateControl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum UpdateMenu {
     #[default]
     CheckForUpdate,
     Available(Arc<str>),
-    /// The version and the downloaded percentage, once the content length is known.
     Downloading(Arc<str>, Option<u8>),
     RestartToApply(Arc<str>),
-    /// The version and the failure message.
     Failed(Arc<str>, Arc<str>),
 }
 
@@ -99,7 +87,6 @@ impl UpdateMenu {
         !matches!(self, Self::Downloading(..))
     }
 
-    /// Shipping's tray `set_update_available`: on from available until a failure.
     fn available(&self) -> bool {
         matches!(
             self,
@@ -111,7 +98,6 @@ impl UpdateMenu {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrayState {
     pub recording: bool,
-    /// Capture is running with a degraded transcription source.
     pub degraded: bool,
     pub update: UpdateMenu,
     pub show_events: bool,
@@ -234,7 +220,6 @@ impl TrayModel {
     }
 }
 
-/// Maps a clicked tray item to its action, honoring the model's disabled items.
 pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
     let enabled = model.items.iter().any(|item| match item {
         TrayItem::Item {
@@ -278,8 +263,6 @@ fn icon_bytes(icon: TrayIcon) -> &'static [u8] {
 
 #[cfg(any(target_os = "macos", test))]
 fn icon_as_template(icon: TrayIcon) -> bool {
-    // Only `tray_degraded.png` uses explicit amber pixels to signal degraded capture;
-    // the remaining icons are monochrome white and require template tinting on light menu bars.
     !matches!(icon, TrayIcon::Degraded)
 }
 
@@ -329,14 +312,10 @@ pub trait TrayAdapter {
 
 #[cfg(target_os = "macos")]
 thread_local! {
-    /// muda frees a visible menu's items when it is replaced, crashing the click
-    /// (HYPRNOTE2-2MTS), so macOS swaps the menu on the next tray mouse-down instead.
     static PENDING_MENU: std::cell::RefCell<Option<(tray_icon::TrayIcon, tray_icon::menu::Menu)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Shipping's `apply_autosave_name`: the status item takes its saved menu-bar position. The
-/// saved visibility goes first, since the `show_tray_icon` setting owns visibility.
 #[cfg(target_os = "macos")]
 fn restore_position(icon: &tray_icon::TrayIcon) {
     use objc2::{
@@ -366,9 +345,6 @@ pub struct NativeTray {
     visible: Cell<bool>,
 }
 
-// libappindicator-sys panics at first use when it cannot dlopen any
-// appindicator library, so probe the same candidates before tray-icon
-// reaches it.
 #[cfg(any(target_os = "linux", test))]
 const LINUX_APPINDICATOR_LIBRARIES: &[&str] = &[
     "libayatana-appindicator3.so.1",
@@ -386,7 +362,6 @@ where
 }
 
 impl NativeTray {
-    /// Construct and poll on the GPUI main thread. Linux also requires `pump_native_events`.
     pub fn new() -> Result<Self> {
         #[cfg(target_os = "linux")]
         {
@@ -422,7 +397,6 @@ impl NativeTray {
         #[cfg(target_os = "macos")]
         let builder = builder.with_icon_as_template(icon_as_template(TrayIcon::Default));
         #[cfg(target_os = "linux")]
-        // AppIndicator may not render an icon until a menu is attached.
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
         let icon = builder.build().map_err(failure)?;
         tray_icon::menu::MenuEvent::set_event_handler(Some(menu_event));
@@ -507,7 +481,6 @@ impl TrayAdapter for NativeTray {
             }
             #[cfg(not(target_os = "windows"))]
             {
-                // tray-icon treats None as a no-op on macOS.
                 self.icon
                     .set_title(Some(model.title.as_deref().unwrap_or("")));
             }
@@ -516,8 +489,6 @@ impl TrayAdapter for NativeTray {
             let icon = native_icon(model.icon)?;
             #[cfg(target_os = "macos")]
             {
-                // tray-icon's set_icon resets icon_is_template to false on macOS,
-                // turning monochrome white icons invisible on light menu bars.
                 self.icon
                     .set_icon_with_as_template(Some(icon), icon_as_template(model.icon))
                     .map_err(failure)?;

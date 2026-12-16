@@ -1,11 +1,3 @@
-//! UI zoom, like shipping's `shared/zoom.ts`: ⌘+ / ⌘− / ⌘0 step one app-wide factor that every
-//! window follows and that persists in the profile.
-//!
-//! Views keep their literal sizes. [`Zoom::application`] wraps the GPUI platform so each window
-//! reports `1 / factor` of its real size and `factor` times its display scale, the way a webview
-//! zoom works: layout, text rasterization and hit-testing all scale together. The same adapter
-//! turns mouse-wheel notches into the distance shipping's web view scrolls.
-
 mod input;
 mod platform;
 
@@ -35,7 +27,6 @@ pub enum Step {
     Reset,
 }
 
-/// Shipping's `stepZoomFactor`: the next step past `current`, held at either end.
 pub fn step(current: f32, step: Step) -> f32 {
     match step {
         Step::Reset => DEFAULT,
@@ -51,7 +42,6 @@ pub fn step(current: f32, step: Step) -> f32 {
     }
 }
 
-/// A saved factor; anything missing or not a positive number reads as the default.
 pub fn parse(raw: Option<&str>) -> f32 {
     raw.and_then(|raw| raw.trim().parse::<f32>().ok())
         .filter(|factor| factor.is_finite() && *factor > 0.)
@@ -60,7 +50,6 @@ pub fn parse(raw: Option<&str>) -> f32 {
         })
 }
 
-/// Shipping's `scaleWindowMinSize`: the minimum grows with the zoom but never past the work area.
 pub fn min_size(base: Size<Pixels>, factor: f32, work_area: Option<Size<Pixels>>) -> Size<Pixels> {
     let scaled = base.map(|length| px((f32::from(length) * factor).round()));
     match work_area {
@@ -72,7 +61,6 @@ pub fn min_size(base: Size<Pixels>, factor: f32, work_area: Option<Size<Pixels>>
     }
 }
 
-/// The current factor, shared with the platform adapter (and AccessKit's thread).
 #[derive(Clone)]
 struct Factor(Arc<AtomicU32>);
 
@@ -90,7 +78,6 @@ impl Factor {
     }
 }
 
-/// Unzoomed minimum sizes of the windows that have one, recorded as they open.
 type MinSizes = Rc<RefCell<Vec<(AnyWindowHandle, Size<Pixels>)>>>;
 
 pub struct Zoom {
@@ -103,13 +90,10 @@ pub struct Zoom {
 impl Global for Zoom {}
 
 impl Zoom {
-    /// Reads the factor saved at `path`, shipping's `anarlog-zoom-factor` local storage item.
     pub fn load(path: PathBuf) -> Self {
         Self::load_or(path, None)
     }
 
-    /// Like [`Zoom::load`], with `shipping`'s factor (as its bridge release mirrored it) until this
-    /// app saves its own.
     pub fn load_or(path: PathBuf, shipping: Option<String>) -> Self {
         let saved = std::fs::read_to_string(&path).ok().or(shipping);
         Self {
@@ -120,13 +104,10 @@ impl Zoom {
         }
     }
 
-    /// The native application with every window scaled by this zoom. Install `self` as a global
-    /// once it runs.
     pub fn application(&self) -> Application {
         self.application_with_platform(gpui_platform::current_platform(false))
     }
 
-    /// Wraps a custom GPUI platform (used by accessibility tests) with this zoom adapter.
     pub fn application_with_platform(&self, native: Rc<dyn gpui::Platform>) -> Application {
         Application::with_platform(Rc::new(platform::ZoomPlatform::new(
             native,
@@ -145,7 +126,6 @@ pub fn apply(direction: Step, cx: &mut App) {
     set(step(factor(cx), direction), cx);
 }
 
-/// Sets the factor for every window and saves it.
 pub fn set(factor: f32, cx: &mut App) {
     let Some(zoom) = cx.try_global::<Zoom>() else {
         return;
@@ -158,7 +138,6 @@ pub fn set(factor: f32, cx: &mut App) {
     let min_sizes = zoom.min_sizes.clone();
     cx.background_executor()
         .spawn(async move {
-            // Writes run in order of the lock, and each saves the latest factor.
             let _write = write
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -167,7 +146,6 @@ pub fn set(factor: f32, cx: &mut App) {
             }
         })
         .detach();
-    // Keys and menu items run inside the key window's update, which `update` cannot re-enter.
     cx.defer(move |cx| {
         let factor = self::factor(cx);
         let windows = cx.windows();
@@ -180,7 +158,6 @@ pub fn set(factor: f32, cx: &mut App) {
                 .iter()
                 .find_map(|(window, base)| (*window == handle).then_some(*base));
             let _ = handle.update(cx, |_, window, cx| {
-                // Re-reads the adapter's size and scale, then lays out and draws again.
                 window.bounds_changed(cx);
                 if let Some(base) = base {
                     fit_min_size(window, base, factor, cx);
@@ -190,7 +167,6 @@ pub fn set(factor: f32, cx: &mut App) {
     });
 }
 
-/// Shipping's `syncWindowMinSize`: rescale the minimum and grow a window that is now below it.
 fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) {
     let area = window
         .display(cx)
@@ -200,7 +176,6 @@ fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) 
     if let Err(error) = crate::platform::windows::set_min_size(window, minimum, native_scale) {
         tracing::debug!(%error, "window minimum size is unchanged");
     }
-    // The viewport is in zoomed points.
     let needed = minimum.map(|length| length / factor);
     let viewport = window.viewport_size();
     if viewport.width < needed.width || viewport.height < needed.height {
@@ -211,18 +186,13 @@ fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) 
     }
 }
 
-/// A content-sized window's real size, such as the floating and dictation bars, so it opens
-/// already fitting its zoomed content.
 pub fn window_size(content: Size<Pixels>, cx: &App) -> Size<Pixels> {
     let factor = factor(cx);
     content.map(|length| length * factor)
 }
 
-/// The macOS traffic lights' gutter at 100%: the lights, then room before the first control.
 const WINDOW_CONTROLS_GUTTER: f32 = 84.;
 
-/// The left gutter that clears the macOS traffic lights. They stay in window points while the
-/// content zooms, so the gutter divides by the factor.
 pub fn window_controls_gutter(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
         px(WINDOW_CONTROLS_GUTTER / factor(cx))
@@ -231,8 +201,6 @@ pub fn window_controls_gutter(cx: &App) -> Pixels {
     }
 }
 
-/// Shipping's 200px sidebar minimum. On macOS it grows as zooming out widens the gutter, which
-/// keeps the sidebar's chrome row beside the traffic lights.
 pub fn sidebar_min_width(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
         (window_controls_gutter(cx) + px(200. - WINDOW_CONTROLS_GUTTER)).max(px(200.))
@@ -241,12 +209,10 @@ pub fn sidebar_min_width(cx: &App) -> Pixels {
     }
 }
 
-/// Top padding that centers a 28px control row on the traffic lights' 23px baseline.
 pub fn window_controls_top(cx: &App) -> Pixels {
     px((23. / factor(cx) - 14.).max(0.))
 }
 
-/// The macOS title-bar row's height, which centres its 28px controls on the traffic lights.
 pub fn title_bar_height(cx: &App) -> Pixels {
     let inset = window_controls_top(cx);
     inset + inset + px(28.)

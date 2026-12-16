@@ -1,6 +1,3 @@
-//! Shipping's "auto-add future meetings" rules (`calendar/series-folders.ts`) and per-series
-//! default summary template rules stored in `app_settings`.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -19,11 +16,8 @@ pub const QUERY: &str = "SELECT id, value_json FROM app_settings WHERE id IN ('a
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SeriesRules {
-    /// Folder for each recurring series.
     pub folders: HashMap<Arc<str>, Arc<str>>,
-    /// Series whose auto-add prompt was answered "No".
     pub declined: HashSet<Arc<str>>,
-    /// Default summary template for each recurring series.
     pub templates: HashMap<Arc<str>, Arc<str>>,
 }
 
@@ -59,12 +53,10 @@ impl SeriesRules {
     }
 }
 
-/// Shipping's `normalizeFolderPath`; invalid and empty paths are `None`.
 fn normalize(path: &str) -> Option<String> {
     Some(super::timeline::folder_label(path)).filter(|path| !path.is_empty())
 }
 
-/// Valid `{series_id, folder_path}` entries with normalized paths, in stored order.
 pub fn parse_rules(value: Option<&str>) -> Vec<(String, String)> {
     let Some(Ok(Value::Array(entries))) = value.map(serde_json::from_str::<Value>) else {
         return vec![];
@@ -92,7 +84,6 @@ pub fn parse_declined(value: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// Valid `{series_id, template_id}` entries, in stored order.
 pub fn parse_template_rules(value: Option<&str>) -> Vec<(String, String)> {
     let Some(Ok(Value::Array(entries))) = value.map(serde_json::from_str::<Value>) else {
         return vec![];
@@ -112,13 +103,10 @@ pub fn parse_template_rules(value: Option<&str>) -> Vec<(String, String)> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TemplateRuleChange {
-    /// Uses this template by default when summarizing meetings in the series.
     Set(Arc<str>),
-    /// Clears the series override so meetings fall back to the standard default/auto template.
     Clear,
 }
 
-/// The new stored `recurring_series_templates` JSON when a change modifies the rules.
 pub fn plan_template(
     stored: Option<&str>,
     series: &str,
@@ -153,7 +141,6 @@ pub fn plan_template(
     }
 }
 
-/// Drops recurring-series template rules pointing at a deleted template.
 pub fn template_deleted(stored: Option<&str>, template_id: &str) -> Option<String> {
     let rules = parse_template_rules(stored);
     if !rules.iter().any(|(_, id)| id == template_id) {
@@ -186,13 +173,11 @@ fn encode_template_rules(rules: &[(String, String)]) -> String {
 
 #[derive(Clone, Debug)]
 pub enum RuleChange {
-    /// Files future notes of the series into this folder and forgets a declined prompt.
     Set(Arc<str>),
     Decline,
     Clear,
 }
 
-/// The settings writes for a change, given the stored values; empty when nothing changes.
 pub fn plan(
     rules: Option<&str>,
     declined: Option<&str>,
@@ -232,7 +217,6 @@ pub fn plan(
     writes
 }
 
-/// Serialized like shipping's `JSON.stringify` of `{series_id, folder_path}` entries.
 fn encode_rules(rules: &[(String, String)]) -> String {
     #[derive(serde::Serialize)]
     struct Rule<'a> {
@@ -251,9 +235,6 @@ fn encode_rules(rules: &[(String, String)]) -> String {
     .unwrap_or_default()
 }
 
-/// Shipping's `remapSeriesFolderRules` and `clearSeriesFolderRulesForFolder`: rules filing into
-/// `from` or one of its subfolders follow a rename to `to`, or are dropped when it is deleted
-/// (`None`). The new stored rules, when any rule changed.
 pub fn folder_moved(rules: Option<&str>, from: &str, to: Option<&str>) -> Option<String> {
     let rules = parse_rules(rules);
     let inside = |path: &str| {
@@ -475,7 +456,6 @@ mod tests {
             Some("tpl-1")
         );
 
-        // Updating replaces the existing template rule for that series.
         update_template(
             &runtime,
             "weekly".into(),
@@ -490,7 +470,6 @@ mod tests {
             Some("tpl-2")
         );
 
-        // Clearing removes only that series's override.
         update_template(
             &runtime,
             "retro".into(),
@@ -509,7 +488,6 @@ mod tests {
         assert_eq!(rules.template("weekly"), None);
         assert_eq!(rules.template("retro").map(|id| &**id), Some("tpl-2"));
 
-        // Deleting a template via templates::delete clears recurring-series references to it.
         runtime
             .submit(|services| async move {
                 services

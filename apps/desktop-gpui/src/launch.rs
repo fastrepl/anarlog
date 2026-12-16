@@ -1,10 +1,3 @@
-//! Launch arguments, and whose data this run uses.
-//!
-//! A sandbox run keeps an isolated profile directory. A channel run uses the shipping app's
-//! data for the channel CD compiled in, so an update from the Tauri app keeps it. The channel
-//! is compiled in rather than read at runtime so a stray environment variable can't point a
-//! development build at real data.
-
 use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use anlg_desktop_identity::{
@@ -16,14 +9,11 @@ use anlg_desktop_identity::{
 
 use crate::platform::deeplinks::SCHEMES;
 
-/// Set by CD for packaged builds; unset builds, including `cargo run` and tests, are sandboxed.
 pub const COMPILED_CHANNEL: Option<&str> = option_env!("ANARLOG_CHANNEL");
 
 const SANDBOX_DIRECTORY: &str = ".anarlog-gpui-sandbox";
 const CRASH_REPORTER_SERVER_ARG: &str = "--crash-reporter-server";
 const PRINT_PACKAGE_ARG: &str = "--print-package";
-// `bundle.py verify` runs only a binary that holds the flag's literal bytes; a plain match arm
-// compiles to integer compares in release builds and drops them.
 #[used]
 static PRINT_PACKAGE_ARG_BYTES: &str = PRINT_PACKAGE_ARG;
 
@@ -32,40 +22,26 @@ pub const HELP: &str = "Anarlog native preview\nUsage: desktop-gpui [--profile D
 #[derive(Debug, PartialEq)]
 pub enum Launch {
     Help,
-    /// Shipping re-executes itself with `--crash-reporter-server` to serve crash dumps; this
-    /// app has no such helper, so that process exits without starting a second app.
     CrashReporter,
-    /// `--print-package`: prints [`crate::platform::package::report`] for the bundle check.
     Package,
-    Run {
-        mode: Mode,
-        urls: Vec<String>,
-    },
+    Run { mode: Mode, urls: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
-    /// An isolated profile directory with this app's own layout.
     Sandbox(PathBuf),
-    /// The shipping app's data for this channel, in place.
     Channel(Channel),
 }
 
-/// Where this run keeps its data, for the views and services.
 #[derive(Clone, Debug)]
 pub struct Storage {
-    /// The shipping channel whose data this is; `None` for a sandbox profile.
     pub channel: Option<Channel>,
-    /// Settings, models and this app's own files.
     pub root: PathBuf,
-    /// Where `app.db` lives (`Locations::database_dir`); matches `root` outside legacy fallbacks.
     pub database_dir: PathBuf,
-    /// Where a sandbox records that its profile moved. Channel data never moves.
     pub pointer: Option<PathBuf>,
 }
 
 impl Storage {
-    /// The shipping channel's data in place.
     pub fn channel(channel: Channel, locations: &Locations) -> Self {
         Self {
             channel: Some(channel),
@@ -75,8 +51,6 @@ impl Storage {
         }
     }
 
-    /// Notes, recordings and attachments. Shipping keeps them in its data folder itself; a
-    /// sandbox profile keeps them in `vault`.
     pub fn vault(&self) -> PathBuf {
         match self.channel {
             Some(_) => self.root.clone(),
@@ -84,8 +58,6 @@ impl Storage {
         }
     }
 
-    /// Where a downloaded update waits until it installs: the channel's cache folder, which a
-    /// roaming Windows profile doesn't copy around, or the sandbox profile.
     pub fn pending_update(&self) -> PathBuf {
         self.channel
             .and_then(|channel| anlg_desktop_identity::app_cache_dir(channel.identifier()))
@@ -93,23 +65,17 @@ impl Storage {
             .join("pending-update")
     }
 
-    /// The shipping app's `store.json`, which a channel run reads and writes in place.
     pub fn shipping_store(&self) -> Option<Arc<StoreJson>> {
         self.channel
             .map(|_| Arc::new(StoreJson::at(self.root.join(STORE_FILENAME))))
     }
 
-    /// What the shipping app's bridge release mirrored from its web view's localStorage, which a
-    /// channel run imports (`shipping_webview.rs`).
     pub fn shipping_webview(&self) -> Option<WebviewStorage> {
         self.channel
             .map(|_| WebviewStorage::at(self.root.join(webview_storage::FILENAME)))
     }
 }
 
-/// Accepts every argument the shipping app is launched with: the login item's `--background`,
-/// the updater relaunch's `--onboarding` and `--updater2-*` flags, and deep-link URLs on
-/// Windows and Linux. Unknown arguments are logged and ignored, so a relaunch never fails.
 pub fn parse(
     args: impl IntoIterator<Item = OsString>,
     compiled_channel: Option<&str>,
@@ -143,7 +109,6 @@ pub fn parse(
                     .ok_or_else(|| anyhow::anyhow!("--profile requires a directory"))?;
                 profile = Some(PathBuf::from(directory));
             }
-            // Shipping starts normally at login too; the flag only marks the login item.
             "--background" => {}
             "--onboarding" => {
                 args.next();
@@ -174,8 +139,6 @@ pub fn parse(
     Ok(Launch::Run { mode, urls })
 }
 
-/// This launch's arguments for the process that replaces it. Its links were already handled,
-/// so a restart drops them instead of opening them again.
 pub fn relaunch_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     args.into_iter()
         .filter(|arg| !arg.to_str().is_some_and(is_deep_link))
@@ -223,7 +186,6 @@ mod tests {
 
     #[test]
     fn a_profile_always_runs_in_the_sandbox() {
-        // Even over a compiled-in channel.
         assert_eq!(
             run(&["--profile", "/tmp/p"], Some("stable"), false).unwrap(),
             sandbox("/tmp/p")
@@ -330,8 +292,6 @@ mod tests {
         );
     }
 
-    /// Shipping's `global_base` (settings, models) and `vault_base` (notes, recordings,
-    /// attachments) are both its settings base; nightly's differs from the database folder.
     #[test]
     fn channel_files_are_where_shipping_keeps_them() {
         let data = tempfile::tempdir().unwrap();

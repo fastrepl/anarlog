@@ -1,7 +1,3 @@
-//! Runs Anarlog's side of the Agent Client Protocol against a fake `antigravity-acp`: this test
-//! binary started again with one of the `fake_agent*` tests selected. The fake recognizes it is
-//! the agent by the profile environment the launcher sets.
-
 use std::{
     io::{BufRead, Write},
     path::{Path, PathBuf},
@@ -39,26 +35,19 @@ fn fake_args(scenario: &str) -> Vec<String> {
 }
 
 fn home() -> Option<PathBuf> {
-    // Set only by the launcher, never for the test run itself.
     (std::env::var_os("AGY_ACP_FORCE_FILE_STORAGE").as_deref() == Some("1".as_ref()))
         .then(|| std::env::var_os("GEMINI_HOME").map(PathBuf::from))
         .flatten()
 }
 
-/// How the fake gets through a reply.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
     Answer,
     UseTool,
-    /// Never answers the prompt, so the reply stays in flight.
     Hold,
-    /// Never opens the session, so the reply stays in setup.
     HoldSession,
-    /// Stops reading its input once the session is open, so a long prompt can't be written.
     StopReading,
-    /// Never answers `initialize`.
     HoldInitialize,
-    /// Ends the reply at its token limit.
     CutOff,
 }
 
@@ -133,7 +122,6 @@ fn record(home: &Path, name: &str, value: Value) {
 }
 
 fn serve(home: &Path, turn: Turn, version: &str) {
-    // Ends any line the test harness started, so each message is a line of its own.
     send(Value::Null);
     let token = home.join("antigravity-acp").join("acp_token.json");
     let mut model = "gemini-test-low".to_owned();
@@ -170,7 +158,6 @@ fn serve(home: &Path, turn: Turn, version: &str) {
             }),
             "authenticate" => {
                 eprintln!("{SIGN_IN_PREFIX}{LINK}");
-                // The person finishes in the browser; the test marks that with a file.
                 while !home.join("approved").exists() {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
@@ -179,7 +166,6 @@ fn serve(home: &Path, turn: Turn, version: &str) {
             }
             "session/new" => {
                 if !token.exists() {
-                    // Like the real agent with `auth.type` set: start a sign-in and wait for it.
                     eprintln!("{SIGN_IN_PREFIX}{LINK}");
                     continue;
                 }
@@ -323,7 +309,6 @@ async fn sign_in_lists_the_accounts_models_and_replies_use_the_chosen_one_until_
     let antigravity = Antigravity::new(root.path().to_owned(), "test");
     let runtime = fake("fake_agent");
 
-    // Without a sign-in the agent starts one by itself; a reply fails instead of waiting on it.
     assert_eq!(
         generate(&antigravity, &runtime, "").await,
         Err(Error::SignInRequired)
@@ -370,7 +355,6 @@ async fn sign_in_lists_the_accounts_models_and_replies_use_the_chosen_one_until_
         "the agent's copy of the conversation is deleted after the reply"
     );
 
-    // A model the account doesn't list fails instead of falling back to another.
     let missing = generate(&antigravity, &runtime, "gemini-retired").await;
     assert!(matches!(missing, Err(Error::Failed(message)) if message.contains("gemini-retired")));
 
@@ -380,7 +364,6 @@ async fn sign_in_lists_the_accounts_models_and_replies_use_the_chosen_one_until_
         generate(&antigravity, &runtime, "gemini-test-high").await,
         Err(Error::SignInRequired)
     );
-    // Signing in again works after a sign-out.
     sign_in(&antigravity, &runtime, &profile).await;
 }
 
@@ -441,7 +424,6 @@ async fn a_stop_while_a_long_prompt_is_still_being_written_ends_the_reply() {
     let stop = CancellationToken::new();
     let (tx, _rx) = mpsc::unbounded_channel();
     let not_reading = fake("fake_agent_that_stops_reading");
-    // Far more than a pipe holds, so the write blocks while the agent isn't reading.
     let transcript = "Transcript: hello. ".repeat(64 * 1024);
     let reply = antigravity.generate(
         &not_reading,
@@ -707,8 +689,6 @@ async fn the_download_is_used_only_when_its_size_hash_and_initialize_check_out()
     );
 }
 
-/// Python's `webbrowser` splits the command on whitespace and puts the sign-in link where
-/// `%s` is. It must report success, so no browser opens, and run nothing from the link.
 #[test]
 fn the_browser_command_succeeds_without_running_anything_in_the_link() {
     let marker = tempfile::tempdir().unwrap();

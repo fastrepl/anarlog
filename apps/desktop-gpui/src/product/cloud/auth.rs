@@ -19,9 +19,6 @@ pub(crate) const SIGN_IN_TO_CONTINUE: &str = "Sign in to continue";
 pub(crate) const SIGN_IN_TO_RENEW: &str = "Sign in again to renew this session";
 pub(crate) const SESSION_EXPIRED_LOCAL: &str = "Session expired";
 pub(crate) const STORED_SESSION_INVALID: &str = "Stored session is invalid. Sign out to clear it";
-/// Supabase never accepts a refresh token it rejected, and every lease caller would otherwise
-/// resend it. A gateway 401 can clear, so the same token is tried again after this long; a
-/// different token, from a new sign-in or another app sharing the session, is sent at once.
 const REJECTED_REFRESH_RETRY: Duration = Duration::from_secs(600);
 
 pub trait SecureStore: Send + Sync {
@@ -93,14 +90,12 @@ fn storage_error() -> ServiceError {
     failure("Secure credential storage is locked or unavailable. Unlock it and retry")
 }
 
-/// Where the signed-in session persists.
 pub trait SessionStore: Send + Sync {
     fn load(&self) -> BoxFuture<'static, Result<Option<Session>>>;
     fn save(&self, session: &Session) -> BoxFuture<'static, Result<()>>;
     fn clear(&self) -> BoxFuture<'static, Result<()>>;
 }
 
-/// A sandbox profile's session: one item of this app's secure store.
 pub struct KeychainSession {
     store: Arc<dyn SecureStore>,
     key: String,
@@ -139,11 +134,8 @@ impl SessionStore for KeychainSession {
     }
 }
 
-/// A channel run's session, kept where and how the shipping app keeps it: its supabase-js
-/// storage map, which the Tauri app reads after a rollback and the bundled CLI shares.
 pub struct ShippingSession {
     store: Arc<anlg_desktop_identity::session::SessionStore>,
-    /// The key shipping's supabase-js client reads.
     key: String,
 }
 
@@ -177,7 +169,6 @@ impl SessionStore for ShippingSession {
     fn load(&self) -> BoxFuture<'static, Result<Option<Session>>> {
         self.blocking(|store, key| {
             let map = store.load();
-            // The desktop key first; the CLI may have saved its login under its own.
             let value = map.get(key).or_else(|| {
                 map.iter()
                     .find(|(name, _)| {
@@ -185,7 +176,6 @@ impl SessionStore for ShippingSession {
                     })
                     .map(|(_, value)| value)
             });
-            // Like supabase-js, an unreadable session reads as signed out and stays stored.
             Ok(value.and_then(|value| match serde_json::from_str(value) {
                 Ok(session) => Some(session),
                 Err(error) => {
@@ -200,7 +190,6 @@ impl SessionStore for ShippingSession {
         let value = serde_json::to_string(session);
         self.blocking(move |store, key| {
             let value = value.map_err(|_| failure("Could not persist session"))?;
-            // Rewrite the stored map, other entries included, with this one session in it.
             let mut map = store.load();
             map.retain(|name, _| {
                 !name.ends_with(anlg_desktop_identity::session::SESSION_KEY_SUFFIX)
@@ -263,7 +252,6 @@ pub trait SecureAuthProvider: Send + Sync {
     fn credential(&self, account: Arc<str>) -> BoxFuture<'static, Result<AuthLease>>;
 }
 
-/// This app's sign-in. The store it shares with apps such as the CLI may hold another session.
 enum Account {
     SignedOut,
     SignedIn(SignedIn),
@@ -271,30 +259,21 @@ enum Account {
 
 struct SignedIn {
     session: Session,
-    /// Cancelled when this sign-in ends, and with it every lease it gave out.
     cancel: CancellationToken,
-    /// Whether nothing waits to be saved: the store holds `session`, or a sign-in replaced it.
     saved: bool,
-    /// Every refresh token Supabase spent since sign-in. A stored session holding one is stale.
     spent: Vec<Zeroizing<String>>,
 }
 
 enum Event {
     SignedIn(Session),
     SignedOut,
-    /// A session of the account read from the store. With `true`, a newer one that another app
-    /// saved replaces the session in memory.
     Stored(Session, bool),
     Saved,
-    /// The store took another sign-in. Nothing of this one is saved over it, and the tokens it
-    /// spent no longer mark a stored copy as stale.
     Replaced,
-    /// Supabase renewed the session's refresh token.
     Renewed(Session),
 }
 
 impl Account {
-    /// The only place the account changes. Returns a session to save over a stale store.
     fn apply(&mut self, event: Event) -> Result<Option<Session>> {
         if let (Account::SignedIn(old), Event::SignedIn(_) | Event::SignedOut) = (&self, &event) {
             old.cancel.cancel();
@@ -333,7 +312,6 @@ impl Account {
                 let spent = std::mem::replace(&mut account.session, renewed);
                 let token = spent.refresh_token().unwrap_or_default();
                 account.spent.push(Zeroizing::new(token.into()));
-                // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
                 let saved = std::mem::replace(&mut account.saved, false);
                 return Ok(saved.then(|| account.session.clone()));
             }
@@ -354,8 +332,6 @@ struct PendingLogin {
     state: String,
     started: u64,
     verifier: String,
-    /// The redeemed code and its refresh token, so the same callback delivered again after a
-    /// later step failed finishes sign-in instead of presenting the spent single-use code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     redeemed: Option<RedeemedCode>,
 }
@@ -371,15 +347,12 @@ pub(crate) struct Auth {
     pub transport: Transport,
     session: Arc<dyn SessionStore>,
     state: Mutex<Account>,
-    /// The refresh token Supabase last refused and when, whichever sign-in held it.
     rejected: Mutex<Option<(Zeroizing<String>, Instant)>>,
     writing: Arc<Mutex<()>>,
     identity: watch::Sender<Identity>,
 }
 
 impl Auth {
-    /// Keeps a sandbox profile's session in `store`. A channel run must pass the shipping
-    /// app's session store to `with_session`.
     pub async fn new(transport: Transport, store: Arc<dyn SecureStore>) -> Result<Arc<Self>> {
         let key = transport.config.secrets.session().ok_or_else(|| {
             failure("A channel run keeps its sign-in in the shipping app's session store")
@@ -462,14 +435,10 @@ impl Auth {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
         };
         if !state.signed_in()?.saved {
-            // The token on disk is spent, so a quit lets this save of the renewal finish too.
             desktop_runtime::shielded(self.settle(&mut state, account, true)).await?;
         }
         let signed_in = state.signed_in()?;
         if signed_in.saved && refresh(&signed_in.session) {
-            // Another app sharing the session, such as the CLI, may have rotated it since it
-            // was read; refreshing with the old token would fail and sign this app out. With a
-            // renewal still unsaved, the store was read above and holds nothing newer.
             self.settle(&mut state, account, true).await?;
         }
         let signed_in = state.signed_in()?;
@@ -482,8 +451,6 @@ impl Auth {
             }) {
                 return Err(failure(SESSION_EXPIRED));
             }
-            // Once the server answers, it has spent the old refresh token, so a quit lets this
-            // refresh and its save finish instead of abandoning the job mid-way.
             desktop_runtime::shielded(async {
                 let Some(renewed) = self.renew(&token).await? else {
                     *rejected = Some((token, Instant::now()));
@@ -508,7 +475,6 @@ impl Auth {
         })
     }
 
-    /// Exchanges a refresh token with Supabase for a session, or `None` when Supabase refuses it.
     async fn renew(&self, refresh_token: &str) -> Result<Option<Session>> {
         let supabase = &self.transport.config.supabase;
         let url = supabase.join("/auth/v1/token?grant_type=refresh_token");
@@ -529,9 +495,6 @@ impl Auth {
         Ok(Some(session))
     }
 
-    /// Session saves run one at a time and to completion even when their caller is dropped. One
-    /// that would start while another is still in flight, such as a save a dropped lease left,
-    /// fails at once, so it neither lands out of order nor waits on a write that may never finish.
     async fn persist(&self, session: &Session) -> Result<()> {
         let write = self.session.save(session);
         let turn = self.writing.clone().try_lock_owned();
@@ -552,13 +515,8 @@ impl Auth {
         account.apply(Event::Saved).map(drop)
     }
 
-    /// Settles the account with the store, which may still hold a token Supabase spent: an
-    /// unsaved renewal is saved over one. With `adopt`, a newer session of this account that
-    /// another app such as the CLI saved is taken up. Anything else is left as it is.
     async fn settle(&self, account: &mut Account, id: &str, adopt: bool) -> Result<()> {
         let saved = account.signed_in()?.saved;
-        // Nothing unsaved is settled while a write is still in flight, such as one a dropped
-        // lease left: it may yet land a spent token over whatever this finds.
         if !saved && self.writing.try_lock().is_err() {
             return Ok(());
         }
@@ -573,14 +531,10 @@ impl Auth {
         }
     }
 
-    /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
-    /// a one-time code and this request's `state`; the code is redeemed with the PKCE verifier.
     pub async fn begin_sign_in(&self) -> Result<Url> {
         self.begin_sign_in_with(false).await
     }
 
-    /// Starts sign-in, optionally requesting a fresh account picker (`account=switch`) when
-    /// switching from a personal email to a work email during onboarding.
     pub async fn begin_sign_in_with(&self, switch_account: bool) -> Result<Url> {
         let _state = self.state.lock().await;
         let pkce = crate::meeting::subscription::create_pkce();
@@ -621,8 +575,6 @@ impl Auth {
             return Err(failure("Unexpected sign-in callback"));
         }
         let mut state = self.state.lock().await;
-        // A sign-in can't be saved while an earlier save is still in flight, so it is refused
-        // before its single-use code is spent.
         if self.writing.try_lock().is_err() {
             return Err(storage_error());
         }
@@ -631,7 +583,6 @@ impl Auth {
             .read(self.secrets().pending_sign_in())
             .await?
             .ok_or_else(|| failure("No sign-in request is pending"))?;
-        // A request saved by a build without PKCE has no verifier and can't be completed.
         let mut pending: PendingLogin = serde_json::from_str(&pending)
             .map_err(|_| failure("Sign-in request is no longer valid. Start sign-in again"))?;
         let pairs = url.query_pairs().collect::<Vec<_>>();
@@ -676,11 +627,9 @@ impl Auth {
                 refresh_token
             }
         };
-        // Exchanging the redeemed refresh token proves it and returns the account.
         let session = self.renew(&refresh_token).await?;
         let session = session.ok_or_else(|| failure(SESSION_EXPIRED))?;
         self.persist(&session).await?;
-        // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
         state.apply(Event::Replaced)?;
         self.store.remove(self.secrets().pending_sign_in()).await?;
         state.apply(Event::SignedIn(session.clone()))?;
@@ -688,9 +637,6 @@ impl Auth {
         Ok(self.identity())
     }
 
-    /// Removes this device's end-to-end encryption keys for the account: the enrollment key
-    /// always, the recovery key and one still waiting to be claimed only when asked. A waiting
-    /// key may already be the one the server requires, if its claim's response was lost.
     pub async fn remove_device_keys(&self, account: &str, recovery: bool) -> Result<()> {
         let secrets = self.secrets();
         let mut slots = vec![secrets.enrollment(account)?];
@@ -712,7 +658,6 @@ impl Auth {
         let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
         if let Ok(session) = old {
-            // Local erasure must not depend on reachability of the logout endpoint.
             let _ = self
                 .transport
                 .send(
@@ -748,8 +693,6 @@ impl Auth {
     }
 }
 
-/// Supabase's `expires_at` is on the server's clock. On a device whose clock runs ahead, a
-/// renewed session would already look expired, so every lease would renew it again.
 fn normalize_expiry(session: &mut Session) {
     if let Some(duration) = session.expires_in {
         session.expires_at = Some(now().saturating_add(duration));
@@ -783,8 +726,6 @@ mod tests {
         .unwrap()
     }
 
-    /// "out", or account A signed in as "<refresh token> saved|unsaved" after Supabase spent
-    /// the token "spent".
     fn account(state: &str) -> Account {
         let Some((refresh, saved)) = state.split_once(' ') else {
             return Account::SignedOut;
@@ -797,8 +738,6 @@ mod tests {
         })
     }
 
-    /// What `apply` returns, the account it leaves in `account`'s notation, and whether the
-    /// leases given out before were cancelled.
     fn outcome(mut account: Account, event: Event) -> String {
         let leases = account.signed_in().map(|account| account.cancel.clone());
         let returned = match account.apply(event) {
@@ -835,22 +774,16 @@ mod tests {
             ("out", renewed(A, "r2"), "Sign in to continue; out"),
             ("out", Event::Saved, "Sign in to continue; out"),
             ("out", Event::Replaced, "-; out"),
-            // A stored session holding a spent token is stale: it is never taken up, and an
-            // unsaved renewal is saved over it.
             ("r1 saved", stored("spent", true), "-; r1 saved"),
             ("r1 unsaved", stored("spent", true), "save r1; r1 unsaved"),
-            // A store holding the session counts as saved, and another app's newer session of
-            // the account replaces it only when asked to.
             ("r1 unsaved", stored("r1", false), "-; r1 saved"),
             ("r1 unsaved", stored("cli", false), "-; r1 unsaved"),
             ("r1 unsaved", stored("cli", true), "-; cli saved"),
             ("r1 saved", stored("cli", true), "-; cli saved"),
             ("r1 unsaved", Event::Saved, "-; r1 saved"),
-            // A renewal is kept unsaved, and saved at once only over the session it renews.
             ("r1 saved", renewed(A, "r2"), "save r2; r2 unsaved"),
             ("r1 unsaved", renewed(A, "r2"), "-; r2 unsaved"),
             ("r1 saved", renewed(B, "b1"), &conflict),
-            // Another sign-in saved over the account retires its unsaved renewal.
             ("r1 unsaved", Event::Replaced, "-; r1 saved"),
         ];
         for (row, (start, event, expected)) in rows.into_iter().enumerate() {
@@ -861,12 +794,9 @@ mod tests {
             );
         }
 
-        // The token a renewal replaced is spent, so a store still holding it gets the renewal.
         let mut renewing = account("r1 saved");
         renewing.apply(renewed(A, "r2")).unwrap();
         assert_eq!(outcome(renewing, stored("r1", true)), "save r2; r2 unsaved");
-        // A renewal that keeps its refresh token is saved like any other, and a stored copy of
-        // the session it renewed stays stale.
         let mut kept = account("r1 saved");
         assert!(kept.apply(renewed(A, "r1")).unwrap().is_some());
         kept.apply(Event::Saved).unwrap();

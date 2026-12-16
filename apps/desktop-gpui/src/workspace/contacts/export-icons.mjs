@@ -1,5 +1,3 @@
-// Writes the contacts Hugeicons that `workspace/`, `chat/` and the shared assets do not embed.
-// Run with Node from a checkout whose `node_modules` has `@hugeicons/core-free-icons`.
 import {
   ArrowTurnBackwardIcon,
   ArrowUpDownIcon,
@@ -15,7 +13,6 @@ const escape = (value) =>
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;");
-// `weight="bold"` strokes at 2, as shipping's pinned contacts do.
 for (const [name, data, strokeWidth] of [
   ["ArrowTurnBackwardIcon", ArrowTurnBackwardIcon, "1.5"],
   ["ArrowUpDownIcon", ArrowUpDownIcon, "1.5"],

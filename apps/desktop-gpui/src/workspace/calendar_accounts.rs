@@ -1,8 +1,3 @@
-//! The calendar's account services, provided by the host: cloud calendar connections,
-//! shipping's browser connect/reconnect/disconnect flows, Apple Calendar access and the
-//! calendar sync. `CalendarSync` shares the sync status and the account list between the
-//! calendar and its sidebar, like shipping's `SyncProvider` and `useConnections`.
-
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
@@ -40,7 +35,6 @@ pub struct Connection {
     pub error: Option<Arc<str>>,
 }
 
-/// Parses `GET /nango/connections` entries; integrations other than calendars are skipped.
 pub fn connections(entries: &[Value]) -> Vec<Connection> {
     entries
         .iter()
@@ -67,7 +61,6 @@ pub fn connections(entries: &[Value]) -> Vec<Connection> {
         .collect()
 }
 
-/// Shipping's `getCalendarConnectionKey`: which calendar accounts exist.
 pub fn connection_key(connections: &[Connection]) -> Vec<Arc<str>> {
     let mut key = connections
         .iter()
@@ -110,12 +103,9 @@ pub trait CalendarAccounts: Send + Sync {
         connection: Option<Arc<str>>,
     ) -> BoxFuture<'static, Result<()>>;
     fn apple_access(&self) -> AppleAccess;
-    /// Shows the system prompt when access was never requested.
     fn request_apple(&self) -> BoxFuture<'static, Result<()>>;
     fn open_apple_settings(&self) -> Result<()>;
     fn disconnect_apple(&self) -> BoxFuture<'static, Result<()>>;
-    /// Discovers every connected account's calendars and refreshes the enabled ones, over
-    /// `range` (the calendar's visible days) or the default window.
     fn sync(&self, range: Option<(DateTime<Utc>, DateTime<Utc>)>)
     -> BoxFuture<'static, Result<()>>;
     fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {
@@ -127,8 +117,6 @@ pub struct HostCalendarAccounts {
     runtime: RuntimeHandle,
     local: Arc<LocalServices>,
     cloud: Option<CloudServices>,
-    /// Shipping resets the Calendar permission on disconnect; the native app cannot, so it
-    /// stops syncing Apple Calendar and offers to connect again until the next connect.
     apple_disconnected: Arc<AtomicBool>,
 }
 
@@ -252,7 +240,6 @@ impl CalendarAccounts for HostCalendarAccounts {
         self.local
             .calendar
             .set_sync_issue(CalendarProviderType::Apple, "apple", None);
-        // Shipping's `tombstoneCalendarConnection("apple", "apple")`.
         let job = self.runtime.submit(|services| async move {
             services
                 .executor
@@ -291,7 +278,6 @@ impl CalendarAccounts for HostCalendarAccounts {
                 if apple {
                     accounts.push((CalendarProviderType::Apple, "apple".to_owned(), None));
                 }
-                // Without a signed-in account only Apple Calendar syncs, as in shipping.
                 if cloud && let Ok(snapshot) = calendar.server_connections(cancel.clone()).await {
                     let (ready, deferred) = calendar
                         .retire_missing_and_filter_connections(&runtime, &snapshot)
@@ -338,7 +324,6 @@ pub enum Accounts {
 const DEBOUNCE: Duration = Duration::from_secs(5);
 const POLL_EVERY: Duration = Duration::from_millis(1500);
 const POLL_FOR: Duration = Duration::from_secs(45);
-/// `VISIBLE_RANGE_SYNC_STALE_MS`.
 const RANGE_STALE: Duration = Duration::from_secs(60);
 
 type Days = (NaiveDate, NaiveDate);
@@ -349,7 +334,6 @@ pub struct CalendarSync {
     debounce: Option<Task<()>>,
     pub accounts: Accounts,
     poll: Option<Task<()>>,
-    /// When each visible range last synced, and the one waiting for the running sync.
     ranges: HashMap<Days, Instant>,
     queued: Option<Days>,
 }
@@ -399,15 +383,11 @@ impl CalendarSync {
             .unwrap_or_default()
     }
 
-    /// Starts a sync unless one is already running (shipping `scheduleCalendarSync`). Visible
-    /// ranges fetch again afterwards, like shipping's refresh invalidating them.
     pub fn schedule(&mut self, cx: &mut Context<Self>) {
         self.ranges.clear();
         self.run(None, cx);
     }
 
-    /// Shipping's `useVisibleRangeSync`: fetches the shown days (`from` to `to`, inclusive)
-    /// from the providers, at most once a minute per range, after any running sync.
     pub fn sync_range(&mut self, from: NaiveDate, to: NaiveDate, cx: &mut Context<Self>) {
         let days = (from, to);
         if self.services.is_none()
@@ -423,7 +403,6 @@ impl CalendarSync {
             return;
         }
         self.ranges.insert(days, Instant::now());
-        // A day either side covers every timezone, like the calendar's own query.
         let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
         self.run(
             Some((
@@ -457,7 +436,6 @@ impl CalendarSync {
         .detach();
     }
 
-    /// Syncs five seconds after the last calendar toggle.
     pub fn schedule_debounced(&mut self, cx: &mut Context<Self>) {
         self.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
@@ -492,8 +470,6 @@ impl CalendarSync {
             Ok(connections) => Accounts::Ready(connections.into()),
             Err(_) => Accounts::Failed,
         };
-        // A connected or removed account syncs right away (shipping
-        // `useSyncWhenCalendarConnectionsChange`).
         if let (Accounts::Ready(before), Accounts::Ready(after)) = (&self.accounts, &next)
             && connection_key(before) != connection_key(after)
         {
@@ -505,8 +481,6 @@ impl CalendarSync {
         }
     }
 
-    /// After a browser flow starts, checks for the new account every 1.5 seconds for up to
-    /// 45 seconds, like shipping's connection polling.
     pub fn watch_for_new_connection(&mut self, cx: &mut Context<Self>) {
         let Some(services) = self.services.clone() else {
             return;

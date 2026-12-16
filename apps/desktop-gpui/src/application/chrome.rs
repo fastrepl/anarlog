@@ -15,8 +15,6 @@ use crate::{
     workspace::navigation::Route,
 };
 
-/// Linux desktops keep app menus out of the window, so its title row carries only the workspace
-/// controls and the window buttons; Windows draws the menus as an in-window menu bar.
 pub(super) const DRAWS_MENUS: bool = !cfg!(target_os = "linux");
 
 #[derive(Default)]
@@ -24,9 +22,7 @@ pub(super) struct Chrome {
     menu: Option<usize>,
     item: usize,
     return_focus: Option<FocusHandle>,
-    /// Where the menu titles were drawn; the workspace controls before them vary by route.
     menu_bar: Rc<Cell<Bounds<Pixels>>>,
-    /// A bound shortcut runs before the open menu sees its key, so one that ran closes the menu.
     shortcuts: Option<Subscription>,
 }
 
@@ -295,8 +291,6 @@ impl ApplicationView {
         true
     }
 
-    /// The workspace's control at the title bar's start: the sidebar toggle, or the way back to
-    /// Home. None while another page replaces the workspace or input is blocked.
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.product.is_some() || self.closing || self.writers_paused {
             return None;
@@ -306,8 +300,6 @@ impl ApplicationView {
         }))
     }
 
-    /// None when the row would stay empty: on Linux under a desktop-drawn title bar while a page
-    /// without the workspace's top row is open.
     pub(super) fn title_bar(
         &self,
         window: &Window,
@@ -608,8 +600,6 @@ impl ApplicationView {
     }
 }
 
-/// The window buttons the title row draws before and after its menus, or None when the desktop
-/// draws the title bar. Linux follows the desktop's button layout and supported controls.
 fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {
     let min_max_close = [
         WindowButton::Minimize,
@@ -646,7 +636,6 @@ fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {
     }))
 }
 
-/// GNOME's symbolic window-control glyphs on its 16px icon grid.
 fn symbolic_glyph(button: WindowButton, maximized: bool, color: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -696,8 +685,6 @@ mod tests {
 
     use super::*;
 
-    /// Shortcuts became bound actions, which run before the open menu sees their keys. Without
-    /// closing it, the menu stayed open over the shortcut's result and swallowed the next keys.
     #[gpui::test]
     fn a_shortcut_pressed_with_a_menu_open_runs_and_closes_the_menu(cx: &mut gpui::TestAppContext) {
         crate::platform::os::go_headless();

@@ -14,7 +14,6 @@ pub const LEGACY_SETTINGS: &str = "legacy_settings_document";
 pub const LEGACY_MAIN: &str = "legacy_main_values_document";
 const BINDING: &str = "cloudsync_workspace_binding";
 pub const MAX_VALUE_BYTES: usize = 512 * 1024;
-/// Synced preference rows this device wrote or received from its own workspace.
 pub const OWN_SYNCED_PREFERENCES: &str = "workspace_id IN ('', COALESCE((SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), ''))";
 
 #[derive(Debug)]
@@ -70,7 +69,6 @@ pub fn write_gate(key: &str) -> Option<&'static str> {
     }
 }
 
-/// Applies the `theme` preference to every window: "light", "dark", or "system".
 pub fn apply_theme(theme: &str, cx: &mut gpui::App) {
     cx.set_window_appearance(match theme {
         "light" => Some(gpui::WindowAppearance::Light),
@@ -86,8 +84,6 @@ pub fn is_dark(cx: &gpui::App) -> bool {
     )
 }
 
-/// Applies the saved theme and the native side effects of stored settings once the library
-/// is readable, like shipping's `initializeApplicationSettings`.
 pub fn apply_stored_preferences(runtime: &RuntimeHandle, cx: &mut gpui::App) {
     let runtime = runtime.clone();
     cx.spawn(async move |cx| {
@@ -181,7 +177,6 @@ pub struct Setting {
 
 pub type Snapshot = BTreeMap<String, Setting>;
 
-/// How the note list draws its rows: the clock, and whether rows show their folder and tags.
 pub struct Timeline {
     pub use_24_hour_time: bool,
     pub timezone: Option<chrono_tz::Tz>,
@@ -360,7 +355,6 @@ pub fn watch(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
     runtime.watch_query(sql, params)
 }
 
-/// One read of the rows [`watch`] follows, for [`decode`].
 pub fn read(runtime: &RuntimeHandle) -> Result<Reply<Vec<Value>>> {
     let (sql, params) = query();
     runtime.read_rows(sql, params)

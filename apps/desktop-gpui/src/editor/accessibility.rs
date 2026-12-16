@@ -50,9 +50,7 @@ pub struct A11yEditorMap {
 #[derive(Clone, Debug)]
 struct A11yEditorRunSpan {
     id: accesskit::NodeId,
-    /// ProseMirror UTF-16 document position before each grapheme, plus one after the last.
     char_doc_positions: Vec<usize>,
-    /// True on the final chunk of a non-final soft-wrapped visual row.
     soft_wrap_end: bool,
 }
 
@@ -291,9 +289,6 @@ fn doc_pos_to_byte(blocks: &[BlockRecord], full_text: &str, position: usize) -> 
     None
 }
 
-/// The note as a screen reader reads it: each text block on its own line, mentions and
-/// chips by their label. Returns that text and the selection as byte offsets into it, or no
-/// selection when it is not inside text (an image or a table cell boundary).
 pub fn plain_text(document: &Document, selection: Selection) -> (String, Option<(usize, usize)>) {
     let (out, blocks, _) = collect_document(document);
     let anchor = doc_pos_to_byte(&blocks, &out, selection.anchor);
@@ -426,10 +421,6 @@ fn push_block_run_chunks<B: A11yTreeSink>(
     }
 }
 
-/// Emits AccessKit `TextRun` children (with per-character bounds/positions/widths from the
-/// current frame's laid-out `VisibleLayout`s) plus structural `Role::List` and `Role::Link`
-/// nodes, sets `text_selection` on the editor node, and returns the `A11yEditorMap` used to
-/// map `Action::SetTextSelection` requests back to ProseMirror document positions.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     builder: &mut B,
@@ -547,8 +538,6 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
                     line_byte_offset += line.len() + usize::from(has_inner_nl);
                 }
             } else {
-                // Off-screen block (virtualized) or block with reserved chip width mismatch:
-                // emit clean per-line TextRuns (measuring via point_for_byte if laid out).
                 let total_end = block.plain_bytes.end + usize::from(block.has_trailing_newline);
                 let slice_with_nl = &full_text[block.plain_bytes.start..total_end];
                 if slice_with_nl.is_empty() {
@@ -630,7 +619,6 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
         }
     }
 
-    // Map anchor & head to AccessKit TextSelection (normalizing Select All structural edges).
     let norm_anchor = if selection.anchor == 0 || selection.anchor >= document.units() {
         document.normalize_caret(selection.anchor, selection.anchor >= document.units())
     } else {
@@ -695,9 +683,6 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
         });
     }
 
-    // Structural Role::List nodes with their Role::ListItem children (including virtualized rows).
-    // Snapshot the editor's direct children once so nested list/item nodes pushed into the
-    // builder are detached in a single O(N) pass rather than copying on every item.
     if !lists.is_empty() {
         let mut kept_children = builder.parent_node().children().to_vec();
         let mut next_list_id = 0usize;
@@ -717,7 +702,6 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
         builder.parent_node().set_children(kept_children);
     }
 
-    // Structural Role::Link nodes for inline link marks and appLink chips on laid-out rows.
     let mut link_index = 0usize;
     let mut sorted_rows: Vec<&VisibleLayout> = layouts.values().collect();
     sorted_rows.sort_by_key(|l| l.block_start + l.row.start);

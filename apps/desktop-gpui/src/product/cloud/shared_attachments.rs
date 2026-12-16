@@ -1,6 +1,3 @@
-//! Shared-note attachment durable cache runner, preview/durable attachment resolver, and owner
-//! shared-attachment upload/publishing pipeline.
-
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -62,7 +59,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const FINALIZE_TIMEOUT: Duration = Duration::from_secs(11 * 60);
 const MAX_RETRY_DELAY_MS: u64 = 15 * 60 * 1000;
 
-/// Generation counter bumped whenever shared-note attachments finish caching or deleting locally.
 #[derive(Default)]
 pub struct SharedAttachmentsUpdated(pub u64);
 
@@ -209,7 +205,6 @@ impl LocalSessionAttachmentRow {
     }
 }
 
-/// Cancels in-flight preview attachment downloads and deletes all preview attachment scopes.
 pub async fn clear_preview_attachment_scopes(
     control: &DownloadControl,
     paths: &TransferPaths,
@@ -219,7 +214,6 @@ pub async fn clear_preview_attachment_scopes(
     clear_shared_attachment_preview_scopes_at(&paths.shared_preview_cache_root()).await
 }
 
-/// Cancels in-flight downloads for one preview lease and removes its disk cache directory.
 pub async fn clear_preview_scope(
     control: &DownloadControl,
     paths: &TransferPaths,
@@ -231,8 +225,6 @@ pub async fn clear_preview_scope(
     clear_shared_attachment_scope(paths, &scope_id).await
 }
 
-/// Purges cached shared notes and cached shared attachments belonging to viewers other than
-/// `active_viewer`, draining any in-flight downloads for those foreign scopes first.
 pub(crate) async fn purge_foreign_viewer_caches(
     pool: &SqlitePool,
     control: &DownloadControl,
@@ -293,8 +285,6 @@ pub(crate) async fn purge_foreign_viewer_caches(
     Ok(())
 }
 
-/// Background cache runner draining `delete_pending` and `pending` rows from
-/// `shared_session_attachment_cache` with bounded concurrency (`2`) and exponential backoff.
 #[derive(Clone)]
 pub struct SharedAttachmentCacheRunner {
     cloud: CloudServices,
@@ -647,8 +637,6 @@ impl Drop for JobLockEntry {
     }
 }
 
-/// Resolves cached durable shared attachments and on-demand handoff preview attachments, and
-/// hydrates shared-note document attachment attributes from `attachments_json`.
 #[derive(Clone)]
 pub struct SharedAttachmentResolver {
     cloud: CloudServices,
@@ -670,9 +658,6 @@ impl SharedAttachmentResolver {
         hydrate_shared_attachment_attrs(body, attachments)
     }
 
-    /// Resolves a durable shared attachment from the local cache. If the SQLite row claims
-    /// `present` but the verified file is missing from disk, transitions the row back to
-    /// `pending` so the background cache runner re-downloads it.
     pub async fn resolve_durable(
         &self,
         viewer_user_id: &str,
@@ -743,7 +728,6 @@ impl SharedAttachmentResolver {
             .await
     }
 
-    /// Resolves an anonymous handoff preview attachment on demand into `preview:{leaseId}`.
     pub async fn resolve_preview(
         &self,
         snapshot: &SharedSnapshot,
@@ -850,7 +834,6 @@ impl SharedAttachmentResolver {
             .await
     }
 
-    /// Schedules asynchronous cleanup of one handoff preview scope without blocking `Drop`.
     pub fn clear_preview_detached(&self, lease_id: String) {
         let this = self.clone();
         let _ = self.cloud.runtime().service(move |_| async move {
@@ -862,7 +845,6 @@ impl SharedAttachmentResolver {
     }
 }
 
-/// Loads local session attachments for owner share controls and publishing.
 pub async fn load_session_share_attachments(
     pool: &SqlitePool,
     session_id: &str,
@@ -878,9 +860,6 @@ fn published_audio_setting_key(account_id: &str, session_id: &str) -> String {
     format!("gpui.share.audio.{account_id}.{session_id}")
 }
 
-/// Resolves the published attachment ID known to belong to this session's `session_audio`
-/// recording, surviving local deletion via either the persisted recording publication marker or a
-/// tombstoned `session_audio` row. Never falls back to matching arbitrary `audio/*` attachments.
 pub async fn load_published_session_audio_id(
     pool: &SqlitePool,
     account_id: Option<&str>,
@@ -1033,8 +1012,6 @@ async fn load_session_attachment_rows(
     .await
 }
 
-/// Uploads one local attachment for a share via `prepare_shared_upload` -> reserve -> upload-grant ->
-/// signed TUS -> validate -> 11-minute finalize -> validate -> cleanup.
 pub async fn prepare_session_share_attachment(
     pool: &SqlitePool,
     vault: &Path,
@@ -1345,9 +1322,6 @@ fn validate_reserved_shared_response(
 }
 
 impl CloudServices {
-    /// Toggles inclusion of a local session attachment (such as meeting audio) in the note's
-    /// published share, uploading the attachment first when enabling and republishing the snapshot
-    /// with rewritten `sharedAttachmentId` document references.
     pub async fn toggle_shared_attachment(
         &self,
         scope: Scope,
@@ -1780,8 +1754,6 @@ impl super::Core {
             ));
         }
 
-        // Replay any unacknowledged pending mutation unchanged before deciding whether the
-        // requested attachment inclusion still requires a new mutation.
         if publication.pending.is_some() {
             self.send_pending_shared_snapshot(services, lease, session, &mut publication)
                 .await?;
@@ -1843,8 +1815,6 @@ impl super::Core {
         } else if let Some(removed_shared_id) = local_to_shared.remove(attachment_id) {
             current_shared.retain(|existing| existing.id != removed_shared_id);
         } else {
-            // Allow unsharing a published attachment by its shared ID even after its local row
-            // has been tombstoned or removed.
             current_shared.retain(|existing| existing.id != attachment_id);
             local_to_shared.retain(|_, shared_id| shared_id != attachment_id);
         }
@@ -1884,9 +1854,6 @@ impl super::Core {
             {
                 cached
             } else {
-                // Recover and validate the accepted snapshot from the server when ephemeral cache
-                // rows were evicted (for example after switching accounts) instead of falling back
-                // to the rejected desktop draft.
                 self.fetch_accepted_remote_snapshot(services, lease, session, &mut publication)
                     .await?
             };

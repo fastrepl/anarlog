@@ -23,8 +23,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Result, ServiceError, Services, types::failure};
 
-// Keep in sync with apps/desktop/src-tauri/src/search_index.rs so Tauri and GPUI share
-// `<vault>/search_index` without unnecessary rebuilds.
 const PROJECTION_VERSION: i64 = 4;
 const BATCH_SIZE: i64 = 64;
 const CHUNK_SIZE: usize = 16;
@@ -190,9 +188,6 @@ impl SearchService {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        // Hold the concurrency permit inside the blocking task until Tantivy actually exits so
-        // rapid typing cancellations cannot pile up unbounded blocking searches after
-        // `service_queue` frees its slot.
         let permit = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(ServiceError::Cancelled),
@@ -279,8 +274,6 @@ impl SearchService {
         .map_err(failure)
     }
 
-    /// Drops the Tantivy `IndexWriter` and readers so `<vault>/search_index/.tantivy-writer.lock`
-    /// is released strictly before `ProfileLease` drops.
     pub(crate) async fn close(&self) {
         let _permits = self
             .search_permits
@@ -344,8 +337,6 @@ pub(crate) async fn search(
         #[cfg(test)]
         services.search.pause_after_tantivy_for_test().await;
 
-        // Re-verify locked sessions on the serialized DB queue after Tantivy finishes so a lock
-        // committed while Tantivy ran cannot leak body hits or excerpts.
         let current_locked = read_locked_sessions(services, &cancel).await?;
         if current_locked.is_subset(&locked_session_ids) {
             return Ok(result);
@@ -353,8 +344,6 @@ pub(crate) async fn search(
         locked_session_ids = current_locked;
     }
 
-    // If locks kept changing across every retry, serialize the final lock read and Tantivy query
-    // together on the DB queue so no concurrent lock can slip between read and publication.
     let cancel_job = cancel.clone();
     let reply = services.submit(move |services| async move {
         if cancel_job.is_cancelled() {
@@ -446,7 +435,6 @@ pub(crate) async fn run_indexer(services: Services) {
     }
 }
 
-/// Brings the Tantivy projection up to date with all already-committed SQLite changes.
 pub(crate) async fn sync_now(services: &Services) -> Result<()> {
     let _guard = services.search.drain_lock.lock().await;
     if !services.search.is_registered().await {
@@ -514,8 +502,6 @@ async fn ensure_registered(services: &Services) -> bool {
     }
 }
 
-/// Runs a short SQLite step on the runtime's serialized database queue so the indexer never
-/// contends with `DATABASE_POOL_SIZE = 1` or holds a connection across Tantivy disk writes.
 async fn db_step<T, F, Fut>(services: &Services, work: F) -> Result<Option<T>>
 where
     T: Send + 'static,
@@ -1326,8 +1312,6 @@ mod tests {
         )
         .await;
 
-        // Wait for the background change_notifier + 250ms debounce loop to index all 4 entities
-        // without forcing sync.
         let mut indexed = false;
         for _ in 0..40 {
             let res = runtime
@@ -1344,7 +1328,6 @@ mod tests {
         }
         assert!(indexed, "background indexer did not project dirty rows");
 
-        // Unlocked session indexes TipTap, transcript, meeting_chat, and source_apps.
         for term in ["budget", "velocity", "checklist", "zoom"] {
             let res = runtime
                 .search(search_req(term), CancellationToken::new())
@@ -1356,7 +1339,6 @@ mod tests {
             assert_eq!(res.hits[0].document.id, "s1");
         }
 
-        // Locked session indexes title only, never body content.
         let secret = runtime
             .search(search_req("Secret"), CancellationToken::new())
             .unwrap()
@@ -1373,7 +1355,6 @@ mod tests {
         assert_eq!(locked_title.count, 1);
         assert_eq!(locked_title.hits[0].document.id, "s2");
 
-        // Filter by doc_type and CreatedAtFilter (uses event started_at for s1: 2026-02-01T10:00:00Z).
         let feb_start = DateTime::parse_from_rfc3339("2026-02-01T00:00:00Z")
             .unwrap()
             .timestamp_millis();
@@ -1402,7 +1383,6 @@ mod tests {
         assert_eq!(filtered.count, 1);
         assert_eq!(filtered.hits[0].document.id, "s1");
 
-        // Humans and organizations are searchable.
         let human = runtime
             .search(search_req("Staff"), CancellationToken::new())
             .unwrap()
@@ -1421,7 +1401,6 @@ mod tests {
         assert_eq!(org.hits[0].document.id, "o1");
         assert_eq!(org.hits[0].document.doc_type, "organization");
 
-        // Zero limit returns count without panicking.
         let zero = runtime
             .search(
                 SearchRequest {
@@ -1437,7 +1416,6 @@ mod tests {
         assert_eq!(zero.count, 1);
         assert!(zero.hits.is_empty());
 
-        // Soft-deleting removes the entity from the index.
         exec(
             &runtime,
             "UPDATE humans SET deleted_at = '2026-03-01T00:00:00.000Z' WHERE id = 'h1'",
@@ -1452,8 +1430,6 @@ mod tests {
             .unwrap();
         assert_eq!(gone.count, 0);
 
-        // Shut down and immediately re-open the same profile; Tantivy's writer lock must already
-        // be released before ProfileLease drops, and the persisted index must stay intact.
         runtime.shutdown().await.unwrap();
 
         let (reopened, ready) = RuntimeHandle::start_with(
@@ -1557,7 +1533,6 @@ mod tests {
             .unwrap();
         assert_eq!(before_lock.count, 1);
 
-        // Lock the already-indexed session without forcing an index sync.
         exec(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's1'").await;
 
         let pending_dirty: i64 = runtime
@@ -1649,7 +1624,6 @@ mod tests {
         runtime.sync_search().unwrap().receive().await.unwrap();
         runtime.shutdown().await.unwrap();
 
-        // Corrupt meta.json while keeping schema_version current and a sibling vault file intact.
         let keep_file = vault.join("keep.txt");
         std::fs::write(&keep_file, "preserve me").unwrap();
         let index_dir = vault.join(DEFAULT_INDEX_PATH);
@@ -1712,7 +1686,6 @@ mod tests {
         .await;
         runtime.sync_search().unwrap().receive().await.unwrap();
 
-        // 1. Body-only query: lock s1 after Tantivy finishes with the stale unlocked snapshot.
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         runtime
@@ -1747,8 +1720,6 @@ mod tests {
         assert_eq!(body_result.hits.len(), 1);
         assert_eq!(body_result.hits[0].document.id, "s2");
 
-        // 2. Title query: unlock s1, then lock it mid-search. The rerun must preserve the title
-        // hit while stripping body content and content snippets.
         exec(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's1'").await;
         runtime.sync_search().unwrap().receive().await.unwrap();
 
@@ -1853,8 +1824,6 @@ mod tests {
         }
         assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES);
 
-        // Cancel every in-flight blocking search: callers return Cancelled promptly, while the
-        // blocking tasks keep their permits until they exit.
         for token in tokens {
             token.cancel();
         }
@@ -1865,8 +1834,6 @@ mod tests {
             ));
         }
 
-        // A queued search while all permits are still held must wait without spawning a third
-        // blocking Tantivy task, and cancelling it must exit without ever entering blocking work.
         let queued_token = CancellationToken::new();
         let queued_reply = runtime
             .search(search_req("Latency"), queued_token.clone())
@@ -1880,7 +1847,6 @@ mod tests {
         ));
         assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES);
 
-        // Once the older blocking tasks finish, a new search acquires a permit and succeeds.
         for tx in releases {
             let _ = tx.send(());
         }

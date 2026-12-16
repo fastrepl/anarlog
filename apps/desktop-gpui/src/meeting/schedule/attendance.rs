@@ -1,6 +1,3 @@
-//! Shipping's attendance snapshot (`services/calendar/attendance.ts`) and the decision whether
-//! a scheduled meeting may start automatically (`stt/scheduled-meeting-attendance.ts`).
-
 use anlg_calendar_interface::EventAttendance;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
@@ -70,7 +67,6 @@ impl Decision {
     }
 }
 
-/// The JSON stored in `events.attendance_json` for an event fetched at `observed_at`.
 pub fn snapshot_json(attendance: &EventAttendance, observed_at: DateTime<Utc>) -> Option<String> {
     let mut value = serde_json::to_value(attendance).ok()?;
     let object = value.as_object_mut()?;
@@ -84,8 +80,6 @@ pub fn snapshot_json(attendance: &EventAttendance, observed_at: DateTime<Utc>) -
     Some(value.to_string())
 }
 
-/// Shipping's `decideAutomaticMeetingAttendance`: only a fresh snapshot where the user
-/// organizes or accepted, and not everyone else declined, allows an automatic start.
 pub fn decide(attendance_json: Option<&str>, now_ms: i64) -> Decision {
     let raw = attendance_json.filter(|json| !json.is_empty());
     let Some(snapshot) = raw

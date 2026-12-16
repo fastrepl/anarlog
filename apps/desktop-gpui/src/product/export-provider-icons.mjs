@@ -1,11 +1,4 @@
 import * as icons from "@lobehub/icons";
-// Renders the @lobehub/icons provider logos shipping shows in AI settings (`ProviderLobeIcon` in
-// apps/desktop/src/settings/ai/shared) to SVGs: the color variant when there is one, the brand
-// color unless it is black or white, else `currentColor` so the app tints it. The package needs
-// a bundler; from the repository root with dependencies installed:
-// NODE_PATH=apps/desktop/node_modules npx esbuild apps/desktop-gpui/src/product/export-provider-icons.mjs \
-//   --bundle --platform=node --format=cjs --outfile=/tmp/provider-icons.cjs
-// node /tmp/provider-icons.cjs apps/desktop-gpui/src/product/icons/providers
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import React from "react";

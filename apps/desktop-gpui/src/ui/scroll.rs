@@ -2,9 +2,6 @@ use gpui::{Pixels, ScrollEvent, ScrollHandle, Window, point, px};
 
 const ANCHOR_TOLERANCE: Pixels = px(1.);
 
-/// Bottom-anchored scroll state matching CSS `overflow-anchor`: follows newly appended
-/// content while pinned to the bottom anchor, releases immediately on upward user scroll,
-/// and re-pins when scrolling back to the bottom or jumping to recent content.
 pub struct BottomAnchor {
     handle: ScrollHandle,
     pinned: bool,
@@ -74,16 +71,12 @@ impl BottomAnchor {
         }
     }
 
-    /// Requests a frame-end scroll-to-bottom while following and pinned so newly grown
-    /// content stays anchored in the same layout pass.
     pub fn sync_render(&self, follow: bool) {
         if follow && self.pinned {
             self.handle.scroll_to_bottom();
         }
     }
 
-    /// Matches GPUI's `paint_scroll_listener` on vertical-only scrollers, falling back to
-    /// horizontal wheel delta when the vertical delta is zero.
     pub fn vertical_delta(event: &ScrollEvent, window: &Window) -> Pixels {
         let delta = event.delta.pixel_delta(window.line_height());
         if delta.y != px(0.) { delta.y } else { delta.x }
@@ -98,9 +91,6 @@ impl BottomAnchor {
         if delta_y == px(0.) || self.handle.max_offset().y <= px(0.) {
             return false;
         }
-        // GPUI's `paint_scroll_listener` applies `delta` before element `.on_scroll` listeners
-        // run during the bubble phase: positive `delta_y` scrolled up toward `0`, negative
-        // `delta_y` scrolled down toward `-max_offset.y`.
         let next = if delta_y > px(0.) {
             false
         } else {
@@ -185,7 +175,6 @@ mod tests {
             assert!(!view.anchor.is_at_bottom());
         });
 
-        // Scrolling partway down does not re-pin before reaching the bottom anchor.
         cx.simulate_event(ScrollEvent {
             position: point(px(50.), px(50.)),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
@@ -196,7 +185,6 @@ mod tests {
             assert!(!view.anchor.is_pinned());
         });
 
-        // Scrolling all the way down to the bottom re-pins.
         cx.simulate_event(ScrollEvent {
             position: point(px(50.), px(50.)),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20.))),
@@ -275,11 +263,9 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         view.update(cx, |view, _| {
-            // Item 9 (last 50px row) is fully visible at the bottom, so following stays active.
             assert!(!view.anchor.scroll_to_item(9));
             assert!(view.anchor.is_pinned());
 
-            // Item 0 is above the viewport, so scrolling to reveal it detaches following.
             assert!(view.anchor.scroll_to_item(0));
             assert!(!view.anchor.is_pinned());
         });

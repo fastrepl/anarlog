@@ -1,6 +1,3 @@
-//! Recurring-series default summary template picker, shared by the calendar event popover and
-//! the open note's Meeting info panel.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
@@ -23,7 +20,6 @@ use crate::ui::{
 
 const LIST_PADDING: Pixels = px(8.);
 
-/// Returns the series' active default template if it still exists in `library`.
 pub fn resolve_series_template<'a>(
     rules: &SeriesRules,
     library: &'a Library,
@@ -48,7 +44,6 @@ pub fn load(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Arc<Librar
 }
 
 pub enum SeriesTemplatePickerEvent {
-    /// `None` clears the series override ("Default (Auto)"); `Some(id)` selects that template.
     Choose(Option<Arc<str>>),
     SeeAll,
     Dismiss,
@@ -110,7 +105,6 @@ impl SeriesTemplatePicker {
         }
     }
 
-    /// Resets the search for a series whose saved template rule is `current` and reloads templates.
     pub fn open(
         &mut self,
         current: Option<Arc<str>>,
@@ -235,7 +229,6 @@ impl SeriesTemplatePicker {
         match event.keystroke.key.as_str() {
             "up" => self.step(false, cx),
             "down" => self.step(true, cx),
-            // Escape also reaches the owner, which may close more than the picker.
             "escape" => return cx.emit(SeriesTemplatePickerEvent::Dismiss),
             _ => return,
         }

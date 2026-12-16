@@ -7,7 +7,6 @@ macro_rules! icons {
     };
 }
 
-// Regenerate Hugeicons with `node apps/desktop-gpui/src/product/sharing/export-icons.mjs`.
 // SlackLogo is the multicolor `logos:slack-icon` that shipping loads through Iconify.
 icons!(
     "AddTeamIcon",

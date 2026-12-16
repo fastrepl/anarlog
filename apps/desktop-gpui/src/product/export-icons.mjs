@@ -1,5 +1,3 @@
-// Exports the settings and onboarding Hugeicons (the same icons shipping uses) as SVGs.
-// node apps/desktop-gpui/src/product/export-icons.mjs
 import {
   AlertCircleIcon,
   ArrowDown01Icon,
@@ -120,7 +118,6 @@ for (const [name, data] of Object.entries({
           .join(" ")} />`,
     )
     .join("");
-  // `weight="bold"` icons use a 2px stroke instead of the regular 1.5px.
   for (const [suffix, width] of BOLD.has(name)
     ? [
         ["", 1.5],
