@@ -426,6 +426,17 @@ impl Toasts {
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
+        if let Some(index) = self
+            .items
+            .iter()
+            .position(|item| item.toast.id == id && item.automatic())
+        {
+            self.items.remove(index);
+            if self.items.is_empty() {
+                self.hovered = false;
+            }
+            return true;
+        }
         match self
             .items
             .iter_mut()
@@ -456,7 +467,12 @@ impl Toasts {
         true
     }
 
+    #[cfg(test)]
     fn expire(&mut self, now: Instant) -> Vec<TimeoutHandler> {
+        self.expire_at(now, now)
+    }
+
+    fn expire_at(&mut self, now: Instant, automatic_now: Instant) -> Vec<TimeoutHandler> {
         let mut timed_out = Vec::new();
         for item in self
             .items
@@ -464,6 +480,11 @@ impl Toasts {
             .filter(|item| item.leaving.is_none() && !item.submitted)
         {
             let filled = item.countdown().and_then(|countdown| {
+                let now = if countdown.automatic {
+                    automatic_now
+                } else {
+                    now
+                };
                 item.counting
                     .filter(|started| now >= *started + countdown.duration)
                     .map(|_| countdown.handler.clone())
@@ -506,7 +527,7 @@ impl Toasts {
                     .timer(Duration::from_millis(100))
                     .await;
                 let Ok((busy, timed_out)) = this.update(cx, |this, cx| {
-                    let timed_out = this.expire(cx.background_executor().now());
+                    let timed_out = this.expire_at(Instant::now(), cx.background_executor().now());
                     cx.notify();
                     let busy = this.busy();
                     if !busy {
@@ -734,6 +755,11 @@ impl Toasts {
                     .counting
                     .zip(item.countdown())
                     .map(|(started, countdown)| {
+                        let now = if countdown.automatic {
+                            cx.background_executor().now()
+                        } else {
+                            now
+                        };
                         let elapsed = now
                             .saturating_duration_since(started)
                             .min(countdown.duration);
@@ -957,13 +983,13 @@ impl Toasts {
 
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = cx.background_executor().now();
+        let now = Instant::now();
         if let Some(item) = self.items.last_mut()
             && item.automatic()
             && item.leaving.is_none()
             && item.counting.is_none()
         {
-            item.counting = Some(now);
+            item.counting = Some(cx.background_executor().now());
             self.watch(cx);
         }
         let start = self.items.len().saturating_sub(VISIBLE);

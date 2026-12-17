@@ -34,6 +34,17 @@ struct CountdownClock {
     steady: Instant,
 }
 
+struct Verification {
+    deadline: Instant,
+    eligible: bool,
+}
+
+impl Verification {
+    fn at_commit(&self, now: Instant) -> Option<bool> {
+        (now < self.deadline).then_some(self.eligible)
+    }
+}
+
 impl CountdownClock {
     fn start() -> Self {
         Self {
@@ -131,27 +142,39 @@ impl Target {
         clock: &CountdownClock,
         cx: &AsyncApp,
     ) -> bool {
-        let deadline = cx.background_executor().now() + COUNTDOWN + Duration::from_secs(1);
-        while clock.uninterrupted() && cx.background_executor().now() <= deadline {
-            let delay = cx.background_executor().timer(Duration::from_millis(500));
-            match select(presses.next(), delay).await {
-                Either::Left((start, _)) => {
-                    return start.is_some()
-                        && clock.uninterrupted()
-                        && cx.background_executor().now() <= deadline;
-                }
-                Either::Right(_) => {
-                    let platform = self.platform.clone();
-                    if !cx
-                        .background_spawn(async move { platform.screen_unlocked() })
-                        .await
-                    {
-                        return false;
-                    }
+        let limit = COUNTDOWN + Duration::from_secs(1);
+        let deadline = cx.background_executor().now() + limit;
+        let monitor = async {
+            while clock.uninterrupted() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let platform = self.platform.clone();
+                if !cx
+                    .background_spawn(async move { platform.screen_unlocked() })
+                    .await
+                {
+                    break;
                 }
             }
-        }
-        false
+        };
+        let monitor = std::pin::pin!(monitor);
+        let stop = select(monitor, cx.background_executor().timer(limit));
+        matches!(
+            select(presses.next(), stop).await,
+            Either::Left((Some(()), _))
+        ) && clock.uninterrupted()
+            && cx.background_executor().now() <= deadline
+    }
+
+    async fn verify(self: &Arc<Self>, cx: &AsyncApp) -> Verification {
+        let deadline = cx.background_executor().now() + VERIFY_TIMEOUT;
+        let timeout = cx.background_executor().timer(VERIFY_TIMEOUT);
+        let eligible = matches!(
+            select(std::pin::pin!(self.checked(cx)), timeout).await,
+            Either::Left((true, _))
+        );
+        Verification { deadline, eligible }
     }
 }
 
@@ -320,14 +343,10 @@ impl ApplicationView {
                     })
                     .unwrap_or(false);
             let clock = CountdownClock::start();
-            let record = if shown && target.countdown(presses, &clock, cx).await {
-                let timeout = cx.background_executor().timer(VERIFY_TIMEOUT);
-                match select(std::pin::pin!(target.checked(cx)), timeout).await {
-                    Either::Left((valid, _)) => Some(valid),
-                    Either::Right(_) => None,
-                }
+            let verification = if shown && target.countdown(presses, &clock, cx).await {
+                Some(target.verify(cx).await)
             } else {
-                Some(false)
+                None
             };
             _ = cx.update_window(window, |_, window, cx| {
                 this.update(cx, |view, cx| {
@@ -345,9 +364,10 @@ impl ApplicationView {
                         && clock.uninterrupted()
                         && view.reminder_valid(&target, cx);
                     view.cancel_recording_reminder(cx);
-                    if !actionable {
+                    let Some(verification) = verification.filter(|_| actionable) else {
                         return;
-                    }
+                    };
+                    let record = verification.at_commit(cx.background_executor().now());
                     if record == Some(true) {
                         view.automation.update(cx, |automation, cx| {
                             automation.bind_triggers(&target.session, vec![target.app.clone()], cx)
@@ -380,6 +400,17 @@ mod tests {
     use super::*;
     use crate::meeting::automation::tests::Recorder;
     use futures::executor::block_on;
+
+    #[gpui::test]
+    fn a_stalled_foreground_cannot_commit_an_expired_positive_check(cx: &mut gpui::TestAppContext) {
+        let verified = Verification {
+            deadline: cx.executor().now() + VERIFY_TIMEOUT,
+            eligible: true,
+        };
+        assert_eq!(verified.at_commit(cx.executor().now()), Some(true));
+        cx.executor().advance_clock(VERIFY_TIMEOUT);
+        assert_eq!(verified.at_commit(cx.executor().now()), None);
+    }
 
     #[test]
     fn suspend_invalidates_a_countdown_even_when_focus_and_mic_did_not_change() {
