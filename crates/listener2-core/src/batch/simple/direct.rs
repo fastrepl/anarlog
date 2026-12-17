@@ -360,8 +360,10 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
 pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
+    let mut timing_sources = Vec::with_capacity(responses.len());
 
     for (index, response) in responses.into_iter().enumerate() {
+        timing_sources.push(response.metadata["timing_source"].clone());
         if metadata.is_null() {
             metadata = response.metadata;
         }
@@ -395,6 +397,9 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         metadata = serde_json::json!({});
     }
     metadata[CHANNEL_SPLIT_METADATA_KEY] = serde_json::Value::Bool(true);
+    if timing_sources.iter().any(serde_json::Value::is_string) {
+        metadata["timing_sources_by_channel"] = timing_sources.into();
+    }
 
     Response {
         metadata,

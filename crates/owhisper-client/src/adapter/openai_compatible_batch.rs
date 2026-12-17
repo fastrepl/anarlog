@@ -184,6 +184,7 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
         segments,
     } = payload;
 
+    let mut metadata = serde_json::json!({ "provider": provider });
     let mut words = if top_level_words.is_empty() {
         segments
             .iter()
@@ -191,6 +192,7 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
                 if !segment.words.is_empty() {
                     segment.words.clone()
                 } else if provider == "scaleway" {
+                    metadata["timing_source"] = "provider_segment_interpolated".into();
                     super::MetaAdapter::word_spans(&segment.text, segment.start, segment.end)
                         .into_iter()
                         .map(|(word, start, end)| CompatibleWord {
@@ -215,6 +217,14 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
     } else {
         top_level_words
     };
+    if provider == "scaleway" && metadata["timing_source"].is_null() {
+        metadata["timing_source"] = if words.is_empty() {
+            "synthetic_text"
+        } else {
+            "provider_word"
+        }
+        .into();
+    }
 
     for word in &mut words {
         if word.speaker.is_some() {
@@ -239,7 +249,7 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
     };
 
     Response {
-        metadata: serde_json::json!({ "provider": provider }),
+        metadata,
         results: Results {
             channels: vec![Channel {
                 alternatives: vec![Alternatives {
@@ -271,6 +281,21 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaleway_keeps_native_word_timings_when_available() {
+        let payload = serde_json::from_value(serde_json::json!({
+            "text": "New York",
+            "segments": [{"text": "New York", "start": 0.0, "end": 4.0}],
+            "words": [{"word": "New York", "start": 0.3, "end": 2.9}]
+        }))
+        .unwrap();
+        let response = convert_response("scaleway", payload);
+        let words = &response.results.channels[0].alternatives[0].words;
+        assert_eq!(response.metadata["timing_source"], "provider_word");
+        assert_eq!(words.len(), 1);
+        assert_eq!((words[0].start, words[0].end), (0.3, 2.9));
+    }
 
     #[test]
     fn converts_word_and_segment_response_shapes() {

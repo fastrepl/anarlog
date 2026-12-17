@@ -1162,12 +1162,16 @@ fn merges_channel_responses_onto_their_recorded_channels() {
         },
     };
 
-    let merged = merge_channel_responses(vec![
-        response("mic", None, 0),
-        // A diarizing provider reports the mixed-capture channel.
-        response("system", Some(1), 2),
-    ]);
+    let mut mic = response("mic", None, 0);
+    mic.metadata["timing_source"] = "provider_word".into();
+    let mut system = response("system", Some(1), 2);
+    system.metadata["timing_source"] = "provider_segment_interpolated".into();
+    let merged = merge_channel_responses(vec![mic, system]);
 
+    assert_eq!(
+        merged.metadata["timing_sources_by_channel"],
+        serde_json::json!(["provider_word", "provider_segment_interpolated"])
+    );
     assert_eq!(merged.results.channels.len(), 2);
     assert_eq!(merged.metadata["provider"], "groq");
     assert_eq!(merged.metadata[CHANNEL_SPLIT_METADATA_KEY], true);

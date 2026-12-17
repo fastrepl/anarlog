@@ -185,7 +185,9 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     )
     .unwrap_or(true);
     let supported = target.is_some() && languages_supported;
-    let fallback = if setup == Some(Setup::Provider) {
+    let fallback = if supported {
+        None
+    } else if setup == Some(Setup::Provider) {
         // Without a provider choice, only an engine already on this device that handles the
         // languages may run, as when Record starts: never Pro cloud, and never a download.
         services

@@ -253,6 +253,9 @@ async fn uses_hosted_llm(
     preferences: &crate::meeting::config::Preferences,
 ) -> bool {
     let provider = preferences.text("current_llm_provider");
+    if provider == "scaleway" {
+        return false;
+    }
     if provider.is_empty() || preferences.text("current_llm_model").is_empty() {
         return true;
     }
@@ -4377,8 +4380,8 @@ impl ProviderView {
                         .when(id == "scaleway", |view| {
                             view.child(controls::description(
                                 match self.kind {
-                                    ProviderKind::Stt => "Your API key connects directly to Scaleway (api.scaleway.ai) to list models. After recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
-                                    ProviderKind::Llm => "Your API key connects directly to Scaleway (api.scaleway.ai) to list models. For chat and summaries, Scaleway receives your messages and selected note or transcript context.",
+                                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. After recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
                                 },
                                 colors,
                             ))
@@ -7249,6 +7252,37 @@ mod tests {
                 .statements(ProviderKind::Llm, "local", "fixture", "", false)
                 .is_err()
         );
+    }
+
+    #[gpui::test]
+    fn paid_defaults_keep_scaleway_when_the_keyring_is_unavailable(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.draft = Some("scaleway");
+            view.model.update(cx, |input, cx| {
+                input.set_text("llama-3.3-70b-instruct".into(), cx);
+            });
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        let mut services = fixture.services.clone();
+        services.secret =
+            std::sync::Arc::new(|_, _| Box::pin(async { Err(failure("Keyring locked")) }));
+        futures::executor::block_on(configure_paid(&services, "account", false)).unwrap();
+        assert_eq!(
+            fixture.setting("current_stt_provider").as_deref(),
+            Some("anarlog")
+        );
+        assert_eq!(
+            fixture.setting("current_llm_provider").as_deref(),
+            Some("scaleway")
+        );
+        assert_eq!(
+            fixture.setting("current_llm_model").as_deref(),
+            Some("llama-3.3-70b-instruct")
+        );
+        fixture.shutdown();
     }
 
     #[gpui::test]

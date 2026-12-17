@@ -74,25 +74,35 @@ impl ScalewayAdapter {
         params: &ListenParams,
         path: &Path,
     ) -> Result<owhisper_interface::batch::Response, Error> {
-        transcribe(
-            client,
-            api_base,
-            api_key,
-            params,
-            path,
-            OpenAICompatibleBatchConfig {
-                provider: "scaleway",
-                default_api_base: Self::API_BASE,
-                default_model: "whisper-large-v3",
-                transcription_path: "audio/transcriptions",
-                response_format: Some("verbose_json"),
-                timestamp_field: Some("timestamp_granularities[]"),
-                include_language: true,
-                include_prompt: true,
-            },
-        )
-        .await
-        .map_err(|error| match error {
+        let send = |format| {
+            transcribe(
+                client,
+                api_base,
+                api_key,
+                params,
+                path,
+                OpenAICompatibleBatchConfig {
+                    provider: "scaleway",
+                    default_api_base: Self::API_BASE,
+                    default_model: "whisper-large-v3",
+                    transcription_path: "audio/transcriptions",
+                    response_format: Some(format),
+                    timestamp_field: None,
+                    include_language: true,
+                    include_prompt: true,
+                },
+            )
+        };
+        let response = match send("verbose_json").await {
+            Err(Error::UnexpectedStatus { status, body })
+                if matches!(status.as_u16(), 400 | 422)
+                    && (body.contains("response_format") || body.contains("verbose_json")) =>
+            {
+                send("json").await
+            }
+            response => response,
+        };
+        response.map_err(|error| match error {
             Error::UnexpectedStatus { status, .. } => Error::UnexpectedStatus {
                 status,
                 body: "Scaleway transcription failed.".into(),
@@ -152,6 +162,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn falls_back_to_plain_text_timing_only_on_format_rejection() {
+        let server = MockServer::start().await;
+        let format_is = |format: &'static str| {
+            move |request: &wiremock::Request| {
+                String::from_utf8_lossy(&request.body).contains(&format!("\r\n\r\n{format}\r\n"))
+            }
+        };
+        Mock::given(method("POST"))
+            .and(format_is("verbose_json"))
+            .respond_with(ResponseTemplate::new(422).set_body_string("Unsupported response_format"))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(format_is("json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"text": "Hello"})),
+            )
+            .mount(&server)
+            .await;
+        let response = ScalewayAdapter::upload(
+            &crate::http_client::create_client(),
+            &server.uri(),
+            "test-key",
+            &ListenParams::default(),
+            Path::new(anlg_data::english_1::AUDIO_PATH),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.metadata["timing_source"], "synthetic_text");
+        assert_eq!(
+            response.results.channels[0].alternatives[0].transcript,
+            "Hello"
+        );
+    }
+
+    #[tokio::test]
     async fn spreads_segment_timings_into_words_when_scaleway_returns_none() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -202,10 +248,14 @@ mod tests {
         let body = String::from_utf8_lossy(&requests[0].body);
         assert!(body.contains("whisper-large-v3"));
         assert!(body.contains("verbose_json"));
-        assert!(body.contains("name=\"timestamp_granularities[]\""));
+        assert!(!body.contains("name=\"timestamp_granularities[]\""));
         assert!(body.contains("name=\"language\""));
         assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, Scaleway"));
 
+        assert_eq!(
+            response.metadata["timing_source"],
+            "provider_segment_interpolated"
+        );
         let alternative = &response.results.channels[0].alternatives[0];
         assert_eq!(
             alternative.transcript,
