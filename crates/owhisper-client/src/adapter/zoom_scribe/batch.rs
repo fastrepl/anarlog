@@ -52,6 +52,7 @@ impl BatchSttAdapter for ZoomScribeAdapter {
         file_path: P,
     ) -> BatchFuture<'a> {
         Box::pin(async move {
+            Self::require_key(key)?;
             let config = config(params, false)?;
             if !(1..=2).contains(&params.channels) {
                 return Err(Error::provider_configuration(

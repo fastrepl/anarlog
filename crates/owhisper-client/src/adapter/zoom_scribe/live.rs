@@ -9,9 +9,11 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
     fn validate_configuration(
         &self,
         base: &str,
+        key: Option<&str>,
         params: &ListenParams,
         channels: u8,
     ) -> Result<(), crate::Error> {
+        Self::require_key(key.unwrap_or_default())?;
         endpoint(base, "live")?;
         config(params, true)?;
         if channels != 1 {

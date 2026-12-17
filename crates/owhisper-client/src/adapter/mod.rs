@@ -187,6 +187,7 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
     fn validate_configuration(
         &self,
         _api_base: &str,
+        _api_key: Option<&str>,
         _params: &ListenParams,
         _channels: u8,
     ) -> Result<(), Error> {

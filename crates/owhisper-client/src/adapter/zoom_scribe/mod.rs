@@ -43,6 +43,16 @@ pub struct ZoomScribeAdapter {
 }
 
 impl ZoomScribeAdapter {
+    fn require_key(key: &str) -> Result<(), Error> {
+        if key.trim().is_empty() {
+            return Err(Error::provider_configuration(
+                "zoom_scribe",
+                "Set a Zoom AI Services API key before transcribing.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn transcription_languages(
         model: Option<&str>,
         app_languages: &[Language],

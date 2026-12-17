@@ -109,7 +109,12 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         params: &ListenParams,
         channels: u8,
     ) -> Result<anlg_ws_client::client::ClientRequestBuilder, crate::Error> {
-        adapter.validate_configuration(self.get_api_base(), params, channels)?;
+        adapter.validate_configuration(
+            self.get_api_base(),
+            self.api_key.as_deref(),
+            params,
+            channels,
+        )?;
         if let Some(rate) = adapter.required_sample_rate()
             && params.sample_rate != rate
         {

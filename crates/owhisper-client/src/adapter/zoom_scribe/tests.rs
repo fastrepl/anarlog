@@ -211,12 +211,40 @@ async fn zoom_scribe_rejects_invalid_live_configuration_before_connecting() {
             ListenClient::builder()
                 .adapter::<ZoomScribeAdapter>()
                 .api_base(base)
+                .api_key("test-key")
                 .params(params)
                 .build_single()
                 .await
                 .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn zoom_scribe_requires_a_key_before_live_or_batch_requests() {
+    let server = wiremock::MockServer::start().await;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"RIFF\0\0\0\0WAVE").unwrap();
+    let live = ListenClient::builder()
+        .adapter::<ZoomScribeAdapter>()
+        .api_base(server.uri())
+        .build_single()
+        .await;
+    assert!(matches!(
+        live,
+        Err(crate::Error::ProviderConfiguration { .. })
+    ));
+    let batch = BatchClient::<ZoomScribeAdapter>::builder()
+        .api_base(server.uri())
+        .api_key("  ")
+        .build()
+        .transcribe_file(file.path())
+        .await;
+    assert!(matches!(
+        batch,
+        Err(crate::Error::ProviderConfiguration { .. })
+    ));
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
