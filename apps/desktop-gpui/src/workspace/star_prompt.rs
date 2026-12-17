@@ -258,7 +258,7 @@ impl WorkspaceView {
                             div()
                                 .text_sm()
                                 .line_height(px(20.))
-                                .font_weight(MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .text_color(colors.foreground)
                                 .child(title.text),
                         )

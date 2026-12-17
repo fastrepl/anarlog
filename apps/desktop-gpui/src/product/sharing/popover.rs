@@ -6,9 +6,8 @@ use std::{
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity,
-    EventEmitter, FocusHandle, FontWeight, Hsla, Pixels, Render, SharedString, Stateful,
-    Subscription, Task, Transformation, Window, anchored, canvas, deferred, div, percentage,
-    prelude::*, px, svg,
+    EventEmitter, FocusHandle, Hsla, Pixels, Render, SharedString, Stateful, Subscription, Task,
+    Transformation, Window, anchored, canvas, deferred, div, percentage, prelude::*, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -937,7 +936,7 @@ fn small_label(text: impl Into<SharedString>, colors: Theme) -> Div {
         .px(px(6.))
         .text_size(px(10.))
         .line_height(px(15.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .text_color(colors.muted_foreground)
         .child(text.into())
 }
@@ -1139,7 +1138,7 @@ impl SharePopover {
                         .mt_3()
                         .text_sm()
                         .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font(crate::ui::theme::heading_font())
                         .child(i18n::t("Share notes with others", cx)),
                 )
                 .child(
@@ -1300,7 +1299,7 @@ impl SharePopover {
                         div()
                             .text_sm()
                             .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(i18n::t("Sign in to share", cx)),
                     )
                     .child(
@@ -2019,7 +2018,7 @@ impl SharePopover {
                         div()
                             .text_xs()
                             .line_height(px(16.))
-                            .font_weight(crate::ui::theme::MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .child(title),
                     ),
             )
@@ -2517,7 +2516,7 @@ impl SharePopover {
                                 div()
                                     .text_xs()
                                     .line_height(px(16.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .child(i18n::t("Sharing paused to protect your edits", cx)),
                             )
                             .child(

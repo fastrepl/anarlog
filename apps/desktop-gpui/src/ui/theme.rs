@@ -59,13 +59,17 @@ impl Global for UiFonts {}
 
 impl UiFonts {
     pub fn init(cx: &mut App) {
+        let text_system = cx.text_system();
+        let heading = include_bytes!("../../assets/fonts/GeistMono-Medium.ttf");
+        if let Err(error) = text_system.add_fonts(vec![std::borrow::Cow::Borrowed(heading)]) {
+            tracing::warn!(%error, "could not load the heading font");
+        }
         let fonts = if cfg!(target_os = "macos") {
             Self {
                 sans: ".SystemUIFont".into(),
                 mono: ".AppleSystemUIFontMonospaced".into(),
             }
         } else {
-            let text_system = cx.text_system();
             Self {
                 sans: resolve_family(
                     text_system,
@@ -132,6 +136,13 @@ pub fn system_font(cx: &App) -> SharedString {
 
 pub fn monospace_font(cx: &App) -> SharedString {
     cx.global::<UiFonts>().mono.clone()
+}
+
+pub fn heading_font() -> gpui::Font {
+    gpui::Font {
+        weight: FontWeight::MEDIUM,
+        ..font("Geist Mono")
+    }
 }
 
 pub fn is_dark(window: &Window) -> bool {

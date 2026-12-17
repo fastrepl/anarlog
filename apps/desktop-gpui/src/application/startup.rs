@@ -323,7 +323,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                 .id("startup-title")
                                 .a11y_heading(title, 1)
                                 .text_size(px(16.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font(crate::ui::theme::heading_font())
                                 .child(title),
                         )
                     })

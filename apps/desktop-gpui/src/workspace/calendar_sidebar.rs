@@ -10,9 +10,9 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Transformation, Window, div,
-    img, percentage, prelude::*, px, radians, rgb, svg,
+    Animation, AnimationExt, App, Context, Entity, EventEmitter, Hsla, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, SharedString, Subscription, Transformation, Window, div, img,
+    percentage, prelude::*, px, radians, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -1251,7 +1251,7 @@ impl CalendarSidebar {
                     .truncate()
                     .text_xs()
                     .line_height(px(16.))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
                     .child(SharedString::from(group.source.clone())),
             )
@@ -1364,12 +1364,11 @@ impl CalendarSidebar {
         );
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let open_settings = crate::i18n::t_resolved("Open Settings", cx);
-        let text = |weight: FontWeight, content: SharedString| {
+        let text = |content: SharedString| {
             div()
                 .w_full()
                 .text_center()
                 .text_size(px(13.))
-                .font_weight(weight)
                 .text_color(colors.foreground)
                 .child(content)
         };
@@ -1391,12 +1390,12 @@ impl CalendarSidebar {
                             .items_center()
                             .gap_2()
                             .child(
-                                text(FontWeight::SEMIBOLD, SharedString::new_static(title.text))
+                                text(SharedString::new_static(title.text))
+                                    .font(crate::ui::theme::heading_font())
                                     .line_height(px(20.)),
                             )
                             .child(
-                                text(FontWeight::NORMAL, SharedString::new_static(body))
-                                    .line_height(px(13. * 1.36)),
+                                text(SharedString::new_static(body)).line_height(px(13. * 1.36)),
                             ),
                     )
                     .child(

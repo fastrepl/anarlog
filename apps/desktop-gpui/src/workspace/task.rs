@@ -443,7 +443,7 @@ impl TaskView {
                         div()
                             .text_xl()
                             .line_height(px(27.5))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(issue.title.clone())
                             .child(
                                 div()
@@ -577,7 +577,7 @@ impl TaskView {
                             .items_center()
                             .gap_2()
                             .text_sm()
-                            .font_weight(MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .text_color(muted)
                             .child(icon("product/Message01Icon.svg", 16., muted))
                             .child(format!("{} {}", comments.len(), plural(comments.len(), cx))),

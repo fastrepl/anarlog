@@ -171,7 +171,7 @@ impl Contacts {
                                 text_sm(div())
                                     .mb_4()
                                     .flex()
-                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .text_color(colors.muted_foreground)
                                     .child(crate::i18n::t("People", cx))
                                     .child(

@@ -3424,7 +3424,7 @@ impl ProviderView {
                                     .child(
                                         div()
                                             .text_sm()
-                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .font(crate::ui::theme::heading_font())
                                             .text_color(colors.foreground)
                                             .child(format!("{name} session expired")),
                                     )
@@ -4773,7 +4773,7 @@ impl ProviderView {
                                 .pt_2()
                                 .pb_1()
                                 .text_size(px(11.))
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .text_color(muted)
                                 .child("RECOMMENDED"),
                         )

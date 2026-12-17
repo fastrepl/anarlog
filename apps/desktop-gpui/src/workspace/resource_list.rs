@@ -343,7 +343,7 @@ pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div
         .pb_1()
         .text_xs()
         .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .text_color(colors.muted_foreground)
         .child(title.into())
 }
@@ -361,6 +361,7 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
             div()
                 .id("empty-list")
                 .a11y_text(message)
+                .font(crate::ui::theme::heading_font())
                 .text_sm()
                 .line_height(px(20.))
                 .child(message),

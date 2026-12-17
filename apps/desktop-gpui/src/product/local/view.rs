@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use gpui::{Context, EventEmitter, FontWeight, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, EventEmitter, Render, SharedString, Window, div, prelude::*, px};
 
 use crate::i18n;
 use crate::ui::a11y::Accessible;
@@ -483,7 +483,7 @@ impl LocalSettingsView {
                         .mb_3()
                         .text_xs()
                         .line_height(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font(crate::ui::theme::heading_font())
                         .text_color(colors.muted_foreground)
                         .child(title),
                 )
