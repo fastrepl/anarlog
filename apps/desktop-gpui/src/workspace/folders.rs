@@ -464,6 +464,16 @@ pub fn folder_tree(
     nodes
 }
 
+fn insert_folder(path: &str, expected: Option<u64>) -> TransactionStatement {
+    statement(
+        format!(
+            "INSERT INTO folders(id,path,created_at,updated_at) SELECT ?1,?2,{NOW},{NOW} WHERE NOT EXISTS(SELECT 1 FROM folders WHERE path=?2 AND deleted_at IS NULL)"
+        ),
+        vec![json!(Uuid::new_v4().to_string()), json!(path)],
+        expected,
+    )
+}
+
 async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
     let mut statements = Vec::new();
     let mut ancestor = String::new();
@@ -472,7 +482,7 @@ async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
             ancestor.push('/');
         }
         ancestor.push_str(segment);
-        statements.push(statement(format!("INSERT INTO folders(id,path,created_at,updated_at) SELECT ?,?,{NOW},{NOW} WHERE NOT EXISTS(SELECT 1 FROM folders WHERE path=? AND deleted_at IS NULL)"),vec![json!(Uuid::new_v4().to_string()),json!(ancestor),json!(ancestor)],None));
+        statements.push(insert_folder(&ancestor, None));
     }
     transaction(executor, statements).await?;
     let rows = executor
@@ -514,6 +524,97 @@ pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
             .create_folder(&path)
             .map_err(failure)?;
         Ok(path.into())
+    })
+}
+
+pub(super) fn valid_root_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['/', '\\', '\0', '\r', '\n'])
+        && Path::new(name).file_name() == Some(name.as_ref())
+        && validate_folder_path(name).is_some()
+}
+
+fn has_live_alias(
+    dir: &Path,
+    root: &Path,
+    names: &std::collections::HashSet<&str>,
+) -> Result<bool> {
+    let existing = same_file::Handle::from_path(dir).map_err(failure)?;
+    for name in names {
+        let live = root.join(name);
+        if live.is_dir() && same_file::Handle::from_path(live).map_err(failure)? == existing {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn create_root(
+    runtime: &RuntimeHandle,
+    name: Arc<str>,
+    suggested_base: Option<&'static str>,
+) -> Result<Reply<Arc<str>>> {
+    runtime.submit(move |services| async move {
+        let rows = services
+            .executor
+            .execute(ALL_PATHS_SQL.into(), vec![])
+            .await
+            .map_err(failure)?;
+        let names = rows
+            .iter()
+            .filter_map(|row| row["folder_path"].as_str()?.split(['/', '\\']).next())
+            .filter(|name| Path::new(name).file_name() == Some(name.as_ref()))
+            .collect::<std::collections::HashSet<_>>();
+        let used = names
+            .iter()
+            .map(|name| name.to_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        let root = services.vault.join("sessions");
+        std::fs::create_dir_all(&root).map_err(failure)?;
+        let alternatives =
+            (2..).map_while(|n| suggested_base.map(|base| Arc::<str>::from(format!("{base} {n}"))));
+        for path in std::iter::once(name).chain(alternatives) {
+            if !valid_root_name(&path) {
+                return Err(failure("Enter a valid folder name."));
+            }
+            if used.contains(&path.to_lowercase()) {
+                continue;
+            }
+            let dir = root.join(path.as_ref());
+            let created = match std::fs::create_dir(&dir) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let deleted = services
+                        .executor
+                        .execute(
+                            "SELECT 1 FROM folders WHERE path=? AND deleted_at IS NOT NULL LIMIT 1"
+                                .into(),
+                            vec![json!(path)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    if deleted.is_empty()
+                        || !dir.symlink_metadata().map_err(failure)?.is_dir()
+                        || std::fs::read_dir(&dir).map_err(failure)?.next().is_some()
+                        || has_live_alias(&dir, &root, &names)?
+                    {
+                        continue;
+                    }
+                    false
+                }
+                Err(error) => return Err(failure(error)),
+            };
+            if let Err(error) =
+                transaction(&services.executor, vec![insert_folder(&path, Some(1))]).await
+            {
+                if created {
+                    crate::log_err!(std::fs::remove_dir(dir));
+                }
+                return Err(error);
+            }
+            return Ok(path);
+        }
+        Err(ServiceError::Conflict)
     })
 }
 
@@ -639,6 +740,124 @@ pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_spelling_cannot_reclaim_another_live_folders_directory() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let original = "Café";
+            let alias = "Cafe\u{301}";
+            create(&runtime, original.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            delete(&runtime, original.into(), None)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let shared = directory.path().join("vault/sessions").join(alias).exists();
+            create(&runtime, alias.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let result = create_root(&runtime, original.into(), None)
+                .unwrap()
+                .receive()
+                .await;
+            if shared {
+                assert!(matches!(result, Err(ServiceError::Conflict)));
+            } else {
+                assert_eq!(&*result.unwrap(), original);
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_deleted_empty_folder_can_be_created_again_without_reusing_its_record() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let create = || create_root(&runtime, "Research".into(), None).unwrap();
+            create().receive().await.unwrap();
+            delete(&runtime, "Research".into(), None)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            create().receive().await.unwrap();
+            let rows = runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT deleted_at FROM folders WHERE path='Research'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row["deleted_at"].is_null())
+                    .count(),
+                1
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn sidebar_creation_reserves_distinct_names_before_the_tree_refreshes() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let create = || create_root(&runtime, "New folder".into(), Some("New folder")).unwrap();
+            let first = create();
+            let second = create();
+            assert_eq!(&*first.receive().await.unwrap(), "New folder");
+            assert_eq!(&*second.receive().await.unwrap(), "New folder 2");
+            let sessions = directory.path().join("vault/sessions");
+            assert!(sessions.join("New folder 2").is_dir());
+            std::fs::write(sessions.join("Blocked"), b"existing file").unwrap();
+            for name in ["new folder", "Blocked"] {
+                let reply = create_root(&runtime, name.into(), None).unwrap();
+                assert!(matches!(reply.receive().await, Err(ServiceError::Conflict)));
+            }
+            let list = crate::workspace::folder_picker::load(&runtime)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert!(!list.known("Blocked"));
+            assert_eq!(
+                std::fs::read(sessions.join("Blocked")).unwrap(),
+                b"existing file"
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
 
     #[test]
     fn folder_list_adds_ancestors_and_sorts_like_shipping() {

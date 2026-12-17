@@ -57,6 +57,8 @@ fn main() {
         light.keys().collect::<Vec<_>>(),
         night.keys().collect::<Vec<_>>()
     );
+    night.insert("primary".into(), night["foreground"].clone());
+    night.insert("primary_foreground".into(), night["background"].clone());
     let mut output = String::from("#[derive(Clone, Copy)]\npub struct Theme {\n");
     for key in light.keys() {
         output.push_str(&format!("pub {key}: gpui::Hsla,\n"));

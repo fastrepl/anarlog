@@ -84,7 +84,7 @@
     "pagefind": "^1.5.2",
     "tanstack-router-sitemap": "^1.0.13",
     "typescript": "^5.9.3",
-    "vite": "^8.1.6",
+    "vite": "^8.1.7",
     "wrangler": "4.129.0"
   }
 }

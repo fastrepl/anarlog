@@ -2021,7 +2021,7 @@ impl CalendarView {
                 .rounded(radius::FULL)
                 .truncate()
                 .bg(color)
-                .text_color(colors.primary_foreground)
+                .text_color(Theme::light().primary_foreground)
                 .child(title)
         } else {
             let marker = div()

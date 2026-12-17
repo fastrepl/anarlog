@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    controls,
+    controls::{self, section_title as heading},
     provider_catalog::{self, ProviderInfo},
 };
 use crate::ui::a11y::Accessible;
@@ -613,33 +613,6 @@ fn missing_field(
         Some("Enter an API key.")
     } else {
         None
-    }
-}
-
-/// Where the chosen provider's requests go, shown beside "Model". A provider whose
-/// endpoint is this computer, such as Ollama on its default port, runs on this device.
-fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
-    let loopback = || {
-        reqwest::Url::parse(base_url).is_ok_and(|url| match url.host() {
-            Some(url::Host::Domain(host)) => {
-                let host = host.trim_end_matches('.').to_ascii_lowercase();
-                host == "localhost" || host.ends_with(".localhost")
-            }
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => {
-                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-            }
-            None => false,
-        })
-    };
-    match provider {
-        "" => None,
-        "anarlog" => Some("Anarlog Cloud"),
-        "soniqo" | "apple_speech" | "local_file" | "local" | "apple_foundation" => {
-            Some("On this device")
-        }
-        _ if loopback() => Some("On this device"),
-        _ => Some("Your provider"),
     }
 }
 
@@ -5048,13 +5021,6 @@ impl Render for ProviderView {
                 reauth_banner.as_ref().map(|(id, _)| *id) != Some(flow.provider_id)
                     && !self.subscription_card_visible_and_expanded(flow.provider_id, cx)
             });
-        let heading = |text: &'static str| {
-            div()
-                .text_base()
-                .line_height(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
-        };
         let notice = |text: &'static str, cx: &mut Context<Self>| {
             let text = crate::i18n::t_resolved(text, cx);
             controls::lock_banner(text.text, &colors).a11y_language(text.locale)
@@ -5099,31 +5065,7 @@ impl Render for ProviderView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(heading(crate::i18n::t("Model", cx)))
-                                    .children(
-                                        runs_where(&provider, &self.stored_base(&provider)).map(
-                                            |label| {
-                                                let label = crate::i18n::t_resolved(label, cx);
-                                                div()
-                                                    .id("runs-where")
-                                                    .a11y_text(label.text)
-                                                    .a11y_language(label.locale)
-                                                    .px_2()
-                                                    .rounded(radius::FULL)
-                                                    .border_1()
-                                                    .border_color(colors.border)
-                                                    .text_xs()
-                                                    .text_color(colors.muted_foreground)
-                                                    .child(label.text)
-                                            },
-                                        ),
-                                    ),
-                            )
+                            .child(heading(crate::i18n::t("Model", cx)))
                             .when(provider_locked, |view| {
                                 view.child(controls::lock_note(
                                     "lock:model-being-used",
@@ -6138,46 +6080,6 @@ mod tests {
         assert!(cx.debug_bounds("model-file").is_some());
         drop(view);
         fixture.shutdown();
-    }
-
-    #[test]
-    fn where_a_provider_runs_follows_its_endpoint() {
-        for (provider, base_url, expected) in [
-            ("", "", None),
-            ("anarlog", "", Some("Anarlog Cloud")),
-            ("soniqo", "", Some("On this device")),
-            ("apple_foundation", "", Some("On this device")),
-            (
-                "ollama",
-                "http://127.0.0.1:11434/v1",
-                Some("On this device"),
-            ),
-            ("custom", "http://[::1]:8000/v1", Some("On this device")),
-            ("custom", "http://localhost:8000/v1", Some("On this device")),
-            (
-                "custom",
-                "http://[::ffff:127.0.0.1]:8000/v1",
-                Some("On this device"),
-            ),
-            (
-                "custom",
-                "http://[::ffff:192.168.1.20]:8000/v1",
-                Some("Your provider"),
-            ),
-            (
-                "ollama",
-                "http://192.168.1.20:11434/v1",
-                Some("Your provider"),
-            ),
-            ("openai", "https://api.openai.com/v1", Some("Your provider")),
-            ("custom", "not a url", Some("Your provider")),
-        ] {
-            assert_eq!(
-                runs_where(provider, base_url),
-                expected,
-                "{provider} {base_url}"
-            );
-        }
     }
 
     #[gpui::test]

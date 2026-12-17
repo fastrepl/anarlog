@@ -642,7 +642,7 @@ impl ChatView {
         let preview_style = markdown::Style {
             colors: Theme {
                 foreground: colors.muted_foreground,
-                ..*colors
+                ..style.colors
             },
             ..style.clone()
         };
