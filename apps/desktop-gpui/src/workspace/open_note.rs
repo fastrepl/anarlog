@@ -2553,6 +2553,9 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(session) = self.session_id().cloned() else {
+            return;
+        };
         let rows = self.tab_menu_items(&menu, cx);
         let items: Vec<_> = rows
             .iter()
@@ -2573,14 +2576,49 @@ impl NoteView {
             window,
             cx,
             move |this, index, _, cx| {
-                if let Some((msgid, ..)) = rows.get(index) {
-                    this.choose_tab_menu(chosen, msgid, cx);
+                if let Some((msgid, false, _)) = rows.get(index) {
+                    this.choose_native_tab_menu(&session, chosen, msgid, cx);
                 }
             },
         ) {
             self.tab_menu = Some((position, menu));
         }
         cx.notify();
+    }
+
+    fn choose_native_tab_menu(
+        &mut self,
+        session: &SessionId,
+        menu: TabMenu,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::application::lock;
+
+        if self.session_id() != Some(session)
+            || self.load_phase.is_opening()
+            || lock::is_gated(cx)
+            || lock::note_access(session, cx) != lock::NoteAccess::Open
+        {
+            return;
+        }
+        let target = match &menu {
+            TabMenu::Memo => NoteTab::Memos,
+            TabMenu::Summary(id) => NoteTab::Summary(id.clone()),
+        };
+        let active = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        if active == target
+            && self
+                .tab_menu_items(&menu, cx)
+                .iter()
+                .any(|&(action, disabled, _)| action == label && !disabled)
+        {
+            self.choose_tab_menu(menu, label, cx);
+        }
     }
 
     fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
@@ -5772,6 +5810,22 @@ mod tests {
             _directory: directory,
         };
         (fixture, cx)
+    }
+
+    #[gpui::test]
+    fn native_memo_copy_does_not_read_a_different_note(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "New note", &["summary"]);
+        fixture.note.update(cx, |note, cx| {
+            note.view = Some(NoteTab::Memos);
+            note.details.memo = ("Private memo".into(), "markdown".into());
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("unchanged".into()));
+            note.choose_native_tab_menu(&SessionId("previous".into()), TabMenu::Memo, "Copy", cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("unchanged".into())
+            );
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
     fn summary_editor(
