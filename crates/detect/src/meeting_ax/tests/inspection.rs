@@ -196,6 +196,36 @@ fn test_native_fallback_evidence_marks_calls_active() {
 }
 
 #[test]
+fn teams_remote_share_requires_another_presenter_on_the_shared_content_stage() {
+    let teams = MeetingPlatform::MicrosoftTeams;
+    let mut nodes = [
+        fixture_node(0, "AXToolbar", "Meeting controls", &[0]),
+        fixture_node(1, "AXButton", "Leave", &[0, 0]),
+        fixture_node(2, "AXGroup", "Shared content view", &[1]),
+        fixture_node(3, "AXMenuItem", "Content shared by Alex", &[1, 0]),
+    ];
+    assert!(scoped_meeting_is_active(&teams, &nodes, true));
+    assert!(nodes_show_remote_screen_share(&teams, &nodes));
+    assert!(!nodes_show_remote_screen_share(
+        &MeetingPlatform::Zoom,
+        &nodes
+    ));
+
+    for label in [
+        "Content shared by you, selected",
+        "Content shared by me",
+        "Content shared by ",
+    ] {
+        nodes[3] = fixture_node(3, "AXMenuItem", label, &[1, 0]);
+        assert!(!nodes_show_remote_screen_share(&teams, &nodes));
+    }
+    nodes[3] = fixture_node(3, "AXMenuItem", "Content shared by Alex", &[2, 0]);
+    assert!(!nodes_show_remote_screen_share(&teams, &nodes));
+    nodes[3] = fixture_node(3, "AXStaticText", "Content shared by Alex", &[1, 0]);
+    assert!(!nodes_show_remote_screen_share(&teams, &nodes));
+}
+
+#[test]
 fn test_remote_screen_share_ignores_own_share_and_share_controls() {
     for label in [
         "Alex Kim is presenting",

@@ -1626,11 +1626,11 @@ fn inspect_app(
         active_call,
         app,
         pid,
+        remote_screen_share: active_call && nodes_show_remote_screen_share(&platform, &nodes),
         platform,
         surface,
         accessibility_trusted,
         window_title,
-        remote_screen_share: active_call && nodes_show_remote_screen_share(&nodes),
         warnings,
     }
 }

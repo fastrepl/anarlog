@@ -152,13 +152,23 @@ fn label_apple_call_daemon(apps: &mut [InstalledApp], running_app_name: Option<&
     }
 }
 
+fn add_process_app(apps: &mut Vec<InstalledApp>, mut app: InstalledApp) {
+    let id = super::mic_app_id(&app.id);
+    if apps.iter().any(|known| known.id == id) {
+        return;
+    }
+    if id != app.id {
+        app.id = id.to_owned();
+        app.name = "Microsoft Teams".into();
+    }
+    apps.push(app);
+}
+
 pub(super) fn apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
-    let mut apps: Vec<InstalledApp> = Vec::new();
+    let mut apps = Vec::new();
     for pid in power_assertion_pids(name)? {
         let app = resolve_to_app(pid).unwrap_or_else(|| fallback_app_for_pid(pid));
-        if !apps.iter().any(|known| known.id == app.id) {
-            apps.push(app);
-        }
+        add_process_app(&mut apps, app);
     }
     Ok(apps)
 }
@@ -236,7 +246,8 @@ where
             crate::Error::AudioProcessState("running input process missing pid".to_string())
         })?;
 
-        apps.push(resolve_to_app(pid).unwrap_or_else(|| fallback_app_for_pid(pid)));
+        let app = resolve_to_app(pid).unwrap_or_else(|| fallback_app_for_pid(pid));
+        add_process_app(&mut apps, app);
     }
 
     Ok(apps)
@@ -358,6 +369,28 @@ mod tests {
             id: id.to_string(),
             name: id.to_string(),
         }
+    }
+
+    #[test]
+    fn teams_modulehost_and_parent_share_one_mic_identity() {
+        let snapshots = [1, 2, 3].map(|pid| MicProcessSnapshot {
+            pid: Some(pid),
+            is_running_input: Ok(true),
+        });
+        let apps = build_mic_using_apps(
+            snapshots,
+            |pid| match pid {
+                1 => None,
+                2 => Some(app("com.microsoft.teams2")),
+                _ => Some(app("com.microsoft.teams2.other")),
+            },
+            |_| app("com.microsoft.teams2.modulehost"),
+        )
+        .unwrap();
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].id, "com.microsoft.teams2");
+        assert_eq!(apps[0].name, "Microsoft Teams");
+        assert_eq!(apps[1].id, "com.microsoft.teams2.other");
     }
 
     #[test]
