@@ -596,7 +596,7 @@ impl FoldersView {
         );
     }
 
-    pub(super) fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new("", cx).inline());
         let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
             InputEvent::Submitted => this.submit_create(cx),
@@ -637,9 +637,7 @@ impl FoldersView {
                 match result {
                     Ok(path) => {
                         this.dialog = None;
-                        if this.route.is_none() {
-                            this.select(path, cx);
-                        }
+                        this.select(path, cx);
                     }
                     Err(_) => {
                         if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
@@ -1121,12 +1119,6 @@ impl FoldersView {
         matches!(self.dialog, Some(Dialog::Create { .. }))
     }
 
-    pub(super) fn modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.dialog
-            .as_ref()
-            .map(|dialog| list::modal(window, self.render_dialog(dialog, window, cx)))
-    }
-
     fn render_dialog(
         &self,
         dialog: &Dialog,
@@ -1307,7 +1299,9 @@ impl Render for FoldersView {
                         .child(self.message.clone()),
                 )
             })
-            .children(self.modal(window, cx))
+            .when_some(self.dialog.as_ref(), |view, dialog| {
+                view.child(list::modal(window, self.render_dialog(dialog, window, cx)))
+            })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })

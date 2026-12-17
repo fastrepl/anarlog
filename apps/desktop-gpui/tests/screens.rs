@@ -399,7 +399,17 @@ fn navigation(
     open(cx, window, Route::Home);
     pointer(cx, window, 60., 95.);
     capture(cx, window, out, "nav-home-hover");
+    click(
+        cx,
+        window,
+        186.,
+        if cfg!(target_os = "macos") { 23. } else { 58. },
+    );
     pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "nav-new-folder");
+    type_text(cx, window, &["w", "o", "r", "k"]);
+    capture(cx, window, out, "nav-new-folder-typed");
+    type_text(cx, window, &["escape"]);
     open(cx, window, Route::Home);
     scroll(cx, window, -640.);
     scroll(cx, window, -40.);

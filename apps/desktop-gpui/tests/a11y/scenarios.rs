@@ -96,21 +96,117 @@ fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home(
         assert!(toggle.x1 < add.x0);
     }
     app.click(center(add));
-    app.tree().find(Role::Button, "Create");
-    app.key_press("escape");
-    assert!(app.tree().try_find(Role::Button, "Create").is_none());
-    app.press(app.tree().find(Role::Button, "New folder").id);
     let tree = app.tree();
-    assert_eq!(tree.focused().role(), Role::TextInput);
-    app.set_value(tree.focus, "Research");
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    let name = tree
+        .find(Role::List, "Folders")
+        .find(Role::TextInput, "Folder name");
+    assert_eq!(name.id, tree.focus);
+    assert_eq!(name.value(), Some("New folder"));
+    let selection = name.raw().text_selection().unwrap();
+    assert_eq!(selection.anchor.character_index, 0);
+    assert_eq!(selection.focus.character_index, "New folder".len());
+    app.keys(&["d", "r", "a", "f", "t"]);
+    assert_eq!(app.tree().focused().value(), Some("draft"));
+    app.click(center(add));
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert_eq!(list.items(Role::TextInput).len(), 1);
+    assert_eq!(tree.focused().value(), Some("draft"));
+    app.key_press("escape");
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert!(list.items(Role::TextInput).is_empty());
+    assert!(list.items(Role::Button).is_empty());
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["w", "o", "r", "k"]);
     app.key_press("enter");
     app.until("the created folder", |tree| {
         tree.try_find(Role::List, "Folders")?
-            .try_find(Role::Button, "Research")
+            .try_find(Role::Button, "work")
             .map(|_| ())
     });
     assert_eq!(current_route(&app), Route::Home);
-    assert!(app.tree().try_find(Role::Button, "Create").is_none());
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.find(Role::List, "Folders").items(Role::Button).len(),
+        1
+    );
+}
+
+#[test]
+fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    let begin = || app.press(app.tree().find(Role::Button, "New folder").id);
+    let outside = gpui::point(gpui::px(340.), gpui::px(150.));
+    begin();
+    app.key_press("enter");
+    app.until("the default name", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder")
+            .map(|_| ())
+    });
+    begin();
+    assert_eq!(app.tree().focused().value(), Some("New folder 2"));
+    app.click(outside);
+    app.until("the unique name on blur", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder 2")
+            .map(|_| ())
+    });
+    begin();
+    app.key_press("backspace");
+    assert_eq!(app.tree().focused().value(), Some(""));
+    app.click(outside);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.items(Role::Button).len(), 2);
+    assert!(folders.items(Role::TextInput).is_empty());
+}
+
+#[test]
+fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
+    let app = Harness::start();
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            let sql = "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < 40)
+                   INSERT INTO folders (id, path) SELECT 'test-' || i, 'Item ' || i FROM n";
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    app.until("the longer folder list", |tree| {
+        tree.try_find(Role::Button, "Item 1").map(|_| ())
+    });
+    let list = app
+        .tree()
+        .find(Role::List, "Folders")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll_at(center(list), -2000.);
+    let visible = |role, name| {
+        app.tree()
+            .try_find(role, name)
+            .and_then(|node| node.raw().bounds())
+            .is_some_and(|bounds| bounds.y0 >= list.y0 && bounds.y1 <= list.y1)
+    };
+    assert!(!visible(Role::Button, "Clients"));
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    assert!(visible(Role::TextInput, "Folder name"));
+    app.keys(&["z", "e", "d"]);
+    app.key_press("enter");
+    app.until("the saved row in view", |tree| {
+        let bounds = tree.try_find(Role::Button, "zed")?.raw().bounds()?;
+        (bounds.y0 >= list.y0 && bounds.y1 <= list.y1).then_some(())
+    });
 }
 
 #[test]

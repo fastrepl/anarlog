@@ -100,6 +100,7 @@ pub struct WorkspaceView {
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
+    pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
@@ -661,6 +662,7 @@ impl WorkspaceView {
             ready: false,
             picker_open: false,
             collapsed_folders: std::collections::HashSet::new(),
+            sidebar_folders: Default::default(),
             return_focus: None,
             resizing: false,
             pending: None,
@@ -1723,7 +1725,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.folders.read(cx).creating() {
+        if self.editing_folder(cx) {
             return;
         }
         let modifiers = event.keystroke.modifiers;
