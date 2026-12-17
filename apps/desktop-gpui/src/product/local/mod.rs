@@ -806,7 +806,7 @@ fn permission_rows(permissions: &NativePermissions) -> Vec<(String, &'static str
         #[cfg(target_os = "macos")]
         (
             "screen_recording",
-            "Screen recording",
+            "Screen recording (optional)",
             Permission::ScreenRecording,
         ),
         ("accessibility", "Accessibility", Permission::Accessibility),

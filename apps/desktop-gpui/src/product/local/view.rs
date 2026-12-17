@@ -236,6 +236,9 @@ impl LocalSettingsView {
                         }
                         if this.surface == Surface::Permissions {
                             for row in panel.rows.iter() {
+                                if row.id.as_ref() == "screen_recording" {
+                                    continue;
+                                }
                                 let status = permission_status_label(&row.detail);
                                 let changed = this
                                     .permission_statuses
@@ -383,10 +386,11 @@ impl LocalSettingsView {
                 .iter()
                 .find(|operation| operation.id.as_ref() == format!("{id}:{action}"))
                 .cloned();
-            let tint = if granted {
-                colors.foreground
-            } else {
+            let warning = !granted && id != "screen_recording";
+            let tint = if warning {
                 gpui::rgb(0xef4444).into()
+            } else {
+                colors.foreground
             };
             let green: gpui::Hsla = gpui::rgb(0x16a34a).into();
             let (title_text, title_locale) = i18n::tf_resolved(&found.title, &[], cx);
@@ -415,7 +419,7 @@ impl LocalSettingsView {
                             .items_center()
                             .gap_2()
                             .text_color(tint)
-                            .when(!granted, |view| {
+                            .when(warning, |view| {
                                 view.child(controls::icon("product/AlertCircleIcon.svg", 16., tint))
                             })
                             .child(
@@ -460,15 +464,17 @@ impl LocalSettingsView {
                                 };
                                 view.cursor_pointer().on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        crate::telemetry::track(
-                                            "permission_requested",
-                                            &[
-                                                ("permission", serde_json::json!(id)),
-                                                ("previous_status", serde_json::json!(prev)),
-                                                ("entry_point", serde_json::json!("settings")),
-                                                ("action", serde_json::json!(action_name)),
-                                            ],
-                                        );
+                                        if id != "screen_recording" {
+                                            crate::telemetry::track(
+                                                "permission_requested",
+                                                &[
+                                                    ("permission", serde_json::json!(id)),
+                                                    ("previous_status", serde_json::json!(prev)),
+                                                    ("entry_point", serde_json::json!("settings")),
+                                                    ("action", serde_json::json!(action_name)),
+                                                ],
+                                            );
+                                        }
                                         this.choose(operation.clone(), cx)
                                     },
                                 ))
@@ -501,10 +507,14 @@ impl LocalSettingsView {
             .flex_col()
             .gap_8()
             .child(audio)
-            .children(row("screen_recording", cx))
             .when(cfg!(target_os = "macos"), |view| {
-                view.children(row("accessibility", cx))
-                    .child(group("OTHERS", row("calendar", cx).into_iter().collect()))
+                view.children(row("accessibility", cx)).child(group(
+                    "OTHERS",
+                    [row("calendar", cx), row("screen_recording", cx)]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                ))
             })
     }
 }
@@ -1039,7 +1049,7 @@ mod tests {
     #[test]
     fn permissions_idle_polling_skips_redraws_until_a_grant_changes() {
         let (id, title) = if cfg!(target_os = "macos") {
-            ("screen_recording", "Screen recording")
+            ("screen_recording", "Screen recording (optional)")
         } else {
             ("microphone", "Microphone")
         };

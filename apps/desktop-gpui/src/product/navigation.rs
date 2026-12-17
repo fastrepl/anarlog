@@ -268,7 +268,7 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "System audio",
             #[cfg(target_os = "macos")]
-            "Screen recording",
+            "Screen recording (optional)",
             "Accessibility",
             "Calendar",
         ],

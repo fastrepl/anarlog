@@ -208,7 +208,12 @@ fn screen_recording_status() -> Status {
     if screen_recording_granted() {
         return Status::Granted;
     }
-    match anlg_tcc::screen_capture_permission_status() {
+    missing_screen_recording_access(anlg_tcc::screen_capture_permission_status())
+}
+
+#[cfg(target_os = "macos")]
+fn missing_screen_recording_access(tcc: isize) -> Status {
+    match tcc {
         anlg_tcc::DENIED | anlg_tcc::GRANTED => {
             Status::Denied("Enable Screen Recording for Anarlog in System Settings".into())
         }
@@ -218,17 +223,50 @@ fn screen_recording_status() -> Status {
 
 #[cfg(target_os = "macos")]
 pub(super) fn enable_screen_recording() -> Result<()> {
-    if !super::os::headless()
-        && let Status::Denied(reason) = screen_recording_status()
-    {
+    if super::os::headless() {
+        return Ok(());
+    }
+    enable_screen_recording_with(
+        screen_recording_status(),
+        anlg_tcc::request_screen_capture_permission,
+        super::os::open,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn enable_screen_recording_with(
+    status: Status,
+    request: impl FnOnce() -> bool,
+    open: impl FnOnce(&'static str) -> std::io::Result<()>,
+) -> Result<()> {
+    if let Status::Denied(reason) = status {
         if reason == NOT_REQUESTED {
-            anlg_tcc::request_screen_capture_permission();
+            request();
         } else {
-            super::os::open(settings_url(Permission::ScreenRecording))
+            open(settings_url(Permission::ScreenRecording))
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn enabling_after_screen_recording_denial_opens_the_privacy_pane_without_prompting() {
+    let mut opened = None;
+    enable_screen_recording_with(
+        missing_screen_recording_access(anlg_tcc::DENIED),
+        || panic!("a previous denial cannot be prompted again"),
+        |url| {
+            opened = Some(url);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        opened,
+        Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    );
 }
 
 #[cfg(target_os = "macos")]
