@@ -9,7 +9,7 @@ appId: so.anarlog.mobile.dev
 - waitForAnimationToEnd
 - takeScreenshot: hit-note
 - tapOn:
-    point: 14%,7.5%
+    point: 14%,8%
 - assertVisible: "Design review: onboarding.*"
 - takeScreenshot: hit-back
 - tapOn: "Quarterly planning sync.*"
