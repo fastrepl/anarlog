@@ -101,6 +101,7 @@ pub struct WorkspaceView {
     pub(super) picker_open: bool,
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
+    pub(super) new_folder_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
@@ -663,6 +664,7 @@ impl WorkspaceView {
             picker_open: false,
             collapsed_folders: std::collections::HashSet::new(),
             sidebar_folders: Default::default(),
+            new_folder_focus: cx.focus_handle().tab_stop(true),
             return_focus: None,
             resizing: false,
             pending: None,
@@ -1734,6 +1736,25 @@ impl WorkspaceView {
                 self.close_delete_confirmation(cx);
             }
             cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key == "tab"
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+            && !modifiers.function
+            && !self.shows_star_prompt()
+            && self.new_folder_focus.is_rendered(window)
+        {
+            if self.focus.is_focused(window) {
+                self.new_folder_focus.focus(window, cx);
+            } else if self.new_folder_focus.is_focused(window) {
+                self.focus.focus(window, cx);
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if modifiers.alt

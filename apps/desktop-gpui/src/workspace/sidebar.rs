@@ -357,6 +357,13 @@ impl WorkspaceView {
         .a11y_button(label.text)
         .a11y_language(label.locale)
         .tooltip(crate::ui::components::tooltip(label.text))
+        .when(!self.sidebar_folders.editing(), |button| {
+            button
+                .track_focus(&self.new_folder_focus)
+                .when(self.new_folder_focus.is_focused(window), |button| {
+                    button.border_1().border_color(theme(window).ring)
+                })
+        })
         .on_click(cx.listener(|this, _, window, cx| {
             cx.stop_propagation();
             this.start_folder(window, cx);

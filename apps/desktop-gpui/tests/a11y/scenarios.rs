@@ -136,6 +136,21 @@ fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home(
 }
 
 #[test]
+fn the_new_folder_button_opens_from_the_keyboard() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    for key in ["enter", "space"] {
+        app.keys(&["tab"]);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::Button, "New folder").id);
+        app.key_press(key);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::TextInput, "Folder name").id);
+        app.key_press("escape");
+    }
+}
+
+#[test]
 fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     let app = Harness::start_with_fixtures(false);
     app.press(app.tree().find(Role::Button, "Show sidebar").id);
