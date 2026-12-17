@@ -319,35 +319,48 @@ mod tests {
             ..Default::default()
         });
         let processor = Mutex::new(processor);
-        let outputs = Arc::new(Mutex::new(Vec::new()));
-        let received = outputs.clone();
+        let (send, received) = std::sync::mpsc::channel();
         let ctx = TapContext {
             callback: Arc::new(move |event| {
-                if let TapEvent::Key(key) = event
-                    && let Some(output) = processor.lock().unwrap().process_key(key)
-                {
-                    received.lock().unwrap().push(output);
-                    return true;
-                }
-                false
+                let TapEvent::Key(key) = event else {
+                    return false;
+                };
+                let output = processor.lock().unwrap().process_key(key);
+                send.send(output).unwrap();
+                output.is_some()
             }),
             tap_port: AtomicPtr::new(ptr::null_mut()),
             fn_pressed: AtomicBool::new(false),
         };
         let user_info = (&ctx as *const TapContext).cast_mut().cast();
-        for flags in [FLAG_COMMAND | 0x10, 0] {
-            let event = unsafe { CGEventCreateKeyboardEvent(ptr::null(), 0x36, true) };
+        let left = FLAG_COMMAND | 0x08;
+        let right = FLAG_COMMAND | 0x10;
+        for (keycode, flags, expected) in [
+            (0x36, right, Some(Output::StartRecording)),
+            (0x36, 0, Some(Output::StopRecording)),
+            (0x37, left, None),
+            (0x37, 0, None),
+            (0x37, left, None),
+            (0x36, left | right, Some(Output::StartRecording)),
+            (0x36, left, Some(Output::StopRecording)),
+            (0x37, 0, None),
+            (0x36, right, Some(Output::StartRecording)),
+            (0x37, left | right, None),
+            (0x37, right, None),
+            (0x36, 0, Some(Output::StopRecording)),
+        ] {
+            let event = unsafe { CGEventCreateKeyboardEvent(ptr::null(), keycode, true) };
             assert!(!event.is_null());
             unsafe { CGEventSetFlags(event, flags) };
             let forwarded =
                 tap_callback(ptr::null_mut(), KCG_EVENT_FLAGS_CHANGED, event, user_info);
-            assert_eq!(forwarded.is_null(), flags != 0);
             unsafe { CFRelease(event) };
+            assert_eq!(received.try_recv().unwrap(), expected);
+            assert_eq!(
+                forwarded.is_null(),
+                expected == Some(Output::StartRecording)
+            );
         }
-        assert_eq!(
-            *outputs.lock().unwrap(),
-            [Output::StartRecording, Output::StopRecording]
-        );
     }
 
     #[test]
