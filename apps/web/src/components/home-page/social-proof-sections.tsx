@@ -389,7 +389,7 @@ export function CredibilityLogoMarquee() {
     >
       <h2
         id="credibility-heading"
-        className="text-brand-dark/85 mb-4 font-sans text-[11px] leading-4 font-medium tracking-[0.08em] uppercase md:mb-5"
+        className="text-brand-dark/85 mb-4 font-sans text-xs font-normal tracking-[0.08em] uppercase md:mb-5"
       >
         People love us at
       </h2>
