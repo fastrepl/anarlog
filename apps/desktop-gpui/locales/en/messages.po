@@ -840,6 +840,10 @@ msgstr "Apple Calendar access is off"
 msgid "Application menu"
 msgstr "Application menu"
 
+#: src/product/pages.rs
+msgid "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
+msgstr "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
+
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Apply to all"
 msgstr "Apply to all"
@@ -6439,6 +6443,10 @@ msgstr "Suggested from your corrections"
 #: src/session/components/note-input/raw.tsx
 msgid "Suggested templates"
 msgstr "Suggested templates"
+
+#: src/product/pages.rs
+msgid "Summarize meetings automatically"
+msgstr "Summarize meetings automatically"
 
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
