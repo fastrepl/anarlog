@@ -5983,7 +5983,7 @@ mod tests {
         let mut formatted: Value = serde_json::from_str(&summary_body("Old", "Body")).unwrap();
         formatted["content"][0]["content"] = json!([
             {"type":"text","text":"O","marks":[{"type":"bold"}]},
-            {"type":"text","text":"ld"}
+            {"type":"text","text":"ld\u{00a0}"}
         ]);
         execute(
             &fixture.runtime,
