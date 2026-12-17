@@ -2470,6 +2470,27 @@ fn transcript_only_imports_provide_editable_empty_memos() {
 }
 
 #[test]
+fn transcript_export_ignores_missing_anchors_but_keeps_explicit_assignments() {
+    let mut meeting = data::parse("md", "Meeting", "").unwrap().remove(0);
+    meeting.humans.push(json!({"id":"h", "name":"Ada"}));
+    let hints = json!([
+        {"type":"provider_speaker_index", "word_id":"gone", "value":"not valid JSON"},
+        {"type":"user_speaker_assignment", "word_id":"gone", "value":{"human_id":"other"}},
+        {"type":"provider_speaker_index", "word_id":"w", "value":{"speaker_index":3}},
+        {"type":"user_speaker_assignment", "word_id":"gone", "value":{"human_id":"h","channel":1,"speaker_index":3}}
+    ]);
+    meeting.transcripts = vec![json!({
+        "words_json": json!([{"id":"w","text":"Hello","channel":1,"start_ms":0,"end_ms":200}]).to_string(),
+        "speaker_hints_json": hints.to_string()
+    })];
+    let items = super::transcript::render(&meeting).unwrap();
+    assert_eq!(items[0].speaker.as_deref(), Some("Ada"));
+    assert_eq!(items[0].text, "Hello");
+    meeting.transcripts[0]["speaker_hints_json"] = json!(r#"[{"type":"unknown"}]"#);
+    assert!(super::transcript::render(&meeting).is_err());
+}
+
+#[test]
 fn source_formats_preserve_unicode_speakers_timing_and_original_fields() {
     for extension in ["srt", "vtt"] {
         let text = if extension == "srt" {

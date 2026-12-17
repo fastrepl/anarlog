@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anlg_db_execute::TransactionStatement;
@@ -225,6 +226,17 @@ impl TranscriptStore {
             match &text {
                 Some(text) => snapshot.words[index].text = text.clone(),
                 None => {
+                    remove_word_hints(
+                        &mut snapshot.hints,
+                        &HashSet::from([expected.id.as_str()]),
+                        snapshot.words.iter().map(|word| {
+                            (
+                                word.id.as_str(),
+                                i64::from(word.channel),
+                                word.extra.get("speaker_index").and_then(Value::as_i64),
+                            )
+                        }),
+                    )?;
                     snapshot.words.remove(index);
                 }
             }
@@ -878,7 +890,20 @@ fn interpolate_ms(
     (start_ms + (duration * ratio).round() as i64).clamp(start_ms, end_ms.max(start_ms))
 }
 
-fn propagate_split_word_hints(hints: &mut Vec<Value>, cloned_from: &[(String, Vec<String>)]) {
+fn segment_ids(value: &mut Value) -> Option<&mut Vec<Value>> {
+    if value["scope"] == "segment" {
+        value.get_mut("word_ids")?.as_array_mut()
+    } else if value["scope"]["kind"] == "words" {
+        value["scope"].get_mut("word_ids")?.as_array_mut()
+    } else {
+        None
+    }
+}
+
+pub(super) fn propagate_split_word_hints(
+    hints: &mut Vec<Value>,
+    cloned_from: &[(String, Vec<String>)],
+) {
     if cloned_from.is_empty() {
         return;
     }
@@ -908,10 +933,7 @@ fn propagate_split_word_hints(hints: &mut Vec<Value>, cloned_from: &[(String, Ve
                 let Ok(mut existing) = super::model::hint_value(hint) else {
                     continue;
                 };
-                if existing["scope"] != "segment" {
-                    continue;
-                }
-                let Some(ids) = existing["word_ids"].as_array() else {
+                let Some(ids) = segment_ids(&mut existing) else {
                     continue;
                 };
                 let mut updated = Vec::with_capacity(ids.len());
@@ -932,7 +954,7 @@ fn propagate_split_word_hints(hints: &mut Vec<Value>, cloned_from: &[(String, Ve
                     }
                 }
                 if changed {
-                    existing["word_ids"] = json!(updated);
+                    *ids = updated.into_iter().map(Value::String).collect();
                     hint["value"] = Value::String(existing.to_string());
                 }
             }
@@ -1639,10 +1661,7 @@ fn trim_segment_assignment_hint(
     let Ok(mut existing) = super::model::hint_value(&hint) else {
         return SegmentHintTrim::NotSegment(hint);
     };
-    if existing["scope"] != "segment" {
-        return SegmentHintTrim::NotSegment(hint);
-    }
-    let Some(ids) = existing["word_ids"].as_array() else {
+    let Some(ids) = segment_ids(&mut existing) else {
         return SegmentHintTrim::NotSegment(hint);
     };
     let remaining: Vec<String> = ids
@@ -1659,7 +1678,7 @@ fn trim_segment_assignment_hint(
         .is_some_and(|word_id| removed.contains(word_id));
     let id_collides = reserved_id.is_some_and(|id| hint["id"].as_str() == Some(id));
     if remaining.len() != ids.len() {
-        existing["word_ids"] = json!(remaining);
+        *ids = remaining.iter().cloned().map(Value::String).collect();
         hint["value"] = Value::String(existing.to_string());
     }
     if anchor_removed || id_collides {
@@ -1674,6 +1693,85 @@ fn trim_segment_assignment_hint(
         hint["word_id"] = json!(next_anchor);
     }
     SegmentHintTrim::Retained(hint)
+}
+
+pub(super) fn remove_word_hints<'a>(
+    hints: &mut Vec<Value>,
+    removed: &HashSet<&str>,
+    words: impl Iterator<Item = (&'a str, i64, Option<i64>)>,
+) -> Result<()> {
+    if removed.is_empty() {
+        return Ok(());
+    }
+    let mut used_ids = hints
+        .iter()
+        .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
+        .collect();
+    let providers: HashMap<_, _> = hints
+        .iter()
+        .filter(|hint| hint["type"] == "provider_speaker_index")
+        .filter_map(|hint| Some((hint["word_id"].as_str()?, hint)))
+        .collect();
+    let mut speakers = HashMap::new();
+    let mut anchors = HashMap::new();
+    let mut fallback = None;
+    for (id, mut channel, mut index) in words {
+        if let Some(hint) = providers.get(id) {
+            let value = super::model::hint_value(hint)?;
+            channel = value["channel"].as_i64().unwrap_or(channel);
+            index = value["speaker_index"].as_i64();
+        }
+        if removed.contains(id) {
+            speakers.insert(id, (channel, index));
+        } else {
+            fallback.get_or_insert(id);
+            anchors.entry((channel, index)).or_insert(id);
+            anchors.entry((channel, None)).or_insert(id);
+        }
+    }
+    for hint in std::mem::take(hints) {
+        let mut hint = match trim_segment_assignment_hint(hint, removed, None, &mut used_ids) {
+            SegmentHintTrim::Removed => continue,
+            SegmentHintTrim::Retained(hint) | SegmentHintTrim::NotSegment(hint) => hint,
+        };
+        let Some(&(channel, index)) = hint["word_id"].as_str().and_then(|id| speakers.get(id))
+        else {
+            hints.push(hint);
+            continue;
+        };
+        match hint["type"].as_str() {
+            Some("provider_speaker_index") => continue,
+            Some("automatic_speaker_assignment" | "user_speaker_assignment") => {
+                let mut value = super::model::hint_value(&hint)?;
+                if !value.is_object() || value["scope"] == "segment" {
+                    return Err(failure(
+                        "Malformed speaker assignment; original data preserved.",
+                    ));
+                }
+                let channel = value["channel"].as_i64().unwrap_or(channel);
+                let index = value["speaker_index"].as_i64().or_else(|| {
+                    if value["channel"].is_number() {
+                        None
+                    } else {
+                        index
+                    }
+                });
+                let Some(anchor) = anchors.get(&(channel, index)).copied().or(fallback) else {
+                    continue;
+                };
+                if !value["scope"].is_object() {
+                    value["scope"] = json!("speaker");
+                    value["channel"] = json!(channel);
+                    value["speaker_index"] = json!(index);
+                    hint["value"] = Value::String(value.to_string());
+                }
+                hint["word_id"] = json!(anchor);
+            }
+            _ => {}
+        }
+        hints.push(hint);
+    }
+    Ok(())
 }
 
 fn unify_speaker_index(snapshot: &mut Transcript, word_ids: &[String], speaker_index: i32) {

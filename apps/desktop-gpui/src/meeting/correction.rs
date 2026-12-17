@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use serde_json::{Value, json};
 
-use super::{context::markdown, model::failure, tools::Review};
+use super::{context::markdown, model::failure, store, tools::Review};
 
 pub struct Request {
     pub explicit_session: bool,
@@ -91,28 +91,22 @@ fn comparable_tokens(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn replacement_words(original: &[Value], new: &str) -> Vec<Value> {
-    let tokens = replacement_tokens(new);
-    let first = original.first().cloned().unwrap_or_else(|| json!({}));
-    let last = original.last().cloned().unwrap_or_else(|| first.clone());
+fn replacement_words(original: &[Value], tokens: &[&str]) -> Vec<Value> {
+    let first = &original[0];
+    let last = &original[original.len() - 1];
     let start = first["start_ms"].as_f64();
     let end = last["end_ms"].as_f64().or(start);
     let step = match (start, end) {
         (Some(start), Some(end)) => (end - start).max(0.) / tokens.len().max(1) as f64,
         _ => 0.,
     };
-    let base = first["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .unwrap_or("word")
-        .to_owned();
     tokens
         .iter()
         .enumerate()
         .map(|(index, token)| {
-            let mut word = first.clone();
-            if index > 0 {
-                word["id"] = json!(format!("{base}:correction:{index}"));
+            let mut word = original.get(index).unwrap_or(last).clone();
+            if index >= original.len() {
+                word["id"] = json!(uuid::Uuid::new_v4().to_string());
             }
             word["text"] = json!(token);
             if let Some(start) = start {
@@ -124,14 +118,21 @@ fn replacement_words(original: &[Value], new: &str) -> Vec<Value> {
         .collect()
 }
 
-fn replace_words(words: &[Value], old: &str, new: &str) -> (Vec<Value>, usize) {
+fn replace_words(
+    words: &[Value],
+    hints_json: &mut String,
+    old: &str,
+    new: &str,
+) -> Result<(Vec<Value>, usize)> {
     let target = comparable_tokens(old);
     let tokens = replacement_tokens(new);
     if target.is_empty() || tokens.is_empty() || target.len() > words.len() {
-        return (words.to_vec(), 0);
+        return Ok((words.to_vec(), 0));
     }
     let text = |word: &Value| word["text"].as_str().unwrap_or_default().to_owned();
     let mut next = Vec::new();
+    let mut removed = HashSet::new();
+    let mut cloned_from = Vec::new();
     let mut count = 0;
     let mut index = 0;
     while index < words.len() {
@@ -153,7 +154,23 @@ fn replace_words(words: &[Value], old: &str, new: &str) -> (Vec<Value>, usize) {
                 .zip(&target)
                 .all(|(word, target)| comparable(&text(word)) == *target)
         {
-            next.extend(replacement_words(&words[index..end], new));
+            let original = &words[index..end];
+            let replacement = replacement_words(original, &tokens);
+            removed.extend(
+                original
+                    .iter()
+                    .skip(replacement.len())
+                    .filter_map(|word| word["id"].as_str()),
+            );
+            if replacement.len() > original.len() {
+                let source = store::string(&words[end - 1], "id")?;
+                let added = replacement[original.len()..]
+                    .iter()
+                    .map(|word| store::string(word, "id").map(str::to_owned))
+                    .collect::<Result<_>>()?;
+                cloned_from.push((source.to_owned(), added));
+            }
+            next.extend(replacement);
             index = end;
             count += 1;
             continue;
@@ -161,11 +178,23 @@ fn replace_words(words: &[Value], old: &str, new: &str) -> (Vec<Value>, usize) {
         next.push(words[index].clone());
         index += 1;
     }
-    if count == 0 {
-        (words.to_vec(), 0)
-    } else {
-        (next, count)
+    if !removed.is_empty() || !cloned_from.is_empty() {
+        let mut hints = serde_json::from_str(hints_json).map_err(failure)?;
+        store::remove_word_hints(
+            &mut hints,
+            &removed,
+            words.iter().filter_map(|word| {
+                Some((
+                    word["id"].as_str()?,
+                    word["channel"].as_i64().unwrap_or(0),
+                    word["speaker_index"].as_i64(),
+                ))
+            }),
+        )?;
+        store::propagate_split_word_hints(&mut hints, &cloned_from);
+        *hints_json = serde_json::to_string(&hints).map_err(failure)?;
     }
+    Ok((next, count))
 }
 
 fn text_tokens(value: &str) -> Vec<(String, usize, usize)> {
@@ -385,7 +414,7 @@ pub async fn apply(
     .await?;
     let transcripts = rows(
         runtime,
-        "SELECT id, words_json, memo FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY created_at, id",
+        "SELECT id, content_revision, words_json, speaker_hints_json, memo FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY created_at, id",
         vec![json!(session)],
     )
     .await?;
@@ -447,11 +476,12 @@ pub async fn apply(
     let mut transcript_changes = Vec::new();
     let mut transcript_updates = Vec::new();
     if edit_transcript && !replacement_tokens(&new).is_empty() {
-        for row in &transcripts {
-            let words_json = text(row, "words_json");
-            let memo = text(row, "memo");
+        for row in transcripts {
+            let words_json = text(&row, "words_json");
+            let memo = text(&row, "memo");
             let words = serde_json::from_str::<Vec<Value>>(&words_json).unwrap_or_default();
-            let (next_words, word_count) = replace_words(&words, &old, &new);
+            let mut next_hints = text(&row, "speaker_hints_json");
+            let (next_words, word_count) = replace_words(&words, &mut next_hints, &old, &new)?;
             let (next_memo, memo_count) = replace_text(&memo, &old, &new);
             if word_count == 0 && memo_count == 0 {
                 continue;
@@ -459,22 +489,21 @@ pub async fn apply(
             if !words.is_empty() && !memo.is_empty() && (word_count == 0 || memo_count == 0) {
                 continue;
             }
-            transcript_updates.push((
-                text(row, "id"),
-                words_json.clone(),
-                memo.clone(),
-                if word_count > 0 {
-                    serde_json::to_string(&next_words).map_err(failure)?
-                } else {
-                    words_json
-                },
-                if memo_count > 0 { next_memo } else { memo },
-            ));
             transcript_changes.push(json!({
                 "transcriptId": row["id"],
                 "wordReplacements": word_count,
                 "memoReplacements": memo_count,
             }));
+            transcript_updates.push((
+                row,
+                if word_count > 0 {
+                    serde_json::to_string(&next_words).map_err(failure)?
+                } else {
+                    words_json
+                },
+                next_hints,
+                if memo_count > 0 { next_memo } else { memo },
+            ));
         }
     }
     let title_change = edit_summary
@@ -496,7 +525,7 @@ pub async fn apply(
         if !transcript_changes.is_empty() {
             let stored = if transcript_updates
                 .iter()
-                .any(|(_, words, _, next_words, _)| words != next_words)
+                .any(|(row, next_words, _, _)| row["words_json"] != next_words.as_str())
             {
                 replacement_tokens(&new).join(" ")
             } else {
@@ -571,16 +600,19 @@ pub async fn apply(
                     .map_err(failure)?,
                 );
             }
-            for (id, words, memo, next_words, next_memo) in &transcript_updates {
+            for (row, next_words, next_hints, next_memo) in &transcript_updates {
                 affected.push(
                     anlg_db_app::update_session_transcript(
                         &mut transaction,
                         anlg_db_app::TranscriptContentUpdate {
-                            id,
+                            id: store::string(row, "id")?,
                             session_id: &write_session,
-                            current_words_json: words,
-                            current_memo: memo,
+                            current_revision: store::integer(row, "content_revision")?,
+                            current_words_json: store::string(row, "words_json")?,
+                            current_hints_json: store::string(row, "speaker_hints_json")?,
+                            current_memo: store::string(row, "memo")?,
                             next_words_json: next_words,
+                            next_hints_json: next_hints,
                             next_memo,
                             updated_at: &now,
                         },
@@ -1001,6 +1033,134 @@ mod tests {
         approvals.get(call).unwrap()
     }
 
+    #[tokio::test]
+    async fn deleting_and_correcting_words_preserves_speakers_and_rejects_stale_review() {
+        use crate::product::local::{data, export};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("edits.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id) VALUES ('note'), ('other')",
+        )
+        .await;
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('a', 'Ada'), ('b', 'Ben')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO transcripts (id, session_id, started_at_ms, words_json, speaker_hints_json)
+            VALUES ('t', 'note', 0, '[
+                {"id":"x","text":"um","channel":1,"start_ms":0,"end_ms":50},
+                {"id":"y","text":"Open","channel":1,"start_ms":50,"end_ms":100},
+                {"id":"z","text":"AI","channel":1,"start_ms":100,"end_ms":150},
+                {"id":"w","text":"yes","channel":1,"start_ms":200,"end_ms":300}
+            ]', '[
+                {"type":"provider_speaker_index","word_id":"x","value":{"speaker_index":1}},
+                {"type":"provider_speaker_index","word_id":"y","value":{"speaker_index":2}},
+                {"type":"provider_speaker_index","word_id":"z","value":{"speaker_index":2}},
+                {"type":"provider_speaker_index","word_id":"w","value":{"speaker_index":1}},
+                {"type":"user_speaker_assignment","word_id":"x","value":{"human_id":"a"}},
+                {"type":"user_speaker_assignment","word_id":"x","value":{"human_id":"b","scope":"segment","word_ids":["x","y","z"]}}
+            ]')"#).await;
+        let store = store::TranscriptStore(runtime.clone());
+        let snapshot = || store.snapshot("t".into()).unwrap().receive();
+        let first = snapshot().await.unwrap().words.remove(0);
+        store
+            .edit_word("t".into(), first, None)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let approvals = Approvals::default();
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
+        let correct = |session: &str, old: &str, new: &str| {
+            execute(
+                MeetingTool::ApplySessionCorrection {
+                    session_id: Some("note".into()),
+                    target: Some("transcript".into()),
+                    enhanced_note_id: None,
+                    old_text: old.into(),
+                    new_text: new.into(),
+                    dictionary_terms: vec![],
+                },
+                ToolContext {
+                    session: Some(session.into()),
+                    call_id: "edit".into(),
+                    review: Some(std::sync::Arc::new(|_| true)),
+                    ..Default::default()
+                },
+                CancellationToken::new(),
+            )
+        };
+        let stale = tokio::spawn(correct("other", "Open AI", "wrong"));
+        pending(&approvals, "edit").await;
+        sql(
+            &runtime,
+            "UPDATE transcripts SET content_revision = content_revision + 1",
+        )
+        .await;
+        assert!(approvals.resolve("edit", true));
+        assert_eq!(stale.await.unwrap().unwrap()["status"], "error");
+        for (old, new) in [
+            ("Open AI", "OpenAI"),
+            ("OpenAI", "Open AI"),
+            ("Open", "Open source"),
+        ] {
+            assert_eq!(
+                correct("note", old, new).await.unwrap()["status"],
+                "applied"
+            );
+        }
+        let saved = snapshot().await.unwrap();
+        assert_eq!(saved.revision, 5);
+        let ids: HashSet<_> = saved.words.iter().map(|word| word.id.as_str()).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(
+            saved
+                .hints
+                .iter()
+                .all(|hint| ids.contains(hint["word_id"].as_str().unwrap()))
+        );
+        let input = saved.render_input().unwrap();
+        assert!(
+            input.words[..3]
+                .iter()
+                .all(|word| word.speaker_index == Some(2))
+        );
+        assert_eq!(
+            input.assignments[1].scope,
+            anlg_transcript::IdentityScope::Words {
+                word_ids: saved.words[..3]
+                    .iter()
+                    .map(|word| word.id.clone())
+                    .collect()
+            }
+        );
+        let meeting = data::snapshot(&runtime, desktop_runtime::SessionId("note".into()))
+            .await
+            .unwrap();
+        let items = export::content(
+            &meeting,
+            &export::ExportOptions {
+                transcript: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .transcript
+        .unwrap()
+        .items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].speaker.as_deref(), Some("Ben"));
+        assert_eq!(items[1].speaker.as_deref(), Some("Ada"));
+        runtime.shutdown().await.unwrap();
+    }
+
     async fn summary(runtime: &RuntimeHandle) -> (String, String) {
         let row = rows(
             runtime,
@@ -1181,7 +1341,7 @@ mod tests {
             json!({"id": "w2", "text": "A.I.,", "start_ms": 100, "end_ms": 200}),
             json!({"id": "w3", "text": "rocks", "start_ms": 200, "end_ms": 300}),
         ];
-        let (next, count) = replace_words(&words, "open ai", "OpenAI");
+        let (next, count) = replace_words(&words, &mut "[]".into(), "open ai", "OpenAI").unwrap();
         assert_eq!(count, 1);
         assert_eq!(next[0]["text"], "OpenAI");
         assert_eq!(next[0]["end_ms"], 200);

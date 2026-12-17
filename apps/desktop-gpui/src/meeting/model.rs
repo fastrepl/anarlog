@@ -200,6 +200,10 @@ impl Transcript {
                         word_ids: serde_json::from_value(value["word_ids"].clone())
                             .map_err(failure)?,
                     }
+                } else if value["scope"].is_object()
+                    && let Ok(scope) = serde_json::from_value(value["scope"].clone())
+                {
+                    scope
                 } else {
                     let channel = value["channel"]
                         .as_i64()
@@ -209,7 +213,11 @@ impl Transcript {
                         .as_i64()
                         .map(|speaker| speaker as i32)
                         .or_else(|| {
-                            anchor.and_then(|word| speakers.get(&word.id).copied().flatten())
+                            if value["channel"].is_number() {
+                                None
+                            } else {
+                                anchor.and_then(|word| speakers.get(&word.id).copied().flatten())
+                            }
                         });
                     match (channel, speaker) {
                         (Some(channel), Some(speaker_index)) => IdentityScope::ChannelSpeaker {
