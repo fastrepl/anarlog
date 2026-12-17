@@ -1490,50 +1490,54 @@ async fn stereo_recording_is_uploaded_one_channel_at_a_time() {
 
 #[tokio::test]
 async fn channel_split_skips_a_digitally_silent_channel() {
+    use super::super::{BatchProvider, test_fixtures};
+
     let upload_key = "channel-split-skips-silent-channel";
-    let _ = take_channel_uploads(upload_key);
-    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
-    write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, 0.25, 0.0);
+    for (mic, system, uploads, expected) in [
+        (0.0, -0.5, 1, &["", "system"][..]),
+        (0.25, 0.0, 1, &["mic", ""]),
+        (0.0001, -0.0001, 2, &["mic", "system"]),
+        (0.0, 0.0, 0, &[""]),
+        (0.0, -0.00005, 0, &["", ""]),
+    ] {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, mic, system);
+        let mut params = test_fixtures::params(
+            BatchProvider::Groq,
+            "https://api.groq.com/openai/v1",
+            source.path().to_str().unwrap(),
+        );
+        params.api_key = upload_key.to_string();
+        let output = run_channel_split_batch::<ChannelLevelAdapter>(
+            Arc::new(test_fixtures::NeverCancelled),
+            "channel-level",
+            params,
+            owhisper_interface::ListenParams {
+                channels: 2,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
 
-    let params = BatchParams {
-        session_id: "channel-split-silent-test".to_string(),
-        provider: super::super::BatchProvider::Groq,
-        file_path: source.path().to_string_lossy().into_owned(),
-        model: None,
-        base_url: "https://api.groq.com/openai/v1".to_string(),
-        api_key: upload_key.to_string(),
-        languages: vec![anlg_language::ISO639::En.into()],
-        keywords: vec![],
-        num_speakers: None,
-        min_speakers: None,
-        max_speakers: None,
-        known_speakers: vec![],
-    };
-    let listen_params = owhisper_interface::ListenParams {
-        channels: 2,
-        ..Default::default()
-    };
-
-    let output = run_channel_split_batch::<ChannelLevelAdapter>(
-        Arc::new(super::super::test_fixtures::NeverCancelled),
-        "channel-level",
-        params,
-        listen_params,
-        None,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        take_channel_uploads(upload_key).len(),
-        1,
-        "the silent channel is not uploaded"
-    );
-    let channels = &output.response.results.channels;
-    assert_eq!(channels.len(), 2, "the silent channel keeps its index");
-    assert_eq!(channels[0].alternatives[0].transcript, "mic");
-    assert!(channels[1].alternatives[0].words.is_empty());
-    assert!(channels[1].alternatives[0].transcript.is_empty());
+        assert_eq!(
+            take_channel_uploads(upload_key).len(),
+            uploads,
+            "mic={mic}, system={system}"
+        );
+        let channels = &output.response.results.channels;
+        assert_eq!(channels.len(), expected.len());
+        for (index, &text) in expected.iter().enumerate() {
+            let alternative = &channels[index].alternatives[0];
+            assert_eq!(alternative.transcript, text);
+            if text.is_empty() {
+                assert!(alternative.words.is_empty());
+            } else {
+                assert_eq!(alternative.words[0].channel, index as i32);
+            }
+        }
+    }
 }
 
 #[tokio::test]
