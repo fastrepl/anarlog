@@ -146,6 +146,9 @@ pub fn heading_font() -> gpui::Font {
 }
 
 pub fn is_dark(window: &Window) -> bool {
+    if std::env::var_os("ANLG_DARK_SHOT").is_some() {
+        return true;
+    }
     matches!(
         window.appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark

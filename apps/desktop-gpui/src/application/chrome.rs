@@ -302,7 +302,7 @@ impl ApplicationView {
 
     pub(super) fn title_bar(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let buttons = window_buttons(window, cx);
@@ -317,6 +317,29 @@ impl ApplicationView {
         let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
         let [start, end] = buttons.unwrap_or_default();
+        let workspace = self.workspace.read(cx);
+        let button_width = |count: usize| match count {
+            0 => 0.,
+            n if cfg!(target_os = "linux") => n as f32 * 30. + 10.,
+            n => n as f32 * 46.,
+        };
+        let chat = crate::chat::reserved_width(workspace.chat(), window, cx);
+        let trailing = button_width(end.len());
+        let room = f32::from(window.viewport_size().width)
+            - button_width(start.len())
+            - trailing.max(chat);
+        let compact = room < if DRAWS_MENUS { 550. } else { 360. };
+        let actions = if let Route::Session(id) = workspace.current_route()
+            && leading.is_some()
+        {
+            workspace
+                .note()
+                .clone()
+                .update(cx, |note, cx| note.chrome_actions(&id, compact, window, cx))
+        } else {
+            None
+        };
+        let tight_menus = compact && actions.is_some();
         let bar = div()
             .h(px(40.))
             .flex_shrink_0()
@@ -332,7 +355,7 @@ impl ApplicationView {
                 bar.child(self.window_button_group(start, window, cx))
             })
             .when_some(leading, |bar, leading| {
-                bar.child(div().ml_2().child(leading))
+                bar.child(div().flex_shrink_0().ml_2().child(leading))
             })
             .when(DRAWS_MENUS, |bar| {
                 bar.child(
@@ -351,7 +374,8 @@ impl ApplicationView {
                                 .id(("application-menu", index))
                                 .a11y_button(label.text)
                                 .a11y_language(label.locale)
-                                .w(px(46.))
+                                .w(px(if tight_menus { 32. } else { 46. }))
+                                .when(tight_menus, |item| item.text_xs())
                                 .h(px(28.))
                                 .rounded(radius::FULL)
                                 .flex()
@@ -414,6 +438,10 @@ impl ApplicationView {
                     .into_any_element()
             } else {
                 div().flex_1().min_w(px(16.)).into_any_element()
+            })
+            .when_some(actions, |bar, actions| {
+                bar.child(actions)
+                    .child(div().flex_shrink_0().w(px((chat - trailing).max(0.))))
             })
             .map(|bar| {
                 if end.is_empty() {
@@ -508,7 +536,9 @@ impl ApplicationView {
             deferred(
                 anchored()
                     .position(point(
-                        self.chrome.menu_bar.get().origin.x + px(menu as f32 * 46.),
+                        self.chrome.menu_bar.get().origin.x
+                            + self.chrome.menu_bar.get().size.width
+                                * (menu as f32 / MENUS.len() as f32),
                         px(40.),
                     ))
                     .snap_to_window()

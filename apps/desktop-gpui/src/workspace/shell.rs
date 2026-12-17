@@ -459,6 +459,8 @@ impl WorkspaceView {
         if let Some(leading) = &title_bar {
             note.update(cx, |note, _| note.set_title_bar(leading.clone()));
             folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        } else {
+            note.update(cx, |note, _| note.in_window_chrome = true);
         }
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();

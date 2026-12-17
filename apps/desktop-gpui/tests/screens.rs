@@ -2640,6 +2640,54 @@ fn note_title(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
+    if std::env::var_os("HEADER").is_some() {
+        script(runtime, "UPDATE sessions SET title='Design critique — Today', folder_path='',event_json=json_object('title','Design critique','started_at',strftime('%Y-%m-%dT22:00:00Z','now'),'ended_at',strftime('%Y-%m-%dT22:45:00Z','now')) WHERE id='s-critique';
+        UPDATE session_participants SET deleted_at = CURRENT_TIMESTAMP WHERE id='sp-critique-priya';");
+        let resize = |cx:&mut HeadlessAppContext,width| {
+            cx.update_window(window.into(),|_,window,cx| {
+                window.resize(size(px(width),px(620.)));
+                window.bounds_changed(cx);
+            }).unwrap();
+            settle(cx);
+        };
+        let step = |cx:&mut HeadlessAppContext| {
+            cx.update(|cx|window.update(cx,|root,_,cx|{
+                let note=root.workspace().read(cx).note().clone();
+                note.update(cx,|note,cx|note.step_view(true,cx))
+            }).unwrap());
+            settle(cx);
+        };
+        resize(cx,620.);
+        open(cx,window,Route::Session(SessionId("s-critique".into())));
+        for name in ["summary","memos","transcript"] {
+            capture(cx,window,out,name);
+            step(cx);
+        }
+        resize(cx,1024.);
+        chat(cx,window,|chat,window,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
+        capture(cx,window,out,"docked-chat");
+        resize(cx,820.);
+        capture(cx,window,out,"docked-narrow");
+        chat(cx,window,|chat,window,cx|chat.event(ChatEvent::Close,window,cx));
+        resize(cx,620.);
+        let new=futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        open(cx,window,Route::Session(new.summary.id));
+        capture(cx,window,out,"plain");
+        script(runtime,"UPDATE sessions SET title='디자인 리뷰 — Introducing the new onboarding experience for teams and individuals' WHERE id='s-critique';
+        UPDATE session_participants SET deleted_at=NULL WHERE id='sp-critique-priya';
+        INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES ('sp-3','s-critique','h-example-1','Sam Lee','manual'),('sp-4','s-critique','h-example-2','Zoe Walsh','manual');");
+        resize(cx,540.);
+        open(cx,window,Route::Session(SessionId("s-critique".into())));
+        step(cx);
+        capture(cx,window,out,"narrow");
+        cx.update(|cx|window.update(cx,|root,_,cx|root.workspace().update(cx,|_,cx|cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(SessionId("s-critique".into()))))).unwrap());
+        settle(cx);
+        let main:AnyWindowHandle=window.into();
+        if let Some(other)=cx.update(|cx|cx.windows()).into_iter().find(|w|*w!=main){
+            shoot(cx,other,out,"secondary");
+        }
+        return;
+    }
     sql(
         runtime,
         "UPDATE sessions SET title = '' WHERE id IN ('s-standup', 's-vendor')",
