@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, useId, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
@@ -193,7 +194,8 @@ function TestimonialName({ name }: { name: string }) {
     hovered: false,
     focused: false,
     dismissed: false,
-    align: "left" as "left" | "right",
+    card: null as HTMLElement | null,
+    position: {} as CSSProperties,
   });
   const open = (tooltip.hovered || tooltip.focused) && !tooltip.dismissed;
 
@@ -214,17 +216,22 @@ function TestimonialName({ name }: { name: string }) {
     element: HTMLElement,
     trigger: { hovered: true } | { focused: true },
   ) => {
-    const card = element.closest("article")?.getBoundingClientRect();
-    const word = element.getBoundingClientRect();
-    const align =
-      card && word.left + word.width / 2 > card.left + card.width / 2
-        ? "right"
-        : "left";
+    const card = element.closest("article");
+    const word = element.closest("span");
+    if (!card || !word) return;
+    const { offsetLeft, offsetTop, offsetWidth } = word;
+    const offsetRight = card.clientWidth - offsetLeft - offsetWidth;
+    const alignRight = offsetRight < offsetLeft;
     setTooltip((current) => ({
       ...current,
       ...trigger,
       dismissed: false,
-      align,
+      card,
+      position: {
+        top: offsetTop,
+        left: alignRight ? undefined : offsetLeft,
+        right: alignRight ? offsetRight : undefined,
+      },
     }));
   };
 
@@ -263,20 +270,21 @@ function TestimonialName({ name }: { name: string }) {
         }}
         className="focus-visible:outline-fg absolute inset-0 cursor-help rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
       />
-      {open && (
-        <span
-          role="tooltip"
-          id={tooltipId}
-          className={cn([
-            "absolute bottom-full z-10 w-max max-w-52 pb-2",
-            tooltip.align === "right" ? "right-0" : "left-0",
-          ])}
-        >
-          <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
-            {testimonialNameContext}
-          </span>
-        </span>
-      )}
+      {open &&
+        tooltip.card &&
+        createPortal(
+          <span
+            role="tooltip"
+            id={tooltipId}
+            className="absolute z-10 w-max max-w-52 -translate-y-full pb-2"
+            style={tooltip.position}
+          >
+            <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
+              {testimonialNameContext}
+            </span>
+          </span>,
+          tooltip.card,
+        )}
     </span>
   );
 }
