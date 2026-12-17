@@ -1311,6 +1311,55 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 }
 
 #[test]
+fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    for width in [540., 620., 1024.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        if width == 1024. {
+            app.chat(|chat, window, cx| {
+                chat.event(
+                    desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+                    window,
+                    cx,
+                )
+            });
+        }
+        app.settle();
+        let tree = app.tree();
+        let bounds = |role, name| tree.find(role, name).raw().bounds().unwrap();
+        let home = bounds(Role::Button, "Home");
+        let tabs = bounds(Role::TabList, "Session note views");
+        let share = bounds(Role::Button, "Share");
+        let more = bounds(Role::Button, "More");
+        assert!(
+            home.x1 < tabs.x0 && tabs.x1 <= share.x0 && share.x1 <= more.x0,
+            "{home:?} {tabs:?} {share:?} {more:?}"
+        );
+        for control in [tabs, share, more] {
+            assert!(
+                (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                "{width}: {home:?} {control:?}"
+            );
+        }
+        if width == 1024. {
+            assert!(more.x1 <= bounds(Role::Complementary, "Chat").x0);
+        }
+        if let Some(minimize) = tree.try_find(Role::Button, "Minimize") {
+            let buttons = minimize.raw().bounds().unwrap();
+            assert!(buttons.x1 <= home.x0 || buttons.x0 >= more.x1);
+        }
+    }
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
@@ -1982,6 +2031,9 @@ fn a_standalone_note_window_locks_with_the_app() {
         app.window_tree(note).outline()
     );
     let tree = app.window_tree(note);
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(home.x1 < more.x0 && center(home).y == center(more).y);
     let bounds = tree
         .find(Role::TextInput, "Session title")
         .raw()

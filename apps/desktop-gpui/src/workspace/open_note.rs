@@ -238,6 +238,7 @@ pub struct NoteView {
     versions: versions::Versions,
     standalone: bool,
     title_bar: Option<AnyView>,
+    pub(super) in_window_chrome: bool,
     find: Entity<FindBar>,
     brief: Option<Arc<brief::Brief>>,
     brief_job: brief::BriefJob,
@@ -872,6 +873,7 @@ impl NoteView {
             versions: Default::default(),
             standalone: false,
             title_bar: None,
+            in_window_chrome: false,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -3236,6 +3238,7 @@ impl NoteView {
         &self,
         tabs: &[NoteTab],
         current: &NoteTab,
+        compact: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -3379,7 +3382,7 @@ impl NoteView {
                         view.aria_expanded(self.picker.is_some())
                     })
                     .h(px(24.))
-                    .px(px(10.))
+                    .px(px(if compact { 5. } else { 10. }))
                     .rounded(radius::FULL)
                     .flex()
                     .when(!active, |view| view.flex_shrink_0())
@@ -3390,13 +3393,19 @@ impl NoteView {
                         active,
                         |view| {
                             let summary_tab = matches!(tab, NoteTab::Summary(_));
-                            view.min_w(px(if summary_tab { 62. } else { 40. }))
-                                .max_w(px(if summary_tab { 224. } else { 160. }))
-                                .gap(px(6.))
-                                .bg(neutral(colors, 0xffffff, 0))
-                                .when(is_dark(colors), |view| view.bg(colors.accent))
-                                .shadow_xs()
-                                .text_color(colors.foreground)
+                            view.min_w(px(if compact {
+                                26.
+                            } else if summary_tab {
+                                62.
+                            } else {
+                                40.
+                            }))
+                            .max_w(px(if summary_tab { 224. } else { 160. }))
+                            .gap(px(6.))
+                            .bg(neutral(colors, 0xffffff, 0))
+                            .when(is_dark(colors), |view| view.bg(colors.accent))
+                            .shadow_xs()
+                            .text_color(colors.foreground)
                         },
                         |view| {
                             view.text_color(colors.muted_foreground.opacity(0.7))
@@ -3406,7 +3415,7 @@ impl NoteView {
                                 })
                         },
                     )
-                    .when(active && recording, |view| {
+                    .when(active && recording && !compact, |view| {
                         let dark = is_dark(colors);
                         view.w(px(102.))
                             .min_w(px(102.))
@@ -3477,7 +3486,7 @@ impl NoteView {
                     })
                     .group(group)
                     .child(tab_icon)
-                    .when(active, |view| {
+                    .when(active && !compact, |view| {
                         view.child(
                             div()
                                 .min_w_0()
@@ -3660,7 +3669,27 @@ impl NoteView {
         cx.notify();
     }
 
-    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn chrome_actions(
+        &mut self,
+        id: &SessionId,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::application::lock;
+        (self.in_window_chrome
+            && self.session_id() == Some(id)
+            && !self.load_phase.is_opening()
+            && lock::note_access(id, cx) == lock::NoteAccess::Open)
+            .then(|| self.header(compact, window, cx).into_any_element())
+    }
+
+    fn header(
+        &mut self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3676,27 +3705,33 @@ impl NoteView {
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
-        let in_title_bar = self.title_bar.is_some();
         let header = div()
             .relative()
             .flex()
+            .min_w_0()
             .when_else(
-                in_title_bar,
-                |header| header.flex_1().min_w_0().h_full(),
-                |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
+                self.in_window_chrome || self.title_bar.is_some(),
+                |header| header.h_full().when(!self.in_window_chrome, |v| v.flex_1()),
+                |header| {
+                    header
+                        .h(super::sidebar::title_bar_height(cx))
+                        .flex_shrink_0()
+                },
             )
-            .pl(if self.standalone && cfg!(target_os = "macos") {
-                crate::zoom::window_controls_gutter(cx)
-            } else if in_title_bar {
-                px(0.)
-            } else {
-                px(12.)
+            .when(self.standalone, |v| {
+                v.pl(crate::zoom::window_controls_gutter(cx)).child(
+                    super::sidebar::back_home(colors, cx)
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteEvent::Open(Route::Home)))),
+                )
             })
             .pr(px(8.))
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .child(crate::platform::windows::title_area())
+            .when(!self.in_window_chrome, |header| {
+                header.child(crate::platform::windows::title_area())
+            })
             .child(
                 div()
                     .flex()
@@ -3708,7 +3743,7 @@ impl NoteView {
                                 .flex()
                                 .min_w_0()
                                 .mr_2()
-                                .child(self.view_switcher(&tabs, &current, colors, cx)),
+                                .child(self.view_switcher(&tabs, &current, compact, colors, cx)),
                         )
                     })
                     .when(has_share_comments, |view| {
@@ -3821,7 +3856,8 @@ impl NoteView {
             .absolute()
             .top(match self.title_bar {
                 Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
-                None => px(39.),
+                None if self.in_window_chrome => px(0.),
+                None => super::sidebar::title_bar_height(cx) / 2. + px(16.),
             })
             .right(px(8.))
             .w(px(NOTE_MENU_WIDTH))
@@ -4309,7 +4345,9 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready, |view| view.child(self.header(window, cx)))
+            .when(ready && !self.in_window_chrome, |view| {
+                view.child(self.header(false, window, cx))
+            })
             .when_some(
                 self.title_bar.as_ref().filter(|_| !ready),
                 |view, leading| {
