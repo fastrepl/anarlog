@@ -1,5 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
-import { unstable_getMaterialSymbolSourceAsync } from "expo-symbols";
 import { useState, type ComponentType, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import {
@@ -9,10 +7,10 @@ import {
 } from "react-native-screens";
 import { SafeAreaView } from "react-native-screens/experimental";
 
-import { PillTabs } from "@/components/ui/pill-tabs";
-import { Spacing } from "@/constants/theme";
 import type { SessionViewSelection } from "@/data/session-view";
 import { useAppColorScheme, useColors } from "@/settings/theme-provider";
+
+import { NoteTabBar } from "./note-tab-bar";
 
 const Host: ComponentType<TabsHostProps> = Tabs.Host;
 const Screen: ComponentType<TabsScreenProps> = Tabs.Screen;
@@ -41,36 +39,13 @@ export function NoteTabs({
   const scheme = useAppColorScheme();
   const colors = useColors();
   const [provenance, setProvenance] = useState(0);
-  const { data: icons } = useQuery({
-    queryKey: ["note-tab-icons"],
-    enabled: Platform.OS === "android",
-    networkMode: "always",
-    staleTime: Infinity,
-    queryFn: async () => ({
-      enhanced: await unstable_getMaterialSymbolSourceAsync(
-        "summarize",
-        24,
-        "white",
-      ),
-      raw: await unstable_getMaterialSymbolSourceAsync(
-        "edit_note",
-        24,
-        "white",
-      ),
-      transcript: await unstable_getMaterialSymbolSourceAsync(
-        "graphic_eq",
-        24,
-        "white",
-      ),
-    }),
-  });
   const keys = tabs.map(({ type }) =>
     type === "enhanced" || type === "raw" ? type : "transcript",
   );
   const selected = keys[selectedIndex];
   const hidden = keys.length < 2 || keyboardVisible;
 
-  if (Platform.OS === "web") {
+  if (Platform.OS !== "ios") {
     return (
       <>
         {children.enhanced}
@@ -82,13 +57,11 @@ export function NoteTabs({
         </View>
         {footer}
         {!hidden && (
-          <View style={{ margin: Spacing.md }}>
-            <PillTabs
-              labels={keys.map((key) => items[key].title)}
-              selectedIndex={selectedIndex}
-              onChange={onChange}
-            />
-          </View>
+          <NoteTabBar
+            tabs={keys.map((key) => ({ key, title: items[key].title }))}
+            selectedIndex={selectedIndex}
+            onChange={onChange}
+          />
         )}
       </>
     );
@@ -96,7 +69,6 @@ export function NoteTabs({
 
   return (
     <Host
-      key={Platform.OS === "android" ? keys.join(";") : undefined}
       navStateRequest={{
         selectedScreenKey: selected,
         baseProvenance: provenance,
@@ -106,23 +78,16 @@ export function NoteTabs({
       ios={{ tabBarControllerMode: "tabBar", tabBarMinimizeBehavior: "never" }}
       onTabSelected={({ nativeEvent }) => {
         setProvenance(nativeEvent.provenance);
-        if (nativeEvent.actionOrigin !== "user") return;
+        if (nativeEvent.actionOrigin !== "user" || nativeEvent.isRepeated)
+          return;
         const index = keys.findIndex(
           (key) => key === nativeEvent.selectedScreenKey,
         );
-        if (
-          index >= 0 &&
-          (!nativeEvent.isRepeated || Platform.OS === "android")
-        ) {
-          onChange(index);
-        }
+        if (index >= 0) onChange(index);
       }}
     >
       {keys.map((key) => {
         const { title, symbol } = items[key];
-        const icon = icons?.[key];
-        const scrollUnderBar =
-          Platform.OS === "ios" && key !== "raw" && !footer;
         return (
           <Screen
             key={key}
@@ -134,16 +99,11 @@ export function NoteTabs({
               icon: { type: "sfSymbol", name: symbol },
               overrideScrollViewContentInsetAdjustmentBehavior: key !== "raw",
             }}
-            android={{
-              icon: icon
-                ? { type: "imageSource", imageSource: icon }
-                : undefined,
-            }}
             specialEffects={{
               repeatedTabSelection: { scrollToTop: false, popToRoot: false },
             }}
           >
-            <SafeAreaView edges={{ bottom: !scrollUnderBar }}>
+            <SafeAreaView edges={{ bottom: key === "raw" || Boolean(footer) }}>
               {children[key]}
               {selected === key && footer}
             </SafeAreaView>

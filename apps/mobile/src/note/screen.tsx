@@ -300,7 +300,12 @@ export function NoteScreen({
     >
       <SafeAreaView
         style={styles.safeArea}
-        edges={Platform.OS === "web" ? undefined : ["top", "left", "right"]}
+        edges={
+          Platform.OS === "web" ||
+          (Platform.OS === "android" && tabs.length === 1)
+            ? undefined
+            : ["top", "left", "right"]
+        }
       >
         <View style={styles.header}>
           <IconButton
