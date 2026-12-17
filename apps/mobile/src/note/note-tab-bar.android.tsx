@@ -45,10 +45,7 @@ export function NoteTabBar({
           </NavigationBarItem>
         ))}
         {playback && (
-          <TranscriptPlayback
-            key={`${playback.uri}:${playback.createdAt}`}
-            source={playback}
-          >
+          <TranscriptPlayback key={playback.key} source={playback}>
             {({ playing, label, toggle }) => (
               <FilledIconButton
                 onClick={toggle}

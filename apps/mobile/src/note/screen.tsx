@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
-import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useIsFocused, useRouter } from "expo-router";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
   Alert,
   Keyboard,
@@ -14,7 +14,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { endMobileCapture } from "@/audio/capture-lifecycle";
+import {
+  endMobileCapture,
+  getMobileCaptureActive,
+  subscribeMobileCapture,
+} from "@/audio/capture-lifecycle";
 import { useSessionRecorder } from "@/audio/use-session-recorder";
 import { useAuth } from "@/auth/context";
 import { FolderPickerSheet } from "@/components/folder-picker-sheet";
@@ -92,6 +96,12 @@ export function NoteScreen({
   const closeSheet = (name: typeof sheet) =>
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
+  const focused = useIsFocused();
+  const captureActive = useSyncExternalStore(
+    subscribeMobileCapture,
+    getMobileCaptureActive,
+    getMobileCaptureActive,
+  );
   const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
@@ -278,7 +288,7 @@ export function NoteScreen({
     if (!data) return;
     Keyboard.dismiss();
     setEditorFocused(false);
-    setSheet("actions");
+    router.push("/settings/appearance");
   };
 
   const recordingBar = active && !keyboardVisible && (
@@ -319,6 +329,7 @@ export function NoteScreen({
             <TextInput
               key={`${data.id}:${restored?.titleToken ?? 0}`}
               accessibilityLabel="Note title"
+              testID="diag-title"
               style={styles.title}
               defaultValue={restored?.title ?? data.title}
               placeholder="Untitled"
@@ -355,8 +366,9 @@ export function NoteScreen({
             keyboardVisible={keyboardVisible}
             playback={
               current.type === "transcript" &&
+              focused &&
               !active &&
-              !keyboardVisible &&
+              !captureActive &&
               audio.availableLocally &&
               audio.file &&
               audio.data?.localRelativePath
