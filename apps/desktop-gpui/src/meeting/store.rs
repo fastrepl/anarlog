@@ -1160,10 +1160,26 @@ fn align_words_to_text_spans(
         }
     }
     let new_tokens: Vec<&str> = tokens.iter().map(|span| &text[span.clone()]).collect();
+    let owners = token_owners(&orig_tokens, &new_tokens, words.len());
+    let mut spans: Vec<Option<std::ops::Range<usize>>> = vec![None; words.len()];
+    for (token_span, owner) in tokens.iter().zip(owners) {
+        match &mut spans[owner] {
+            Some(existing) => existing.end = token_span.end,
+            slot => *slot = Some(token_span.clone()),
+        }
+    }
+    spans
+}
+
+pub(super) fn token_owners(
+    orig_tokens: &[(&str, usize, bool)],
+    new_tokens: &[&str],
+    word_count: usize,
+) -> Vec<usize> {
     let mut owners: Vec<usize> = Vec::with_capacity(new_tokens.len());
 
     if orig_tokens.is_empty() {
-        let last = words.len() - 1;
+        let last = word_count - 1;
         owners.extend((0..new_tokens.len()).map(|index| index.min(last)));
     } else {
         let mut prefix = 0;
@@ -1244,14 +1260,7 @@ fn align_words_to_text_spans(
         );
     }
 
-    let mut spans: Vec<Option<std::ops::Range<usize>>> = vec![None; words.len()];
-    for (token_span, owner) in tokens.iter().zip(owners) {
-        match &mut spans[owner] {
-            Some(existing) => existing.end = token_span.end,
-            slot => *slot = Some(token_span.clone()),
-        }
-    }
-    spans
+    owners
 }
 
 pub fn split_source_words_match(actual: &[SplitSourceWord], expected: &[SplitSourceWord]) -> bool {

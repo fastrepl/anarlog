@@ -110,6 +110,7 @@ pub async fn update_session_transcript(
            AND words_json = ?
            AND speaker_hints_json = ?
            AND memo = ?
+           AND NOT EXISTS (SELECT 1 FROM transcript_live_deltas WHERE transcript_id = transcripts.id)
            AND deleted_at IS NULL",
     )
     .bind(update.next_words_json)

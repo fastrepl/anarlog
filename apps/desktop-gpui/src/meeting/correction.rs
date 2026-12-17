@@ -91,7 +91,13 @@ fn comparable_tokens(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn replacement_words(original: &[Value], tokens: &[&str]) -> Vec<Value> {
+fn replacement_words<'a>(
+    original: &'a [Value],
+    tokens: &[&str],
+    owners: &[usize],
+    removed: &mut HashSet<&'a str>,
+    cloned_from: &mut Vec<(String, Vec<String>)>,
+) -> Vec<Value> {
     let first = &original[0];
     let last = &original[original.len() - 1];
     let start = first["start_ms"].as_f64();
@@ -100,22 +106,44 @@ fn replacement_words(original: &[Value], tokens: &[&str]) -> Vec<Value> {
         (Some(start), Some(end)) => (end - start).max(0.) / tokens.len().max(1) as f64,
         _ => 0.,
     };
-    tokens
-        .iter()
-        .enumerate()
-        .map(|(index, token)| {
-            let mut word = original.get(index).unwrap_or(last).clone();
-            if index >= original.len() {
-                word["id"] = json!(uuid::Uuid::new_v4().to_string());
+    let mut replacement = Vec::with_capacity(tokens.len());
+    for (owner, source) in original.iter().enumerate() {
+        let id = source["id"].as_str().filter(|id| !id.is_empty());
+        let begin = replacement.len();
+        let count = owners[begin..].iter().take_while(|&&i| i == owner).count();
+        if count == 0 {
+            removed.extend(id);
+            continue;
+        }
+        let previous = comparable(source["text"].as_str().unwrap_or_default());
+        let group = &tokens[begin..begin + count];
+        let keep = group
+            .iter()
+            .position(|token| comparable(token) == previous)
+            .unwrap_or(0);
+        let mut added = Vec::new();
+        for (offset, token) in group.iter().enumerate() {
+            let index = begin + offset;
+            let mut word = source.clone();
+            if offset != keep || id.is_none() {
+                let new_id = uuid::Uuid::new_v4().to_string();
+                word["id"] = json!(new_id);
+                added.push(new_id);
             }
             word["text"] = json!(token);
             if let Some(start) = start {
                 word["start_ms"] = json!((start + step * index as f64).round() as i64);
                 word["end_ms"] = json!((start + step * (index + 1) as f64).round() as i64);
             }
-            word
-        })
-        .collect()
+            replacement.push(word);
+        }
+        if let Some(id) = id
+            && !added.is_empty()
+        {
+            cloned_from.push((id.to_owned(), added));
+        }
+    }
+    replacement
 }
 
 fn replace_words(
@@ -130,6 +158,20 @@ fn replace_words(
         return Ok((words.to_vec(), 0));
     }
     let text = |word: &Value| word["text"].as_str().unwrap_or_default().to_owned();
+    let original = target
+        .iter()
+        .enumerate()
+        .map(|(i, token)| (token.as_str(), i, false))
+        .collect::<Vec<_>>();
+    let edited = tokens
+        .iter()
+        .map(|token| comparable(token))
+        .collect::<Vec<_>>();
+    let owners = store::token_owners(
+        &original,
+        &edited.iter().map(String::as_str).collect::<Vec<_>>(),
+        target.len(),
+    );
     let mut next = Vec::new();
     let mut removed = HashSet::new();
     let mut cloned_from = Vec::new();
@@ -154,23 +196,13 @@ fn replace_words(
                 .zip(&target)
                 .all(|(word, target)| comparable(&text(word)) == *target)
         {
-            let original = &words[index..end];
-            let replacement = replacement_words(original, &tokens);
-            removed.extend(
-                original
-                    .iter()
-                    .skip(replacement.len())
-                    .filter_map(|word| word["id"].as_str()),
-            );
-            if replacement.len() > original.len() {
-                let source = store::string(&words[end - 1], "id")?;
-                let added = replacement[original.len()..]
-                    .iter()
-                    .map(|word| store::string(word, "id").map(str::to_owned))
-                    .collect::<Result<_>>()?;
-                cloned_from.push((source.to_owned(), added));
-            }
-            next.extend(replacement);
+            next.extend(replacement_words(
+                &words[index..end],
+                &tokens,
+                &owners,
+                &mut removed,
+                &mut cloned_from,
+            ));
             index = end;
             count += 1;
             continue;
@@ -1106,6 +1138,21 @@ mod tests {
         .await;
         assert!(approvals.resolve("edit", true));
         assert_eq!(stale.await.unwrap().unwrap()["status"], "error");
+        sql(
+            &runtime,
+            "INSERT INTO transcript_live_state (transcript_id, next_sequence) VALUES ('t', 1)",
+        )
+        .await;
+        sql(
+            &runtime,
+            "INSERT INTO transcript_live_deltas (id, transcript_id) VALUES ('new', 't')",
+        )
+        .await;
+        assert_eq!(
+            correct("note", "Open AI", "wrong").await.unwrap()["status"],
+            "error"
+        );
+        store.fold("t".into()).unwrap().receive().await.unwrap();
         for (old, new) in [
             ("Open AI", "OpenAI"),
             ("OpenAI", "Open AI"),
@@ -1117,7 +1164,7 @@ mod tests {
             );
         }
         let saved = snapshot().await.unwrap();
-        assert_eq!(saved.revision, 5);
+        assert_eq!(saved.revision, 6);
         let ids: HashSet<_> = saved.words.iter().map(|word| word.id.as_str()).collect();
         assert_eq!(ids.len(), 4);
         assert!(
@@ -1324,6 +1371,28 @@ mod tests {
             ]
         );
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn corrections_keep_the_surviving_speakers_word_and_split_legacy_words() {
+        let words = [
+            json!({"id":"a", "text":"um", "channel":0}),
+            json!({"id":"b", "text":"yes", "channel":1}),
+        ];
+        let mut hints =
+            json!([{"type":"provider_speaker_index","word_id":"a","value":{"speaker_index":2}}])
+                .to_string();
+        let (next, _) = replace_words(&words, &mut hints, "um yes", "yes").unwrap();
+        assert_eq!(next, [words[1].clone()]);
+        assert_eq!(hints, "[]");
+        let legacy = [json!({"text":"OpenAI","speaker_index":1})];
+        let (split, _) = replace_words(&legacy, &mut hints, "OpenAI", "Open AI").unwrap();
+        assert_ne!(split[0]["id"], split[1]["id"]);
+        assert!(
+            split
+                .iter()
+                .all(|word| word["id"].is_string() && word["speaker_index"] == 1)
+        );
     }
 
     #[test]
