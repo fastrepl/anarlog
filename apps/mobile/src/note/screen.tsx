@@ -105,7 +105,7 @@ export function NoteScreen({
   const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
-  const active = data?.title === "Design review: onboarding" || (listening && recorder.phase !== "saved");
+  const active = listening && recorder.phase !== "saved";
   const { tabs, current, selectedIndex } = sessionView({
     sessionId: id,
     active,
@@ -288,15 +288,15 @@ export function NoteScreen({
     if (!data) return;
     Keyboard.dismiss();
     setEditorFocused(false);
-    router.push("/settings/appearance");
+    setSheet("actions");
   };
 
   const recordingBar = active && !keyboardVisible && (
     <ListeningSheet
-      phase="recording"
+      phase={recorder.phase}
       failure={recorder.failure}
       amplitude={recorder.amplitude}
-      durationMs={74200}
+      durationMs={recorder.durationMs}
       onStop={() => void handleStop()}
       onRetry={() => void handleRetryRecording()}
       onOpenSettings={() => void handleOpenSettings()}
@@ -329,7 +329,6 @@ export function NoteScreen({
             <TextInput
               key={`${data.id}:${restored?.titleToken ?? 0}`}
               accessibilityLabel="Note title"
-              testID="diag-title"
               style={styles.title}
               defaultValue={restored?.title ?? data.title}
               placeholder="Untitled"

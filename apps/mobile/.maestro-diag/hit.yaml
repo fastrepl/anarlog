@@ -1,0 +1,27 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Quarterly planning sync.*"
+    timeout: 90000
+- tapOn: "Quarterly planning sync.*"
+- assertVisible: Transcript
+- waitForAnimationToEnd
+- takeScreenshot: hit-note
+- tapOn:
+    point: 14%,7.5%
+- assertVisible: "Design review: onboarding.*"
+- takeScreenshot: hit-back
+- tapOn: "Quarterly planning sync.*"
+- tapOn: Transcript
+- assertVisible: Play audio
+- tapOn: Play audio
+- assertVisible: Pause audio
+- tapOn: Pause audio
+- assertVisible: Play audio
+- waitForAnimationToEnd
+- tapOn:
+    point: 90%,10%
+- assertVisible: Export
+- waitForAnimationToEnd
+- takeScreenshot: hit-more

@@ -4,12 +4,14 @@ import {
   accessibilityIdentifier,
   accessibilityLabel,
   buttonStyle,
+  contentShape,
   controlSize,
   disabled,
   font,
   foregroundStyle,
   frame,
   glassEffect,
+  shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 
@@ -54,6 +56,7 @@ export function GlassIconButton({
           color={color}
           modifiers={[
             frame({ width: ControlSize.default, height: ControlSize.default }),
+            contentShape(shapes.rectangle()),
           ]}
         />
       </Button>
