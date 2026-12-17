@@ -76,23 +76,22 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
         let hints: Vec<Value> =
             serde_json::from_str(transcript["speaker_hints_json"].as_str().unwrap_or("[]"))
                 .map_err(failure)?;
+        let positions: std::collections::HashMap<_, _> = words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| (word.id.clone(), index))
+            .collect();
         for kind in [
             "provider_speaker_index",
             "automatic_speaker_assignment",
             "user_speaker_assignment",
         ] {
             for hint in hints.iter().filter(|hint| hint["type"] == kind) {
-                let value = match &hint["value"] {
-                    Value::String(text) => serde_json::from_str::<Value>(text).map_err(failure)?,
-                    value => value.clone(),
-                };
-                let word = words
-                    .iter_mut()
-                    .find(|word| hint["word_id"].as_str() == Some(&word.id));
+                let position = hint["word_id"].as_str().and_then(|id| positions.get(id));
                 if kind == "provider_speaker_index" {
-                    let word = word.ok_or_else(|| {
-                        failure("Speaker hint refers to missing word; use canonical JSON")
-                    })?;
+                    let Some(&index) = position else { continue };
+                    let value = crate::meeting::model::hint_value(hint)?;
+                    let word = &mut words[index];
                     word.speaker_index = value["speaker_index"]
                         .as_i64()
                         .map(i32::try_from)
@@ -103,10 +102,7 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                     }
                     continue;
                 }
-                let human_id = value["human_id"]
-                    .as_str()
-                    .ok_or_else(|| failure("Speaker assignment lacks human id"))?
-                    .to_owned();
+                let value = crate::meeting::model::hint_value(hint)?;
                 let scope = if value["scope"] == "segment" {
                     IdentityScope::Words {
                         word_ids: serde_json::from_value(value["word_ids"].clone())
@@ -124,8 +120,8 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                         None => IdentityScope::Channel { channel },
                     }
                 } else {
-                    let word =
-                        word.ok_or_else(|| failure("Speaker assignment refers to missing word"))?;
+                    let Some(&index) = position else { continue };
+                    let word = &words[index];
                     let channel = ChannelProfile::from(word.channel);
                     match word.speaker_index {
                         Some(speaker_index) => IdentityScope::ChannelSpeaker {
@@ -135,6 +131,10 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                         None => IdentityScope::Channel { channel },
                     }
                 };
+                let human_id = value["human_id"]
+                    .as_str()
+                    .ok_or_else(|| failure("Speaker assignment lacks human id"))?
+                    .to_owned();
                 assignments.push(IdentityAssignment { human_id, scope });
             }
         }
