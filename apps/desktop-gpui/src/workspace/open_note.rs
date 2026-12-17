@@ -5937,7 +5937,11 @@ mod tests {
     ) {
         use gpui::EntityInputHandler as _;
 
-        let (fixture, cx) = summary_fixture(cx, "Old", &["summary", "formatted", "markdown"]);
+        let (fixture, cx) = summary_fixture(
+            cx,
+            "Old",
+            &["summary", "formatted", "markdown", "paragraph"],
+        );
         let mut formatted: Value = serde_json::from_str(&summary_body("Old", "Body")).unwrap();
         formatted["content"][0]["content"] = json!([
             {"type":"text","text":"O","marks":[{"type":"bold"}]},
@@ -5951,19 +5955,29 @@ mod tests {
         execute(
             &fixture.runtime,
             "UPDATE session_documents SET body_format = 'markdown', body = ? WHERE id = 'markdown'",
-            vec![json!("# **O**ld\n\nBody")],
+            vec![json!("\n# **O**ld\n\nBody")],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = json_set(body, '$.content[0].type', 'paragraph') WHERE id = 'paragraph'",
+            vec![],
         );
         let note = fixture.note.clone();
         let session = fixture.open.summary.id.clone();
         cx.update(|window, _| window.activate_window());
-        for renamed in ["New", ""] {
+        for renamed in ["Old ", "New", ""] {
             note.update(cx, |note, cx| note.select_tab(NoteTab::Memos, cx));
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let header = cx.debug_bounds("note-body-title").unwrap();
             cx.simulate_click(header.center(), gpui::Modifiers::none());
             let title = note.read_with(cx, |note, _| note.title.clone());
             title.update_in(cx, |title, window, cx| {
-                title.replace_text_in_range(Some(0..3), renamed, window, cx);
+                title.replace_text_in_range(
+                    Some(0..title.buffer.text.encode_utf16().count()),
+                    renamed,
+                    window,
+                    cx,
+                );
             });
             cx.simulate_keystrokes("enter");
             settle(cx, |cx| {
@@ -5973,6 +5987,17 @@ mod tests {
                         .is_some_and(|s| s.summary.title.as_ref() == renamed)
                 })
             });
+            if renamed == "Old " {
+                assert_eq!(
+                    stored_body(&fixture.runtime, "formatted"),
+                    formatted.to_string()
+                );
+                assert_eq!(
+                    stored_body(&fixture.runtime, "markdown"),
+                    "\n# **O**ld\n\nBody"
+                );
+                continue;
+            }
             note.update(cx, |note, cx| note.open(session.clone(), cx));
             settle(cx, |cx| {
                 note.read_with(cx, |note, _| !note.load_phase.is_opening())
@@ -5998,6 +6023,10 @@ mod tests {
             assert_eq!(value["content"][1]["content"][0]["text"], "Body");
             assert_eq!(
                 first_line_title(&stored_body(&fixture.runtime, "formatted")).as_deref(),
+                Some(renamed)
+            );
+            assert_eq!(
+                first_line_title(&stored_body(&fixture.runtime, "paragraph")).as_deref(),
                 Some(renamed)
             );
             let markdown =
