@@ -6,15 +6,18 @@ use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
-        Foundation::{HWND, POINT},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::ClientToScreen,
+        System::Threading::GetCurrentThreadId,
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetForegroundWindow, HMENU, KillTimer,
-                MF_GRAYED, MF_SEPARATOR, MF_STRING, SPI_GETHIGHCONTRAST, SetTimer,
-                SystemParametersInfoW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+                AppendMenuW, CallNextHookEx, CreatePopupMenu, DestroyMenu, EndMenu,
+                GetForegroundWindow, HMENU, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+                MSGF_MENU, SPI_GETHIGHCONTRAST, SetTimer, SetWindowsHookExW, SystemParametersInfoW,
+                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, UnhookWindowsHookEx,
+                WH_MSGFILTER, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WindowFromPoint,
             },
         },
     },
@@ -56,6 +59,7 @@ struct Pending {
 
 thread_local! {
     static PENDING: Cell<Option<Pending>> = const { Cell::new(None) };
+    static OWNER: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
 pub(super) fn show(
@@ -101,9 +105,18 @@ unsafe extern "system" fn open(_: HWND, _: u32, timer: usize, _: u32) {
     let Some(pending) = PENDING.take() else {
         return;
     };
-    if pending.answer.is_canceled() || unsafe { GetForegroundWindow() } != pending.hwnd {
+    if pending.answer.is_canceled()
+        || unsafe { GetForegroundWindow() } != pending.hwnd
+        || OWNER.get().is_some()
+    {
         return;
     }
+    let Some(hook) = crate::log_err!(unsafe {
+        SetWindowsHookExW(WH_MSGFILTER, Some(dismiss), None, GetCurrentThreadId())
+    }) else {
+        return;
+    };
+    OWNER.set(Some(pending.hwnd));
     let theme = MENU_THEME.as_ref().filter(|_| !high_contrast());
     let mode = if pending.dark {
         FORCE_DARK
@@ -121,6 +134,8 @@ unsafe extern "system" fn open(_: HWND, _: u32, timer: usize, _: u32) {
             None,
         )
     };
+    OWNER.set(None);
+    crate::log_err!(unsafe { UnhookWindowsHookEx(hook) });
     if let Some((theme, previous)) = theme.zip(previous) {
         theme.set(previous);
     }
@@ -128,6 +143,21 @@ unsafe extern "system" fn open(_: HWND, _: u32, timer: usize, _: u32) {
         .ok()
         .and_then(|id| id.checked_sub(1));
     let _ = pending.answer.send(row);
+}
+
+unsafe extern "system" fn dismiss(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32
+        && let Some(owner) = OWNER.get()
+    {
+        let message = unsafe { &*(lparam.0 as *const MSG) };
+        if matches!(message.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+            && unsafe { WindowFromPoint(message.pt) } == owner
+            && unsafe { EndMenu() }.is_ok()
+        {
+            return LRESULT(1);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 fn high_contrast() -> bool {
