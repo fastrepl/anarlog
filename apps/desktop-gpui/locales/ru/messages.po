@@ -44,7 +44,7 @@ msgstr "Интеграции"
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr "Удалено: {0} {noteLabel}"
+msgstr "Удалено ({noteLabel}): {0}"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
@@ -499,7 +499,7 @@ msgstr "Добавить модель"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add names, jargon, or product terms to prefer"
-msgstr "Добавьте предпочтительные имена, профессиональные термины или названия продуктов"
+msgstr "Добавьте имена, термины или названия продуктов"
 
 #: src/contacts/details.tsx
 msgid "Add notes about this contact..."
@@ -1313,7 +1313,7 @@ msgstr "Список задач"
 
 #: src/settings/general/notification.tsx
 msgid "Chime"
-msgstr "Колокольчик"
+msgstr "Звон"
 
 #. placeholder {0}: provider.name
 #: src/imports/screen.tsx
@@ -2237,7 +2237,7 @@ msgstr "Текущий"
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr "Текущее устройство по умолчанию"
+msgstr "По умолчанию"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
@@ -2572,7 +2572,7 @@ msgstr "Получите бесплатные месяцы"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
-msgstr "Изменить"
+msgstr "Правка"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
@@ -3146,7 +3146,7 @@ msgstr "Скрыть удалённые события"
 
 #: src/settings/automations/index.tsx
 msgid "Hide preview"
-msgstr "Скрыть предпросмотр"
+msgstr "Скрыть пример"
 
 #: src/main/windows-title-bar.tsx
 msgid "Hide sidebar"
@@ -4901,7 +4901,7 @@ msgstr "Нажмите сочетание клавиш…"
 #: src/settings/automations/index.tsx
 #: src/settings/general/notification.tsx
 msgid "Preview"
-msgstr "Предпросмотр"
+msgstr "Пример"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
@@ -5695,7 +5695,7 @@ msgstr "Выберите или введите имя спикера"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
-msgstr "Выберите часовой пояс"
+msgstr "Выберите пояс"
 
 #: src/settings/general/searchable-select.tsx
 msgid "Select..."
@@ -6418,7 +6418,7 @@ msgstr "Отправить URL обратного вызова"
 
 #: src/settings/general/notification.tsx
 msgid "Success"
-msgstr "Успешно"
+msgstr "Успех"
 
 #: src/main/windows-title-bar.tsx
 msgid "Suggest a Feature"
