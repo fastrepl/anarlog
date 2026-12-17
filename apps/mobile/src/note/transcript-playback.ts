@@ -1,7 +1,9 @@
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { Keyboard, Platform } from "react-native";
 
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
+import { getMobileCaptureActive } from "@/audio/capture-lifecycle";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
 
@@ -27,12 +29,19 @@ export function TranscriptPlayback({
 }) {
   const player = useAudioPlayer(source.uri);
   const { playing } = useAudioPlayerStatus(player);
-  const seeking = useRef(false);
+  const pendingSeek = useRef<Promise<void> | null>(null);
 
   useMountEffect(() => {
     const release = retainSessionAudioReader(
       source.sessionId,
       source.relativePath,
+    );
+    const keyboard = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
+      () => {
+        pendingSeek.current = null;
+        player.pause();
+      },
     );
     let lastError: string | null = null;
     const subscription = player.addListener(
@@ -58,29 +67,33 @@ export function TranscriptPlayback({
       },
     );
     return () => {
-      seeking.current = false;
+      pendingSeek.current = null;
+      keyboard.remove();
       subscription.remove();
       release();
     };
   });
 
   const toggle = async () => {
-    if (seeking.current) return;
+    if (pendingSeek.current || getMobileCaptureActive()) return;
     try {
       if (player.playing) {
         player.pause();
         return;
       }
       if (player.duration > 0 && player.currentTime >= player.duration - 0.05) {
-        seeking.current = true;
-        await player.seekTo(0);
-        if (!seeking.current) return;
+        const seek = player.seekTo(0);
+        pendingSeek.current = seek;
+        try {
+          await seek;
+          if (pendingSeek.current !== seek || getMobileCaptureActive()) return;
+        } finally {
+          if (pendingSeek.current === seek) pendingSeek.current = null;
+        }
       }
       player.play();
     } catch (error) {
       captureOperationalError(error, { operation: "audio_playback_control" });
-    } finally {
-      seeking.current = false;
     }
   };
   useImperativeHandle(ref, () => toggle);
