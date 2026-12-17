@@ -33,6 +33,7 @@ struct Session {
     model: String,
     closing: bool,
     samples: u64,
+    item_starts: std::collections::HashMap<String, f64>,
     start: f64,
     end: f64,
 }

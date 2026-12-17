@@ -67,6 +67,24 @@ fn zoom_scribe_replaces_partials_and_preserves_final_timing_and_speaker() {
 }
 
 #[test]
+fn zoom_scribe_interleaved_captions_keep_their_item_start() {
+    let adapter = ZoomScribeAdapter::default();
+    adapter.parse_response(
+        r#"{"type":"input_audio_buffer.speech_started","item_id":"a","audio_start_ms":100}"#,
+    );
+    adapter.parse_response(
+        r#"{"type":"input_audio_buffer.speech_started","item_id":"b","audio_start_ms":2000}"#,
+    );
+    let first =
+        adapter.parse_response(r#"{"type":"transcription.delta","item_id":"a","delta":"Hello"}"#);
+    assert_eq!(transcript(&first[0]).2, 0.1);
+    adapter.parse_response(r#"{"type":"transcription.completed","item_id":"a","transcript":"Hello.","audio_end_ms":900}"#);
+    let second =
+        adapter.parse_response(r#"{"type":"transcription.delta","item_id":"b","delta":"Next"}"#);
+    assert_eq!(transcript(&second[0]).2, 2.0);
+}
+
+#[test]
 fn zoom_scribe_keeps_microphone_and_speaker_session_clocks_independent() {
     let speaker = ZoomScribeAdapter::default();
     let microphone = speaker.fork_session();

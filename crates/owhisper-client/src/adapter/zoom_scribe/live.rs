@@ -119,10 +119,16 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
             return vec![];
         };
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let item = value["item_id"].as_str();
         match value["type"].as_str().unwrap_or_default() {
             "input_audio_buffer.speech_started" => {
                 if let Some(start) = value["audio_start_ms"].as_f64() {
-                    session.start = start / 1000.0;
+                    let start = start / 1000.0;
+                    if let Some(item) = item {
+                        session.item_starts.insert(item.to_owned(), start);
+                    } else {
+                        session.start = start;
+                    }
                 }
                 vec![]
             }
@@ -135,6 +141,7 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
                 let start = value["audio_start_ms"]
                     .as_f64()
                     .map(|ms| ms / 1000.0)
+                    .or_else(|| item.and_then(|id| session.item_starts.get(id).copied()))
                     .unwrap_or(session.start);
                 let end = value["audio_end_ms"]
                     .as_f64()
@@ -142,8 +149,12 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
                     .unwrap_or(session.samples as f64 / 16_000.0)
                     .max(start);
                 if is_final {
-                    session.start = end;
-                    session.end = end;
+                    if let Some(item) = item {
+                        session.item_starts.remove(item);
+                    } else {
+                        session.start = end;
+                    }
+                    session.end = session.end.max(end);
                 }
                 let mut response = segment::response(
                     &super::clean_text(text, &session.model),
