@@ -10,6 +10,7 @@ use gpui::{
 
 use super::OnboardingView;
 use crate::i18n;
+use crate::platform::permissions::ACCESSIBILITY_PANE;
 use crate::product::onboarding::OnDevice;
 use crate::ui::a11y::Accessible;
 use crate::{
@@ -382,7 +383,19 @@ impl OnboardingView {
             };
             let authorized = access == Access::Authorized;
             let pending = self.state.pending == Some(permission);
-            let label = i18n::t_resolved(if authorized { enabled } else { enable }, cx);
+            let label = i18n::t_resolved(
+                match (access, permission) {
+                    (Access::Authorized, _) => enabled,
+                    (Access::Denied, Permission::Microphone) => {
+                        "Open Microphone in System Settings"
+                    }
+                    (Access::Denied, Permission::SystemAudio) => {
+                        "Open System Audio in System Settings"
+                    }
+                    _ => enable,
+                },
+                cx,
+            );
             let primary = colors.primary;
             div()
                 .id(SharedString::from(format!(
@@ -390,7 +403,7 @@ impl OnboardingView {
                     permission.id()
                 )))
                 .a11y_button(label.text)
-                .a11y_disabled_language(pending, label.locale)
+                .a11y_disabled_language(authorized || self.state.pending.is_some(), label.locale)
                 .group("permission")
                 .w_full()
                 .min_w_0()
@@ -479,10 +492,34 @@ impl OnboardingView {
             .child(block(
                 Permission::Accessibility,
                 "Anarlog can read meeting details",
-                "Help Anarlog read meeting activity",
+                "Allow Accessibility to read meeting controls and visible chat (optional)",
                 "product/Cursor01Icon.svg",
                 cx,
             ))
+            .when(self.state.accessibility != Access::Authorized, |column| {
+                column.child(
+                    text(13., 18.).text_color(colors.foreground).child(i18n::tf(
+                        "Enable Anarlog in System Settings → Privacy & Security → {pane}. If it’s not listed, use + to add it.",
+                        &[("pane", i18n::t(&ACCESSIBILITY_PANE, cx))],
+                        cx,
+                    )),
+                )
+            })
+            .when(self.can_skip_accessibility(), |column| {
+                let label = i18n::t_resolved("Continue without Accessibility", cx);
+                column.child(div().flex().justify_end().pt_2().child(
+                    secondary_button("onboarding-skip-accessibility", colors)
+                        .text_color(colors.foreground)
+                        .a11y_button(label.text)
+                        .a11y_language(label.locale)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if this.can_skip_accessibility() {
+                                this.skip(false, cx);
+                            }
+                        }))
+                        .child(label.text),
+                ))
+            })
             .into_any_element()
     }
 
@@ -1461,14 +1498,9 @@ impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let muted = colors.muted_foreground;
-        let macos = cfg!(target_os = "macos");
         let description = self.final_description(&colors, cx);
         let permissions_description = i18n::t(
-            if macos {
-                "Anarlog needs microphone and system audio to transcribe your meetings, plus Accessibility to read meeting controls, visible chat."
-            } else {
-                "Anarlog needs access to your microphone and system audio to record and transcribe your meetings"
-            },
+            "Anarlog needs access to your microphone and system audio to record and transcribe your meetings",
             cx,
         );
         let login_description = i18n::t(
@@ -1489,7 +1521,11 @@ impl Render for OnboardingView {
                 Step::Permissions,
                 Heading {
                     title: "Start with permissions",
-                    completed: "Permissions granted",
+                    completed: if self.state.accessibility == Access::Authorized {
+                        "Permissions granted"
+                    } else {
+                        "Audio permissions granted"
+                    },
                     description: Some(permissions_description.into_any_element()),
                     skippable: false,
                 },

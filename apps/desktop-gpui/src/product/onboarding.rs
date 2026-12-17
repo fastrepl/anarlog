@@ -233,6 +233,19 @@ impl Permission {
             Self::Calendar => "calendar",
         }
     }
+
+    fn access(self, detail: &str, requested: bool) -> Access {
+        use crate::platform::permissions::NOT_REQUESTED;
+        use crate::product::local::{PERMISSION_ALLOWED, PERMISSION_NOT_REQUIRED};
+
+        match detail {
+            PERMISSION_ALLOWED | PERMISSION_NOT_REQUIRED => Access::Authorized,
+            _ if requested => Access::Denied,
+            NOT_REQUESTED => Access::NeverRequested,
+            _ if matches!(self, Self::Microphone | Self::SystemAudio) => Access::Denied,
+            _ => Access::NeverRequested,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,9 +254,8 @@ pub enum PermissionAction {
     OpenSettings,
 }
 
-pub fn permission_action(permission: Permission, access: Access, macos: bool) -> PermissionAction {
-    let opens_settings_when_denied = macos && permission != Permission::Accessibility;
-    if opens_settings_when_denied && access == Access::Denied {
+pub fn permission_action(access: Access, macos: bool) -> PermissionAction {
+    if macos && access == Access::Denied {
         PermissionAction::OpenSettings
     } else {
         PermissionAction::Request
@@ -630,20 +642,32 @@ mod tests {
 
     #[test]
     fn denied_macos_audio_opens_settings_but_first_requests_prompt() {
+        use crate::platform::permissions::NOT_REQUESTED;
+        for permission in [Permission::Microphone, Permission::SystemAudio] {
+            assert_eq!(
+                permission_action(permission.access(NOT_REQUESTED, false), true),
+                PermissionAction::Request
+            );
+            assert_eq!(
+                permission_action(permission.access("Denied in System Settings", false), true),
+                PermissionAction::OpenSettings
+            );
+            assert_eq!(
+                permission_action(permission.access(NOT_REQUESTED, true), true),
+                PermissionAction::OpenSettings
+            );
+        }
+        let ax = Permission::Accessibility;
         assert_eq!(
-            permission_action(Permission::Microphone, Access::NeverRequested, true),
+            permission_action(ax.access("Untrusted", false), true),
             PermissionAction::Request
         );
         assert_eq!(
-            permission_action(Permission::SystemAudio, Access::Denied, true),
+            permission_action(ax.access("Untrusted", true), true),
             PermissionAction::OpenSettings
         );
         assert_eq!(
-            permission_action(Permission::Accessibility, Access::Denied, true),
-            PermissionAction::Request
-        );
-        assert_eq!(
-            permission_action(Permission::Microphone, Access::Denied, false),
+            permission_action(Access::Denied, false),
             PermissionAction::Request
         );
     }
