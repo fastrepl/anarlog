@@ -13,9 +13,11 @@ def preview(notes, heroes, out):
         for image in heroes.iterdir()
         if image.suffix in (".png", ".gif")
     }
-    expected = re.findall(r"!\[([^\]]+)\]\((https://[^)]+)\)", notes.read_text())
-    if not images or not images.keys() <= {url for _, url in expected}:
+    expected = re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", notes.read_text())
+    if not images or images.keys() != {url for _, url in expected}:
         raise ValueError("Use the hero files referenced in this release's Markdown")
+    if any(not alt.strip() for alt, _ in expected):
+        raise ValueError("Describe every release visual in its alt text")
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as engine:
         browser = engine.chromium.launch(executable_path=shutil.which("chromium"))
