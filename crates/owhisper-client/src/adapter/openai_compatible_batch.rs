@@ -113,6 +113,8 @@ pub(crate) async fn parse_response(
 #[derive(Debug, serde::Deserialize)]
 struct CompatibleResponse {
     #[serde(default)]
+    usage: serde_json::Value,
+    #[serde(default)]
     text: String,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     words: Vec<CompatibleWord>,
@@ -179,6 +181,7 @@ where
 
 fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
     let CompatibleResponse {
+        usage,
         text,
         words: top_level_words,
         segments,
@@ -217,13 +220,13 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
     } else {
         top_level_words
     };
-    if provider == "scaleway" && metadata["timing_source"].is_null() {
-        metadata["timing_source"] = if words.is_empty() {
-            "synthetic_text"
-        } else {
-            "provider_word"
+    if provider == "scaleway" {
+        if let Some(seconds) = usage["seconds"].as_f64().filter(|s| *s > 0.) {
+            metadata["duration"] = seconds.into();
         }
-        .into();
+        if metadata["timing_source"].is_null() && !words.is_empty() {
+            metadata["timing_source"] = "provider_word".into();
+        }
     }
 
     for word in &mut words {

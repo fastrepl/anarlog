@@ -361,9 +361,11 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
     let mut timing_sources = Vec::with_capacity(responses.len());
+    let mut timing_segments = Vec::with_capacity(responses.len());
 
     for (index, response) in responses.into_iter().enumerate() {
         timing_sources.push(response.metadata["timing_source"].clone());
+        timing_segments.push(response.metadata["timing_segments_by_channel"][0].clone());
         if metadata.is_null() {
             metadata = response.metadata;
         }
@@ -399,6 +401,9 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     metadata[CHANNEL_SPLIT_METADATA_KEY] = serde_json::Value::Bool(true);
     if timing_sources.iter().any(serde_json::Value::is_string) {
         metadata["timing_sources_by_channel"] = timing_sources.into();
+    }
+    if timing_segments.iter().any(serde_json::Value::is_array) {
+        metadata["timing_segments_by_channel"] = timing_segments.into();
     }
 
     Response {
@@ -448,12 +453,18 @@ pub(super) fn merge_segment_responses(
     let mut metadata = serde_json::Value::Null;
     let mut speaker_labels = Vec::new();
     let mut speaker_segments = Vec::new();
+    let mut timing_segments = Vec::new();
     let mut speaker_offset = 0;
     let mut transcripts: Vec<String> = Vec::new();
     let mut words = Vec::new();
 
     for (index, response) in responses.into_iter().enumerate() {
         let offset = segment_duration.as_secs_f64() * index as f64;
+        if response.metadata["provider"] == "scaleway"
+            && let Some(source) = response.metadata["timing_source"].as_str()
+        {
+            timing_segments.push(serde_json::json!({"start": offset, "source": source}));
+        }
         let segment_speaker_labels = response
             .metadata
             .get("speaker_labels")
@@ -515,6 +526,12 @@ pub(super) fn merge_segment_responses(
     }
 
     if let Some(object) = metadata.as_object_mut() {
+        if !timing_segments.is_empty() {
+            object.insert(
+                "timing_segments_by_channel".into(),
+                serde_json::json!([timing_segments]),
+            );
+        }
         if !speaker_labels.is_empty() {
             object.insert(
                 "speaker_labels".to_string(),

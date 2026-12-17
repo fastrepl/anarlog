@@ -102,13 +102,43 @@ impl ScalewayAdapter {
             }
             response => response,
         };
-        response.map_err(|error| match error {
+        let mut response = response.map_err(|error| match error {
             Error::UnexpectedStatus { status, .. } => Error::UnexpectedStatus {
                 status,
                 body: "Scaleway transcription failed.".into(),
             },
             other => other,
-        })
+        })?;
+        let alternative = &mut response.results.channels[0].alternatives[0];
+        if alternative.words.is_empty() && !alternative.transcript.is_empty() {
+            let duration = response.metadata["duration"].as_f64();
+            #[cfg(feature = "local")]
+            let duration = duration.or_else(|| {
+                use anlg_audio_utils::Source;
+                anlg_audio_utils::source_from_path(path)
+                    .ok()?
+                    .total_duration()
+                    .map(|duration| duration.as_secs_f64())
+            });
+            let duration = duration
+                .filter(|seconds| *seconds > 0.)
+                .unwrap_or_else(|| alternative.transcript.split_whitespace().count() as f64 * 0.4);
+            alternative.words =
+                super::MetaAdapter::word_spans(&alternative.transcript, 0., duration)
+                    .into_iter()
+                    .map(|(word, start, end)| owhisper_interface::batch::Word {
+                        word: word.into(),
+                        punctuated_word: Some(word.into()),
+                        start,
+                        end,
+                        confidence: 1.,
+                        channel: 0,
+                        speaker: None,
+                    })
+                    .collect();
+            response.metadata["timing_source"] = "synthetic_text".into();
+        }
+        Ok(response)
     }
 }
 
@@ -176,9 +206,10 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(format_is("json"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"text": "Hello"})),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "text": "Hello again",
+                "usage": {"type": "duration", "seconds": 3}
+            })))
             .mount(&server)
             .await;
         let response = ScalewayAdapter::upload(
@@ -191,9 +222,15 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(response.metadata["timing_source"], "synthetic_text");
+        let words = &response.results.channels[0].alternatives[0].words;
+        assert_eq!(words[0].word, "Hello");
+        assert_eq!(words[0].start, 0.);
+        assert_eq!(words[0].end, 1.5);
+        assert_eq!(words[1].word, "again");
+        assert_eq!(words[1].end, 3.);
         assert_eq!(
             response.results.channels[0].alternatives[0].transcript,
-            "Hello"
+            "Hello again"
         );
     }
 

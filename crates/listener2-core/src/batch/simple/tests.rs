@@ -321,6 +321,22 @@ fn merges_segment_transcripts_onto_a_single_timeline() {
     assert_eq!(alternative.words[1].start, 602.0);
     assert_eq!(alternative.words[1].end, 602.5);
     assert_eq!(merged.metadata["provider"], "openrouter");
+
+    let mut first = segment("first", 1.);
+    first.metadata = serde_json::json!({"provider":"scaleway","timing_source":"provider_word"});
+    let mut last = segment("last", 0.);
+    last.metadata = serde_json::json!({"provider":"scaleway","timing_source":"synthetic_text"});
+    let mixed = merge_segment_responses(vec![first, last], Duration::from_secs(600));
+    let merged = merge_channel_responses(vec![segment("mic", 0.), mixed]);
+    let words = &merged.results.channels[1].alternatives[0].words;
+    assert_eq!(words[1].start, 600.);
+    assert_eq!(
+        merged.metadata["timing_segments_by_channel"][1],
+        serde_json::json!([
+            {"start":0.0,"source":"provider_word"},
+            {"start":600.0,"source":"synthetic_text"}
+        ])
+    );
 }
 
 #[test]
