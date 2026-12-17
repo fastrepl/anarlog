@@ -447,7 +447,11 @@ pub fn native_context_menu<T: 'static>(
     };
     cx.spawn_in(window, async move |this, cx| {
         if let Ok(Some(row)) = chosen.await {
-            let _ = this.update_in(cx, |this, window, cx| on_select(this, row, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !crate::application::lock::is_gated(cx) {
+                    on_select(this, row, window, cx);
+                }
+            });
         }
     })
     .detach();

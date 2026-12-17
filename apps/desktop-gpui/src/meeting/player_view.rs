@@ -167,6 +167,12 @@ impl PlayerView {
             window,
             cx,
             move |this, index, _, cx| {
+                use crate::application::lock;
+                if let Some((_, session)) = &this.recording
+                    && lock::note_access(session, cx) != lock::NoteAccess::Open
+                {
+                    return;
+                }
                 if let Some(action) = actions.get(index) {
                     this.menu_action(*action, cx);
                 }
