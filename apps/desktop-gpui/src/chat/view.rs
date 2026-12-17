@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Background, BoxShadow, Context, Div, Entity,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg,
-    Transformation, Window, anchored, canvas, deferred, div, linear_color_stop, linear_gradient,
-    percentage, point, prelude::*, px, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, App, Background, BoxShadow, Context, Div, Entity, Hsla,
+    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
+    anchored, canvas, deferred, div, linear_color_stop, linear_gradient, percentage, point,
+    prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -725,7 +725,7 @@ impl ChatView {
                         .opacity(fade)
                         .text_size(px(10.))
                         .line_height(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font(crate::ui::theme::heading_font())
                         .text_color(colors.muted_foreground)
                         .child("RECENT CHATS"),
                 )
@@ -1093,7 +1093,7 @@ impl ChatView {
                                     .a11y_heading("Anarlog AI", 2)
                                     .text_sm()
                                     .line_height(px(20.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .text_color(colors.foreground)
                                     .child("Anarlog AI"),
                             )

@@ -5,7 +5,7 @@ use desktop_runtime::{
     CancellationToken, Generation, Reply, RuntimeHandle, ServiceError, SessionId,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Font, KeyDownEvent,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     ListAlignment, ListState, MouseButton, Pixels, Render, SharedString, Subscription, Task,
     TextRun, Window, div, list, prelude::*, px, svg,
 };
@@ -22,7 +22,7 @@ use crate::{
     product::account,
     ui::{
         input::{InputEvent, TextInput},
-        theme::{radius, system_font, theme},
+        theme::{heading_font, radius, theme},
     },
 };
 
@@ -515,9 +515,9 @@ impl NotePicker {
                                 .flex()
                                 .text_size(px(12.))
                                 .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(heading_font())
                                 .text_color(muted)
-                                .children(tracked(&heading.text.to_uppercase(), 12., window, cx)),
+                                .children(tracked(&heading.text.to_uppercase(), 12., window)),
                         )
                         .into_any_element();
                 }
@@ -665,11 +665,8 @@ pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
     }
 }
 
-fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
-    let font = Font {
-        weight: crate::ui::theme::MEDIUM,
-        ..gpui::font(system_font(cx))
-    };
+fn tracked(text: &str, size: f32, window: &Window) -> Vec<gpui::Div> {
+    let font = heading_font();
     text.chars()
         .map(|letter| {
             let letter = SharedString::from(letter.to_string());

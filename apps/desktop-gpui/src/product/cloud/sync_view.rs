@@ -1014,7 +1014,7 @@ impl SyncView {
                                 div()
                                     .text_xs()
                                     .line_height(px(16.))
-                                    .font_weight(MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .child(i18n::t("Sync log", cx)),
                             )
                             .child(
@@ -1620,7 +1620,7 @@ impl SyncView {
                             div()
                                 .text_size(px(13.))
                                 .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font(crate::ui::theme::heading_font())
                                 .child(i18n::t("Protect cloud sync", cx)),
                         )
                         .child(
@@ -1710,7 +1710,7 @@ fn health(state: &SyncState, locale: &'static str, colors: &Theme) -> Option<Div
                                 div()
                                     .text_sm()
                                     .line_height(px(20.))
-                                    .font_weight(MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .child(i18n::t_static(locale, "Sync health")),
                             )
                             .child(
@@ -1761,7 +1761,7 @@ fn plain_dialog(
                         div()
                             .text_lg()
                             .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(title),
                     )
                     .child(

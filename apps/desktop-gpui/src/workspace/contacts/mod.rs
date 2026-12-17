@@ -656,7 +656,7 @@ impl Contacts {
                         text_sm(div())
                             .min_w_0()
                             .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(title),
                     )
                     .children(badge)

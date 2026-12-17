@@ -687,7 +687,7 @@ impl ChatView {
                     } else {
                         icon("chat/PencilIcon.svg", 16., icon_color).into_any_element()
                     })
-                    .child(div().font_weight(MEDIUM).child(label)),
+                    .child(div().font(crate::ui::theme::heading_font()).child(label)),
             )
             .when(!content.is_empty(), |card| {
                 let blocks = markdown::parse(content);

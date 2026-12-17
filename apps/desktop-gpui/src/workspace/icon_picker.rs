@@ -373,7 +373,7 @@ impl IconPicker {
                                             .mb(px(6.))
                                             .text_sm()
                                             .line_height(px(20.))
-                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .font(crate::ui::theme::heading_font())
                                             .text_color(colors.muted_foreground)
                                             .child(crate::i18n::t(label, cx)),
                                     )

@@ -1201,7 +1201,7 @@ impl TemplatesView {
                                         .flex_1()
                                         .min_w_0()
                                         .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(form.title.clone()),
                                 ),
                             cx,
@@ -1756,6 +1756,7 @@ impl TemplatesView {
             .child(
                 div()
                     .text_sm()
+                    .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
                     .child(crate::i18n::t("No templates yet", cx)),
             )
@@ -1819,7 +1820,7 @@ impl TemplatesView {
                                 div()
                                     .truncate()
                                     .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font(crate::ui::theme::heading_font())
                                     .child("Auto"),
                             ),
                     )
@@ -1911,7 +1912,7 @@ impl TemplatesView {
                                                 div()
                                                     .text_lg()
                                                     .line_height(px(28.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .font(crate::ui::theme::heading_font())
                                                     .child(crate::i18n::t("Summary format", cx)),
                                             )
                                             .child(

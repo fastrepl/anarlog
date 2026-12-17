@@ -10,10 +10,10 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
-    SharedString, Subscription, Task, Transformation, Window, anchored, canvas, deferred, div,
-    percentage, point, prelude::*, px, rgb, svg,
+    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
+    Subscription, Task, Transformation, Window, anchored, canvas, deferred, div, percentage, point,
+    prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -2167,7 +2167,7 @@ impl CalendarView {
                         .min_w_0()
                         .text_base()
                         .line_height(px(24.))
-                        .font_weight(crate::ui::theme::MEDIUM)
+                        .font(crate::ui::theme::heading_font())
                         .text_color(colors.foreground)
                         .child(item.title(cx)),
                 )
@@ -2647,7 +2647,7 @@ impl CalendarView {
                                     .mb_2()
                                     .text_sm()
                                     .line_height(px(20.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .font(crate::ui::theme::heading_font())
                                     .text_color(colors.foreground)
                                     .child(day.format("%b %-d, %Y").to_string()),
                             )
@@ -2803,7 +2803,7 @@ impl CalendarView {
                             .a11y_heading(title.clone(), 1)
                             .text_sm()
                             .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .text_color(colors.foreground)
                             .child(title),
                     )
@@ -2966,7 +2966,7 @@ impl CalendarView {
             .justify_center()
             .text_xs()
             .line_height(px(16.))
-            .font_weight(crate::ui::theme::MEDIUM)
+            .font(crate::ui::theme::heading_font())
             .text_color(if is_weekend_weekday_index(weekday_index) {
                 colors.muted_foreground
             } else {

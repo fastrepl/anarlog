@@ -291,16 +291,10 @@ impl PreferencesView {
                             ),
                             &colors,
                         )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.advanced_toggle(&colors, cx))
-                    .when(self.advanced_open(), |view| {
-                        view.child(
+                    )
+                    .child(controls::disclosure_section(
+                        self.advanced_toggle(&colors, cx),
+                        self.advanced_open().then(|| {
                             div()
                                 .flex()
                                 .flex_col()
@@ -321,12 +315,12 @@ impl PreferencesView {
                                     true,
                                     &colors,
                                     cx,
-                                )),
-                        )
-                        .when(macos, |view| {
-                            view.child(self.app_icons(&colors, window, cx))
-                        })
-                    }),
+                                ))
+                                .when(macos, |view| {
+                                    view.child(self.app_icons(&colors, window, cx))
+                                })
+                        }),
+                    )),
             )
             .child({
                 let whats_new = i18n::t_resolved("What's new", cx);
@@ -581,7 +575,7 @@ impl PreferencesView {
                     .mb_3()
                     .text_sm()
                     .line_height(px(20.))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .child(additional_spoken.text),
             )
             .child(div().relative().child(field).children(options))
@@ -1083,7 +1077,7 @@ impl PreferencesView {
         };
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
-        page(24.)
+        div()
             .child(
                 div()
                     .flex()
@@ -1214,14 +1208,14 @@ impl PreferencesView {
                             }),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(self.advanced_toggle(&colors, cx))
-                    .when(self.advanced_open(), |view| {
-                        view.child(self.switch_row(
+            .child(controls::disclosure_section(
+                self.advanced_toggle(&colors, cx),
+                self.advanced_open().then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_6()
+                        .child(self.switch_row(
                             "notification_cloudsync_complete",
                             i18n::t_resolved("Sync finished", cx),
                             None,
@@ -1249,8 +1243,8 @@ impl PreferencesView {
                                 cx,
                             ))
                         })
-                    }),
-            )
+                }),
+            ))
             .into_any_element()
     }
 
@@ -1715,27 +1709,23 @@ impl PreferencesView {
                     }),
             )
             .child(
-                section(i18n::t_resolved("Audio", cx))
-                    .child(self.microphone_row("Also used for dictation.", window, cx)),
+                div()
+                    .child(section_title(i18n::t_resolved("Audio", cx)).mb_4())
+                    .child(div().flex().flex_col().gap_4().child(self.microphone_row(
+                        "Also used for dictation.",
+                        window,
+                        cx,
+                    )))
+                    .when(!windows, |view| {
+                        view.child(controls::disclosure_section(
+                            self.advanced_toggle(&colors, cx),
+                            self.advanced_open().then(|| {
+                                self.detection_settings(detect && notify, &colors, window, cx)
+                                    .children(self.camera_section(window, cx))
+                            }),
+                        ))
+                    }),
             )
-            .when(!windows, |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(self.advanced_toggle(&colors, cx))
-                        .when(self.advanced_open(), |view| {
-                            view.child(self.detection_settings(
-                                detect && notify,
-                                &colors,
-                                window,
-                                cx,
-                            ))
-                            .children(self.camera_section(window, cx))
-                        }),
-                )
-            })
             .into_any_element()
     }
 
@@ -2663,7 +2653,7 @@ impl PreferencesView {
                                         .a11y_text(empty_title.text)
                                         .a11y_language(empty_title.locale)
                                         .text_sm()
-                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(empty_title.text),
                                 )
                                 .child(

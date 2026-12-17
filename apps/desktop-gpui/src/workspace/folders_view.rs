@@ -811,10 +811,7 @@ impl FoldersView {
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
         let name_width = title_bar.map(|_| {
-            let font = gpui::Font {
-                weight: gpui::FontWeight::SEMIBOLD,
-                ..gpui::font(crate::ui::theme::system_font(cx))
-            };
+            let font = crate::ui::theme::heading_font();
             let measure = |text: &str| {
                 let run = gpui::TextRun {
                     len: text.len(),
@@ -883,7 +880,7 @@ impl FoldersView {
                                     })
                                     .min_w_0()
                                     .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font(crate::ui::theme::heading_font())
                                     .when(self.busy, |view| view.opacity(0.5))
                                     .on_key_down(cx.listener(
                                         |this, event: &KeyDownEvent, window, cx| {
@@ -1195,7 +1192,7 @@ impl FoldersView {
                             .text_center()
                             .text_size(px(13.))
                             .line_height(px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(title),
                     )
                     .when(destructive, |header| header.children(body.take())),
@@ -1235,7 +1232,7 @@ fn heading(text: &'static str) -> gpui::Div {
     div()
         .text_sm()
         .line_height(px(20.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .child(text)
 }
 

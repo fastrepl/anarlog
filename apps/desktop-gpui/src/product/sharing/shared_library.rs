@@ -1,5 +1,5 @@
 use desktop_runtime::{RuntimeHandle, SaveDocument, ServiceError};
-use gpui::{Context, Entity, FontWeight, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use super::{SharingCloud, popover::icon};
@@ -347,7 +347,7 @@ impl Render for SharedLibrary {
                     .gap(px(6.))
                     .text_size(px(11.))
                     .line_height(px(16.5))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
                     .child(icon("sharing/AddTeamIcon.svg", 14., colors.muted_foreground))
                     .child("SHARED WITH ME"),
@@ -395,7 +395,7 @@ impl Render for SharedLibrary {
                                     div()
                                         .text_lg()
                                         .line_height(px(18.))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(resource.title.to_string()),
                                 )
                                 .child(

@@ -34,7 +34,7 @@ use super::retention::{Activities, session_directory};
 use super::{MeetingServices, store::statement};
 use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
-use crate::ui::theme::{MEDIUM, Theme, radius};
+use crate::ui::theme::{Theme, radius};
 
 pub const AUDIO_EXTENSIONS: [&str; 9] = [
     "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac",
@@ -168,6 +168,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     normalize_keywords(&mut keywords);
                     let speakers = participants.iter().collect::<HashSet<_>>().len() as u32;
                     let model = target.model.clone();
+                    let languages = target.languages(&request);
                     let params = BatchParams {
                         session_id: session.0.to_string(),
                         provider: target.provider,
@@ -178,7 +179,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         model: Some(target.model),
                         base_url: target.base_url,
                         api_key: target.api_key,
-                        languages: request.languages(),
+                        languages,
                         keywords,
                         num_speakers: (speakers > 1).then_some(speakers),
                         min_speakers: None,
@@ -1958,7 +1959,7 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                         .child(
                             div()
                                 .text_sm()
-                                .font_weight(MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .child("Drop to upload and transcribe audio"),
                         )
                         .child(

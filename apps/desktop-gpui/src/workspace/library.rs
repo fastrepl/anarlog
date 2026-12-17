@@ -1436,7 +1436,7 @@ fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
         .truncate()
         .text_xs()
         .line_height(px(LABEL_HEIGHT))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
 }
