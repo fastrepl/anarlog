@@ -198,7 +198,7 @@ pub fn dock_button(
                 .child(glyph)
                 .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
-        .child(label.text)
+        .child(div().min_w_0().truncate().child(label.text))
         .when_some(on_mic, |button, app| {
             let hint: SharedString = crate::i18n::tf(
                 "{0} is using the mic. Click to start recording.",
@@ -285,6 +285,7 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     Some(
         div()
             .id("chat-right-panel")
+            .debug_selector(|| "chat-right-panel".into())
             .relative()
             .w(px(width))
             .h_full()
@@ -362,7 +363,7 @@ pub fn overlay(
                 if with_field {
                     button.rounded_l(radius::FULL)
                 } else {
-                    button.rounded(radius::FULL)
+                    button.max_w_full().rounded(radius::FULL)
                 }
             });
             let cta = if matches!(route, Route::Task(_)) {
@@ -372,8 +373,8 @@ pub fn overlay(
             };
             Some(
                 div()
-                    .absolute()
-                    .inset_0()
+                    .when(with_field, |dock| dock.absolute().inset_0())
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .justify_end()
@@ -387,6 +388,7 @@ pub fn overlay(
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()
+                            .when(!with_field, |bar| bar.justify_center())
                             .children(button)
                             .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
@@ -394,6 +396,7 @@ pub fn overlay(
                                         .rounded_r(radius::FULL)
                                         .when(!with_button, |field| field.rounded_l(radius::FULL))
                                         .id("chat-cta")
+                                        .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)
                                         .flex_1()
