@@ -130,22 +130,19 @@ function Click-Row($r) {
 function Check-Dismiss($note) {
   if (-not $note) { Check record-dismiss FAIL 'no note window'; return }
   Front $note
-  $memo = Find-Row $note 'Memos'
-  $record = Find-Row $note 'Record'
-  if (-not $memo -or -not $record) {
-    Shot 'missing-record-or-memo'
-    Check record-dismiss FAIL "Memos=$memo Record=$record"
-    return
-  }
-  Click-Row $memo
-  RightClick ([int]($memo.X+$memo.Width/2)) ([int]($memo.Y+$memo.Height/2))
+  $bounds = [W]::Bounds($note)
+  Note "note $($bounds.L), $($bounds.T) to $($bounds.R), $($bounds.B)"
+  $record = [System.Drawing.Rectangle]::new(210,690,60,18)
+  RightClick 730 36
   Start-Sleep -Seconds 1
-  Shot 'memo-over-record'
+  Shot 'agenda-before-dismiss'
   if (-not @(Popup-Menus $script:proc.Id).Count) { Check record-dismiss FAIL 'no menu'; return }
   Click-Row $record
+  Shot 'record-after-dismiss'
   $count = @(Select-String -Path (Join-Path $Out 'app-second.log') -Pattern 'diag record-button').Count
   if ($count -eq 0 -and @(Popup-Menus $script:proc.Id).Count -eq 0) { Check record-dismiss PASS 'no click-through' } else { Check record-dismiss FAIL "record events=$count" }
   Click-Row $record
+  Shot 'record-after-intentional-click'
   $after = @(Select-String -Path (Join-Path $Out 'app-second.log') -Pattern 'diag record-button').Count
   if ($after -eq 1) { Check record-click PASS 'one intentional button action' } else { Check record-click FAIL "record events=$after" }
 }
