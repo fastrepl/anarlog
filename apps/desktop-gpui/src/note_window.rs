@@ -495,7 +495,7 @@ impl Render for NoteWindow {
                 .flex()
                 .font_family(system_font(cx))
                 .text_color(colors.foreground)
-                .bg(colors.background)
+                .bg(colors.card)
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -540,6 +540,7 @@ impl Render for NoteWindow {
                                 .bg(colors.card)
                                 .when(!cfg!(target_os = "macos"), |card| {
                                     card.border_1()
+                                        .border_t_0()
                                         .when(chat_panel.is_some(), |card| card.border_r_0())
                                         .border_color(colors.border)
                                 })

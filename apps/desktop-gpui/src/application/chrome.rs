@@ -323,13 +323,16 @@ impl ApplicationView {
             n if cfg!(target_os = "linux") => n as f32 * 30. + 10.,
             n => n as f32 * 46.,
         };
-        let chat = crate::chat::reserved_width(workspace.chat(), window, cx);
+        let chat_view = workspace.chat().clone();
+        let chat = crate::chat::reserved_width(&chat_view, window, cx);
         let trailing = button_width(end.len());
         let room = f32::from(window.viewport_size().width)
             - button_width(start.len())
             - trailing.max(chat);
         let compact = room < if DRAWS_MENUS { 550. } else { 360. };
-        let actions = if let Route::Session(id) = workspace.current_route()
+        let route = workspace.current_route();
+        let note_bar = leading.is_some() && matches!(route, Route::Session(_));
+        let actions = if let Route::Session(id) = route
             && leading.is_some()
         {
             workspace
@@ -340,13 +343,56 @@ impl ApplicationView {
             None
         };
         let tight_menus = compact && actions.is_some();
+        let drag = |id: &'static str| {
+            let area = div().flex_1().h_full().min_w(px(16.));
+            if !draws_title_bar {
+                return area.into_any_element();
+            }
+            area.id(id)
+                .debug_selector(move || id.into())
+                .on_mouse_down(MouseButton::Left, |event, window, _| {
+                    if event.click_count == 2 {
+                        crate::platform::windows::toggle_maximize(window);
+                    } else {
+                        #[cfg(not(test))]
+                        crate::platform::windows::start_window_move(window);
+                        #[cfg(test)]
+                        let _ = window;
+                    }
+                })
+                .when(
+                    cfg!(target_os = "linux") && window.window_controls().window_menu,
+                    |area| {
+                        area.on_mouse_down(MouseButton::Right, |event, window, _| {
+                            window.show_window_menu(event.position)
+                        })
+                    },
+                )
+                .into_any_element()
+        };
+        let note_drag = drag("window-drag");
+        let chat_bar = if note_bar && chat_view.read(cx).in_note_chrome(window) {
+            let gap = drag("chat-window-drag");
+            Some(chat_view.update(cx, |view, cx| {
+                view.toolbar(Some(gap), window, cx)
+                    .w(px(chat - trailing))
+                    .border_l_1()
+                    .border_color(colors.border)
+            }))
+        } else {
+            None
+        };
+        let pad_end = end.is_empty() && chat_bar.is_none();
         let bar = div()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .border_b_1()
-            .border_color(colors.border)
+            .when_else(
+                note_bar,
+                |bar| bar.bg(colors.card),
+                |bar| bar.border_b_1().border_color(colors.border),
+            )
             .font_family(system_font(cx))
             .text_sm()
             .line_height(px(20.))
@@ -410,45 +456,12 @@ impl ApplicationView {
                         })),
                 )
             })
-            .child(if draws_title_bar {
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w(px(16.))
-                    .id("window-drag")
-                    .debug_selector(|| "window-drag".into())
-                    .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if event.click_count == 2 {
-                            crate::platform::windows::toggle_maximize(window);
-                        } else {
-                            #[cfg(not(test))]
-                            crate::platform::windows::start_window_move(window);
-                            #[cfg(test)]
-                            let _ = window;
-                        }
-                    })
-                    .when(
-                        cfg!(target_os = "linux") && window.window_controls().window_menu,
-                        |area| {
-                            area.on_mouse_down(MouseButton::Right, |event, window, _| {
-                                window.show_window_menu(event.position)
-                            })
-                        },
-                    )
-                    .into_any_element()
-            } else {
-                div().flex_1().min_w(px(16.)).into_any_element()
-            })
-            .when_some(actions, |bar, actions| {
-                bar.child(actions)
-                    .child(div().flex_shrink_0().w(px((chat - trailing).max(0.))))
-            })
-            .map(|bar| {
-                if end.is_empty() {
-                    bar.pr_1()
-                } else {
-                    bar.child(self.window_button_group(end, window, cx))
-                }
+            .child(note_drag)
+            .children(actions)
+            .children(chat_bar)
+            .when(pad_end, |bar| bar.pr_1())
+            .when(!end.is_empty(), |bar| {
+                bar.child(self.window_button_group(end, window, cx))
             });
         Some(bar)
     }
