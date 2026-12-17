@@ -4,6 +4,8 @@ pub mod deeplinks;
 pub mod device_auth;
 pub mod dialogs;
 pub mod dock;
+#[cfg(target_os = "macos")]
+pub mod macos_instance;
 pub mod notifications;
 pub mod os;
 pub mod package;
