@@ -3449,6 +3449,7 @@ dependencies = [
  "global-hotkey",
  "gpui",
  "gpui_platform",
+ "gpui_wgpu",
  "gtk",
  "hooks",
  "host",

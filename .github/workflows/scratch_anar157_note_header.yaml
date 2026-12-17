@@ -35,15 +35,31 @@ jobs:
           workspaces: apps/desktop-gpui
           prefix-key: ${{ runner.os == 'macOS' && 'v0-gpui-macos' || 'v0-gpui-windows' }}
           save-if: false
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'Windows'
         run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          python - <<'PY'
+          from pathlib import Path
+          for shader in Path.home().glob('.cargo/git/checkouts/zed-*/8f2f133/crates/gpui_wgpu/src/wgpu_context.rs'):
+              shader.write_text(shader.read_text().replace('wgpu::Backends::VULKAN | wgpu::Backends::GL', 'wgpu::Backends::all()'))
+          PY
+      - run: |
           export ANLG_SCREENS_ONLY=note-title HEADER=1
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            for dir in "/c/Program Files/Google/Chrome/Application"/*/; do
+              if [[ -f "$dir/vk_swiftshader_icd.json" ]]; then
+                export PATH="$dir:$PATH"
+                export VK_ICD_FILENAMES="$(cygpath -w "$dir/vk_swiftshader_icd.json")"
+              fi
+            done
+          fi
           ANLG_SCREENS_DIR="$RUNNER_TEMP/notes/light" cargo test --locked --test screens
           ANLG_SCREENS_DIR="$RUNNER_TEMP/notes/dark" ANLG_DARK_SHOT=1 cargo test --locked --test screens
-      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-note-header
+          name: ${{ runner.os }}-note-header-v3
           path: ${{ runner.temp }}/notes/*/*.png
           retention-days: 3
-      - run: cargo test --locked --test a11y -- note_actions_stay_in_the_home_row only_a_drag_from_empty_macos_title_bar_space a_standalone_note_window_locks_with_the_app
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --test a11y -- note_actions_stay_in_the_home_row only_a_drag_from_empty_macos_title_bar_space a_standalone_note_window_locks_with_the_app

@@ -41,10 +41,13 @@ fn main() {
         last_seen_version(&runtime, "2.0.11");
     }
 
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = gpui_platform::current_platform(!cfg!(target_os = "windows")).text_system();
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
         Arc::new(Assets),
+        #[cfg(target_os="windows")]
+        || Ok(Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?) as Box<dyn gpui::PlatformHeadlessRenderer>)),
+        #[cfg(not(target_os="windows"))]
         gpui_platform::current_headless_renderer,
     );
     cx.allow_parking();
@@ -2666,6 +2669,9 @@ fn note_title(
         resize(cx,1024.);
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
         capture(cx,window,out,"docked-chat");
+        chat(cx,window,|chat,_,cx|chat.toggle_history(cx));
+        capture(cx,window,out,"chat-history");
+        chat(cx,window,|chat,_,cx|chat.toggle_history(cx));
         resize(cx,540.);
         capture(cx,window,out,"chat-overlay");
         resize(cx,820.);
@@ -2687,6 +2693,10 @@ fn note_title(
         let main:AnyWindowHandle=window.into();
         if let Some(other)=cx.update(|cx|cx.windows()).into_iter().find(|w|*w!=main){
             shoot(cx,other,out,"secondary");
+            press(cx,other,360.,790.);
+            shoot(cx,other,out,"secondary-floating");
+            press(cx,other,654.,592.);
+            shoot(cx,other,out,"secondary-chat");
         }
         return;
     }

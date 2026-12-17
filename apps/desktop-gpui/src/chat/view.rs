@@ -265,24 +265,7 @@ pub(super) fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) ->
 }
 
 pub fn reserved_width(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
-    let chat = chat.read(cx);
-    if chat.mode != ChatMode::RightPanelOpen {
-        return 0.;
-    }
-    let total = f32::from(window.viewport_size().width);
-    let width = (total * chat.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
-    if !matches!(chat.route, Route::Session(_)) {
-        return width;
-    }
-    let note = if chat.note.is_some() {
-        crate::note_window::NOTE_MIN_WIDTH
-    } else {
-        crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
-    };
-    if total < note + RIGHT_PANEL_MIN_WIDTH {
-        return 0.;
-    }
-    width.min(total - note)
+    chat.read(cx).docked_width(window)
 }
 
 struct ResizeChat;
@@ -537,6 +520,33 @@ fn context_length_error(message: &str) -> bool {
 }
 
 impl ChatView {
+    fn docked_width(&self, window: &Window) -> f32 {
+        if self.mode != ChatMode::RightPanelOpen {
+            return 0.;
+        }
+        let total = f32::from(window.viewport_size().width);
+        let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
+        if !matches!(self.route, Route::Session(_)) {
+            return width;
+        }
+        let note = if self.note.is_some() {
+            crate::note_window::NOTE_MIN_WIDTH
+        } else {
+            crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
+        };
+        if total < note + RIGHT_PANEL_MIN_WIDTH {
+            return 0.;
+        }
+        width.min(total - note)
+    }
+
+    pub(crate) fn in_note_chrome(&self, window: &Window) -> bool {
+        !cfg!(target_os = "macos")
+            && self.note.is_none()
+            && matches!(self.route, Route::Session(_))
+            && self.docked_width(window) > 0.
+    }
+
     pub(super) fn surface(&self, window: &Window) -> Background {
         if self.mode == ChatMode::RightPanelOpen {
             theme(window).card.into()
@@ -586,7 +596,12 @@ impl ChatView {
             )
     }
 
-    fn toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn toolbar(
+        &self,
+        drag: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let button = if right { 28. } else { 32. };
@@ -671,10 +686,19 @@ impl ChatView {
             .when(open, |view| {
                 view.child(self.history_menu(right, window, cx))
             });
+        let note_bar =
+            right && matches!(self.route, Route::Session(_)) && self.docked_width(window) > 0.;
         div()
             .flex()
             .flex_shrink_0()
-            .when(right, |view| {
+            .when(note_bar, |view| {
+                view.items_center().when_else(
+                    drag.is_some(),
+                    |view| view.h_full(),
+                    |view| view.h(crate::zoom::title_bar_height(cx)),
+                )
+            })
+            .when(right && !note_bar, |view| {
                 view.h(px(36.)).items_start().pt(px(9.)).children(
                     crate::platform::windows::title_bar_space()
                         .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
@@ -698,7 +722,10 @@ impl ChatView {
                             .items_center()
                             .child(trigger)
                             .when(right, |view| {
-                                view.children(crate::platform::windows::title_bar_space())
+                                view.h_full().children(drag.or_else(|| {
+                                    crate::platform::windows::title_bar_space()
+                                        .map(|area| area.into_any_element())
+                                }))
                             }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
@@ -2145,7 +2172,9 @@ impl Render for ChatView {
                 }
                 cx.stop_propagation();
             }))
-            .child(self.toolbar(window, cx))
+            .when(!self.in_note_chrome(window), |view| {
+                view.child(self.toolbar(None, window, cx))
+            })
             .child(self.body(window, cx))
             .child(self.markdown.selection.paint_boundary())
             .when(self.model_ready(cx) == Some(true), |view| {

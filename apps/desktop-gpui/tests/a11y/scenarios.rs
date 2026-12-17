@@ -1010,6 +1010,7 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .unwrap();
     drag(center(search), below);
     assert_eq!(window.borrow().moves, 2);
+    app.press(app.tree().find(Role::Button, "Go home").id);
     app.open(Route::Session(SessionId("s-sync".into())));
     let tree = app.tree();
     let title = tree
@@ -1017,10 +1018,13 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .raw()
         .bounds()
         .unwrap();
-    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
     drag(center(title), below);
     assert_eq!(window.borrow().moves, 2);
-    drag(gpui::point(center(title).x, center(more).y), below);
+    drag(
+        gpui::point(gpui::px(home.x1 as f32 + 40.), center(home).y),
+        below,
+    );
     assert_eq!(window.borrow().moves, 3);
 }
 
@@ -1357,7 +1361,25 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
         }
         assert!(more.x1 <= width as f64);
         if width >= 820. {
-            assert!(more.x1 <= bounds(Role::Complementary, "Chat").x0);
+            let chat = bounds(Role::Complementary, "Chat");
+            assert!(more.x1 <= chat.x0);
+            let mut edge = chat.x0;
+            for name in ["Chat history", "New chat", "Float chat", "Close chat"] {
+                let control = bounds(Role::Button, name);
+                assert!(
+                    control.x0 >= edge && control.x1 <= chat.x1,
+                    "{name}: {control:?} beside {chat:?}"
+                );
+                assert!(
+                    (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                    "{name}: {home:?} {control:?}"
+                );
+                edge = control.x1;
+            }
+            if let Some(minimize) = tree.try_find(Role::Button, "Minimize") {
+                let buttons = minimize.raw().bounds().unwrap();
+                assert!(buttons.x1 <= home.x0 || buttons.x0 >= edge);
+            }
         } else if docked {
             assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
         }
@@ -1366,6 +1388,15 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             assert!(buttons.x1 <= home.x0 || buttons.x0 >= more.x1);
         }
     }
+    let press = |name| app.press(app.tree().find(Role::Button, name).id);
+    press("Chat history");
+    app.tree().find(Role::Menu, "Recent chats");
+    press("New chat");
+    assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
+    press("Float chat");
+    press("Open in right panel");
+    press("Close chat");
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
 }
 
 #[test]

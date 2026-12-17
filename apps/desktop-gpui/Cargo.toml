@@ -216,6 +216,9 @@ harness = false
 [build-dependencies]
 flate2 = "=1.1.9"
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+gpui_wgpu = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["test-support"] }
+
 [dev-dependencies]
 anlg-audio-mock = { workspace = true }
 gpui = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["test-support"] }
