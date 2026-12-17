@@ -3898,11 +3898,20 @@ async fn deleting_the_last_word_keeps_its_speaker_for_later_capture() {
         .receive()
         .await
         .unwrap();
-    let empty = snapshot().await.unwrap();
+    let mut empty = snapshot().await.unwrap();
     assert!(empty.words.is_empty());
     assert_eq!(empty.hints.len(), 1);
     assert!(empty.hints[0]["word_id"].is_null());
+    empty.hints[0]["value"] = json!({
+        "human_id": "human",
+        "scope": {"kind":"channel_speaker", "channel":"DirectMic", "speaker_index":2}
+    });
+    empty.apply(&delta("b", "again", 500)).unwrap();
+    assert_eq!(empty.hints[0]["word_id"], "b");
     fixture.delta("next", delta("b", "again", 500)).await;
+    let mut revised = delta("c", "again.", 500);
+    revised.replaced_ids.push("b".into());
+    fixture.delta("revision", revised).await;
     let rendered = fixture
         .store
         .load(fixture.session.clone(), CancellationToken::new())
@@ -3911,7 +3920,7 @@ async fn deleting_the_last_word_keeps_its_speaker_for_later_capture() {
         .await
         .unwrap();
     assert_eq!(rendered.segments[0].speaker_label, "Ada");
-    assert_eq!(rendered.transcripts[0].hints[0]["word_id"], "b");
+    assert_eq!(rendered.transcripts[0].hints[0]["word_id"], "c");
     fixture.close().await;
 }
 

@@ -1757,14 +1757,8 @@ pub(super) fn remove_word_hints<'a>(
                         "Malformed speaker assignment; original data preserved.",
                     ));
                 }
-                let channel = value["channel"].as_i64().unwrap_or(channel);
-                let index = value["speaker_index"].as_i64().or_else(|| {
-                    if value["channel"].is_number() {
-                        None
-                    } else {
-                        index
-                    }
-                });
+                let (channel, index) = super::model::explicit_speaker(&value)
+                    .unwrap_or((channel, value["speaker_index"].as_i64().or(index)));
                 if !value["scope"].is_object() {
                     value["scope"] = json!("speaker");
                     value["channel"] = json!(channel);
