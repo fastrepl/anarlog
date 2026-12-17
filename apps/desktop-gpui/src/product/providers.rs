@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    controls,
+    controls::{self, section_title as heading},
     provider_catalog::{self, ProviderInfo},
 };
 use crate::ui::a11y::Accessible;
@@ -5021,13 +5021,6 @@ impl Render for ProviderView {
                 reauth_banner.as_ref().map(|(id, _)| *id) != Some(flow.provider_id)
                     && !self.subscription_card_visible_and_expanded(flow.provider_id, cx)
             });
-        let heading = |text: &'static str| {
-            div()
-                .text_base()
-                .line_height(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
-        };
         let notice = |text: &'static str, cx: &mut Context<Self>| {
             let text = crate::i18n::t_resolved(text, cx);
             controls::lock_banner(text.text, &colors).a11y_language(text.locale)

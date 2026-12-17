@@ -571,13 +571,7 @@ impl Render for LocalSettingsView {
                 .cloned()
                 .collect();
             if self.model_tab.is_some() && !rows.is_empty() {
-                view = view.child(
-                    div()
-                        .text_base()
-                        .line_height(px(24.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(i18n::t("On-device models", cx)),
-                );
+                view = view.child(controls::section_title(i18n::t("On-device models", cx)));
             }
             for row in rows.iter() {
                 let draft = self
