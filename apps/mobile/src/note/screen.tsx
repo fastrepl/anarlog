@@ -300,7 +300,15 @@ export function NoteScreen({
       style={styles.safeArea}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={
+          Platform.OS === "web" ||
+          (Platform.OS === "android" && tabs.length === 1)
+            ? undefined
+            : ["top", "left", "right"]
+        }
+      >
         <View style={styles.header}>
           <IconButton
             accessibilityLabel="Back"

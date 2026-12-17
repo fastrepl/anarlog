@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CI: "1"
@@ -139,10 +139,19 @@ jobs:
           xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
           maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-increase-contrast --test-output-dir "$RUNNER_TEMP/out/maestro-contrast"
           xcrun simctl ui "$SIMULATOR_UDID" increase_contrast disabled
+      - name: Check Larger Text on Home
+        continue-on-error: true
+        run: |
+          xcrun simctl ui "$SIMULATOR_UDID" content_size accessibility-large
+          xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/text.yaml --test-output-dir "$RUNNER_TEMP/out/large"
+          xcrun simctl ui "$SIMULATOR_UDID" content_size large
       - name: Render Reduce Transparency
         if: matrix.variant == 'glass'
         continue-on-error: true
         run: |
+          xcrun simctl ui "$SIMULATOR_UDID" content_size large
+          xcrun simctl ui "$SIMULATOR_UDID" increase_contrast disabled
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
           xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
           maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-reduce-transparency --test-output-dir "$RUNNER_TEMP/out/maestro-rt"

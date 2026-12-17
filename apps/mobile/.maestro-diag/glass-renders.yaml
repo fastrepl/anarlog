@@ -32,9 +32,15 @@ name: Liquid Glass renders
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-06-transcript-scrolled
 - tapOn: Memos
+- extendedWaitUntil:
+    visible: "(?s).*Agenda.*"
+    timeout: 15000
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-07-memos
 - tapOn: Summary
+- extendedWaitUntil:
+    visible: Decisions
+    timeout: 15000
 - waitForAnimationToEnd
 - swipe:
     start: 50%, 70%

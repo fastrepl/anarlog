@@ -1,0 +1,9 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: start-listening
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: home-larger-text

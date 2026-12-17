@@ -23,10 +23,16 @@ appId: so.anarlog.mobile.dev
 - waitForAnimationToEnd
 - takeScreenshot: audio-playing
 - tapOn: Memos
+- extendedWaitUntil:
+    visible: "(?s).*Agenda.*"
+    timeout: 15000
 - tapOn:
     point: 50%,30%
 - waitForAnimationToEnd
 - takeScreenshot: memo-keyboard
 - tapOn: Hide keyboard
+- extendedWaitUntil:
+    visible: Transcript
+    timeout: 15000
 - waitForAnimationToEnd
 - takeScreenshot: memo-restored
