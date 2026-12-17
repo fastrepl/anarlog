@@ -307,7 +307,7 @@ impl ChatView {
                 })
                 .unwrap_or(false);
             if restore {
-                let _ = workspace.update(cx, |workspace, cx| workspace.toggle_sidebar(cx));
+                let _ = workspace.update(cx, |workspace, cx| workspace.restore_sidebar(cx));
             }
         });
     }

@@ -71,6 +71,249 @@ fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
 }
 
 #[test]
+fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
+    let app = Harness::start_with_fixtures(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    assert!(tree.try_find(Role::Button, "New folder").is_none());
+    app.press(tree.find(Role::Button, "Show sidebar").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Settings");
+    let toggle = tree
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let add = tree
+        .find(Role::Button, "New folder")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(toggle.size(), add.size());
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(center(toggle).y, center(add).y);
+        assert!(toggle.x1 < add.x0);
+    }
+    app.click(center(add));
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    let name = tree
+        .find(Role::List, "Folders")
+        .find(Role::TextInput, "Folder name");
+    assert_eq!(name.id, tree.focus);
+    assert_eq!(name.value(), Some("New folder"));
+    let selection = name.raw().text_selection().unwrap();
+    assert_eq!(selection.anchor.character_index, 0);
+    assert_eq!(selection.focus.character_index, "New folder".len());
+    app.keys(&["d", "r", "a", "f", "t"]);
+    assert_eq!(app.tree().focused().value(), Some("draft"));
+    app.click(center(add));
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert_eq!(list.items(Role::TextInput).len(), 1);
+    assert_eq!(tree.focused().value(), Some("draft"));
+    app.key_press("escape");
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert!(list.items(Role::TextInput).is_empty());
+    assert!(list.items(Role::Button).is_empty());
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["w", "o", "r", "k"]);
+    app.key_press("enter");
+    app.until("the created folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "work")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.find(Role::List, "Folders").items(Role::Button).len(),
+        1
+    );
+}
+
+#[test]
+fn the_new_folder_button_opens_from_the_keyboard() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    for key in ["enter", "space"] {
+        app.keys(&["tab"]);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::Button, "New folder").id);
+        app.key_press(key);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::TextInput, "Folder name").id);
+        app.key_press("escape");
+    }
+}
+
+#[test]
+fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    let begin = || app.press(app.tree().find(Role::Button, "New folder").id);
+    let outside = gpui::point(gpui::px(340.), gpui::px(150.));
+    begin();
+    app.key_press("enter");
+    app.until("the default name", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder")
+            .map(|_| ())
+    });
+    begin();
+    assert_eq!(app.tree().focused().value(), Some("New folder 2"));
+    app.click(outside);
+    app.until("the unique name on blur", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder 2")
+            .map(|_| ())
+    });
+    begin();
+    app.key_press("backspace");
+    assert_eq!(app.tree().focused().value(), Some(""));
+    app.click(outside);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.items(Role::Button).len(), 2);
+    assert!(folders.items(Role::TextInput).is_empty());
+}
+
+#[test]
+fn a_case_only_folder_conflict_leaves_the_name_selected_for_correction() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["c", "l", "i", "e", "n", "t", "s"]);
+    app.key_press("enter");
+    assert_eq!(app.tree().focused().value(), Some("clients"));
+    app.keys(&["a", "c", "m", "e"]);
+    assert_eq!(app.tree().focused().value(), Some("acme"));
+    app.key_press("enter");
+    app.until("the corrected folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "acme")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.key_press("backspace");
+    let tree = app.tree();
+    let folder = tree
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Northwind");
+    app.click(center(folder.raw().bounds().unwrap()));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    assert!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .items(Role::TextInput)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
+    let app = Harness::start();
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            let sql = "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < 40)
+                   INSERT INTO folders (id, path) SELECT 'test-' || i, 'Item ' || i FROM n";
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    app.until("the longer folder list", |tree| {
+        tree.try_find(Role::Button, "Item 1").map(|_| ())
+    });
+    let list = app
+        .tree()
+        .find(Role::List, "Folders")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll_at(center(list), -2000.);
+    let visible = |role, name| {
+        app.tree()
+            .try_find(role, name)
+            .and_then(|node| node.raw().bounds())
+            .is_some_and(|bounds| bounds.y0 >= list.y0 && bounds.y1 <= list.y1)
+    };
+    assert!(!visible(Role::Button, "Clients"));
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    assert!(visible(Role::TextInput, "Folder name"));
+    app.keys(&["z", "e", "d"]);
+    app.key_press("enter");
+    app.until("the saved row in view", |tree| {
+        let bounds = tree.try_find(Role::Button, "zed")?.raw().bounds()?;
+        (bounds.y0 >= list.y0 && bounds.y1 <= list.y1).then_some(())
+    });
+}
+
+#[test]
+fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
+    use desktop_gpui::workspace::folders;
+    let app = Harness::start_with_fixtures(false);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.open(Route::Folders);
+    futures::executor::block_on(
+        folders::create(&app.runtime, "Ideas".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("Ideas in the folder manager", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    app.open(Route::Home);
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Ideas");
+    futures::executor::block_on(
+        folders::delete(&app.runtime, "Ideas".into(), None)
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("collapsed after removing the last folder", |tree| {
+        tree.try_find(Role::Button, "Show sidebar").map(|_| ())
+    });
+}
+
+#[test]
+fn note_find_does_not_take_focus_from_new_folder() {
+    let app = Harness::start();
+    let note = Route::Session(SessionId("s-sync".into()));
+    app.open(note.clone());
+    app.keys(&["secondary-\\"]);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput);
+    app.keys(&["secondary-f"]);
+    assert_eq!(app.tree().focus, tree.focus);
+    app.set_value(tree.focus, "Ideas");
+    app.key_press("enter");
+    app.until("Ideas in the sidebar", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), note);
+}
+
+#[test]
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
@@ -996,18 +1239,38 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
 }
 
 #[test]
+fn chat_restores_the_note_sidebar_independently_of_home() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    for leave_note_first in [false, true] {
+        app.open(Route::Session(SessionId("s-sync".into())));
+        app.keys(&["secondary-\\"]);
+        app.tree().find(Role::Navigation, "Workspace");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+        assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+        if leave_note_first {
+            app.open(Route::Home);
+        }
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        if !leave_note_first {
+            app.tree().find(Role::Navigation, "Workspace");
+            app.open(Route::Home);
+        }
+        app.tree().find(Role::Button, "Show sidebar");
+    }
+}
+
+#[test]
 fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
     use desktop_gpui::chat::state::ChatEvent;
     let app = Harness::start();
     app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
     app.app.update(|cx| {
         app.window
-            .update(cx, |root, _, cx| {
-                root.workspace().clone().update(cx, |workspace, cx| {
-                    if workspace.sidebar_expanded() {
-                        workspace.toggle_sidebar(cx);
-                    }
-                })
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+                window.bounds_changed(cx);
             })
             .unwrap()
     });

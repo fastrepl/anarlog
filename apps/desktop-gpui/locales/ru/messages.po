@@ -2353,10 +2353,6 @@ msgid "Device limit reached"
 msgstr ""
 
 #: src/settings/sync/index.tsx
-msgid "Device name"
-msgstr ""
-
-#: src/settings/sync/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Devices"
@@ -5117,16 +5113,8 @@ msgstr ""
 msgid "Rename"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Rename device"
-msgstr ""
-
 #: src/sidebar/folder-materials.tsx
 msgid "Rename folder"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Rename this device"
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -6532,10 +6520,6 @@ msgstr ""
 
 #: src/session/components/outer-header/index.tsx
 msgid "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "This name is synced to your other devices signed in to this account."
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx
