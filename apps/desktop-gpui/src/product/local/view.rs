@@ -406,6 +406,10 @@ impl LocalSettingsView {
             } else {
                 i18n::SOURCE_LOCALE
             };
+            let status = i18n::t_resolved_for(
+                button_locale,
+                if granted { "Granted" } else { "Not granted" },
+            );
             Some(
                 div()
                     .flex()
@@ -434,7 +438,7 @@ impl LocalSettingsView {
                         div()
                             .id(SharedString::from(format!("permission-{id}")))
                             .a11y_button(format!("{title_text}, {}", action_label.text))
-                            .aria_description(if granted { "Granted" } else { "Not granted" })
+                            .aria_description(status.text)
                             .a11y_disabled_language(busy || operation.is_none(), button_locale)
                             .size(px(32.))
                             .flex_shrink_0()

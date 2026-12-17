@@ -1391,6 +1391,8 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Screen recording (optional)",
                 "Запись экрана (необязательно)",
             ),
+            ("Granted", "Доступ разрешён"),
+            ("Not granted", "Доступ не предоставлен"),
             (
                 "Shared screen capture needs Screen Recording permission in Settings",
                 "Чтобы сохранять демонстрацию экрана, разрешите запись экрана в настройках в разделе «Защита данных» → «Системные разрешения».",

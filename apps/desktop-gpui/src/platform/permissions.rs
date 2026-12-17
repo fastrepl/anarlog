@@ -214,10 +214,8 @@ fn screen_recording_status() -> Status {
 #[cfg(target_os = "macos")]
 fn missing_screen_recording_access(tcc: isize) -> Status {
     match tcc {
-        anlg_tcc::DENIED | anlg_tcc::GRANTED => {
-            Status::Denied("Enable Screen Recording for Anarlog in System Settings".into())
-        }
-        _ => Status::Denied(NOT_REQUESTED.into()),
+        anlg_tcc::NEVER_ASKED => Status::Denied(NOT_REQUESTED.into()),
+        _ => Status::Denied("Enable Screen Recording for Anarlog in System Settings".into()),
     }
 }
 
@@ -252,21 +250,23 @@ fn enable_screen_recording_with(
 
 #[cfg(target_os = "macos")]
 #[test]
-fn enabling_after_screen_recording_denial_opens_the_privacy_pane_without_prompting() {
-    let mut opened = None;
-    enable_screen_recording_with(
-        missing_screen_recording_access(anlg_tcc::DENIED),
-        || panic!("a previous denial cannot be prompted again"),
-        |url| {
-            opened = Some(url);
-            Ok(())
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        opened,
-        Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-    );
+fn denied_or_unknown_screen_recording_access_opens_the_privacy_pane_without_prompting() {
+    for tcc in [anlg_tcc::DENIED, anlg_tcc::TCC_ERROR] {
+        let mut opened = None;
+        enable_screen_recording_with(
+            missing_screen_recording_access(tcc),
+            || panic!("only a first request can prompt"),
+            |url| {
+                opened = Some(url);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            opened,
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
