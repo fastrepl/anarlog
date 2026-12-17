@@ -13,7 +13,26 @@ appId: so.anarlog.mobile.dev
 - tapOn: "Quarterly planning sync.*"
 - tapOn: Transcript
 - waitForAnimationToEnd
-- tapOn: Note title
+- tapOn: Play audio
+- assertVisible: Pause audio
+- tapOn:
+    id: diag-title
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-keyboard
 - assertNotVisible: Play audio
+- assertNotVisible: Pause audio
+- pressKey: Enter
+- waitForAnimationToEnd
+- assertVisible: Play audio
+- takeScreenshot: ${MODE}-resumed
+- tapOn: Play audio
+- assertVisible: Pause audio
+- tapOn:
+    id: note-actions
+- assertVisible: Appearance
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-pushed
+- tapOn: Back
+- assertVisible: Play audio
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-back

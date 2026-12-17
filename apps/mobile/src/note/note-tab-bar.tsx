@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, View } from "react-native";
 
 import { PillTabs } from "@/components/ui/pill-tabs";
-import { Spacing } from "@/constants/theme";
+import { Radius, Spacing } from "@/constants/theme";
 import { useColors } from "@/settings/theme-provider";
 
 import { TranscriptPlayback, type PlaybackSource } from "./transcript-playback";
@@ -38,10 +38,7 @@ export function NoteTabBar({
         />
       </View>
       {playback && (
-        <TranscriptPlayback
-          key={`${playback.uri}:${playback.createdAt}`}
-          source={playback}
-        >
+        <TranscriptPlayback key={playback.key} source={playback}>
           {({ playing, label, toggle }) => (
             <Pressable
               accessibilityLabel={label}
@@ -49,7 +46,7 @@ export function NoteTabBar({
               onPress={toggle}
               style={{
                 padding: Spacing.md,
-                borderRadius: 24,
+                borderRadius: Radius.pill,
                 backgroundColor: colors.mutedSurface,
               }}
             >

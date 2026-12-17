@@ -60,13 +60,15 @@ export function NoteTabs({
           {children.raw}
         </View>
         {footer}
-        {!hidden && (
-          <NoteTabBar
-            tabs={keys.map((key) => ({ key, title: items[key].title }))}
-            selectedIndex={selectedIndex}
-            onChange={onChange}
-            playback={playback}
-          />
+        {keys.length > 1 && (
+          <View style={{ display: hidden ? "none" : "flex" }}>
+            <NoteTabBar
+              tabs={keys.map((key) => ({ key, title: items[key].title }))}
+              selectedIndex={selectedIndex}
+              onChange={onChange}
+              playback={playback}
+            />
+          </View>
         )}
       </>
     );
@@ -82,7 +84,7 @@ export function NoteTabs({
       tabBarHidden={hidden}
       ios={{ tabBarControllerMode: "tabBar", tabBarMinimizeBehavior: "never" }}
       onTabSelectionPrevented={({ nativeEvent }) => {
-        if (nativeEvent.preventedScreenKey === "playback")
+        if (!hidden && nativeEvent.preventedScreenKey === "playback")
           togglePlayback.current?.();
       }}
       onTabSelected={({ nativeEvent }) => {
@@ -121,7 +123,7 @@ export function NoteTabs({
       })}
       {playback && (
         <TranscriptPlayback
-          key={`${playback.uri}:${playback.createdAt}`}
+          key={playback.key}
           ref={togglePlayback}
           source={playback}
         >

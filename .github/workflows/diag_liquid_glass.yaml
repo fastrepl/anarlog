@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-focus
   cancel-in-progress: false
 
 env:
@@ -116,9 +116,18 @@ jobs:
           echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
-      - name: Render light and dark
+      - name: Verify play and pause
         run: |
-          for mode in light dark controls; do
+          xcrun simctl ui "$SIMULATOR_UDID" appearance light
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/play.yaml -e MODE=glass-light --test-output-dir "$RUNNER_TEMP/out/maestro-light" || echo "flow failed for light"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playback
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+      - name: Render dark and controls
+        run: |
+          for mode in dark controls; do
             flow=play
             if [ "$mode" = controls ]; then flow=guard; fi
             xcrun simctl ui "$SIMULATOR_UDID" appearance "${mode/controls/light}"

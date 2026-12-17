@@ -174,7 +174,7 @@ export async function seedDiagNotes() {
         { sql: SUMMARY_INSERT_SQL, params: [id(), SUMMARY, now, now, sessionId] },
         { sql: TRANSCRIPT_INSERT_SQL, params: [id(), JSON.stringify(words()), now, now, sessionId] }
       ]);
-      if (index===2) await attach(sessionId,4);
+      if (index===2) await attach(sessionId,9);
     }
   }
 }
