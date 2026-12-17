@@ -128,12 +128,6 @@ impl Brief {
             None => self.has_participants,
         }) && !source_notes(&self.notes).is_empty()
     }
-
-    fn upcoming(&self, now: DateTime<Utc>) -> bool {
-        self.event
-            .as_ref()
-            .is_some_and(|event| parse_instant(&event.started_at).is_some_and(|start| start > now))
-    }
 }
 
 #[derive(Default)]
@@ -155,7 +149,6 @@ struct ActiveBrief {
     editor: Entity<EditorPane>,
     cancellation: CancellationToken,
     last_written_body: Option<String>,
-    restore_body: String,
     _run: RunGuard,
 }
 
@@ -185,7 +178,6 @@ impl BriefJob {
         &mut self,
         session: SessionId,
         editor: Entity<EditorPane>,
-        replacing: Option<String>,
         run: RunGuard,
     ) -> (u64, CancellationToken) {
         self.next_generation = self.next_generation.wrapping_add(1);
@@ -196,10 +188,7 @@ impl BriefJob {
             session,
             editor,
             cancellation: cancellation.clone(),
-            restore_body: replacing
-                .clone()
-                .unwrap_or_else(|| EMPTY_MEMO_DOC.to_owned()),
-            last_written_body: replacing,
+            last_written_body: None,
             _run: run,
         });
         (generation, cancellation)
@@ -2352,37 +2341,6 @@ impl NoteView {
             .is_some_and(|id| PreparingBrief::event(cx) == Some(id))
     }
 
-    fn memo_holds_brief(&self) -> bool {
-        let (body, _) = &self.details.memo;
-        !body.is_empty() && self.details.memo_brief.as_deref() == Some(&*brief_marker(body))
-    }
-
-    pub(super) fn regenerate_brief_row(&self, cx: &gpui::App) -> Option<bool> {
-        (self.memo_holds_brief()
-            && !self.is_viewing_kept_version()
-            && self
-                .brief
-                .as_ref()
-                .is_some_and(|brief| brief.upcoming(Utc::now())))
-        .then(|| !self.brief_regenerable(cx))
-    }
-
-    fn brief_regenerable(&self, cx: &gpui::App) -> bool {
-        self.memo_holds_brief()
-            && !self.is_viewing_kept_version()
-            && self.brief_available(cx)
-            && self
-                .brief
-                .as_ref()
-                .is_some_and(|brief| brief.upcoming(Utc::now()))
-            && self.memo_editor().is_some_and(|editor| {
-                let editor = editor.read(cx);
-                !editor.is_dirty()
-                    && self.details.memo_brief.as_deref()
-                        == Some(&*brief_marker(editor.base_body()))
-            })
-    }
-
     fn brief_available(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
@@ -2526,50 +2484,31 @@ impl NoteView {
             BriefPhase::Generating(job) if &job.editor != editor => Some((
                 std::mem::replace(&mut job.editor, editor.clone()),
                 job.last_written_body.clone(),
-                job.restore_body.clone(),
             )),
             _ => None,
         };
-        if let Some((previous, preview, restore)) = adopted {
+        if let Some((previous, preview)) = adopted {
             if let Some(preview) = preview.as_deref() {
                 previous.update(cx, |editor, cx| {
-                    editor.clear_brief_preview(preview, &restore, cx);
+                    editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
                 });
             }
             brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
             if let Some(preview) = preview.as_deref() {
-                let installed = editor.update(cx, |editor, cx| {
-                    editor.set_brief_preview(Some(&restore), preview, cx)
-                });
+                let installed =
+                    editor.update(cx, |editor, cx| editor.set_brief_preview(None, preview, cx));
                 if let BriefPhase::Generating(job) = &mut self.brief_job.phase {
-                    job.last_written_body =
-                        installed.or_else(|| (restore != EMPTY_MEMO_DOC).then_some(restore));
+                    job.last_written_body = installed;
                 }
             }
         }
     }
 
     fn create_brief(&mut self, cx: &mut Context<Self>) {
-        if self.brief_available(cx) {
-            self.start_brief(None, cx);
-        }
-    }
-
-    pub(super) fn regenerate_brief(&mut self, cx: &mut Context<Self>) {
-        if !self.brief_regenerable(cx) {
+        if !self.brief_available(cx) {
             return;
         }
-        let Some(current) = self
-            .memo_editor()
-            .and_then(|editor| editor.read(cx).document_body())
-        else {
-            return;
-        };
-        self.start_brief(Some(current), cx);
-    }
-
-    fn start_brief(&mut self, replacing: Option<String>, cx: &mut Context<Self>) {
         let (Some(session), Some(brief), Some(editor), Some(services)) = (
             self.current.as_ref().map(|s| s.summary.id.clone()),
             self.brief.clone(),
@@ -2592,9 +2531,7 @@ impl NoteView {
         let Some(run) = hold_pre_meeting_brief(&session) else {
             return;
         };
-        let (generation, cancellation) =
-            self.brief_job
-                .start(session.clone(), editor.clone(), replacing, run);
+        let (generation, cancellation) = self.brief_job.start(session.clone(), editor.clone(), run);
         let job_cancel = cancellation.clone();
         brief_editor(&editor, true, cx);
         cx.notify();
@@ -2753,7 +2690,7 @@ impl NoteView {
             if flush {
                 if editor.commit_brief_content(
                     job.last_written_body.as_deref(),
-                    &job.restore_body,
+                    EMPTY_MEMO_DOC,
                     &body,
                     cx,
                 ) {
@@ -2865,6 +2802,11 @@ impl NoteView {
     }
 
     pub(crate) fn start_test_brief(&mut self, cx: &mut Context<Self>) {
+        self.configure_test_brief();
+        self.create_brief(cx);
+    }
+
+    fn configure_test_brief(&mut self) {
         self.model = Some(super::summary::ModelState {
             configured: true,
             hosted: false,
@@ -2897,7 +2839,6 @@ impl NoteView {
                 date_ms: 1,
             }],
         }));
-        self.create_brief(cx);
     }
 }
 
@@ -2905,7 +2846,7 @@ fn finish_aborted_brief(job: ActiveBrief, rollback: bool, cx: &mut gpui::App) {
     job.cancellation.cancel();
     if rollback && let Some(preview) = job.last_written_body.as_deref() {
         job.editor.update(cx, |editor, cx| {
-            editor.clear_brief_preview(preview, &job.restore_body, cx);
+            editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
         });
     }
     brief_editor(&job.editor, false, cx);
@@ -3828,9 +3769,8 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_regeneration_lands_in_a_memo_reopened_before_it_loads(cx: &mut gpui::TestAppContext) {
+    fn a_streaming_brief_lands_in_a_memo_reopened_before_it_loads(cx: &mut gpui::TestAppContext) {
         use std::sync::Mutex;
-        use std::sync::atomic::{AtomicUsize, Ordering};
 
         use futures::channel::mpsc::UnboundedSender;
         use futures::executor::block_on;
@@ -3839,9 +3779,9 @@ mod tests {
         use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
 
         type Held = Arc<Mutex<Option<UnboundedSender<Result<ProviderEvent>>>>>;
-        struct HeldSecondProvider(AtomicUsize, Held);
+        struct HeldProvider(Held);
 
-        impl ProviderAdapter for HeldSecondProvider {
+        impl ProviderAdapter for HeldProvider {
             fn stream(
                 &self,
                 _request: Request,
@@ -3850,16 +3790,10 @@ mod tests {
                 Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
             > {
                 let (tx, rx) = futures::channel::mpsc::unbounded();
-                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
-                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-                        r#"{"opener": "Confirm pricing", "bullets": ["Brief number 1", "Legal review open", "Confirm budget"]}"#.to_owned(),
-                    )));
-                } else {
-                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-                        r#"{"opener": "Confirm final pricing"#.to_owned(),
-                    )));
-                    *self.1.lock().unwrap() = Some(tx);
-                }
+                let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                    r#"{"opener": "Confirm final pricing"#.to_owned(),
+                )));
+                *self.0.lock().unwrap() = Some(tx);
                 Box::pin(async move { Ok(rx.boxed()) })
             }
         }
@@ -3874,7 +3808,7 @@ mod tests {
             cx,
         } = memo_note(
             cx,
-            Arc::new(HeldSecondProvider(AtomicUsize::new(0), held.clone())),
+            Arc::new(HeldProvider(held.clone())),
             "brief-reopen.sqlite",
         );
         let session = open.summary.id.clone();
@@ -3895,22 +3829,7 @@ mod tests {
             note.read_with(cx, |note, _| note.brief_loaded_for_test())
         });
         note.update(cx, |note, cx| note.start_test_brief(cx));
-        wait(cx, "the first brief to save", &|cx| {
-            note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.memo_holds_brief()
-            })
-        });
-        note.update(cx, |note, _| {
-            let mut brief = (**note.brief.as_ref().unwrap()).clone();
-            let mut event = brief.fallback.clone();
-            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-            brief.event = Some(event);
-            brief.event_id = Some("ev-upcoming".into());
-            note.brief = Some(Arc::new(brief));
-        });
-
-        note.update(cx, |note, cx| note.regenerate_brief(cx));
-        wait(cx, "the regeneration preview", &|cx| {
+        wait(cx, "the brief preview", &|cx| {
             body_of(&memo, cx).contains("Confirm final pricing")
         });
         let saved = block_on(
@@ -3936,57 +3855,31 @@ mod tests {
             note.set_content(&session, reopened.clone().into(), cx)
         });
         wait(cx, "the reopened memo to load", &|cx| {
-            body_of(&reopened, cx).contains("Brief number 1")
+            reopened.read_with(cx, |editor, _| editor.is_pristine())
         });
 
         let tx = held.lock().unwrap().take().unwrap();
         let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-            r#"", "bullets": ["Brief number 2", "Legal review open", "Confirm budget"]}"#
+            r#"", "bullets": ["Review the SKU list", "Legal review open", "Confirm budget"]}"#
                 .to_owned(),
         )));
         drop(tx);
-        wait(cx, "the regenerated brief to save", &|cx| {
+        wait(cx, "the brief to save", &|cx| {
             note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.details.memo.0.contains("Brief number 2")
+                !note.brief_generating() && note.details.memo.0.contains("Review the SKU list")
             })
         });
-        assert!(body_of(&reopened, cx).contains("Brief number 2"));
+        assert!(body_of(&reopened, cx).contains("Review the SKU list"));
         drop((memo, reopened, note));
         block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
-    fn regenerate_brief_is_hidden_while_another_devices_version_is_open(
+    fn upcoming_meeting_menu_omits_regeneration_after_a_brief_is_saved(
         cx: &mut gpui::TestAppContext,
     ) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
         use futures::executor::block_on;
 
-        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
-
-        struct CountingProvider(AtomicUsize);
-
-        impl ProviderAdapter for CountingProvider {
-            fn stream(
-                &self,
-                _request: Request,
-            ) -> futures::future::BoxFuture<
-                'static,
-                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
-            > {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                let reply = r#"{"opener": "Confirm pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#;
-                Box::pin(async move {
-                    Ok(
-                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
-                            .boxed(),
-                    )
-                })
-            }
-        }
-
-        let provider = Arc::new(CountingProvider(AtomicUsize::new(0)));
         let MemoNote {
             _directory,
             runtime,
@@ -3994,219 +3887,50 @@ mod tests {
             note,
             memo,
             cx,
-        } = memo_note(cx, provider.clone(), "brief-kept-version.sqlite");
-        let session = open.summary.id.clone();
-        let wait = |cx: &mut gpui::VisualTestContext,
-                    what: &str,
-                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            let executor = cx.executor();
-            crate::test_support::wait_until(executor, what, || done(cx));
-        };
-        let conflict_session = session.clone();
-        block_on(
-            runtime
-                .submit(move |services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
-                             VALUES ('title', 'sessions', ?, 'title', '\"Their title\"')"
-                                .into(),
-                            vec![json!(conflict_session)],
-                        )
-                        .await
-                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        note.update(cx, |note, cx| {
-            note.show(open, cx);
-            note.set_content(&session, memo.clone().into(), cx);
-        });
-        wait(
-            cx,
-            "the brief inputs and the other version to load",
-            &|cx| {
-                note.read_with(cx, |note, _| {
-                    note.brief_loaded_for_test() && note.version_conflicts_len() == 1
-                })
-            },
+        } = memo_note(cx, Arc::new(Fake(Arc::default())), "brief-menu.sqlite");
+        let session = open.summary.id;
+        let body = markdown_body("**Confirm pricing**").unwrap();
+        assert_eq!(
+            block_on(save_brief_if_empty(
+                &runtime,
+                session.clone(),
+                None,
+                open.note.unwrap(),
+                body.clone(),
+                None,
+                &CancellationToken::new(),
+            ))
+            .unwrap(),
+            BriefOutcome::Written
         );
-        note.update(cx, |note, cx| note.start_test_brief(cx));
-        wait(cx, "the first brief", &|cx| {
+        note.update(cx, |note, cx| note.open(session, cx));
+        crate::test_support::wait_until(cx.executor(), "the saved brief to load", || {
             note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.memo_holds_brief()
+                note.brief_loaded_for_test() && note.details.memo.0 == body
             })
         });
         note.update(cx, |note, _| {
-            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            note.configure_test_brief();
+            let brief = Arc::make_mut(note.brief.as_mut().unwrap());
             let mut event = brief.fallback.clone();
             event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
             brief.event = Some(event);
             brief.event_id = Some("ev-upcoming".into());
-            note.brief = Some(Arc::new(brief));
         });
-        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
-            note.read_with(cx, |note, cx| {
-                note.menu_items(cx)
-                    .into_iter()
-                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
-                    .map(|item| item.disabled)
-            })
-        };
-        assert_eq!(regenerate_row(cx), Some(false));
+        note.read_with(cx, |note, cx| {
+            use super::super::MenuAction::{MeetingInfo, MoveTo, VersionHistory};
 
-        note.update_in(cx, |note, window, cx| note.view_kept_version(window, cx));
-        assert!(note.read_with(cx, |note, _| note.is_viewing_kept_version()));
-        assert_eq!(regenerate_row(cx), None);
-        note.update(cx, |note, cx| note.regenerate_brief(cx));
-        cx.run_until_parked();
-        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
-
-        note.update(cx, |note, cx| note.close_kept_version(cx));
-        assert_eq!(regenerate_row(cx), Some(false));
-        drop((memo, note));
-        block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
-    fn regenerate_replaces_only_an_untouched_brief_and_a_scheduled_brief_hides_the_button(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        use futures::executor::block_on;
-
-        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
-        use crate::workspace::automation_runner::PreparingBrief;
-
-        struct NumberedProvider(AtomicUsize);
-
-        impl ProviderAdapter for NumberedProvider {
-            fn stream(
-                &self,
-                _request: Request,
-            ) -> futures::future::BoxFuture<
-                'static,
-                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
-            > {
-                let call = self.0.fetch_add(1, Ordering::SeqCst) + 1;
-                let reply = format!(
-                    r#"{{"opener": "Confirm pricing", "bullets": ["Brief number {call}", "Legal review open", "Confirm budget"]}}"#
-                );
-                Box::pin(async move {
-                    Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply))]).boxed())
-                })
-            }
-        }
-
-        let provider = Arc::new(NumberedProvider(AtomicUsize::new(0)));
-        let MemoNote {
-            _directory,
-            runtime,
-            open,
-            note,
-            memo,
-            cx,
-        } = memo_note(cx, provider.clone(), "brief-regenerate.sqlite");
-        let session = open.summary.id.clone();
-        let wait = |cx: &mut gpui::VisualTestContext,
-                    what: &str,
-                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            let executor = cx.executor();
-            crate::test_support::wait_until(executor, what, || done(cx));
-        };
-        note.update(cx, |note, cx| {
-            note.show(open, cx);
-            note.set_content(&session, memo.clone().into(), cx);
+            let items = note.menu_items(cx);
+            assert_eq!(
+                items
+                    .iter()
+                    .take_while(|item| !item.separator_before)
+                    .map(|item| item.action)
+                    .collect::<Vec<_>>(),
+                [MeetingInfo, MoveTo, VersionHistory]
+            );
+            assert!(items.iter().all(|item| item.label != "Regenerate brief"));
         });
-        wait(cx, "the brief inputs to load", &|cx| {
-            note.read_with(cx, |note, _| note.brief_loaded_for_test())
-        });
-        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
-            note.read_with(cx, |note, cx| {
-                note.menu_items(cx)
-                    .into_iter()
-                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
-                    .map(|item| item.disabled)
-            })
-        };
-
-        note.update(cx, |note, cx| note.start_test_brief(cx));
-        wait(cx, "the first brief", &|cx| {
-            note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.memo_holds_brief()
-            })
-        });
-        assert!(memo.read_with(cx, |editor, _| {
-            editor
-                .document_body()
-                .unwrap_or_default()
-                .contains("Brief number 1")
-        }));
-        assert_eq!(regenerate_row(cx), None);
-        let link_upcoming_event = |cx: &mut gpui::VisualTestContext| {
-            note.update(cx, |note, _| {
-                let mut brief = (**note.brief.as_ref().unwrap()).clone();
-                let mut event = brief.fallback.clone();
-                event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-                brief.event = Some(event);
-                brief.event_id = Some("ev-upcoming".into());
-                note.brief = Some(Arc::new(brief));
-            })
-        };
-        link_upcoming_event(cx);
-        assert_eq!(regenerate_row(cx), Some(false));
-
-        note.update(cx, |note, cx| note.regenerate_brief(cx));
-        wait(cx, "the regenerated brief", &|cx| {
-            note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.memo_holds_brief()
-            }) && note.read_with(cx, |note, _| note.details.memo.0.contains("Brief number 2"))
-        });
-        assert!(!memo.read_with(cx, |editor, _| {
-            editor
-                .document_body()
-                .unwrap_or_default()
-                .contains("Brief number 1")
-        }));
-        let marked = note.read_with(cx, |note, _| {
-            (note.details.memo.clone(), note.details.memo_brief.clone())
-        });
-
-        let edited = json!({
-            "type": "doc",
-            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "My own agenda"}]}]
-        })
-        .to_string();
-        memo.update(cx, |editor, cx| editor.replace_content(&edited, cx));
-        block_on(memo.update(cx, |editor, _| editor.flush()))
-            .unwrap()
-            .unwrap();
-        wait(cx, "the edit to save", &|cx| {
-            note.read_with(cx, |note, _| !note.memo_holds_brief())
-                && memo.read_with(cx, |editor, _| {
-                    !editor.is_dirty() && editor.base_body().contains("My own agenda")
-                })
-        });
-        link_upcoming_event(cx);
-        assert_eq!(regenerate_row(cx), None);
-
-        note.update(cx, |note, _| {
-            (note.details.memo, note.details.memo_brief) = marked.clone();
-        });
-        assert_eq!(regenerate_row(cx), Some(true));
-        note.update(cx, |note, cx| note.regenerate_brief(cx));
-        cx.run_until_parked();
-        assert_eq!(provider.0.load(Ordering::SeqCst), 2);
-        assert!(memo.read_with(cx, |editor, _| {
-            editor
-                .document_body()
-                .unwrap_or_default()
-                .contains("My own agenda")
-        }));
 
         note.update(cx, |note, cx| assert!(note.brief_available(cx)));
         let notified = std::rc::Rc::new(std::cell::Cell::new(0));
