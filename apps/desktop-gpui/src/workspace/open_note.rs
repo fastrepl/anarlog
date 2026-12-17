@@ -2597,7 +2597,6 @@ impl NoteView {
 
         if self.session_id() != Some(session)
             || self.load_phase.is_opening()
-            || lock::is_gated(cx)
             || lock::note_access(session, cx) != lock::NoteAccess::Open
         {
             return;
