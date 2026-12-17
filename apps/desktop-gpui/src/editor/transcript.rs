@@ -4176,6 +4176,33 @@ mod tests {
         let (_, highlights, _) = row_text(&row, None, Some(5), false, gpui::black());
         assert!(highlights.is_empty());
         assert_eq!(normalize("  Hi \n there "), "Hi there");
+
+        let row = Row {
+            words: vec![
+                timed("a", "안녕하세요", 0, 100),
+                timed("b", " 世界🌏", 100, 200),
+                SegmentWord {
+                    is_final: false,
+                    ..timed("c", " cafe\u{301}", 200, 300)
+                },
+            ],
+            ..row
+        };
+        let (text, highlights, _) = row_text(&row, Some(150), Some(1), true, accent);
+        assert_eq!(
+            highlights
+                .iter()
+                .map(|(range, _)| &text[range.clone()])
+                .collect::<Vec<_>>(),
+            ["안녕하세요 ", "世界🌏", " ", "cafe\u{301}"]
+        );
+        assert_eq!(highlights[1].1.background_color, Some(accent.opacity(0.6)));
+        assert!(highlights[0].1.background_color.is_some());
+        assert_eq!(
+            highlights[3].1.background_color,
+            highlights[0].1.background_color
+        );
+        assert_eq!(highlights[3].1.font_style, Some(FontStyle::Italic));
     }
 
     #[test]
