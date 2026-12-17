@@ -99,7 +99,7 @@ impl Drop for Preview {
 }
 
 async fn run(
-    config: PreviewConfig,
+    mut config: PreviewConfig,
     receiver: mpsc::Receiver<ListenClientInput>,
     updates: &Updates,
 ) -> Result<String, ()> {
@@ -110,6 +110,10 @@ async fn run(
     }
     let model = config.params.model.as_deref();
     match config.provider.as_str() {
+        "zoom_scribe" => {
+            ZoomScribeAdapter::configure_dictation(&mut config.params);
+            listen::<ZoomScribeAdapter>(config, receiver, updates).await
+        }
         "anarlog" => listen::<AnarlogAdapter>(config, receiver, updates).await,
         "deepgram" if model.is_some_and(DeepgramFluxAdapter::is_model) => {
             listen::<DeepgramFluxAdapter>(config, receiver, updates).await
@@ -149,6 +153,8 @@ async fn listen<A: RealtimeSttAdapter>(
     config.params.sample_rate = super::recorder::SAMPLE_RATE;
     let mut transcript = Transcript {
         append_turns: config.provider == "cartesia",
+        zoom_model: (config.provider == "zoom_scribe")
+            .then(|| config.params.model.clone().unwrap_or_default()),
         ..Default::default()
     };
     let mut builder = ListenClient::builder()
@@ -204,17 +210,23 @@ async fn listen<A: RealtimeSttAdapter>(
 #[derive(Default)]
 struct Transcript {
     append_turns: bool,
+    zoom_model: Option<String>,
     segments: Vec<(f64, String)>,
     partial: Option<(f64, String)>,
 }
 
 impl Transcript {
     fn text(&self) -> String {
-        self.segments
+        let text = self
+            .segments
             .iter()
             .map(|segment| segment.1.as_str())
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" ");
+        match self.zoom_model.as_deref() {
+            Some(model) => owhisper_client::ZoomScribeAdapter::normalize_transcript(&text, model),
+            None => text,
+        }
     }
 
     fn update(&mut self, response: StreamResponse) -> Option<Update> {
@@ -295,6 +307,19 @@ mod tests {
             Some(Update::Transcript { text, partial }) => (text, partial),
             other => panic!("expected a transcript, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn zoom_chinese_completed_turns_do_not_reintroduce_spaces() {
+        let mut transcript = Transcript {
+            zoom_model: Some("zoom-scribe-zh".into()),
+            ..Default::default()
+        };
+        transcript.update(response(0.0, "我 不 知 道", true));
+        assert_eq!(
+            shown(transcript.update(response(1.0, "谢 谢 Open AI", true))),
+            ("我不知道谢谢 Open AI".into(), String::new())
+        );
     }
 
     #[test]

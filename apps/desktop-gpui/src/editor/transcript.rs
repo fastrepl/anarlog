@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use super::find::FindOptions;
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::lock,
     meeting::{
         MeetingServices,
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode, on_device_notice},
@@ -3697,6 +3698,9 @@ impl TranscriptView {
 
     fn text_menu_action(&mut self, copy: bool, index: usize, cx: &mut Context<Self>) {
         self.text_menu = None;
+        if lock::note_access(&self.session, cx) != lock::NoteAccess::Open {
+            return;
+        }
         if copy && index == 0 {
             if let Some(text) = self.text_selection.selected_text() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -3749,10 +3753,11 @@ impl TranscriptView {
     }
 
     fn choose_tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
-        if self
-            .tab_menu_items(cx)
-            .iter()
-            .any(|(current, _, disabled)| *current == action && !disabled)
+        if lock::note_access(&self.session, cx) == lock::NoteAccess::Open
+            && self
+                .tab_menu_items(cx)
+                .iter()
+                .any(|(current, _, disabled)| *current == action && !disabled)
         {
             self.tab_action(action, cx);
         }
@@ -4595,6 +4600,30 @@ mod tests {
         meeting.capture = CaptureMode::Live;
         meeting.segments = Arc::from([live_segment("live-1", 0, "First live sentence.")]);
         assert!(says_why(&meeting, cx), "under the live words");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn transcript_copy_from_an_open_menu_stops_when_the_note_locks(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        view.update(cx, |view, cx| view.set_edit_mode(false, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            assert!(view.text_selection.select_all());
+            view.text_menu_action(true, 0, cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("Hello there.".into())
+            );
+            cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+            lock::install_for_test(runtime.clone(), [view.session.clone()].into(), cx);
+            view.choose_tab_action(TabAction::Copy, cx);
+            view.text_menu_action(true, 0, cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("unchanged".into())
+            );
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

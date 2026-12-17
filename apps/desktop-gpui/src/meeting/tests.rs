@@ -4151,6 +4151,59 @@ async fn transcribe_now_without_a_provider_choice_uses_an_installed_engine_for_i
 }
 
 #[tokio::test]
+async fn transcription_falling_back_from_zoom_sends_the_app_languages() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("ko")).await;
+    fixture
+        .setting("spoken_languages", json!("[\"en\",\"ko-KR\"]"))
+        .await;
+    fixture
+        .setting("current_stt_provider", json!("zoom_scribe"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("zoom-scribe-multilingual"))
+        .await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    services.cloud = Arc::new(|| Box::pin(async { panic!("unexpected cloud fallback") }));
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        super::config::Setup::of(&error),
+        Some(super::config::Setup::ApiKey)
+    );
+    services.local = Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:8888".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            super::config::OnDeviceStatus {
+                installed_stt_models: ["whisper-small".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let target = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .unwrap();
+    assert!(matches!(
+        target.provider,
+        anlg_listener2_core::BatchProvider::WhisperLocal
+    ));
+    assert_eq!(
+        target
+            .languages(&request)
+            .iter()
+            .map(|l| l.iso639_code())
+            .collect::<Vec<_>>(),
+        ["ko", "en"]
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
     use super::config::Setup;
 
@@ -8950,6 +9003,28 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         )
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+
+    fixture
+        .setting("current_stt_provider", json!("zoom_scribe"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("zoom-scribe-multilingual"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:stt:zoom_scribe",
+            json!({"type": "stt", "base_url": "https://scribe.example.com/scribe", "api_key": ""}),
+        )
+        .await;
+    let zoom = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(
+        zoom.params.base_url,
+        "https://scribe.example.com/scribe?provider=zoom_scribe"
+    );
+    assert_eq!(
+        owhisper_client::AdapterKind::from_url_and_languages(&zoom.params.base_url, &[], None),
+        owhisper_client::AdapterKind::ZoomScribe
+    );
     has_secret.store(false, Ordering::SeqCst);
 
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot

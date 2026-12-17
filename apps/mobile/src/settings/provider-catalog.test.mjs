@@ -78,6 +78,7 @@ function desktopProviders(kind) {
     (provider) =>
       provider.id === "custom" ||
       (provider.needsApiKey &&
+        provider.id !== "zoom_scribe" &&
         !provider.subscription &&
         !provider.builtIn &&
         !provider.baseUrl.startsWith("http://")),
