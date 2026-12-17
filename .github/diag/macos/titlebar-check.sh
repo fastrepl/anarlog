@@ -167,9 +167,22 @@ appearance() {
 # Shots the window as <name> in light appearance, then as <name>-dark.
 shot_themes() {
   shot "$1"
+  inactive "$1"
   appearance true
   shot "$1-dark"
+  inactive "$1-dark"
   appearance false
+}
+inactive() {
+  case "$1" in note-open|note-open-dark|standalone|standalone-dark) ;; *) return ;; esac
+  local rect
+  rect=$(se "get {position, size} of $win" | tr -d ' ')
+  osascript -e 'tell application "Finder" to activate'
+  sleep 2
+  note "$1 frontmost: $(se 'get frontmost')"
+  [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$1-inactive.png"
+  frontmost
+  sleep 1
 }
 # Presses (AXPress) the first element of the window whose name or description is $1, or contains
 # it with "contains" as $2.
@@ -794,6 +807,14 @@ if [[ -n "$note_window" ]]; then
   select_check standalone-title-drag-select title_field
   drag_check standalone-drag row_point
   zoom_check standalone-zoom row_point
+  note "Ask: $(ax_press 'Ask anything')"
+  sleep 2
+  note "Dock: $(ax_press 'Open in right panel')"
+  sleep 2
+  ax_dump docked full
+  shot_themes docked
+  note "Close: $(ax_press 'Close chat')"
+  sleep 2
   frontmost
   key 'keystroke "w" using command down'
   for _ in $(seq 1 10); do
