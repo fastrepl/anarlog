@@ -23,4 +23,4 @@ url = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 wiremock = { workspace = true }
-zip = "9"
+zip = "9.0.5"

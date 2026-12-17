@@ -17,10 +17,10 @@ tokio = { workspace = true }
 anlg-notification-interface = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gdk = "0.18"
-gdk-pixbuf = "0.18"
-glib = "0.18"
-gtk = "0.18"
-pango = "0.18"
+gdk = "0.19"
+gdk-pixbuf = "0.22"
+glib = "0.22"
+gtk = "0.19"
+pango = "0.22"
 indexmap = "2.6"
 tracing = { workspace = true }

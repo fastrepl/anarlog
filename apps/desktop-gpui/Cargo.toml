@@ -202,7 +202,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macr
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
-tray-icon = { version = "=0.24.2", default-features = false, features = ["gtk"] }
+tray-icon = { version = "=0.27.0", default-features = false, features = ["libappindicator"] }
 unicode-segmentation = "=1.13.2"
 unicode-width = "=0.2.2"
 url = { workspace = true }
@@ -230,7 +230,7 @@ atspi = { version = "0.25", default-features = false, features = ["async-std", "
 gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["x11", "wayland"] }
 ashpd = { version = "=0.11.1", default-features = false, features = ["async-std"] }
 x11rb = "=0.13.2"
-gtk = "=0.18.2"
+gtk = "=0.19.0"
 nix = { version = "=0.30.1", features = ["user"] }
 libloading = "0.8.9"
 anlg-notification-linux = { path = "../../crates/notification-linux", package = "notification-linux" }
