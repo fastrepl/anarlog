@@ -21,8 +21,6 @@ pub fn encode_mono_segments(
     encode_segments(source_path, output_dir, segment_duration, 1)
 }
 
-/// Encode mono or preserve two interleaved input channels in stereo segments.
-/// Stereo requests reject mismatched sources instead of silently downmixing.
 pub fn encode_segments(
     source_path: &Path,
     output_dir: &Path,

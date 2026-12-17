@@ -14,8 +14,6 @@ use crate::{
     adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, http::ensure_success},
 };
 
-// Application cap for the complete JSON body, not a server acceptance guarantee.
-// Match OpenWhispr; historical probes observed a 65–72 MB gateway boundary.
 const MAX_REQUEST_BYTES: usize = 50 * 1024 * 1024;
 
 impl BatchSttAdapter for ZoomScribeAdapter {

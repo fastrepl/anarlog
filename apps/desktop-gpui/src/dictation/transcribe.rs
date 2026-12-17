@@ -30,7 +30,6 @@ pub struct Target {
 }
 
 impl Target {
-    /// The spoken languages to send to this target, which may be a fallback for the selection.
     pub fn languages(&self, request: &Request) -> Vec<anlg_language::Language> {
         transcription_languages(
             &self.provider.to_string(),

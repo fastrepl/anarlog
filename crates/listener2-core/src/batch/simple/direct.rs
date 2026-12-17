@@ -504,8 +504,6 @@ pub(super) fn merge_segment_responses(
         }
         return response;
     }
-    // Speaker numbers are offset between independent requests. Identity across
-    // chunks is intentionally not inferred, even when the same person returns.
     let mut metadata = serde_json::Value::Null;
     let mut speaker_labels = Vec::new();
     let mut speaker_segments = Vec::new();

@@ -135,7 +135,6 @@ fn zoom_scribe_reports_fatal_errors_without_treating_warnings_as_final_results()
 }
 
 #[tokio::test]
-// Tungstenite fixes the handshake callback's error type to an HTTP response.
 #[allow(clippy::result_large_err)]
 async fn zoom_scribe_waits_for_acknowledgement_and_drains_results_after_stop() {
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -341,9 +340,6 @@ async fn zoom_scribe_fast_rejects_encoded_requests_over_50_mib_before_upload() {
         .api_base("http://127.0.0.1:1")
         .api_key("test-key")
         .build();
-    // The first file fits after Base64 alone; its JSON envelope pushes it over.
-    // Keep one real production-limit check; the smaller exact-boundary test covers
-    // envelope behavior without repeatedly allocating large buffers.
     for raw_bytes in [39_321_600] {
         file.as_file().set_len(raw_bytes).unwrap();
         let error = client.transcribe_file(file.path()).await.unwrap_err();

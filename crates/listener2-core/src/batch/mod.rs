@@ -294,7 +294,6 @@ async fn run_batch_inner(
     Ok(output)
 }
 
-// Bleed suppression rebuilds transcripts with spaces, which Zoom's Chinese model must not keep.
 fn suppress_bleed(provider: &BatchProvider, response: &mut owhisper_interface::batch::Response) {
     suppress_cross_channel_bleed(response);
     if matches!(provider, BatchProvider::ZoomScribe) {

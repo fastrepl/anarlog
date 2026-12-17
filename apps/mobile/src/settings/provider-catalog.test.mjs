@@ -78,7 +78,6 @@ function desktopProviders(kind) {
     (provider) =>
       provider.id === "custom" ||
       (provider.needsApiKey &&
-        // Zoom Scribe is currently offered only on the desktop.
         provider.id !== "zoom_scribe" &&
         !provider.subscription &&
         !provider.builtIn &&

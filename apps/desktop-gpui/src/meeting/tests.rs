@@ -8622,7 +8622,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
 
-    // 8d. Zoom Scribe behind a custom base URL still opens live meetings with the Zoom adapter.
     fixture
         .setting("current_stt_provider", json!("zoom_scribe"))
         .await;

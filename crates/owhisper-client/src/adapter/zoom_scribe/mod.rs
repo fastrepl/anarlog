@@ -15,7 +15,6 @@ use crate::Error;
 
 const DEFAULT_BASE: &str = "https://api.zoom.us/v2/aiservices/scribe";
 const DEFAULT_MODEL: &str = "zoom-scribe-multilingual";
-// Korean is available through Multilingual; a standalone ko model is not verified.
 const LOCALES: &[(&str, &str)] = &[
     ("en", "en-US"),
     ("ar", "ar-SA"),
@@ -44,7 +43,6 @@ pub struct ZoomScribeAdapter {
 }
 
 impl ZoomScribeAdapter {
-    /// Dedicated models own their language; Multilingual always detects automatically.
     pub fn transcription_languages(
         model: Option<&str>,
         app_languages: &[Language],
@@ -66,8 +64,6 @@ impl ZoomScribeAdapter {
         app_languages.to_vec()
     }
 
-    /// Apply dictation preview policy to the same resolved model sent to Scribe.
-    /// Meeting callers do not use this hook and retain interim captions.
     pub fn configure_dictation(params: &mut ListenParams) {
         if resolve_model(params.model.as_deref()) == DEFAULT_MODEL {
             params
@@ -77,7 +73,6 @@ impl ZoomScribeAdapter {
         }
     }
 
-    /// The dictation UI also joins completed turns; apply the same model-specific rules there.
     pub fn normalize_transcript(text: &str, model: &str) -> String {
         clean_text(text, model)
     }
@@ -150,7 +145,6 @@ fn config(params: &ListenParams, live: bool) -> Result<Value, Error> {
         "diarization": params.num_speakers != Some(1),
     });
     if model == DEFAULT_MODEL {
-        // Ignore app language/candidate settings for continuous automatic detection.
         config["language_detection"] = json!({"mode": "continuous"});
     } else {
         config["language"] = json!(params.languages.first().and_then(locale).unwrap_or_else(
@@ -232,7 +226,6 @@ fn tracking_id() -> String {
     format!("zoom_ai_community_anarlog_{}", uuid::Uuid::new_v4())
 }
 
-// Clean only the dedicated Chinese model; preserve Latin spaces and newlines.
 fn clean_text(text: &str, model: &str) -> String {
     if model != "zoom-scribe-zh" {
         return text.to_string();

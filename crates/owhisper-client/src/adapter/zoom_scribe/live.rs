@@ -158,8 +158,6 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
                 vec![response]
             }
             "session.closed" if session.closing => vec![segment::finished(session.end)],
-            // A provider-side session limit/idle close is not a successful user
-            // finalize. Surface it so the listener supervisor can reconnect/replay.
             "session.closed" => vec![segment::error(
                 "zoom_scribe",
                 &json!({
@@ -167,7 +165,6 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
                 }),
             )],
             "error" => {
-                // Codes only: server messages can include request content.
                 let code: String = value["error"]["code"]
                     .as_str()
                     .unwrap_or("")

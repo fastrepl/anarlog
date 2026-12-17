@@ -271,11 +271,9 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
 }
 
 pub trait BatchSttAdapter: Clone + Default + Send + Sync + 'static {
-    /// None accepts existing containers unchanged. Extensions exclude the dot.
     fn accepted_audio_extensions(&self) -> Option<&'static [&'static str]> {
         None
     }
-    /// A bounded compression fallback for local size errors or HTTP 413/415.
     fn compression_retry_duration(&self) -> Option<std::time::Duration> {
         None
     }
@@ -734,8 +732,6 @@ impl AdapterKind {
             Self::GoogleGenerativeAi => (20 * 1024 * 1024, Duration::from_secs(15 * 60)),
             Self::Zai => (OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES, Duration::from_secs(25)),
             Self::SiliconFlow => (50 * 1024 * 1024, Duration::from_secs(50 * 60)),
-            // Base64 and JSON must fit in 50 MiB. Hour-long mono MP3 segments
-            // at 64 kbps stay below that bound even after encoding.
             Self::ZoomScribe => (36 * 1024 * 1024, Duration::from_secs(60 * 60)),
             // Pro models cap requests at 60 minutes. The body cap is undocumented
             // beyond an hour of 128 kbps MP3 (~55 MiB) fitting; a 55-minute mono
