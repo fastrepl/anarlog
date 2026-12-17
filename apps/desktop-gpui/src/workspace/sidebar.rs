@@ -28,6 +28,7 @@ pub(super) struct SidebarFolders {
 
 struct FolderDraft {
     name: Entity<TextInput>,
+    suggested_base: Option<&'static str>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -94,7 +95,9 @@ pub(crate) fn nav_item(
 
 impl WorkspaceView {
     pub(super) fn editing_folder(&self, cx: &App) -> bool {
-        self.sidebar_folders.editing() || self.folders.read(cx).creating()
+        self.sidebar_folders.editing()
+            || (self.folders.read(cx).creating()
+                && matches!(self.current_route(), Route::Folders | Route::Folder(_)))
     }
 
     fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -107,10 +110,17 @@ impl WorkspaceView {
         self.sidebar_folders.reveal = None;
         let label = crate::i18n::t("Folder name", cx);
         let base = crate::i18n::t("New folder", cx);
-        let paths = &self.folders.read(cx).library().paths;
+        let paths = self
+            .folders
+            .read(cx)
+            .library()
+            .paths
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect::<std::collections::HashSet<_>>();
         let mut initial = base.to_owned();
         let mut suffix = 2;
-        while paths.iter().any(|path| **path == initial) {
+        while paths.contains(&initial.to_lowercase()) {
             initial = format!("{base} {suffix}");
             suffix += 1;
         }
@@ -124,43 +134,43 @@ impl WorkspaceView {
             name
         });
         let focus = name.focus_handle(cx);
-        let submit = cx.subscribe_in(&name, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::Submitted) {
-                this.commit_folder(true, window, cx);
+        let submit = cx.subscribe_in(&name, window, |this, _, event, window, cx| match event {
+            InputEvent::Submitted => this.commit_folder(true, window, cx),
+            InputEvent::Changed => {
+                if let Some(draft) = &mut this.sidebar_folders.draft {
+                    draft.suggested_base = None;
+                }
             }
+            InputEvent::Rejected => {}
         });
         let blur = cx.on_blur(&focus, window, |this, window, cx| {
             this.commit_folder(false, window, cx);
         });
         self.sidebar_folders.draft = Some(FolderDraft {
             name,
+            suggested_base: Some(base),
             _subscriptions: [submit, blur],
         });
         focus.focus(window, cx);
         cx.notify();
     }
 
-    pub(super) fn blur_folder_input(
+    pub(super) fn commit_folder(
         &mut self,
-        _: &gpui::MouseDownEvent,
+        submitted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_folder(false, window, cx);
-    }
-
-    fn commit_folder(&mut self, submitted: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(draft) = self.sidebar_folders.draft.as_ref() else {
             return;
         };
         let name: Arc<str> = draft.name.read(cx).buffer.text.trim().into();
         let focused = draft.name.focus_handle(cx).is_focused(window);
-        let error = if name.is_empty()
-            || name.contains(['/', '\\', '\0', '\r', '\n'])
-            || folders::validate_folder_path(&name).is_none()
-        {
+        let suggested_base = draft.suggested_base;
+        let error = if !folders::valid_root_name(&name) {
             Some("Enter a valid folder name.")
-        } else if self.folders.read(cx).library().paths.contains(&name) {
+        } else if suggested_base.is_none() && self.folders.read(cx).library().paths.contains(&name)
+        {
             Some("A folder with this name already exists.")
         } else {
             None
@@ -181,19 +191,26 @@ impl WorkspaceView {
             }
             return;
         }
-        let reply = folders::create_exact(&self.runtime, name);
+        let reply = folders::create_root(&self.runtime, name, suggested_base);
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
+            if !matches!(result, Err(desktop_runtime::ServiceError::Conflict)) {
+                crate::log_err!(result.as_ref());
+            }
             let _ = this.update(cx, |this, cx| match result {
                 Ok(path) if !this.sidebar_folders.editing() => {
                     this.sidebar_folders.reveal = Some(path);
                     cx.notify();
                 }
                 Ok(_) => {}
-                Err(_) => this.set_status(
-                    crate::i18n::t("Could not save the folder.", cx).to_owned(),
-                    cx,
-                ),
+                Err(error) => {
+                    let message = if matches!(error, desktop_runtime::ServiceError::Conflict) {
+                        "A folder with this name already exists."
+                    } else {
+                        "Could not save the folder."
+                    };
+                    this.set_status(crate::i18n::t(message, cx).to_owned(), cx);
+                }
             });
         })
         .detach();
@@ -213,7 +230,7 @@ impl WorkspaceView {
                 .border_color(colors.ring)
                 .bg(colors.card)
                 .cursor_text()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         this.sidebar_folders.draft = None;
@@ -332,10 +349,10 @@ impl WorkspaceView {
         .a11y_button(label.text)
         .a11y_language(label.locale)
         .tooltip(crate::ui::components::tooltip(label.text))
-        .when(self.sidebar_folders.editing(), |button| {
-            button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
-        .on_click(cx.listener(|this, _, window, cx| this.start_folder(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.start_folder(window, cx);
+        }))
     }
 
     pub(super) fn top_row(

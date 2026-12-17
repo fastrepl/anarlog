@@ -167,6 +167,25 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
 }
 
 #[test]
+fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.key_press("backspace");
+    let tree = app.tree();
+    let folder = tree
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Northwind");
+    app.click(center(folder.raw().bounds().unwrap()));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    assert!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .items(Role::TextInput)
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
     let app = Harness::start();
     let seed = app

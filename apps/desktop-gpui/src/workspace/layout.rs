@@ -342,8 +342,18 @@ impl Render for WorkspaceView {
                 .flex_col()
                 .when(self.sidebar_folders.editing(), |sidebar| {
                     sidebar
-                        .on_mouse_down_out(cx.listener(Self::blur_folder_input))
-                        .on_mouse_down(MouseButton::Left, cx.listener(Self::blur_folder_input))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_mouse_down_out(
+                            cx.listener(|this, _, window, cx| {
+                                this.commit_folder(false, window, cx)
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.commit_folder(false, window, cx)
+                            }),
+                        )
                 })
                 .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
