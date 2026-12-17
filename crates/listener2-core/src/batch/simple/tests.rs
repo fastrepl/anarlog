@@ -321,6 +321,22 @@ fn merges_segment_transcripts_onto_a_single_timeline() {
     assert_eq!(alternative.words[1].start, 602.0);
     assert_eq!(alternative.words[1].end, 602.5);
     assert_eq!(merged.metadata["provider"], "openrouter");
+
+    let mut first = segment("first", 1.);
+    first.metadata = serde_json::json!({"provider":"scaleway","timing_source":"provider_word"});
+    let mut last = segment("last", 0.);
+    last.metadata = serde_json::json!({"provider":"scaleway","timing_source":"synthetic_text"});
+    let mixed = merge_segment_responses(vec![first, last], Duration::from_secs(600));
+    let merged = merge_channel_responses(vec![segment("mic", 0.), mixed]);
+    let words = &merged.results.channels[1].alternatives[0].words;
+    assert_eq!(words[1].start, 600.);
+    assert_eq!(
+        merged.metadata["timing_segments_by_channel"][1],
+        serde_json::json!([
+            {"start":0.0,"source":"provider_word"},
+            {"start":600.0,"source":"synthetic_text"}
+        ])
+    );
 }
 
 #[test]
@@ -1231,7 +1247,11 @@ fn write_stereo_test_wav(path: &Path, samples: usize, mic: f32, system: f32) {
 fn only_downmixing_providers_upload_channels_separately() {
     use owhisper_client::AdapterKind;
 
-    for kind in [AdapterKind::Groq, AdapterKind::Together] {
+    for kind in [
+        AdapterKind::Groq,
+        AdapterKind::Scaleway,
+        AdapterKind::Together,
+    ] {
         assert!(uploads_channels_separately(kind, 2), "{kind} should split");
         assert!(
             !uploads_channels_separately(kind, 1),
@@ -1388,12 +1408,16 @@ fn merges_channel_responses_onto_their_recorded_channels() {
         },
     };
 
-    let merged = merge_channel_responses(vec![
-        response("mic", None, 0),
-        // A diarizing provider reports the mixed-capture channel.
-        response("system", Some(1), 2),
-    ]);
+    let mut mic = response("mic", None, 0);
+    mic.metadata["timing_source"] = "provider_word".into();
+    let mut system = response("system", Some(1), 2);
+    system.metadata["timing_source"] = "provider_segment_interpolated".into();
+    let merged = merge_channel_responses(vec![mic, system]);
 
+    assert_eq!(
+        merged.metadata["timing_sources_by_channel"],
+        serde_json::json!(["provider_word", "provider_segment_interpolated"])
+    );
     assert_eq!(merged.results.channels.len(), 2);
     assert_eq!(merged.metadata["provider"], "groq");
     assert_eq!(merged.metadata[CHANNEL_SPLIT_METADATA_KEY], true);

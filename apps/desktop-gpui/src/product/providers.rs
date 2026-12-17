@@ -253,6 +253,9 @@ async fn uses_hosted_llm(
     preferences: &crate::meeting::config::Preferences,
 ) -> bool {
     let provider = preferences.text("current_llm_provider");
+    if provider == "scaleway" {
+        return false;
+    }
     if provider.is_empty() || preferences.text("current_llm_model").is_empty() {
         return true;
     }
@@ -480,6 +483,9 @@ impl Snapshot {
         clear_inline_key: bool,
     ) -> Result<Value> {
         if !base.is_empty() {
+            if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(base) {
+                return Err(failure("Use the HTTPS endpoint at api.scaleway.ai."));
+            }
             let url = reqwest::Url::parse(base).map_err(|_| failure("Invalid provider URL"))?;
             let allow_http =
                 is_private_network_url(&url) || (!api_key_required(kind, provider) && !has_api_key);
@@ -1938,6 +1944,9 @@ impl ProviderView {
         } else {
             self.stored_base(&provider)
         };
+        if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(&base_url) {
+            return;
+        }
         let saved_api_key = self
             .snapshot
             .as_ref()
@@ -4339,6 +4348,15 @@ impl ProviderView {
                         .gap_4()
                         .when(info.subscription, |view| {
                             view.child(self.render_subscription_section(info, colors, cx))
+                        })
+                        .when(id == "scaleway", |view| {
+                            view.child(controls::description(
+                                match self.kind {
+                                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. After recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
+                                },
+                                colors,
+                            ))
                         })
                         .when(!info.subscription && self.card_managed(id), |view| {
                             view.child(controls::lock_note(
@@ -7191,6 +7209,37 @@ mod tests {
                 .statements(ProviderKind::Llm, "local", "fixture", "", false)
                 .is_err()
         );
+    }
+
+    #[gpui::test]
+    fn paid_defaults_keep_scaleway_when_the_keyring_is_unavailable(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.draft = Some("scaleway");
+            view.model.update(cx, |input, cx| {
+                input.set_text("llama-3.3-70b-instruct".into(), cx);
+            });
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        let mut services = fixture.services.clone();
+        services.secret =
+            std::sync::Arc::new(|_, _| Box::pin(async { Err(failure("Keyring locked")) }));
+        futures::executor::block_on(configure_paid(&services, "account", false)).unwrap();
+        assert_eq!(
+            fixture.setting("current_stt_provider").as_deref(),
+            Some("anarlog")
+        );
+        assert_eq!(
+            fixture.setting("current_llm_provider").as_deref(),
+            Some("scaleway")
+        );
+        assert_eq!(
+            fixture.setting("current_llm_model").as_deref(),
+            Some("llama-3.3-70b-instruct")
+        );
+        fixture.shutdown();
     }
 
     #[gpui::test]

@@ -85,6 +85,7 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
                 | "fireworks"
                 | "cloudflare_workers_ai"
                 | "cerebras"
+                | "scaleway"
                 | "lmstudio"
                 | "unsloth"
                 | "custom"
@@ -99,6 +100,7 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
                 | "mistral"
                 | "fireworks"
                 | "together"
+                | "scaleway"
                 | "siliconflow"
                 | "dashscope"
                 | "google_generative_ai"
@@ -498,6 +500,7 @@ pub async fn fetch_models(
                     "openai" => Some(is_openai_chat_item as fn(&str, &Value) -> bool),
                     "mistral" => Some(is_mistral_chat_item as fn(&str, &Value) -> bool),
                     "together" => Some(is_together_chat_item as fn(&str, &Value) -> bool),
+                    "scaleway" => Some(is_scaleway_chat_item as fn(&str, &Value) -> bool),
                     _ => None,
                 };
                 parse_openai_like_models(&body, filter)
@@ -572,6 +575,11 @@ async fn fetch_stt_models(
             format!("{trimmed_base}/models"),
             vec![("authorization", &bearer)],
             parse_together_stt_ids,
+        ),
+        "scaleway" => (
+            format!("{trimmed_base}/models"),
+            vec![("authorization", &bearer)],
+            parse_scaleway_stt_ids,
         ),
         "siliconflow" => (
             format!("{trimmed_base}/models?sub_type=audio"),
@@ -1192,6 +1200,14 @@ fn is_together_chat_item(id: &str, item: &Value) -> bool {
     !is_vertex_non_chat_id(id)
 }
 
+fn is_scaleway_chat_item(id: &str, item: &Value) -> bool {
+    let model = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
+    is_custom_chat_item(id, item)
+        && !is_vertex_non_chat_id(id)
+        && !model.starts_with("bge-")
+        && !model.starts_with("lightonocr-")
+}
+
 fn parse_google_gemini_llm_models(body: &Value) -> Vec<ModelEntry> {
     let Some(items) = body.get("models").and_then(Value::as_array) else {
         return Vec::new();
@@ -1330,6 +1346,10 @@ fn parse_filtered_openai_ids(body: &Value, needles: &[&str]) -> Vec<String> {
 
 fn parse_openai_stt_ids(body: &Value) -> Vec<String> {
     parse_filtered_openai_ids(body, &["whisper", "transcribe"])
+}
+
+fn parse_scaleway_stt_ids(body: &Value) -> Vec<String> {
+    parse_filtered_openai_ids(body, &["whisper"])
 }
 
 fn parse_groq_stt_ids(body: &Value) -> Vec<String> {
@@ -1986,6 +2006,77 @@ mod tests {
                     label: "custom/untyped-chat-model".into(),
                 },
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn scaleway_lists_chat_models_for_intelligence_and_whisper_for_transcription() {
+        let server = MockServer::start().await;
+        for kind in [ProviderKind::Llm, ProviderKind::Stt] {
+            assert!(
+                fetch_models(
+                    kind,
+                    "scaleway",
+                    &server.uri(),
+                    Some("  "),
+                    Some("cloud-token")
+                )
+                .await
+                .is_empty()
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", "Bearer scw-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [
+                    { "id": "llama-3.3-70b-instruct", "object": "model", "owned_by": "meta" },
+                    { "id": "bge-multilingual-gemma2", "object": "model", "owned_by": "baai" },
+                    { "id": "lightonocr-3-0.8b", "object": "model", "owned_by": "lighton" },
+                    { "id": "mistral-small-3.2-24b-instruct-2506", "object": "model", "owned_by": "mistral" },
+                    { "id": "whisper-large-v3", "object": "model", "owned_by": "openai" },
+                    { "id": "qwen3-embedding-8b", "object": "model", "owned_by": "qwen" },
+                    { "id": "gpt-oss-120b", "object": "model", "owned_by": "openai" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let llm = fetch_models(
+            ProviderKind::Llm,
+            "scaleway",
+            &server.uri(),
+            Some("scw-key"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            llm.iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "llama-3.3-70b-instruct",
+                "mistral-small-3.2-24b-instruct-2506",
+                "gpt-oss-120b",
+            ]
+        );
+
+        let stt = fetch_models(
+            ProviderKind::Stt,
+            "scaleway",
+            &server.uri(),
+            Some("scw-key"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            stt,
+            vec![ModelEntry {
+                id: "whisper-large-v3".into(),
+                label: "Whisper Large V3".into(),
+            }]
         );
     }
 

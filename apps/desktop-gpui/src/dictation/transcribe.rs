@@ -181,6 +181,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                     api_key: connection.api_key,
                     replaced: None,
                 }),
+                Err(error) if provider == "scaleway" => return Err(error),
                 Err(error) => {
                     setup = setup.or(Setup::of(&error));
                     None
@@ -196,7 +197,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     )
     .unwrap_or(true);
     let supported = target.is_some() && languages_supported;
-    let fallback = if provider == "zoom_scribe" && supported {
+    let fallback = if supported {
         None
     } else if setup == Some(Setup::Provider) || provider == "zoom_scribe" {
         // Without a provider choice, only an engine already on this device that handles the
