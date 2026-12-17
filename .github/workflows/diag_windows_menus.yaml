@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE_REF: d543b548b4029d255c328472bc985111e2e837eb
+  CANDIDATE_REF: 9bde5523d1afd197ed0989f6cf8c4697b5e5622b
 
 jobs:
   check:

@@ -119,6 +119,36 @@ function Menu-Check($name, $label, $item) {
   $row
 }
 function Close-Menu { Key 0x1B; Start-Sleep -Milliseconds 1200 }
+function Click-Row($r) {
+  [void][W]::SetCursorPos([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))
+  Start-Sleep -Milliseconds 300
+  [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 80
+  [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 900
+}
+function Check-Dismiss($note) {
+  if (-not $note) { Check record-dismiss FAIL 'no note window'; return }
+  Front $note
+  $memo = Find-Row $note 'Memos'
+  $record = Find-Row $note 'Record'
+  if (-not $memo -or -not $record) {
+    Shot 'missing-record-or-memo'
+    Check record-dismiss FAIL "Memos=$memo Record=$record"
+    return
+  }
+  Click-Row $memo
+  RightClick ([int]($memo.X+$memo.Width/2)) ([int]($memo.Y+$memo.Height/2))
+  Start-Sleep -Seconds 1
+  Shot 'memo-over-record'
+  if (-not @(Popup-Menus $script:proc.Id).Count) { Check record-dismiss FAIL 'no menu'; return }
+  Click-Row $record
+  $count = @(Select-String -Path (Join-Path $Out 'app-second.log') -Pattern 'diag record-button').Count
+  if ($count -eq 0 -and @(Popup-Menus $script:proc.Id).Count -eq 0) { Check record-dismiss PASS 'no click-through' } else { Check record-dismiss FAIL "record events=$count" }
+  Click-Row $record
+  $after = @(Select-String -Path (Join-Path $Out 'app-second.log') -Pattern 'diag record-button').Count
+  if ($after -eq 1) { Check record-click PASS 'one intentional button action' } else { Check record-click FAIL "record events=$after" }
+}
 function Switch-Theme($theme) {
   $flag = Join-Path ([IO.Path]::GetTempPath()) 'anarlog-diag-theme'
   Set-Content -Path $flag -Value $theme -Encoding ascii
@@ -173,7 +203,7 @@ Start-Sleep -Seconds 3
 $db = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter app.db -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Note "db=$($db.FullName)"
 python -I (Join-Path $here '..\macos\seed_home.py') $db.FullName $Fixtures | Tee-Object -Append (Join-Path $Out 'seed.txt')
-python -I -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.executescript(open(sys.argv[2], encoding='utf-8').read()); c.commit()" $db.FullName (Join-Path $here '..\macos\seed_menus.sql')
+python -I -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.executescript(open(sys.argv[2], encoding='utf-8').read()); c.commit()" $db.FullName (Join-Path $here 'seed_menus.sql')
 
 $proc = Launch 'second' $true
 $main = Wait-Main $proc 90
@@ -197,6 +227,10 @@ if ($row) {
   Shot 'home-note-picked'
   $after = @(Windows-Of $proc.Id | Where-Object { [W]::Cls($_) -ne '#32768' }).Count
   if ($after -eq $before + 1) { Check home-note-pick PASS "Open in New Window from the menu opened a window: $before -> $after" } else { Check home-note-pick FAIL "Open in New Window from the menu: windows $before -> $after" }
+  if ($after -gt $before) {
+    $second = Windows-Of $proc.Id | Where-Object { $_ -ne $main -and ([W]::Bounds($_).R - [W]::Bounds($_).L) -gt 350 } | Select-Object -First 1
+    Check-Dismiss $second
+  }
   if ($after -gt $before) { [W]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); Key 0x57; [W]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); Start-Sleep -Seconds 2 }
 }
 
