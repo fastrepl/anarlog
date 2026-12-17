@@ -119,8 +119,8 @@ jobs:
       - name: Render light and dark
         run: |
           for mode in light dark controls; do
-            flow=glass-renders
-            if [ "$mode" = controls ]; then flow=controls; fi
+            flow=play
+            if [ "$mode" = controls ]; then flow=guard; fi
             xcrun simctl ui "$SIMULATOR_UDID" appearance "${mode/controls/light}"
             xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
             maestro --device "$SIMULATOR_UDID" test "apps/mobile/.maestro-diag/$flow.yaml" -e MODE="$VARIANT-$mode" --test-output-dir "$RUNNER_TEMP/out/maestro-$mode" || echo "flow failed for $mode"
@@ -137,7 +137,7 @@ jobs:
           xcrun simctl ui "$SIMULATOR_UDID" appearance light
           xcrun simctl ui "$SIMULATOR_UDID" increase_contrast enabled
           xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
-          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-increase-contrast --test-output-dir "$RUNNER_TEMP/out/maestro-contrast"
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/play.yaml -e MODE=glass-increase-contrast --test-output-dir "$RUNNER_TEMP/out/maestro-contrast"
           xcrun simctl ui "$SIMULATOR_UDID" increase_contrast disabled
       - name: Check Larger Text on Home
         continue-on-error: true
@@ -154,7 +154,7 @@ jobs:
           xcrun simctl ui "$SIMULATOR_UDID" increase_contrast disabled
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
           xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
-          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-reduce-transparency --test-output-dir "$RUNNER_TEMP/out/maestro-rt"
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/play.yaml -e MODE=glass-reduce-transparency --test-output-dir "$RUNNER_TEMP/out/maestro-rt"
           xcrun simctl spawn "$SIMULATOR_UDID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool false
       - if: always()
         run: find "$RUNNER_TEMP/out" -name '*.png' | sort || true
