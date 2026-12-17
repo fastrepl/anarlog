@@ -31,9 +31,10 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("section-title:{title}")))
         .a11y_heading(title.clone(), 2)
-        .text_size(px(18.))
-        .line_height(px(28.))
+        .text_size(px(13.))
+        .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
+        .opacity(0.62)
         .child(title)
 }
 
@@ -208,6 +209,24 @@ pub fn disclosure(
         .child(label)
 }
 
+fn switch_colors(
+    checked: bool,
+    enabled: bool,
+    colors: &Theme,
+) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+    let muted = colors.muted_foreground;
+    match (checked, enabled) {
+        (true, true) => (colors.primary, colors.primary, colors.primary_foreground),
+        (true, false) => (muted, muted, colors.primary_foreground),
+        (false, true) => (
+            colors.muted,
+            muted,
+            muted.blend(colors.foreground.opacity(0.35)),
+        ),
+        (false, false) => (colors.muted, muted, muted),
+    }
+}
+
 pub fn switch(
     id: impl Into<ElementId>,
     checked: bool,
@@ -215,6 +234,7 @@ pub fn switch(
     colors: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let (track, border, thumb) = switch_colors(checked, enabled, colors);
     div()
         .id(id)
         .role(gpui::Role::Switch)
@@ -226,30 +246,18 @@ pub fn switch(
         .flex()
         .items_center()
         .rounded(radius::FULL)
-        .border_2()
-        .border_color(if checked {
-            colors.primary
-        } else {
-            colors.border
-        })
-        .bg(if checked {
-            colors.primary
-        } else {
-            colors.muted
-        })
-        .when(checked, |view| view.pl(px(20.)))
+        .border_1()
+        .border_color(border)
+        .bg(track)
+        .p(px(1.))
+        .when(checked, |view| view.justify_end())
         .child(
             div()
                 .size(px(20.))
                 .rounded(radius::FULL)
-                .shadow_lg()
-                .bg(if checked {
-                    colors.primary_foreground
-                } else {
-                    colors.background
-                }),
+                .when(enabled, |view| view.shadow_lg())
+                .bg(thumb),
         )
-        .when(!enabled, |view| view.opacity(0.5))
         .when(enabled, |view| view.cursor_pointer().on_click(on_click))
 }
 
@@ -643,6 +651,38 @@ mod tests {
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
     use super::*;
+
+    #[test]
+    fn switch_boundaries_and_thumbs_stay_visible_on_settings_surfaces() {
+        fn luminance(color: gpui::Hsla) -> f32 {
+            let rgb = color.to_rgb();
+            let linear = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+        }
+        let contrast = |a, b| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for colors in [Theme::light(), Theme::dark()] {
+            for enabled in [true, false] {
+                let (on, _, _) = switch_colors(true, enabled, &colors);
+                let (off, _, _) = switch_colors(false, enabled, &colors);
+                assert!(contrast(on, off) >= 3.);
+                for checked in [true, false] {
+                    let (track, border, thumb) = switch_colors(checked, enabled, &colors);
+                    assert!(contrast(thumb, track) >= 3.);
+                    assert!(contrast(border, colors.card) >= 3.);
+                    assert!(contrast(border, colors.background) >= 3.);
+                }
+            }
+        }
+    }
 
     struct Picker {
         open: bool,

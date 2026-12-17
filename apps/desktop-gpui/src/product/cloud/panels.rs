@@ -295,17 +295,13 @@ impl Core {
                         text(device, "status")?,
                     ));
                 }
-                fields.extend([
-                    input("target", "Selected device", ""),
-                    input("device_name", tr("Device name"), ""),
-                ]);
+                fields.push(input("target", "Selected device", ""));
                 actions.extend([
                     operation(Action::SetupEncryption, "Set up encryption"),
                     operation(Action::ImportRecoveryKey, "Import recovery key"),
                     operation(Action::ExportRecoveryKey, "Save recovery key"),
                     operation(Action::CopyRecoveryKey, tr("Copy recovery key")),
                     operation(Action::ReplaceDevice, "Enroll / replace device"),
-                    operation(Action::RenameDevice, tr("Rename device")),
                     operation(Action::RemoveDevice, "Remove device"),
                     operation(Action::PauseSync, "Pause sync"),
                     operation(Action::ResumeSync, "Resume sync"),
@@ -540,7 +536,6 @@ pub(super) fn allowed(surface: Surface, action: &Action) -> bool {
                 | Action::CopyRecoveryKey
                 | Action::ExportRecoveryKey
                 | Action::ReplaceDevice
-                | Action::RenameDevice
                 | Action::RemoveDevice
                 | Action::PauseSync
                 | Action::ResumeSync

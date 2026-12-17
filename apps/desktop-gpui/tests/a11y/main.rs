@@ -31,13 +31,17 @@ pub struct Harness {
 
 impl Harness {
     pub fn start() -> Self {
+        Self::start_with_fixtures(true)
+    }
+
+    fn start_with_fixtures(fixtures: bool) -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
         let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
             database: profile.path().join("library.sqlite"),
         })
         .unwrap();
-        prepare(&runtime);
+        prepare(&runtime, fixtures);
         Self::open_main(profile, runtime, ready, |_| {})
     }
 
@@ -52,7 +56,7 @@ impl Harness {
             database: profile.path().join("library.sqlite"),
         })
         .unwrap();
-        prepare(&runtime);
+        prepare(&runtime, true);
         let (release, held) = futures::channel::oneshot::channel();
         let held = std::sync::Mutex::new(Some(held));
         let app = Self::open_main(profile, runtime, ready, |cx| {
@@ -69,7 +73,7 @@ impl Harness {
             database: profile.path().join("library.sqlite"),
         })
         .unwrap();
-        prepare(&runtime);
+        prepare(&runtime, true);
         let harness = Self::open_window(profile, runtime, ready, launch);
         let tree = {
             let state = harness.platform.window(harness.window.into());
@@ -381,7 +385,9 @@ impl Harness {
             self.app.update(|cx| {
                 cx.update_window(window, |_, window, cx| {
                     window.draw(cx).clear(cx);
-                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                    let stroke =
+                        gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                    window.dispatch_keystroke(stroke, cx);
                 })
                 .unwrap()
             });
@@ -510,7 +516,7 @@ impl Harness {
     }
 }
 
-fn prepare(runtime: &RuntimeHandle) {
+fn prepare(runtime: &RuntimeHandle, fixtures: bool) {
     let mut state = runtime.state();
     while !matches!(
         *state.borrow_and_update(),
@@ -518,17 +524,11 @@ fn prepare(runtime: &RuntimeHandle) {
     ) {
         futures::executor::block_on(state.changed()).unwrap();
     }
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/screens");
-    let mut files = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
-        .collect::<Vec<_>>();
-    files.sort();
-    let scripts = files
-        .iter()
-        .map(|path| std::fs::read_to_string(path).unwrap())
-        .collect::<Vec<_>>();
+    let scripts = if fixtures {
+        screen_fixtures()
+    } else {
+        Vec::new()
+    };
     let reply = runtime
         .submit(move |services| async move {
             let failed = |error: sqlx::Error| ServiceError::Failed(error.to_string().into());
@@ -553,6 +553,20 @@ fn prepare(runtime: &RuntimeHandle) {
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
+}
+
+fn screen_fixtures() -> Vec<String> {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/screens");
+    let mut files = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
+        .collect::<Vec<_>>();
+    files.sort();
+    files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect()
 }
 
 struct NoFiles;

@@ -44,7 +44,6 @@ icons!(
     "Mic01Icon",
     "MoreHorizontalIcon",
     "PencilEdit01Icon",
-    "Plug01Icon",
     "PlusIcon",
     "RadioButtonIcon",
     "RefreshIcon",

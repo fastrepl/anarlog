@@ -32,6 +32,7 @@ use crate::{
 pub enum FoldersEvent {
     Back,
     SignIn,
+    HasFolders(bool),
     Navigate(crate::workspace::navigation::Route),
 }
 
@@ -194,6 +195,9 @@ impl FoldersView {
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        if library.paths.is_empty() != self.library.paths.is_empty() {
+            cx.emit(FoldersEvent::HasFolders(!library.paths.is_empty()));
+        }
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
@@ -1109,6 +1113,10 @@ impl FoldersView {
                     }),
             )
             .into_any_element()
+    }
+
+    pub(super) fn creating(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Create { .. }))
     }
 
     fn render_dialog(
