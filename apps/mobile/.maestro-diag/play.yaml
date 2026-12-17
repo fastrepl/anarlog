@@ -1,0 +1,58 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Quarterly planning sync.*"
+    timeout: 120000
+- tapOn: "Quarterly planning sync.*"
+- extendedWaitUntil:
+    visible: Transcript
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-summary
+- assertNotVisible: Play audio
+- tapOn: Transcript
+- assertVisible: ".*Thanks everyone.*"
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-play
+- tapOn: Play audio
+- assertVisible: Pause audio
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-pause
+- tapOn: Pause audio
+- assertVisible: Play audio
+- swipe:
+    start: 50%, 72%
+    end: 50%, 15%
+    duration: 250
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-end
+- assertNotVisible: ".*sample.wav.*"
+- tapOn: Play audio
+- assertVisible: Pause audio
+- tapOn: Memos
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-memos
+- assertNotVisible: Pause audio
+- tapOn: Transcript
+- assertVisible: Play audio
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-return
+- tapOn: Back
+- tapOn: "Customer interview.*"
+- tapOn: Transcript
+- assertVisible: ".*Thanks everyone.*"
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-noaudio
+- assertNotVisible: Play audio
+- tapOn: Back
+- tapOn: "Weekly engineering.*"
+- tapOn: Transcript
+- tapOn: Play audio
+- assertVisible: Pause audio
+- extendedWaitUntil:
+    visible: Play audio
+    timeout: 15000
+- tapOn: Play audio
+- assertVisible: Pause audio
+- takeScreenshot: ${MODE}-replay

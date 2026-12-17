@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import {
   Tabs,
@@ -11,6 +11,7 @@ import type { SessionViewSelection } from "@/data/session-view";
 import { useAppColorScheme, useColors } from "@/settings/theme-provider";
 
 import { NoteTabBar } from "./note-tab-bar";
+import { TranscriptPlayback, type PlaybackSource } from "./transcript-playback";
 
 const Host: ComponentType<TabsHostProps> = Tabs.Host;
 const Screen: ComponentType<TabsScreenProps> = Tabs.Screen;
@@ -26,6 +27,7 @@ export function NoteTabs({
   selectedIndex,
   onChange,
   keyboardVisible,
+  playback,
   footer,
   children,
 }: {
@@ -33,12 +35,14 @@ export function NoteTabs({
   selectedIndex: number;
   onChange: (index: number) => void;
   keyboardVisible: boolean;
+  playback: PlaybackSource | null;
   footer: ReactNode;
   children: Record<keyof typeof items, ReactNode>;
 }) {
   const scheme = useAppColorScheme();
   const colors = useColors();
   const [provenance, setProvenance] = useState(0);
+  const togglePlayback = useRef<() => void>(null);
   const keys = tabs.map(({ type }) =>
     type === "enhanced" || type === "raw" ? type : "transcript",
   );
@@ -61,6 +65,7 @@ export function NoteTabs({
             tabs={keys.map((key) => ({ key, title: items[key].title }))}
             selectedIndex={selectedIndex}
             onChange={onChange}
+            playback={playback}
           />
         )}
       </>
@@ -76,6 +81,10 @@ export function NoteTabs({
       colorScheme={scheme}
       tabBarHidden={hidden}
       ios={{ tabBarControllerMode: "tabBar", tabBarMinimizeBehavior: "never" }}
+      onTabSelectionPrevented={({ nativeEvent }) => {
+        if (nativeEvent.preventedScreenKey === "playback")
+          togglePlayback.current?.();
+      }}
       onTabSelected={({ nativeEvent }) => {
         setProvenance(nativeEvent.provenance);
         if (nativeEvent.actionOrigin !== "user" || nativeEvent.isRepeated)
@@ -110,6 +119,33 @@ export function NoteTabs({
           </Screen>
         );
       })}
+      {playback && (
+        <TranscriptPlayback
+          key={`${playback.uri}:${playback.createdAt}`}
+          ref={togglePlayback}
+          source={playback}
+        >
+          {({ playing, label }) => (
+            <Screen
+              screenKey="playback"
+              preventNativeSelection
+              title={playing ? "Pause" : "Play"}
+              tabBarItemAccessibilityLabel={label}
+              ios={{
+                systemItem: "search",
+                icon: {
+                  type: "sfSymbol",
+                  name: playing ? "pause.fill" : "play.fill",
+                },
+                selectedIcon: {
+                  type: "sfSymbol",
+                  name: playing ? "pause.fill" : "play.fill",
+                },
+              }}
+            />
+          )}
+        </TranscriptPlayback>
+      )}
     </Host>
   );
 }

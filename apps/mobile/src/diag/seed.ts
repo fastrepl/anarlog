@@ -1,3 +1,5 @@
+import { Directory, File, Paths } from "expo-file-system";
+import { wavHeader } from "@/audio/pcm-wav";
 import { createSession } from "@/data/session";
 import { execute, executeTransaction } from "@/db";
 import { id, nowIso } from "@/lib/ids";
@@ -120,6 +122,23 @@ function words() {
   );
 }
 
+async function attach(session: string, seconds: number) {
+  const dir = new Directory(Paths.document, "sessions", session);
+  dir.create({intermediates: true, idempotent:true});
+  const file = new File(dir, "sample.wav");
+  const pcm = new Uint8Array(44 + 32000 * seconds);
+  pcm.set(wavHeader(pcm.length - 44, 16000, 1));
+  file.create({overwrite:true});
+  file.write(pcm);
+  const key = `session-audio:${session}`;
+  const t = nowIso();
+  await executeTransaction([
+    {sql:`INSERT INTO session_attachments (id, workspace_id, session_id, filename, relative_path, content_type, size_bytes, sha256, storage_kind, cloud_object_key, source_type, source_id, metadata_json, cloud_sync_enabled, created_at, updated_at, deleted_at)
+      SELECT ?, workspace_id, id, 'sample.wav', 'sample.wav', 'audio/wav', ?, ?, 'local_file', '', 'session_audio', 'primary', '{"transcript_status":"complete"}', 0, ?, ?, NULL FROM sessions WHERE id = ?`,params:[key,pcm.length,"a".repeat(64),t,t,session]},
+    {sql:`INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability, updated_at) VALUES (?, ?, 'sample.wav', 'present', ?)`,params:[key,session,t]},
+  ]);
+}
+
 export async function seedDiagNotes() {
   const existing = await execute<{ id: string }>(
     "SELECT id FROM sessions WHERE id = ?",
@@ -136,6 +155,7 @@ export async function seedDiagNotes() {
       params: [id(), JSON.stringify(words()), now, now, NOTE_ID],
     },
   ]);
+  await attach(NOTE_ID,120);
   const day = 24 * 60 * 60 * 1000;
   for (const [index, title] of OTHER_NOTES.entries()) {
     const sessionId = await createSession({
@@ -148,5 +168,13 @@ export async function seedDiagNotes() {
       nowIso(),
       sessionId,
     ]);
+    if (index === 0) await attach(sessionId, 10);
+    if (index===1 || index===2) {
+      await executeTransaction([
+        { sql: SUMMARY_INSERT_SQL, params: [id(), SUMMARY, now, now, sessionId] },
+        { sql: TRANSCRIPT_INSERT_SQL, params: [id(), JSON.stringify(words()), now, now, sessionId] }
+      ]);
+      if (index===2) await attach(sessionId,4);
+    }
   }
 }

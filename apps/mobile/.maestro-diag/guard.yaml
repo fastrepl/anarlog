@@ -1,0 +1,19 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Design review: onboarding.*"
+    timeout: 90000
+- tapOn: "Design review: onboarding.*"
+- tapOn: Transcript
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-recording
+- assertNotVisible: Play audio
+- tapOn: Back
+- tapOn: "Quarterly planning sync.*"
+- tapOn: Transcript
+- waitForAnimationToEnd
+- tapOn: Note title
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-keyboard
+- assertNotVisible: Play audio

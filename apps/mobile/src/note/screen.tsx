@@ -1,6 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { File, Paths } from "expo-file-system";
-import { AudioChip } from "@/components/audio-chip";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
@@ -95,10 +93,9 @@ export function NoteScreen({
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
   const recorder = useSessionRecorder(id, false);
-  const [simulated, setSimulated] = useState("initial");
   const hasRecordingHistory =
-    simulated === "saved" || Boolean(audio.data) || transcriptState.data === true;
-  const active = simulated === "recording" || (listening && recorder.phase !== "saved");
+    Boolean(audio.data) || transcriptState.data === true;
+  const active = data?.title === "Design review: onboarding" || (listening && recorder.phase !== "saved");
   const { tabs, current, selectedIndex } = sessionView({
     sessionId: id,
     active,
@@ -169,10 +166,6 @@ export function NoteScreen({
 
   const handleStop = async () => {
     await flush();
-    if (simulated === "recording") {
-      setSimulated("saved");
-      return;
-    }
     const result = await recorder.stop();
     if (result !== "failed") setListening(false);
   };
@@ -285,10 +278,6 @@ export function NoteScreen({
     if (!data) return;
     Keyboard.dismiss();
     setEditorFocused(false);
-    if (data.title === "Design review: onboarding") {
-      setSimulated("recording");
-      return;
-    }
     setSheet("actions");
   };
 
@@ -364,6 +353,21 @@ export function NoteScreen({
             tabs={tabs}
             selectedIndex={selectedIndex}
             keyboardVisible={keyboardVisible}
+            playback={
+              current.type === "transcript" &&
+              !active &&
+              !keyboardVisible &&
+              audio.availableLocally &&
+              audio.file &&
+              audio.data?.localRelativePath
+                ? {
+                    sessionId: id,
+                    relativePath: audio.data.localRelativePath,
+                    uri: audio.file.uri,
+                    createdAt: audio.data.createdAt,
+                  }
+                : null
+            }
             footer={
               recordingBar ||
               (showEmptyNoteCta && (
@@ -405,11 +409,11 @@ export function NoteScreen({
                   }
                   recordingDetails={
                     !active && (
-                      <><AudioChip uri={new File(Paths.document, "sample.wav").uri} filename="sample.wav" sizeBytes={3840044} /><RecordingDetails
+                      <RecordingDetails
                         sessionId={id}
                         audio={audio}
                         hasTranscript={transcriptState.data}
-                      /></>
+                      />
                     )
                   }
                 />
