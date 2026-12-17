@@ -332,6 +332,7 @@ type WordRecord = {
   start_ms: number;
   end_ms: number;
   channel: number;
+  metadata?: string;
 };
 
 type HintRecord = {
@@ -367,16 +368,19 @@ function mapBatchResponse(
   hints: HintRecord[];
   explicitNoSpeech: boolean;
 } {
-  const channels =
-    (
-      payload as {
-        results?: {
-          channels?: {
-            alternatives?: { transcript?: unknown; words?: BatchWord[] }[];
-          }[];
-        };
-      }
-    )?.results?.channels ?? [];
+  const response = payload as {
+    results?: {
+      channels?: {
+        alternatives?: { transcript?: unknown; words?: BatchWord[] }[];
+      }[];
+    };
+    metadata?: {
+      timing_source?: string;
+      timing_segments_by_channel?: { start: number; source: string }[][];
+    };
+  };
+  const channels = response?.results?.channels ?? [];
+  const timing = provider === "scaleway" ? response?.metadata : undefined;
 
   const words: WordRecord[] = [];
   const hints: HintRecord[] = [];
@@ -388,6 +392,9 @@ function mapBatchResponse(
       return;
     }
     const channelWordCount = words.length;
+    const segments = timing?.timing_segments_by_channel?.[channelIndex] ?? [];
+    let segment = 0;
+    let source = timing?.timing_source;
     for (const word of alternative.words ?? []) {
       if (typeof word?.word !== "string" || word.word.trim() === "") {
         throw transcriptionFailure(
@@ -407,6 +414,12 @@ function mapBatchResponse(
         typeof word.channel === "number" && Number.isFinite(word.channel)
           ? word.channel
           : channelIndex;
+      const start =
+        typeof word.start === "number" && Number.isFinite(word.start)
+          ? word.start
+          : 0;
+      while (segment < segments.length && segments[segment]!.start <= start)
+        source = segments[segment++]!.source;
       words.push({
         id: wordId,
         text:
@@ -414,17 +427,14 @@ function mapBatchResponse(
           word.punctuated_word.trim() !== ""
             ? word.punctuated_word
             : word.word,
-        start_ms: Math.round(
-          (typeof word.start === "number" && Number.isFinite(word.start)
-            ? word.start
-            : 0) * 1000,
-        ),
+        start_ms: Math.round(start * 1000),
         end_ms: Math.round(
           (typeof word.end === "number" && Number.isFinite(word.end)
             ? word.end
             : 0) * 1000,
         ),
         channel: wordChannel,
+        metadata: source ? JSON.stringify({ timing: { source } }) : undefined,
       });
       if (typeof word.speaker === "number" && Number.isFinite(word.speaker)) {
         hints.push({

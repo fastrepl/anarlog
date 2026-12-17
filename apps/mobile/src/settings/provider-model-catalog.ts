@@ -63,6 +63,7 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   soniox: ["stt-rt-v6"],
   speechmatics: ["enhanced", "standard"],
   groq: ["whisper-large-v3-turbo", "whisper-large-v3"],
+  scaleway: ["whisper-large-v3"],
   mistral: [
     "voxtral-mini-transcribe-3-0",
     "voxtral-small-transcribe-3-0",
