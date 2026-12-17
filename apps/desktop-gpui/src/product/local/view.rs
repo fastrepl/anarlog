@@ -947,7 +947,6 @@ mod tests {
         };
         for (id, denied) in [
             ("microphone", "Microphone access denied in System Settings"),
-            #[cfg(target_os = "macos")]
             (
                 "screen_recording",
                 "Enable Screen Recording for Anarlog in System Settings",
