@@ -92,14 +92,16 @@ impl ZoomScribeAdapter {
 
     pub fn language_support_live(languages: &[Language], model: Option<&str>) -> LanguageSupport {
         let model = resolve_model(model);
-        let supported = supported_model(model)
-            && (model == DEFAULT_MODEL
-                || (languages.len() <= 1
-                    && languages.iter().all(|lang| {
-                        locale(lang).is_some()
-                            && (model.strip_prefix("zoom-scribe-") == Some(lang.iso639_code())
-                                || (model == "zoom-scribe-en-pro" && lang.iso639_code() == "en"))
-                    })));
+        let supported = if model == DEFAULT_MODEL {
+            languages.iter().all(|language| locale(language).is_some())
+        } else {
+            supported_model(model)
+                && languages.len() <= 1
+                && languages.iter().all(|lang| {
+                    model.strip_prefix("zoom-scribe-") == Some(lang.iso639_code())
+                        || (model == "zoom-scribe-en-pro" && lang.iso639_code() == "en")
+                })
+        };
         if supported {
             LanguageSupport::Supported {
                 quality: LanguageQuality::NoData,
@@ -147,7 +149,9 @@ fn locale(language: &Language) -> Option<String> {
 
 fn config(params: &ListenParams, live: bool) -> Result<Value, Error> {
     let model = resolve_model(params.model.as_deref());
-    if !ZoomScribeAdapter::language_support_live(&params.languages, Some(model)).is_supported() {
+    if model != DEFAULT_MODEL
+        && !ZoomScribeAdapter::language_support_live(&params.languages, Some(model)).is_supported()
+    {
         return Err(Error::provider_configuration(
             "zoom_scribe",
             "the selected model does not support these languages",

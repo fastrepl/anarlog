@@ -227,6 +227,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zoom_recommendations_only_include_supported_multilingual_languages() {
+        for suggest in [
+            suggest_providers_for_languages_live,
+            suggest_providers_for_languages_batch,
+        ] {
+            assert!(
+                suggest(&["ko".parse().unwrap()])
+                    .iter()
+                    .any(|id| id == "zoom_scribe")
+            );
+            assert!(
+                !suggest(&["ru".parse().unwrap()])
+                    .iter()
+                    .any(|id| id == "zoom_scribe")
+            );
+        }
+    }
+
+    #[test]
     fn batch_language_support_by_provider_and_model() {
         let cases: &[(&str, &str, &[&str], bool)] = &[
             ("soniqo", "soniqo-parakeet-batch", &["fr"], true),
