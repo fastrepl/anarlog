@@ -2648,10 +2648,6 @@ impl PreferencesView {
                                 .flex_col()
                                 .items_center()
                                 .justify_center()
-                                .rounded(radius::LG)
-                                .border_1()
-                                .border_color(colors.border)
-                                .bg(colors.card)
                                 .text_center()
                                 .child(
                                     controls::icon(
@@ -2676,7 +2672,7 @@ impl PreferencesView {
                                         .a11y_text(empty_tip.text)
                                         .a11y_language(empty_tip.locale)
                                         .mt_1()
-                                        .max_w(px(384.))
+                                        .w_full()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(empty_tip.text),
