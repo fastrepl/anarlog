@@ -15,15 +15,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Desktop 2.0.17 as published: stable dry run 49501708362 of b1fab8369.
           - side: control
-            run: "49501708362"
+            run: "49761433620"
             artifact: anarlog-gpui-stable-macos-silicon
-            sha: b1fab836909b55b4b5067545138e369bc303015c
-          - side: candidate
-            run: "49745385169"
-            artifact: anarlog-gpui-staging-macos-silicon
             sha: f0b80f1177f4ec9e3293d766126b0d1812601989
+          - side: candidate
+            run: "50024105082"
+            artifact: anarlog-gpui-staging-macos-silicon
+            sha: a28e74ec14952b4fe1ca0ce0f98bbe0bbaa26e49
     runs-on: macos-26
     timeout-minutes: 60
     env:
