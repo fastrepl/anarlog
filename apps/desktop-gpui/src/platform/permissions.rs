@@ -190,10 +190,13 @@ fn accessibility(request: bool) -> Status {
     } else {
         Status::Denied(format!(
             "Enable Anarlog in Privacy & Security → {}",
-            accessibility_pane(&anlg_host::os_version())
+            *ACCESSIBILITY_PANE
         ))
     }
 }
+
+pub static ACCESSIBILITY_PANE: std::sync::LazyLock<&str> =
+    std::sync::LazyLock::new(|| accessibility_pane(&anlg_host::os_version()));
 
 pub fn accessibility_pane(os_version: &str) -> &'static str {
     let mut parts = os_version

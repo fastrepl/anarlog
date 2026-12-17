@@ -1,7 +1,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
-use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Window};
+use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::{
     Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
@@ -12,7 +12,6 @@ use crate::{
     contracts::ProductEvent,
     product::{
         cloud::{AutoTrialHold, CloudServices, hold_auto_trial},
-        local::{PERMISSION_ALLOWED, PERMISSION_NOT_REQUIRED},
         services::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
@@ -21,8 +20,11 @@ use crate::{
 };
 
 mod sections;
+#[cfg(test)]
+mod tests;
 
 const SCROLL_DELAY: Duration = Duration::from_millis(70);
+const PERMISSION_POLL: Duration = Duration::from_secs(1);
 const SPEECH_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, Default)]
@@ -66,7 +68,8 @@ pub struct OnboardingView {
     runtime: RuntimeHandle,
     steps: &'static [Step],
     current: Step,
-    permissions_continued: bool,
+    permission_refresh: Option<Task<()>>,
+    permission_request: Option<Task<()>>,
     state: State,
     live: bool,
     account_id: Option<Arc<str>>,
@@ -101,7 +104,8 @@ impl OnboardingView {
             runtime,
             steps,
             current: steps[0],
-            permissions_continued: false,
+            permission_refresh: None,
+            permission_request: None,
             state: State::default(),
             live,
             account_id: None,
@@ -239,6 +243,11 @@ impl OnboardingView {
     fn go_to(&mut self, step: Step, cx: &mut Context<Self>) {
         if self.current != step {
             self.trial_generation += 1;
+            if self.current == Step::Permissions {
+                self.permission_refresh = None;
+                self.permission_request = None;
+                self.state.pending = None;
+            }
         }
         self.current = step;
         self.sync_trial_hold(cx);
@@ -268,20 +277,25 @@ impl OnboardingView {
             return;
         }
         if self.current == Step::Permissions
-            && !self.permissions_continued
             && permissions_complete(
                 self.state.microphone,
                 self.state.system_audio,
                 self.state.accessibility,
             )
         {
-            self.permissions_continued = true;
             self.advance(cx);
             return;
         }
         if self.current == Step::Login && self.state.signed_in && self.state.trial.is_none() {
             self.start_trial(cx);
         }
+    }
+
+    fn can_skip_accessibility(&self) -> bool {
+        self.current == Step::Permissions
+            && self.state.microphone == Access::Authorized
+            && self.state.system_audio == Access::Authorized
+            && self.state.accessibility != Access::Authorized
     }
 
     fn skip(&mut self, on_device: bool, cx: &mut Context<Self>) {
@@ -406,14 +420,15 @@ impl OnboardingView {
     }
 
     fn refresh_permissions(&mut self, cx: &mut Context<Self>) {
-        if !self.live || !cfg!(target_os = "macos") {
+        if !self.live || !self.steps.contains(&Step::Permissions) {
             return;
         }
         let load = self.services.load(Surface::Permissions, self.request());
-        cx.spawn(async move |this, cx| {
+        self.permission_refresh = Some(cx.spawn(async move |this, cx| {
             let result = load.await;
-            let _ = this.update(cx, |this, cx| match result {
+            let poll = this.update(cx, |this, cx| match result {
                 Ok(panel) => {
+                    let mut changed = false;
                     for row in panel.rows.iter() {
                         let Some(permission) = [
                             Permission::Microphone,
@@ -425,18 +440,15 @@ impl OnboardingView {
                         .find(|permission| permission.id() == &*row.id) else {
                             continue;
                         };
-                        let access = if [PERMISSION_ALLOWED, PERMISSION_NOT_REQUIRED]
-                            .contains(&&*row.detail)
-                        {
-                            Access::Authorized
-                        } else if this.requested.contains(&permission) {
-                            Access::Denied
-                        } else {
-                            Access::NeverRequested
-                        };
-                        let prev = *this.access_mut(permission);
-                        *this.access_mut(permission) = access;
-                        if prev != access && this.requested.contains(&permission) {
+                        let requested = this.requested.contains(&permission);
+                        let access = permission.access(&row.detail, requested);
+                        let current = this.access_mut(permission);
+                        if *current == access {
+                            continue;
+                        }
+                        *current = access;
+                        changed = true;
+                        if requested {
                             crate::telemetry::track(
                                 "permission_resolved",
                                 &[
@@ -447,13 +459,22 @@ impl OnboardingView {
                             );
                         }
                     }
-                    this.after_change(cx);
-                    cx.notify();
+                    if changed {
+                        this.after_change(cx);
+                        cx.notify();
+                    }
+                    this.current == Step::Permissions
                 }
-                Err(error) => this.fail(error, cx),
+                Err(error) => {
+                    this.fail(error, cx);
+                    false
+                }
             });
-        })
-        .detach();
+            if poll.unwrap_or(false) {
+                cx.background_executor().timer(PERMISSION_POLL).await;
+                let _ = this.update(cx, |this, cx| this.refresh_permissions(cx));
+            }
+        }));
     }
 
     fn access_mut(&mut self, permission: Permission) -> &mut Access {
@@ -467,10 +488,14 @@ impl OnboardingView {
 
     fn act_on_permission(&mut self, permission: Permission, cx: &mut Context<Self>) {
         let access = *self.access_mut(permission);
-        if !self.live || self.state.pending.is_some() || access == Access::Authorized {
+        if !self.live
+            || self.current != Step::Permissions
+            || self.state.pending.is_some()
+            || access == Access::Authorized
+        {
             return;
         }
-        let action = match permission_action(permission, access, cfg!(target_os = "macos")) {
+        let action = match permission_action(access, self.steps.contains(&Step::Permissions)) {
             PermissionAction::Request => Action::RequestPermission,
             PermissionAction::OpenSettings => Action::OpenPermissionSettings,
         };
@@ -492,27 +517,39 @@ impl OnboardingView {
         );
         self.requested.insert(permission);
         self.state.pending = Some(permission);
+        self.run_permission_action(permission, action, cx);
+        cx.notify();
+    }
+
+    fn run_permission_action(
+        &mut self,
+        permission: Permission,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
         let job = self.perform(
             Surface::Permissions,
             action.clone(),
             Some(permission.id()),
             &[],
         );
-        cx.spawn(async move |this, cx| {
+        self.permission_request = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
-                this.state.pending = None;
-                if let Err(error) = result
-                    && action == Action::OpenPermissionSettings
-                {
+                if let Err(error) = result {
+                    if action == Action::RequestPermission
+                        && permission == Permission::Accessibility
+                    {
+                        this.run_permission_action(permission, Action::OpenPermissionSettings, cx);
+                        return;
+                    }
                     this.fail(error, cx);
                 }
+                this.state.pending = None;
                 this.refresh_permissions(cx);
                 cx.notify();
             });
-        })
-        .detach();
-        cx.notify();
+        }));
     }
 
     fn watch_identity(&mut self, cx: &mut Context<Self>) {

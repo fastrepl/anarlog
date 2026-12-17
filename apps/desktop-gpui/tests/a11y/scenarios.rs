@@ -1344,6 +1344,22 @@ fn onboarding_steps_have_headings_and_named_actions() {
             tree.outline()
         );
         assert_named(&tree, "permissions");
+        let skip = "Continue without Accessibility";
+        assert!(tree.try_find(Role::Button, skip).is_none());
+        preview(
+            Step::Permissions,
+            State {
+                microphone: Access::Authorized,
+                system_audio: Access::Authorized,
+                accessibility: Access::Denied,
+                ..State::default()
+            },
+        );
+        app.settle();
+        app.press(app.tree().find(Role::Button, skip).id);
+        let login = app.tree();
+        login.find(Role::Heading, "Audio permissions granted");
+        login.find(Role::Heading, "Create account");
     } else {
         preview(Step::Login, granted.clone());
         app.open(Route::Onboarding);
