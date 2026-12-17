@@ -225,7 +225,6 @@ fn test_adapter_kind_from_url_and_languages() {
             Some("whisper-large-v3"),
             AdapterKind::Scaleway,
         ),
-        // Project-scoped base URLs keep the same host.
         (
             "https://api.scaleway.ai/11111111-2222-3333-4444-555555555555/v1",
             &[En],

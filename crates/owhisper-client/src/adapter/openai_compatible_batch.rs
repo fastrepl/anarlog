@@ -188,7 +188,20 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
         segments
             .iter()
             .flat_map(|segment| {
-                if segment.words.is_empty() {
+                if !segment.words.is_empty() {
+                    segment.words.clone()
+                } else if provider == "scaleway" {
+                    super::MetaAdapter::word_spans(&segment.text, segment.start, segment.end)
+                        .into_iter()
+                        .map(|(word, start, end)| CompatibleWord {
+                            word: word.into(),
+                            start,
+                            end,
+                            confidence: 1.0,
+                            speaker: segment.speaker,
+                        })
+                        .collect()
+                } else {
                     vec![CompatibleWord {
                         word: segment.text.clone(),
                         start: segment.start,
@@ -196,8 +209,6 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
                         confidence: 1.0,
                         speaker: segment.speaker,
                     }]
-                } else {
-                    segment.words.clone()
                 }
             })
             .collect()

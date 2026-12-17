@@ -95,15 +95,17 @@ fn redirect_policy(
     proxy_headers: bool,
     request_headers: Option<RequestHeaders>,
 ) -> reqwest::redirect::Policy {
-    if !proxy_headers && request_headers.is_none() {
-        return reqwest::redirect::Policy::default();
-    }
     reqwest::redirect::Policy::custom(move |attempt| {
         if proxy_headers && attempt.previous().len() >= 10 {
             return attempt.error("too many redirects");
         }
         let next = attempt.url();
         let first = attempt.previous().first();
+        if first.is_some_and(|url| url.host_str() == Some("api.scaleway.ai"))
+            || next.host_str() == Some("api.scaleway.ai")
+        {
+            return attempt.stop();
+        }
         let same_proxy_origin = first.is_some_and(|origin| {
             origin.host() == next.host()
                 && origin.port_or_known_default() == next.port_or_known_default()

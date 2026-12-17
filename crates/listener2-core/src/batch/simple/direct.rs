@@ -53,13 +53,6 @@ impl PreparedBatchUpload {
 /// unlabeled channels get the same on-device diarization as local providers.
 pub(in crate::batch) const CHANNEL_SPLIT_METADATA_KEY: &str = "channel_split";
 
-/// Whisper-based OpenAI-compatible providers downmix a multichannel upload to
-/// mono and return word or segment timestamps without speaker labels, which
-/// collapses the direct mic and every remote participant into a single
-/// speaker. Uploading each recorded channel on its own keeps them apart.
-/// Providers that can diarize (OpenRouter models) or that may return text
-/// without word timings (SiliconFlow, Z.AI) keep the mixed upload: a split
-/// would gain nothing or bypass their speaker handling.
 pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u8) -> bool {
     channels > 1
         && matches!(

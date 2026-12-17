@@ -1,22 +1,27 @@
 use std::path::Path;
 
-use owhisper_interface::ListenParams;
-use owhisper_interface::batch::{Response as BatchResponse, Word};
-
 use crate::adapter::openai_compatible_batch::{OpenAICompatibleBatchConfig, transcribe};
 use crate::adapter::{
     BatchFuture, BatchSttAdapter, ClientWithMiddleware, LanguageQuality, LanguageSupport,
-    MetaAdapter,
 };
+use crate::error::Error;
+use owhisper_interface::ListenParams;
 
-/// Scaleway Generative APIs. Its `verbose_json` response carries segment
-/// timings and `"words": null`, so each segment's words share its span
-/// evenly, as with Meta Muse. Word timestamps are still requested so they
-/// apply once Scaleway returns them.
 #[derive(Clone, Default)]
 pub struct ScalewayAdapter;
 
 impl ScalewayAdapter {
+    pub const API_BASE: &'static str = "https://api.scaleway.ai/v1";
+
+    pub fn is_valid_base(base: &str) -> bool {
+        let base = base.trim_end_matches('/');
+        base == Self::API_BASE
+            || base
+                .strip_prefix("https://api.scaleway.ai/")
+                .and_then(|path| path.strip_suffix("/v1"))
+                .is_some_and(|project| uuid::Uuid::try_parse(project).is_ok())
+    }
+
     pub fn language_support_batch(_languages: &[anlg_language::Language]) -> LanguageSupport {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
@@ -47,62 +52,54 @@ impl BatchSttAdapter for ScalewayAdapter {
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
         Box::pin(async move {
-            transcribe(
-                client,
-                api_base,
-                api_key,
-                params,
-                &path,
-                OpenAICompatibleBatchConfig {
-                    provider: "scaleway",
-                    default_api_base: "https://api.scaleway.ai/v1",
-                    default_model: "whisper-large-v3",
-                    transcription_path: "audio/transcriptions",
-                    response_format: Some("verbose_json"),
-                    timestamp_field: Some("timestamp_granularities[]"),
-                    include_language: true,
-                    include_prompt: true,
-                },
-            )
-            .await
-            .map(spread_segment_words)
+            if api_key.trim().is_empty() {
+                return Err(Error::provider_failure(
+                    "Scaleway requires an API key.",
+                    false,
+                ));
+            }
+            if !api_base.is_empty() && !Self::is_valid_base(api_base) {
+                return Err(Error::provider_failure("Invalid Scaleway API URL.", false));
+            }
+            Self::upload(client, api_base, api_key, params, &path).await
         })
     }
 }
 
-/// Splits each whole-segment entry into words so word counts, mic-bleed
-/// matching and seeking work per word. Entries that are already single words
-/// pass through unchanged.
-fn spread_segment_words(mut response: BatchResponse) -> BatchResponse {
-    for alternative in response
-        .results
-        .channels
-        .iter_mut()
-        .flat_map(|channel| channel.alternatives.iter_mut())
-    {
-        alternative.words = std::mem::take(&mut alternative.words)
-            .into_iter()
-            .flat_map(|segment| {
-                let spans = MetaAdapter::word_spans(&segment.word, segment.start, segment.end);
-                if spans.len() <= 1 {
-                    return vec![segment];
-                }
-                spans
-                    .into_iter()
-                    .map(|(token, start, end)| Word {
-                        word: token.to_string(),
-                        punctuated_word: Some(token.to_string()),
-                        start,
-                        end,
-                        confidence: segment.confidence,
-                        channel: segment.channel,
-                        speaker: segment.speaker,
-                    })
-                    .collect()
-            })
-            .collect();
+impl ScalewayAdapter {
+    async fn upload(
+        client: &ClientWithMiddleware,
+        api_base: &str,
+        api_key: &str,
+        params: &ListenParams,
+        path: &Path,
+    ) -> Result<owhisper_interface::batch::Response, Error> {
+        transcribe(
+            client,
+            api_base,
+            api_key,
+            params,
+            path,
+            OpenAICompatibleBatchConfig {
+                provider: "scaleway",
+                default_api_base: Self::API_BASE,
+                default_model: "whisper-large-v3",
+                transcription_path: "audio/transcriptions",
+                response_format: Some("verbose_json"),
+                timestamp_field: Some("timestamp_granularities[]"),
+                include_language: true,
+                include_prompt: true,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            Error::UnexpectedStatus { status, .. } => Error::UnexpectedStatus {
+                status,
+                body: "Scaleway transcription failed.".into(),
+            },
+            other => other,
+        })
     }
-    response
 }
 
 #[cfg(test)]
@@ -112,8 +109,50 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[tokio::test]
+    async fn rejects_missing_credentials_and_untrusted_destinations_before_upload() {
+        let client = crate::http_client::create_client();
+        for (base, key) in [
+            ("", "  "),
+            ("http://api.scaleway.ai/v1", "test-key"),
+            ("https://api.scaleway.ai.example.org/v1", "test-key"),
+            ("https://user@api.scaleway.ai/v1", "test-key"),
+            ("https://api.scaleway.ai/v1?token=secret", "test-key"),
+        ] {
+            let result = ScalewayAdapter
+                .transcribe_file(&client, base, key, &ListenParams::default(), "missing.wav")
+                .await;
+            assert!(matches!(
+                result,
+                Err(Error::ProviderFailure {
+                    retryable: false,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn does_not_expose_provider_error_bodies() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("test-key"))
+            .mount(&server)
+            .await;
+        let error = ScalewayAdapter::upload(
+            &crate::http_client::create_client(),
+            &server.uri(),
+            "test-key",
+            &ListenParams::default(),
+            Path::new(anlg_data::english_1::AUDIO_PATH),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("401"));
+        assert!(!error.to_string().contains("test-key"));
+    }
+
+    #[tokio::test]
     async fn spreads_segment_timings_into_words_when_scaleway_returns_none() {
-        // Shape of a real `verbose_json` response from api.scaleway.ai.
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/audio/transcriptions"))
@@ -149,16 +188,15 @@ mod tests {
             ..Default::default()
         };
 
-        let response = ScalewayAdapter
-            .transcribe_file(
-                &crate::http_client::create_client(),
-                &server.uri(),
-                "test-key",
-                &params,
-                anlg_data::english_1::AUDIO_PATH,
-            )
-            .await
-            .unwrap();
+        let response = ScalewayAdapter::upload(
+            &crate::http_client::create_client(),
+            &server.uri(),
+            "test-key",
+            &params,
+            Path::new(anlg_data::english_1::AUDIO_PATH),
+        )
+        .await
+        .unwrap();
 
         let requests = server.received_requests().await.unwrap();
         let body = String::from_utf8_lossy(&requests[0].body);
@@ -166,7 +204,6 @@ mod tests {
         assert!(body.contains("verbose_json"));
         assert!(body.contains("name=\"timestamp_granularities[]\""));
         assert!(body.contains("name=\"language\""));
-        // Scaleway follows the prompt's spelling of the meeting's terms.
         assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, Scaleway"));
 
         let alternative = &response.results.channels[0].alternatives[0];

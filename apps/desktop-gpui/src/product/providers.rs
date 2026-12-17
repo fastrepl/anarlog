@@ -480,6 +480,9 @@ impl Snapshot {
         clear_inline_key: bool,
     ) -> Result<Value> {
         if !base.is_empty() {
+            if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(base) {
+                return Err(failure("Use the HTTPS endpoint at api.scaleway.ai."));
+            }
             let url = reqwest::Url::parse(base).map_err(|_| failure("Invalid provider URL"))?;
             let allow_http =
                 is_private_network_url(&url) || (!api_key_required(kind, provider) && !has_api_key);
@@ -635,6 +638,7 @@ fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
     match provider {
         "" => None,
         "anarlog" => Some("Anarlog Cloud"),
+        "scaleway" => Some("Scaleway"),
         "soniqo" | "apple_speech" | "local_file" | "local" | "apple_foundation" => {
             Some("On this device")
         }
@@ -1965,6 +1969,9 @@ impl ProviderView {
         } else {
             self.stored_base(&provider)
         };
+        if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(&base_url) {
+            return;
+        }
         let saved_api_key = self
             .snapshot
             .as_ref()
@@ -4366,6 +4373,15 @@ impl ProviderView {
                         .gap_4()
                         .when(info.subscription, |view| {
                             view.child(self.render_subscription_section(info, colors, cx))
+                        })
+                        .when(id == "scaleway", |view| {
+                            view.child(controls::description(
+                                match self.kind {
+                                    ProviderKind::Stt => "Your API key connects directly to Scaleway (api.scaleway.ai) to list models. After recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                                    ProviderKind::Llm => "Your API key connects directly to Scaleway (api.scaleway.ai) to list models. For chat and summaries, Scaleway receives your messages and selected note or transcript context.",
+                                },
+                                colors,
+                            ))
                         })
                         .when(!info.subscription && self.card_managed(id), |view| {
                             view.child(controls::lock_note(

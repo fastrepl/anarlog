@@ -1200,12 +1200,12 @@ fn is_together_chat_item(id: &str, item: &Value) -> bool {
     !is_vertex_non_chat_id(id)
 }
 
-/// Scaleway's `/models` lists chat, embedding and transcription models together without a
-/// model type, and its embedding ids (`bge-multilingual-gemma2`) don't all say "embed".
 fn is_scaleway_chat_item(id: &str, item: &Value) -> bool {
+    let model = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
     is_custom_chat_item(id, item)
         && !is_vertex_non_chat_id(id)
-        && !id.to_ascii_lowercase().starts_with("bge-")
+        && !model.starts_with("bge-")
+        && !model.starts_with("lightonocr-")
 }
 
 fn parse_google_gemini_llm_models(body: &Value) -> Vec<ModelEntry> {
@@ -2011,9 +2011,21 @@ mod tests {
 
     #[tokio::test]
     async fn scaleway_lists_chat_models_for_intelligence_and_whisper_for_transcription() {
-        // Scaleway's `/models` mixes every model type; entries carry only id, object,
-        // created and owned_by (the model's vendor).
         let server = MockServer::start().await;
+        for kind in [ProviderKind::Llm, ProviderKind::Stt] {
+            assert!(
+                fetch_models(
+                    kind,
+                    "scaleway",
+                    &server.uri(),
+                    Some("  "),
+                    Some("cloud-token")
+                )
+                .await
+                .is_empty()
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
         Mock::given(method("GET"))
             .and(path("/models"))
             .and(header("authorization", "Bearer scw-key"))
@@ -2022,6 +2034,7 @@ mod tests {
                 "data": [
                     { "id": "llama-3.3-70b-instruct", "object": "model", "owned_by": "meta" },
                     { "id": "bge-multilingual-gemma2", "object": "model", "owned_by": "baai" },
+                    { "id": "lightonocr-3-0.8b", "object": "model", "owned_by": "lighton" },
                     { "id": "mistral-small-3.2-24b-instruct-2506", "object": "model", "owned_by": "mistral" },
                     { "id": "whisper-large-v3", "object": "model", "owned_by": "openai" },
                     { "id": "qwen3-embedding-8b", "object": "model", "owned_by": "qwen" },
