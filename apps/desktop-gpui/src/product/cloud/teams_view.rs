@@ -2053,7 +2053,7 @@ impl TeamsView {
                             div()
                                 .text_sm()
                                 .line_height(px(20.))
-                                .font_weight(MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .child(i18n::t(if caps.paid { "Pro plan" } else { "Start Pro" }, cx))
                         })
                         .child(

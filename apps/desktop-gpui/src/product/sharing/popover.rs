@@ -1505,7 +1505,7 @@ impl SharePopover {
                                 div()
                                     .text_xs()
                                     .line_height(px(16.))
-                                    .font(crate::ui::theme::heading_font())
+                                    .font_weight(crate::ui::theme::MEDIUM)
                                     .child(i18n::t("Share audio", cx)),
                             )
                             .child(
