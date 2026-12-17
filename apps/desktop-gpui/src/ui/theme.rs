@@ -141,6 +141,14 @@ pub fn is_dark(window: &Window) -> bool {
     )
 }
 
+pub fn text_selection(window: &Window) -> gpui::Hsla {
+    if is_dark(window) {
+        gpui::rgba(0xf8a9004d).into()
+    } else {
+        gpui::rgba(0xffb5003d).into()
+    }
+}
+
 pub fn theme(window: &Window) -> Theme {
     if is_dark(window) {
         Theme::dark()

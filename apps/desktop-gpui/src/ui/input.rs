@@ -23,7 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     caret::Caret,
     text::TextBuffer,
-    theme::{is_dark, radius, theme},
+    theme::{is_dark, radius, text_selection, theme},
 };
 
 /// A finished dictation for the field it was dictated into, or without text, the question
@@ -1690,7 +1690,7 @@ impl TextInput {
                 if selected.is_empty() {
                     colors.foreground
                 } else {
-                    colors.sidebar_accent
+                    text_selection(window)
                 },
             ));
         }
@@ -1988,6 +1988,7 @@ impl TextInput {
         let selected = self.buffer.selection();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if focused && !self.buffer.text.is_empty() && !selected.is_empty() {
+                let color = text_selection(window);
                 for (range, origin, line) in &self.rows {
                     if selected.start > range.end || selected.end < range.start {
                         continue;
@@ -2002,7 +2003,7 @@ impl TextInput {
                         local_start..local_end,
                         trailing_nl,
                     ) {
-                        window.paint_quad(fill(rect, colors.sidebar_accent));
+                        window.paint_quad(fill(rect, color));
                     }
                 }
             } else if focused && caret_visible && selected.is_empty() {
