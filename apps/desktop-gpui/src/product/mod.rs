@@ -922,7 +922,11 @@ impl ProductPane {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(radius::LG)
+            .rounded(if detail.is_some() {
+                radius::LG
+            } else {
+                radius::FULL
+            })
             .cursor_pointer()
             .when(active, |row| row.bg(colors.sidebar_accent))
             .when(!active, |row| {
