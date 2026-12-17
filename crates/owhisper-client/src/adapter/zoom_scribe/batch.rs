@@ -14,14 +14,12 @@ use crate::{
     adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, http::ensure_success},
 };
 
-const MAX_REQUEST_BYTES: usize = 50 * 1024 * 1024;
-
 impl BatchSttAdapter for ZoomScribeAdapter {
     fn accepted_audio_extensions(&self) -> Option<&'static [&'static str]> {
         Some(&["wav", "mp3", "m4a", "mp4", "webm"])
     }
     fn compression_retry_duration(&self) -> Option<std::time::Duration> {
-        Some(std::time::Duration::from_secs(10 * 60))
+        Some(std::time::Duration::from_secs(80))
     }
     fn preserve_upload_channels(&self) -> bool {
         true
@@ -69,7 +67,7 @@ impl BatchSttAdapter for ZoomScribeAdapter {
                 .await
                 .map_err(|e| Error::AudioProcessing(e.to_string()))?
                 .len();
-            let max_audio_bytes = MAX_REQUEST_BYTES / 4 * 3;
+            let max_audio_bytes = Self::MAX_AUDIO_BYTES;
             if length > max_audio_bytes as u64 {
                 return Err(request_too_large());
             }
@@ -87,7 +85,7 @@ impl BatchSttAdapter for ZoomScribeAdapter {
                     "Zoom Scribe requires WAV, MP3, M4A, MP4, or WebM audio".into(),
                 )
             })?;
-            let body = encoded_body(&audio, mime, config, MAX_REQUEST_BYTES)?;
+            let body = encoded_body(&audio, mime, config)?;
             let response = client
                 .post(endpoint(base, "transcribe")?)
                 .bearer_auth(key)
@@ -109,27 +107,22 @@ impl BatchSttAdapter for ZoomScribeAdapter {
     }
 }
 
-pub(super) fn encoded_body(
-    audio: &[u8],
-    mime: &str,
-    config: Value,
-    limit: usize,
-) -> Result<String, Error> {
+pub(super) fn encoded_body(audio: &[u8], mime: &str, config: Value) -> Result<String, Error> {
     let body = json!({
         "file": format!("data:{mime};base64,{}", STANDARD.encode(audio)),
         "config": config,
         "outputs": {"text_polishing": {"enabled": false}},
     })
     .to_string();
-    if body.len() > limit {
-        return Err(Error::RequestTooLarge { limit_bytes: limit });
+    if body.len() > ZoomScribeAdapter::MAX_REQUEST_BYTES {
+        return Err(request_too_large());
     }
     Ok(body)
 }
 
 fn request_too_large() -> Error {
     Error::RequestTooLarge {
-        limit_bytes: MAX_REQUEST_BYTES,
+        limit_bytes: ZoomScribeAdapter::MAX_REQUEST_BYTES,
     }
 }
 

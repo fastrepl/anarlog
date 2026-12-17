@@ -733,7 +733,10 @@ impl AdapterKind {
             Self::GoogleGenerativeAi => (20 * 1024 * 1024, Duration::from_secs(15 * 60)),
             Self::Zai => (OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES, Duration::from_secs(25)),
             Self::SiliconFlow => (50 * 1024 * 1024, Duration::from_secs(50 * 60)),
-            Self::ZoomScribe => (36 * 1024 * 1024, Duration::from_secs(60 * 60)),
+            Self::ZoomScribe => (
+                ZoomScribeAdapter::MAX_AUDIO_BYTES as u64,
+                Duration::from_secs(2 * 60 * 60),
+            ),
             // Pro models cap requests at 60 minutes. The body cap is undocumented
             // beyond an hour of 128 kbps MP3 (~55 MiB) fitting; a 55-minute mono
             // 64 kbps MP3 segment is ~26 MB.

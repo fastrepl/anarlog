@@ -393,6 +393,7 @@ pub(super) fn format_user_friendly_error(error: &str) -> String {
         return "Could not connect to the transcription service. Please check your internet connection.".to_string();
     }
     if error_lower.contains("413")
+        || error_lower.contains("requesttoolarge")
         || error_lower.contains("payload too large")
         || error_lower.contains("file too large")
         || error_lower.contains("upload limit")

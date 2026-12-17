@@ -294,7 +294,7 @@ async fn zoom_scribe_fast_preserves_stereo_channels_timestamps_and_speakers() {
 }
 
 #[tokio::test]
-async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_413() {
+async fn zoom_scribe_fast_uploads_within_the_body_limit_and_preserves_gateway_413() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use std::io::Write;
     use wiremock::{
@@ -304,7 +304,7 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
 
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(b"RIFF\x00\x00\x00\x00WAVE").unwrap();
-    file.as_file().set_len(2_100_000).unwrap();
+    file.as_file().set_len(1_499_700).unwrap();
 
     for status in [200, 413] {
         let server = MockServer::start().await;
@@ -346,7 +346,7 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
             assert!(body.contains("compress"));
         }
         let requests = server.received_requests().await.unwrap();
-        assert!(requests[0].body.len() > 2_000_000);
+        assert!((1_999_600..=2_000_000).contains(&requests[0].body.len()));
         let payload: Value = serde_json::from_slice(&requests[0].body).unwrap();
         let audio = payload["file"]
             .as_str()
@@ -354,30 +354,32 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
             .strip_prefix("data:audio/wav;base64,")
             .unwrap();
         let decoded = STANDARD.decode(audio).unwrap();
-        assert_eq!(decoded.len(), 2_100_000);
+        assert_eq!(decoded.len(), 1_499_700);
         assert_eq!(&decoded[..12], b"RIFF\x00\x00\x00\x00WAVE");
     }
 }
 
 #[tokio::test]
-async fn zoom_scribe_fast_rejects_encoded_requests_over_50_mib_before_upload() {
+async fn zoom_scribe_fast_rejects_encoded_requests_over_two_mb_before_upload() {
     use std::io::Write;
+    let server = wiremock::MockServer::start().await;
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(b"RIFF\x00\x00\x00\x00WAVE").unwrap();
     let client = BatchClient::<ZoomScribeAdapter>::builder()
-        .api_base("http://127.0.0.1:1")
+        .api_base(server.uri())
         .api_key("test-key")
         .build();
-    for raw_bytes in [39_321_600] {
+    for raw_bytes in [1_500_000, 2_100_000, 39_321_600] {
         file.as_file().set_len(raw_bytes).unwrap();
         let error = client.transcribe_file(file.path()).await.unwrap_err();
         assert!(matches!(
             error,
             crate::Error::RequestTooLarge {
-                limit_bytes: 52_428_800
+                limit_bytes: 2_000_000
             }
         ));
     }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -511,27 +513,22 @@ fn zoom_scribe_chinese_cleaning_preserves_other_models_and_newlines() {
 
 #[test]
 fn zoom_scribe_encoded_body_caps_the_actual_json_envelope() {
-    let audio = [0u8; 12];
-    let body =
-        super::batch::encoded_body(&audio, "audio/wav", json!({"model":"zoom-scribe-zh"}), 1024)
-            .unwrap();
-    assert!(
+    let encode = |audio: &[u8], phrase: &str| {
         super::batch::encoded_body(
-            &audio,
+            audio,
             "audio/wav",
-            json!({"model":"zoom-scribe-zh"}),
-            body.len()
+            json!({"vocabulary":{"phrases":[phrase]}}),
         )
-        .is_ok()
-    );
+    };
+    let available = 2_000_000 - encode(&[], "").unwrap().len();
+    let audio = vec![0u8; available / 4 * 3];
+    let phrase = "a".repeat(available % 4);
+    assert_eq!(encode(&audio, &phrase).unwrap().len(), 2_000_000);
     assert!(matches!(
-        super::batch::encoded_body(
-            &audio,
-            "audio/wav",
-            json!({"model":"zoom-scribe-zh"}),
-            body.len() - 1
-        ),
-        Err(crate::Error::RequestTooLarge { .. })
+        encode(&audio, &format!("{phrase}b")),
+        Err(crate::Error::RequestTooLarge {
+            limit_bytes: 2_000_000
+        })
     ));
 }
 

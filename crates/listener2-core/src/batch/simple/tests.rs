@@ -1043,8 +1043,10 @@ async fn zoom_scribe_preserves_stereo_through_conversion_and_413_415_retry() {
     ] {
         let app = Router::new().route(
             "/transcribe",
-            post(move |Json(payload): Json<serde_json::Value>| async move {
+            post(move |body: axum::body::Bytes| async move {
                 use axum::response::IntoResponse;
+                assert!(body.len() <= 2_000_000);
+                let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 let audio = payload["file"].as_str().unwrap();
                 if audio.starts_with("data:audio/wav;") {
                     return rejection.into_response();
@@ -1067,7 +1069,7 @@ async fn zoom_scribe_preserves_stereo_through_conversion_and_413_415_retry() {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        for suffix in [".unknown", ".wav"] {
+        for (suffix, seconds) in [(".unknown", 1), (".wav", 1), (".wav", 81)] {
             let source = tempfile::Builder::new().suffix(suffix).tempfile().unwrap();
             let mut wav = hound::WavWriter::create(
                 source.path(),
@@ -1079,7 +1081,7 @@ async fn zoom_scribe_preserves_stereo_through_conversion_and_413_415_retry() {
                 },
             )
             .unwrap();
-            for i in 0..16000 {
+            for i in 0..16000 * seconds {
                 wav.write_sample((i % 1000) as i16).unwrap();
                 wav.write_sample(-(i % 1700) as i16).unwrap();
             }
@@ -1111,7 +1113,16 @@ async fn zoom_scribe_preserves_stereo_through_conversion_and_413_415_retry() {
             assert_eq!(output.response.results.channels.len(), 2);
             for (i, text) in ["microphone", "system"].iter().enumerate() {
                 let alternative = &output.response.results.channels[i].alternatives[0];
-                assert_eq!(&alternative.transcript, text);
+                if seconds == 81 {
+                    assert_eq!(alternative.transcript, format!("{text} {text}"));
+                    assert_eq!(
+                        alternative.words[1].start,
+                        80.0 + alternative.words[0].start
+                    );
+                    assert_eq!(alternative.words[1].channel, i as i32);
+                } else {
+                    assert_eq!(&alternative.transcript, text);
+                }
                 assert_eq!(alternative.words[0].channel, i as i32);
             }
             assert!(source.path().exists());

@@ -43,6 +43,9 @@ pub struct ZoomScribeAdapter {
 }
 
 impl ZoomScribeAdapter {
+    const MAX_REQUEST_BYTES: usize = 2_000_000;
+    pub(super) const MAX_AUDIO_BYTES: usize = Self::MAX_REQUEST_BYTES / 4 * 3;
+
     fn require_key(key: &str) -> Result<(), Error> {
         if key.trim().is_empty() {
             return Err(Error::provider_configuration(
