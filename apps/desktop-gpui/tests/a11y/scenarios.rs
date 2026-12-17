@@ -1010,6 +1010,7 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .unwrap();
     drag(center(search), below);
     assert_eq!(window.borrow().moves, 2);
+    app.press(app.tree().find(Role::Button, "Go home").id);
     app.open(Route::Session(SessionId("s-sync".into())));
     let tree = app.tree();
     let title = tree
@@ -1017,10 +1018,13 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .raw()
         .bounds()
         .unwrap();
-    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
     drag(center(title), below);
     assert_eq!(window.borrow().moves, 2);
-    drag(gpui::point(center(title).x, center(more).y), below);
+    drag(
+        gpui::point(gpui::px(home.x1 as f32 + 40.), center(home).y),
+        below,
+    );
     assert_eq!(window.borrow().moves, 3);
 }
 
