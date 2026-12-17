@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 
 const fixture = (globalThis.glassFixture = {
-  reduceTransparency: true,
+  initial: Promise.withResolvers(),
   listeners: new Map(),
   subscribers: [],
 });
@@ -16,8 +16,7 @@ const mocks = {
       return getSnapshot();
     }`,
   "react-native": `export const AccessibilityInfo = {
-      isReduceTransparencyEnabled: () =>
-        Promise.resolve(globalThis.glassFixture.reduceTransparency),
+      isReduceTransparencyEnabled: () => globalThis.glassFixture.initial.promise,
       addEventListener: (name, listener) => {
         globalThis.glassFixture.listeners.set(name, listener);
         return { remove() {} };
@@ -39,7 +38,9 @@ registerHooks({
 const { useGlass } = await import("./glass.ts");
 
 test("Reduce Transparency keeps controls off glass until it is turned off", async () => {
-  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(useGlass(), false);
+  fixture.initial.resolve(true);
+  await fixture.initial.promise;
   assert.equal(useGlass(), false);
 
   let notified = 0;

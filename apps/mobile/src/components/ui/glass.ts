@@ -7,7 +7,7 @@ import { AccessibilityInfo } from "react-native";
 
 const glassAvailable = isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
-let reduceTransparency = false;
+let reduceTransparency: boolean | undefined;
 const listeners = new Set<() => void>();
 
 function setReduceTransparency(enabled: boolean) {
@@ -17,9 +17,9 @@ function setReduceTransparency(enabled: boolean) {
 }
 
 if (glassAvailable) {
-  void AccessibilityInfo.isReduceTransparencyEnabled().then(
-    setReduceTransparency,
-  );
+  void AccessibilityInfo.isReduceTransparencyEnabled().then((enabled) => {
+    if (reduceTransparency === undefined) setReduceTransparency(enabled);
+  });
   AccessibilityInfo.addEventListener(
     "reduceTransparencyChanged",
     setReduceTransparency,
@@ -33,7 +33,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-const getSnapshot = () => glassAvailable && !reduceTransparency;
+const getSnapshot = () => glassAvailable && reduceTransparency === false;
 
 export function useGlass(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

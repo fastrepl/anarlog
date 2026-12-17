@@ -96,6 +96,7 @@ export function NoteTabs({
 
   return (
     <Host
+      key={Platform.OS === "android" ? keys.join(";") : undefined}
       navStateRequest={{
         selectedScreenKey: selected,
         baseProvenance: provenance,
@@ -111,7 +112,7 @@ export function NoteTabs({
         );
         if (
           index >= 0 &&
-          (index !== selectedIndex || Platform.OS === "android")
+          (!nativeEvent.isRepeated || Platform.OS === "android")
         ) {
           onChange(index);
         }

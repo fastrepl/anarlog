@@ -95,7 +95,7 @@ export function GlassStartListeningButton({
           <Image systemName="circle.fill" size={10} color={Colors.accent} />
           <Text
             modifiers={[
-              font({ size: 17, weight: "semibold" }),
+              font({ textStyle: "body", weight: "semibold" }),
               foregroundStyle(Colors.primaryForeground),
             ]}
           >
