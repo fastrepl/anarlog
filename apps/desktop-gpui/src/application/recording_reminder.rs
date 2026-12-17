@@ -1,4 +1,9 @@
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
 
 use desktop_runtime::{Result, RuntimeHandle, SessionId};
 use futures::{
@@ -11,7 +16,7 @@ use serde_json::json;
 
 use super::{ApplicationView, lock, startup, toasts};
 use crate::{
-    contracts::MeetingIntent,
+    contracts::{MeetingIntent, ProductRoute},
     i18n,
     meeting::{
         automation::{Platform, apps::MicApp, notify::Prefs},
@@ -22,6 +27,27 @@ use crate::{
 };
 
 const COUNTDOWN: Duration = Duration::from_secs(5);
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct CountdownClock {
+    wall: SystemTime,
+    steady: Instant,
+}
+
+impl CountdownClock {
+    fn start() -> Self {
+        Self {
+            wall: SystemTime::now(),
+            steady: Instant::now(),
+        }
+    }
+
+    fn uninterrupted(&self) -> bool {
+        self.wall.elapsed().is_ok_and(|elapsed| {
+            elapsed.abs_diff(self.steady.elapsed()) < Duration::from_millis(50)
+        })
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Reminder {
@@ -99,11 +125,21 @@ impl Target {
         }
     }
 
-    async fn countdown(&self, mut presses: mpsc::UnboundedReceiver<()>, cx: &AsyncApp) -> bool {
-        loop {
+    async fn countdown(
+        &self,
+        mut presses: mpsc::UnboundedReceiver<()>,
+        clock: &CountdownClock,
+        cx: &AsyncApp,
+    ) -> bool {
+        let deadline = cx.background_executor().now() + COUNTDOWN + Duration::from_secs(1);
+        while clock.uninterrupted() && cx.background_executor().now() <= deadline {
             let delay = cx.background_executor().timer(Duration::from_millis(500));
             match select(presses.next(), delay).await {
-                Either::Left((start, _)) => return start.is_some(),
+                Either::Left((start, _)) => {
+                    return start.is_some()
+                        && clock.uninterrupted()
+                        && cx.background_executor().now() <= deadline;
+                }
                 Either::Right(_) => {
                     let platform = self.platform.clone();
                     if !cx
@@ -115,6 +151,7 @@ impl Target {
                 }
             }
         }
+        false
     }
 }
 
@@ -236,7 +273,13 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) {
         let automation = self.automation.read(cx);
-        if lock::is_gated(cx) || startup::is_active(cx) || self.product.is_some() {
+        if lock::is_gated(cx)
+            || startup::is_active(cx)
+            || self
+                .product
+                .as_ref()
+                .is_some_and(|product| matches!(product.read(cx).route, ProductRoute::Onboarding))
+        {
             return;
         }
         let Some(platform) = automation.reminder_platform(&app.id) else {
@@ -276,11 +319,16 @@ impl ApplicationView {
                         true
                     })
                     .unwrap_or(false);
-            let deadline = cx.background_executor().now() + COUNTDOWN + Duration::from_secs(1);
-            let record = shown
-                && target.countdown(presses, cx).await
-                && target.checked(cx).await
-                && cx.background_executor().now() <= deadline;
+            let clock = CountdownClock::start();
+            let record = if shown && target.countdown(presses, &clock, cx).await {
+                let timeout = cx.background_executor().timer(VERIFY_TIMEOUT);
+                match select(std::pin::pin!(target.checked(cx)), timeout).await {
+                    Either::Left((valid, _)) => Some(valid),
+                    Either::Right(_) => None,
+                }
+            } else {
+                Some(false)
+            };
             _ = cx.update_window(window, |_, window, cx| {
                 this.update(cx, |view, cx| {
                     if !view
@@ -291,12 +339,16 @@ impl ApplicationView {
                     {
                         return;
                     }
-                    view.cancel_recording_reminder(cx);
-                    if record
+                    let actionable = view.toasts.read(cx).showing(&target.key)
                         && window.is_window_active()
                         && window.is_visible()
-                        && view.reminder_valid(&target, cx)
-                    {
+                        && clock.uninterrupted()
+                        && view.reminder_valid(&target, cx);
+                    view.cancel_recording_reminder(cx);
+                    if !actionable {
+                        return;
+                    }
+                    if record == Some(true) {
                         view.automation.update(cx, |automation, cx| {
                             automation.bind_triggers(&target.session, vec![target.app.clone()], cx)
                         });
@@ -305,6 +357,11 @@ impl ApplicationView {
                                 session_id: target.session.clone(),
                             },
                             window,
+                            cx,
+                        );
+                    } else if record.is_none() {
+                        view.status(
+                            "Recording check timed out. Click Record to start manually.",
                             cx,
                         );
                     }
@@ -323,6 +380,14 @@ mod tests {
     use super::*;
     use crate::meeting::automation::tests::Recorder;
     use futures::executor::block_on;
+
+    #[test]
+    fn suspend_invalidates_a_countdown_even_when_focus_and_mic_did_not_change() {
+        let mut clock = CountdownClock::start();
+        assert!(clock.uninterrupted());
+        clock.wall -= Duration::from_secs(30);
+        assert!(!clock.uninterrupted());
+    }
 
     #[test]
     fn rechecking_before_recording_rejects_prior_audio_transcripts_and_persistent_dismissals() {

@@ -4338,6 +4338,44 @@ mod attachment_pause_tests {
         }
 
         #[gpui::test]
+        fn an_export_overlay_blocking_cancel_disarms_the_recording_gauge(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            visual.update(|window, cx| {
+                let note = app.app_entity.read(cx).workspace.read(cx).note().clone();
+                note.update(cx, |note, cx| note.open_export(window, cx));
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            cx.executor().advance_clock(Duration::from_secs(5));
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn settings_keeps_the_ask_only_prompt_instead_of_auto_recording(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            visual.update(|window, cx| {
+                app.app_entity.update(cx, |view, cx| {
+                    view.open_product(ProductRoute::Settings, window, cx)
+                });
+            });
+            detect(&platform, "zoom", cx);
+            wait_until(cx.executor(), "ask-only call prompt", || {
+                !platform.shown.lock().unwrap().is_empty()
+            });
+            detect(&platform, "helper", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert_eq!(platform.shown.lock().unwrap().len(), 1);
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
         fn locking_the_app_disarms_a_visible_recording_gauge(cx: &mut TestAppContext) {
             let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
             let (app, capture, platform, mut visual) = setup(cx);

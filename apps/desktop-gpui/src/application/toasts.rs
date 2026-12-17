@@ -249,6 +249,7 @@ struct Item {
     expanded: bool,
     leaving: Option<Instant>,
     counting: Option<Instant>,
+    submitted: bool,
 }
 
 impl Item {
@@ -351,6 +352,7 @@ impl Toasts {
             expanded: true,
             leaving: None,
             counting: None,
+            submitted: false,
             toast,
         };
         match self
@@ -456,14 +458,22 @@ impl Toasts {
 
     fn expire(&mut self, now: Instant) -> Vec<TimeoutHandler> {
         let mut timed_out = Vec::new();
-        for item in self.items.iter_mut().filter(|item| item.leaving.is_none()) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| item.leaving.is_none() && !item.submitted)
+        {
             let filled = item.countdown().and_then(|countdown| {
                 item.counting
                     .filter(|started| now >= *started + countdown.duration)
                     .map(|_| countdown.handler.clone())
             });
             if let Some(handler) = filled {
-                item.leaving = Some(now);
+                if item.automatic() {
+                    item.submitted = true;
+                } else {
+                    item.leaving = Some(now);
+                }
                 timed_out.push(handler);
             } else if item.deadline.is_some_and(|deadline| deadline <= now) {
                 item.deadline = None;
@@ -526,14 +536,18 @@ impl Toasts {
     }
 
     fn press_countdown(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        if let Some(handler) = self.items.iter().find_map(|item| {
-            (item.toast.id == id && item.leaving.is_none() && item.counting.is_some())
-                .then(|| item.countdown().filter(|action| action.automatic))
-                .flatten()
-                .map(|action| action.handler.clone())
-        }) {
-            self.close(id.to_owned().into(), cx);
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.toast.id == id && item.automatic())
+        {
+            if item.submitted || item.leaving.is_some() || item.counting.is_none() {
+                return false;
+            }
+            item.submitted = true;
+            let handler = item.countdown().unwrap().handler.clone();
             cx.defer(move |cx| handler(cx));
+            cx.notify();
             return true;
         }
         let pressed = self.toggle_countdown(id, Instant::now());
@@ -729,6 +743,10 @@ impl Toasts {
                         ((countdown.label)(seconds.max(1) as u64), filled)
                     });
                 let (label, locale) = match &counting {
+                    _ if item.submitted => {
+                        let checking = crate::i18n::t_resolved("Checking…", cx);
+                        (checking.text.into(), Some(checking.locale))
+                    }
                     Some(((text, locale), _)) => (
                         SharedString::from(text.clone()),
                         Some(crate::i18n::resolve_display_locale(locale)),
@@ -785,7 +803,27 @@ impl Toasts {
                     )
                     .a11y_language(dismiss.locale)
                     .when(item.automatic(), |button| {
-                        button.debug_selector(|| "cancel-countdown".into())
+                        let id = id.clone();
+                        button
+                            .debug_selector(|| "cancel-countdown".into())
+                            .relative()
+                            .child(
+                                gpui::canvas(
+                                    |bounds, window, _| {
+                                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                                    },
+                                    move |_, hitbox, window, cx| {
+                                        window.defer(cx, move |window, cx| {
+                                            if !hitbox.is_hovered_at(hitbox.bounds.center(), window)
+                                            {
+                                                self::dismiss(&id, cx);
+                                            }
+                                        });
+                                    },
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
                     })
                     .on_click(run(id.clone(), toast.on_dismiss.clone(), true)),
                 );
