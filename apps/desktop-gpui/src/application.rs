@@ -4338,6 +4338,24 @@ mod attachment_pause_tests {
         }
 
         #[gpui::test]
+        fn creating_a_note_immediately_disarms_the_previous_notes_gauge(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.create(false, cx);
+                assert!(workspace.visible_session(cx).is_none());
+            });
+            cx.run_until_parked();
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
         fn an_export_overlay_blocking_cancel_disarms_the_recording_gauge(cx: &mut TestAppContext) {
             let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
             let (app, capture, platform, mut visual) = setup(cx);

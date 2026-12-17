@@ -670,6 +670,7 @@ impl WorkspaceView {
                 self.library.update(cx, |library, cx| {
                     library.set_opening(Some(event.clone()), cx)
                 });
+                cx.notify();
                 cx.spawn(async move |this, cx| {
                     let result = match reply {
                         Ok(reply) => reply.receive().await,
@@ -839,7 +840,9 @@ impl WorkspaceView {
             return None;
         };
         (self.pending.is_none()
+            && !self.creating
             && self.pending_create.is_none()
+            && !self.library.read(cx).opening()
             && self.note.read(cx).session_id() == Some(&session))
         .then_some(session)
     }
@@ -1126,6 +1129,7 @@ impl WorkspaceView {
         }
         if self.note.read(cx).has_unsaved_title(cx) {
             self.pending = Some(intent);
+            cx.notify();
             self.note.update(cx, |note, cx| note.rename(cx));
             return;
         }
@@ -1148,6 +1152,7 @@ impl WorkspaceView {
         }
         if let Route::Session(id) = &route {
             self.pending = Some(intent);
+            cx.notify();
             self.note.update(cx, |note, cx| note.open(id.clone(), cx));
         } else {
             self.pending = None;
@@ -1589,6 +1594,7 @@ impl WorkspaceView {
         {
             self.pending = None;
             self.pending_create = Some((listen, created));
+            cx.notify();
             cx.spawn(async move |this, cx| {
                 let saved = matches!(saved.await, Ok(Ok(())));
                 let _ = this.update(cx, |this, cx| {
