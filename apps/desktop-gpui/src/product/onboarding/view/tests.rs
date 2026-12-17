@@ -108,6 +108,12 @@ fn meeting_activity_retries_name_the_running_macos_privacy_pane() {
 }
 
 #[test]
+fn settings_retry_keeps_the_pane_in_the_fallback_language() {
+    let (label, locale) = sections::settings_label("Microphone", "es");
+    assert!(label.contains(crate::i18n::t_static(locale, "Microphone")));
+}
+
+#[test]
 fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {

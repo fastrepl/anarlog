@@ -52,12 +52,8 @@ fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
 }
 
-pub(super) fn settings_label(pane: &'static str, locale: &str) -> (String, &'static str) {
-    i18n::tf_resolved_for(
-        locale,
-        "Open {pane} in System Settings",
-        &[("pane", i18n::t_static(locale, pane))],
-    )
+pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
+    i18n::tf_resolved_for(locale, "Open {pane} in System Settings", &[("pane", pane)])
 }
 
 fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
@@ -1482,7 +1478,7 @@ impl Render for OnboardingView {
         let permissions_description = (self.current == Step::Permissions).then(|| {
             i18n::tf(
                 "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
-                &[("pane", i18n::t(&ACCESSIBILITY_PANE, cx))],
+                &[("pane", *ACCESSIBILITY_PANE)],
                 cx,
             )
             .into_any_element()
