@@ -35,12 +35,17 @@ pub fn show(
 ) -> Option<oneshot::Receiver<Option<usize>>> {
     #[cfg(target_os = "macos")]
     return macos::show(window, position, items);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return win32::show(window, position, items);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, position, items);
         None
     }
 }
+
+#[cfg(target_os = "windows")]
+mod win32;
 
 #[cfg(target_os = "macos")]
 mod macos {
