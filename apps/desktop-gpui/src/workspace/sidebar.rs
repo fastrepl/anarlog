@@ -167,9 +167,17 @@ impl WorkspaceView {
         let name: Arc<str> = draft.name.read(cx).buffer.text.trim().into();
         let focused = draft.name.focus_handle(cx).is_focused(window);
         let suggested_base = draft.suggested_base;
+        let folded = name.to_lowercase();
         let error = if !folders::valid_root_name(&name) {
             Some("Enter a valid folder name.")
-        } else if suggested_base.is_none() && self.folders.read(cx).library().paths.contains(&name)
+        } else if suggested_base.is_none()
+            && self
+                .folders
+                .read(cx)
+                .library()
+                .paths
+                .iter()
+                .any(|path| path.to_lowercase() == folded)
         {
             Some("A folder with this name already exists.")
         } else {

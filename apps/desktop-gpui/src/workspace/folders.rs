@@ -562,15 +562,34 @@ pub(super) fn create_root(
                 continue;
             }
             let dir = root.join(path.as_ref());
-            match std::fs::create_dir(&dir) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            let created = match std::fs::create_dir(&dir) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let deleted = services
+                        .executor
+                        .execute(
+                            "SELECT 1 FROM folders WHERE path=? AND deleted_at IS NOT NULL LIMIT 1"
+                                .into(),
+                            vec![json!(path)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    if deleted.is_empty()
+                        || !dir.symlink_metadata().map_err(failure)?.is_dir()
+                        || std::fs::read_dir(&dir).map_err(failure)?.next().is_some()
+                    {
+                        continue;
+                    }
+                    false
+                }
                 Err(error) => return Err(failure(error)),
-            }
+            };
             if let Err(error) =
                 transaction(&services.executor, vec![insert_folder(&path, Some(1))]).await
             {
-                crate::log_err!(std::fs::remove_dir(dir));
+                if created {
+                    crate::log_err!(std::fs::remove_dir(dir));
+                }
                 return Err(error);
             }
             return Ok(path);
@@ -701,6 +720,49 @@ pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_empty_folder_can_be_created_again_without_reusing_its_record() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let create = || create_root(&runtime, "Research".into(), None).unwrap();
+            create().receive().await.unwrap();
+            delete(&runtime, "Research".into(), None)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            create().receive().await.unwrap();
+            let rows = runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT deleted_at FROM folders WHERE path='Research'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row["deleted_at"].is_null())
+                    .count(),
+                1
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
 
     #[test]
     fn sidebar_creation_reserves_distinct_names_before_the_tree_refreshes() {

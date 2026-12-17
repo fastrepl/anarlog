@@ -167,6 +167,23 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
 }
 
 #[test]
+fn a_case_only_folder_conflict_leaves_the_name_selected_for_correction() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["c", "l", "i", "e", "n", "t", "s"]);
+    app.key_press("enter");
+    assert_eq!(app.tree().focused().value(), Some("clients"));
+    app.keys(&["a", "c", "m", "e"]);
+    assert_eq!(app.tree().focused().value(), Some("acme"));
+    app.key_press("enter");
+    app.until("the corrected folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "acme")
+            .map(|_| ())
+    });
+}
+
+#[test]
 fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
     let app = Harness::start();
     app.press(app.tree().find(Role::Button, "New folder").id);
