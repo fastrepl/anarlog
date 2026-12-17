@@ -1,0 +1,29 @@
+{
+  "briefs": {
+    "heading": "A brief before your next meeting",
+    "anchor": "Anarlog now prepares a brief about an hour before",
+    "alt": "Prepare a brief before meetings is turned on in Meetings settings. The brief uses related earlier notes.",
+    "still": "meetings",
+    "height": 432,
+    "width": 1004,
+    "crop": [411, 228, 1069, 184]
+  },
+  "shortcuts": {
+    "heading": "Your account and shortcuts in Settings",
+    "anchor": "Your account now leads **Settings**",
+    "alt": "The Shortcuts page groups the dictation and recording shortcuts under In any app.",
+    "still": "shortcuts",
+    "height": 640,
+    "width": 980,
+    "crop": [411, 0, 1069, 476]
+  },
+  "versions": {
+    "heading": "Edits from another device",
+    "anchor": "When a note was also edited on another device",
+    "alt": "A note marked Also edited on another device offers View to read the other version.",
+    "still": "versions",
+    "height": 480,
+    "width": 850,
+    "crop": [0, 82, 594, 168]
+  }
+}
