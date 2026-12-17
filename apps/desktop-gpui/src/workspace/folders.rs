@@ -534,6 +534,21 @@ pub(super) fn valid_root_name(name: &str) -> bool {
         && validate_folder_path(name).is_some()
 }
 
+fn has_live_alias(
+    dir: &Path,
+    root: &Path,
+    names: &std::collections::HashSet<&str>,
+) -> Result<bool> {
+    let existing = same_file::Handle::from_path(dir).map_err(failure)?;
+    for name in names {
+        let live = root.join(name);
+        if live.is_dir() && same_file::Handle::from_path(live).map_err(failure)? == existing {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn create_root(
     runtime: &RuntimeHandle,
     name: Arc<str>,
@@ -545,10 +560,14 @@ pub(super) fn create_root(
             .execute(ALL_PATHS_SQL.into(), vec![])
             .await
             .map_err(failure)?;
-        let used = rows
+        let names = rows
             .iter()
             .filter_map(|row| row["folder_path"].as_str()?.split(['/', '\\']).next())
-            .map(str::to_lowercase)
+            .filter(|name| Path::new(name).file_name() == Some(name.as_ref()))
+            .collect::<std::collections::HashSet<_>>();
+        let used = names
+            .iter()
+            .map(|name| name.to_lowercase())
             .collect::<std::collections::HashSet<_>>();
         let root = services.vault.join("sessions");
         std::fs::create_dir_all(&root).map_err(failure)?;
@@ -577,6 +596,7 @@ pub(super) fn create_root(
                     if deleted.is_empty()
                         || !dir.symlink_metadata().map_err(failure)?.is_dir()
                         || std::fs::read_dir(&dir).map_err(failure)?.next().is_some()
+                        || has_live_alias(&dir, &root, &names)?
                     {
                         continue;
                     }
@@ -720,6 +740,46 @@ pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_spelling_cannot_reclaim_another_live_folders_directory() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let original = "Café";
+            let alias = "Cafe\u{301}";
+            create(&runtime, original.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            delete(&runtime, original.into(), None)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let shared = directory.path().join("vault/sessions").join(alias).exists();
+            create(&runtime, alias.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let result = create_root(&runtime, original.into(), None)
+                .unwrap()
+                .receive()
+                .await;
+            if shared {
+                assert!(matches!(result, Err(ServiceError::Conflict)));
+            } else {
+                assert_eq!(&*result.unwrap(), original);
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
 
     #[test]
     fn a_deleted_empty_folder_can_be_created_again_without_reusing_its_record() {

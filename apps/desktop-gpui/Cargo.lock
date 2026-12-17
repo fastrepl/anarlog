@@ -3485,6 +3485,7 @@ dependencies = [
  "reqwest 0.13.2",
  "rfd",
  "rodio",
+ "same-file",
  "search-core",
  "sentry",
  "serde",

@@ -189,6 +189,7 @@ regex = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream", "form"] }
 rfd = { version = "=0.16.0", default-features = false, features = ["common-controls-v6", "xdg-portal", "wayland", "async-std"] }
 rodio = { workspace = true }
+same-file = "1"
 sentry = { workspace = true, features = ["tracing"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }
