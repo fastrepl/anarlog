@@ -1,0 +1,41 @@
+name: Native heading glyph diagnostic
+on:
+  push:
+    branches: [diag/mono-heading-glyphs]
+
+permissions:
+  contents: read
+
+jobs:
+  glyphs:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/mono-glyphs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .cargo
+            tools/mono-glyphs
+      - run: rustup show
+      - run: |
+          set -o pipefail
+          mkdir evidence
+          cargo run --locked | tee evidence/glyphs.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glyphs-${{ runner.os }}
+          path: tools/mono-glyphs/evidence
+          retention-days: 7
