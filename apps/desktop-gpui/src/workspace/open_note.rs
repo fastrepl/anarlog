@@ -283,7 +283,6 @@ struct Details {
     folder_path: Arc<str>,
     folder_id: Option<Arc<str>>,
     memo: (String, String),
-    memo_brief: Option<String>,
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
@@ -479,7 +478,6 @@ fn summary_document_has_body(mut document: Value, title: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
     MeetingInfo,
-    RegenerateBrief,
     MoveTo,
     VersionHistory,
     Listen { start: bool },
@@ -1704,8 +1702,7 @@ impl NoteView {
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
                  AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
                ) AS has_transcript,
-               (SELECT json_object('body', m.body, 'body_format', m.body_format,
-                  'generation_metadata_json', m.generation_metadata_json)
+               (SELECT json_object('body', m.body, 'body_format', m.body_format)
                 FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
                   AND m.deleted_at IS NULL
                 ORDER BY m.id = m.session_id DESC, m.created_at, m.id LIMIT 1
@@ -1815,10 +1812,6 @@ impl NoteView {
                 memo["body"].as_str().unwrap_or_default().to_owned(),
                 memo["body_format"].as_str().unwrap_or_default().to_owned(),
             ),
-            memo_brief: memo["generation_metadata_json"]
-                .as_str()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .and_then(|metadata| metadata["pre_meeting_brief"].as_str().map(str::to_owned)),
             summary_meta,
             event_text: format!(
                 "{} {}",
@@ -2187,20 +2180,12 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
-            std::iter::once(MenuItem::new(
-                MeetingInfo,
-                "editor/Calendar04Icon.svg",
-                crate::i18n::t("Meeting info", cx),
-            ))
-            .chain(self.regenerate_brief_row(cx).map(|disabled| {
+            vec![
                 MenuItem::new(
-                    RegenerateBrief,
-                    "editor/SparkleIcon.svg",
-                    crate::i18n::t("Regenerate brief", cx),
-                )
-                .disabled(disabled)
-            }))
-            .chain([
+                    MeetingInfo,
+                    "editor/Calendar04Icon.svg",
+                    crate::i18n::t("Meeting info", cx),
+                ),
                 MenuItem::new(
                     MoveTo,
                     "workspace/Folder01Icon.svg",
@@ -2211,8 +2196,7 @@ impl NoteView {
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
                 ),
-            ])
-            .collect(),
+            ],
             std::iter::once(
                 MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
@@ -2834,7 +2818,6 @@ impl NoteView {
             MenuAction::OpenWindow => cx.emit(NoteEvent::Request(OpenNote::Window(id))),
             MenuAction::FloatingPanel => cx.emit(NoteEvent::OpenFloatingPanel),
             MenuAction::VersionHistory => self.open_history(window, cx),
-            MenuAction::RegenerateBrief => self.regenerate_brief(cx),
             MenuAction::Delete => {
                 if self.versions.is_busy() {
                     self.message =
