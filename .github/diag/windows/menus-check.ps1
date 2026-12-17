@@ -119,6 +119,40 @@ function Menu-Check($name, $label, $item) {
   $row
 }
 function Close-Menu { Key 0x1B; Start-Sleep -Milliseconds 1200 }
+function Switch-Theme($theme) {
+  $flag = Join-Path ([IO.Path]::GetTempPath()) 'anarlog-diag-theme'
+  Set-Content -Path $flag -Value $theme -Encoding ascii
+  foreach ($i in 1..20) {
+    Start-Sleep -Milliseconds 200
+    if (-not (Test-Path $flag)) { break }
+  }
+  if (Test-Path $flag) { Check theme FAIL "did not process $theme" }
+  Start-Sleep -Seconds 2
+}
+function Check-Theme($name, $theme) {
+  Switch-Theme $theme
+  if (Menu-Check $name 'Weekly team sync' 'Duplicate') {
+    $p = @(Popup-Menus $script:proc.Id)[0]
+    if ($p) {
+      $r = [W]::Bounds($p)
+      $bmp = [System.Drawing.Bitmap]::FromFile((Join-Path $Out "$name.png"))
+      $brightness = @()
+      for ($x = $r.L + 7; $x -lt $r.R - 7; $x += 4) {
+        for ($y = $r.T + 7; $y -lt $r.B - 7; $y += 4) {
+          $brightness += $bmp.GetPixel($x, $y).GetBrightness()
+        }
+      }
+      $bmp.Dispose()
+      $value = ($brightness | Measure-Object -Average).Average
+      $ok = if ($theme -eq 'dark') { $value -lt 0.4 } else { $value -gt 0.65 }
+      $detail = "pid=$($script:proc.Id) theme=$theme mean=$value"
+      if ($ok) { Check "$name-pixels" PASS $detail } else { Check "$name-pixels" FAIL $detail }
+      Key 0x28
+      Shot "$name-highlight"
+    }
+    Close-Menu
+  } else { Check $name FAIL "menu unavailable" }
+}
 function Open-Page($page) {
   Front $script:main
   [W]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); Key 0x4B; [W]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
@@ -183,6 +217,10 @@ if (Menu-Check 'templates' 'Weekly team sync' 'Duplicate') {
     if ("$verdict" -like 'PASS*') { Check templates-live PASS ("$verdict".Substring(5)) } else { Check templates-live FAIL "$verdict" }
   } else { Close-Menu }
 }
+Check-Theme 'templates-light' 'light'
+Check-Theme 'templates-dark' 'dark'
+Check-Theme 'templates-light-again' 'light'
+Check-Theme 'templates-dark-again' 'dark'
 
 Open-Page 'Contacts'
 Shot 'contacts'
@@ -190,18 +228,19 @@ if (Menu-Check 'contacts' 'Northwind Traders' 'Delete Organization') { Close-Men
 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 3
 
-# Dark mode: the app follows the system theme; a Win32 popup menu keeps the classic light look.
 $personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 if (-not (Test-Path $personalize)) { New-Item -Path $personalize | Out-Null }
 Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 0 -Type DWord
-$proc = Launch 'dark' $false
+$proc = Launch 'dark' $true
 $main = Wait-Main $proc 90
 if ($main) {
   Start-Sleep -Seconds 10
   [void][W]::SetWindowPos($main, [IntPtr]::Zero, 40, 40, 1200, 800, 0x4)
   Start-Sleep -Seconds 2
   Open-Page 'Templates'
-  if (Menu-Check 'templates-dark' 'Weekly team sync' 'Duplicate') { Close-Menu }
+  if (Menu-Check 'templates-dark-system' 'Weekly team sync' 'Duplicate') { Close-Menu }
+  Check-Theme 'templates-dark-system-app-light' 'light'
+  Check-Theme 'templates-dark-system-app-dark' 'dark'
 } else { Check templates-dark SKIP 'no main window in dark mode' }
 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 

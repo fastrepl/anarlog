@@ -1,6 +1,3 @@
-# Diagnostic only (diag/native-menus-verify): builds the Windows desktop app from a control and a
-# candidate ref on the runner, with no secrets and no signing, runs each build and right-clicks
-# its context menus (fastrepl/anarlog#8871). Uploads only the diag artifacts.
 name: diag_windows_menus
 on:
   push:
@@ -9,18 +6,14 @@ on:
 permissions:
   contents: read
 env:
-  # The candidate build: #8871's head (fe373c2e0) plus the diag logging commit, on
-  # diag/native-menus-windows-candidate-2.
-  CANDIDATE_REF: 95548424ca3aa6717d616c1464375da8f77f71c8
-  # The control build: main f1f9030ee, the stack's base.
-  CONTROL_REF: f1f9030eebc18b3f337ae6b7aa8db6c41ac33c9c
+  CANDIDATE_REF: d543b548b4029d255c328472bc985111e2e837eb
 
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        side: [control, candidate]
+        side: [candidate]
     runs-on: windows-latest
     timeout-minutes: 150
     env:
@@ -29,15 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.side == 'control' && env.CONTROL_REF || env.CANDIDATE_REF }}
+          ref: ${{ env.CANDIDATE_REF }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .diag
           persist-credentials: false
           sparse-checkout: .github/diag
-      - name: Block telemetry
-        shell: pwsh
+      - shell: pwsh
         run: |
           $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
           $block = @('us.i.posthog.com','us.posthog.com','app.posthog.com','eu.i.posthog.com','i.posthog.com','us-assets.i.posthog.com','eu-assets.i.posthog.com')
@@ -66,3 +58,10 @@ jobs:
           name: diag-windows-menus-${{ matrix.side }}
           path: ${{ runner.temp }}/out
           retention-days: 3
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: staging
+          VITE_APP_URL: https://anarlog.so
+          VITE_API_URL: https://api.anarlog.so
+        run: cargo test --release --locked --target "$TARGET" --lib separator_does_not_shift_commands_or_reenable_disabled_rows
