@@ -527,12 +527,38 @@ impl RuntimeHandle {
     }
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
+        self.rename_session_with_editor(input, None)
+    }
+
+    pub fn rename_session_with_editor(
+        &self,
+        input: RenameSession,
+        active_summary: Option<DocumentId>,
+    ) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
-            services.executor.execute_transaction(vec![TransactionStatement {
-                sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
-                params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
-                expected_rows_affected: Some(1),
-            }]).await.map_err(map_write_error)?;
+            services.executor.execute_transaction(vec![
+                TransactionStatement {
+                    sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
+                    params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
+                    expected_rows_affected: Some(1),
+                },
+                TransactionStatement {
+                    sql: "UPDATE session_documents SET body = CASE WHEN ?1 = ''
+                            THEN json_remove(body, '$.content[0].content')
+                            ELSE json_replace(body, '$.content[0].content[0].text', ?1) END,
+                          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                          WHERE session_id = ?2 AND deleted_at IS NULL AND id IS NOT ?4
+                            AND kind IN ('summary', 'template_output') AND body_format = 'prosemirror_json'
+                            AND ?3 <> '' AND json_valid(body)
+                            AND json_extract(body, '$.content[0].type') = 'heading'
+                            AND json_extract(body, '$.content[0].attrs.level') = 1
+                            AND json_array_length(body, '$.content[0].content') = 1
+                            AND json_extract(body, '$.content[0].content[0].type') = 'text'
+                            AND json_extract(body, '$.content[0].content[0].text') = ?3".into(),
+                    params: vec![json!(input.title.trim()), json!(input.base.id), json!(input.base.title.trim()), json!(active_summary)],
+                    expected_rows_affected: None,
+                },
+            ]).await.map_err(map_write_error)?;
             load_session(&services, input.base.id).await
         })
     }

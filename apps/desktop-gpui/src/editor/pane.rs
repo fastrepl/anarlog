@@ -2686,6 +2686,10 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn load_failed(&self) -> bool {
+        matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
+    }
+
     fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {
         if !self.pending_composition_publish || self.read_only || self.is_remotely_deleted() {
             return;

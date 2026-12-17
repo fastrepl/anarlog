@@ -75,9 +75,12 @@ impl NoteWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let id = session.summary.id.clone();
+        let main = workspace
+            .upgrade()
+            .map(|workspace| workspace.read(cx).note().clone());
         let note = cx.new(|cx| {
             let mut note = NoteView::new(runtime.clone(), window, cx);
-            note.set_standalone();
+            note.set_standalone(main.as_ref(), cx);
             note
         });
         let toasts = crate::application::toasts::stack(cx);

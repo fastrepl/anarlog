@@ -641,6 +641,13 @@ impl TextInput {
     ) {
         let index = if self.buffer.text.is_empty() {
             0
+        } else if self.multiline
+            && let Some((range, _, line)) = self.rows.last()
+        {
+            let rows = wrapped_visual_rows(line);
+            let (index, _) =
+                hit_test_visual_row(line, &rows[rows.len() - 1], rows.len(), pixel_width);
+            (range.start + index).min(self.buffer.text.len())
         } else if let Some((_, line)) = &self.layout {
             line.closest_index_for_x(pixel_width.max(px(0.)))
                 .min(self.buffer.text.len())
