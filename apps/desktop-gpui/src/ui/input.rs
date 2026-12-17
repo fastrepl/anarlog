@@ -713,7 +713,7 @@ impl TextInput {
             return false;
         }
         let accepted = (!self.secret || text.is_ascii())
-            && if self.multiline {
+            && if self.multiline && !self.breadcrumb {
                 self.buffer.replace_mode(range, text, None, true)
             } else {
                 self.buffer.replace(range, text, None)
@@ -747,11 +747,16 @@ impl TextInput {
                     cx.stop_propagation();
                     return;
                 }
-                "up" if has_registered_editor_bridge(window, cx) => {
+                "up" if has_registered_editor_bridge(window, cx)
+                    && self.vertical_target(true).is_none() =>
+                {
                     cx.stop_propagation();
                     return;
                 }
-                "down" if has_registered_editor_bridge(window, cx) => {
+                "down"
+                    if has_registered_editor_bridge(window, cx)
+                        && self.vertical_target(false).is_none() =>
+                {
                     let pixel_x = self.cursor_pixel_x();
                     if dispatch_title_to_editor(
                         window,
@@ -811,7 +816,7 @@ impl TextInput {
             self.preferred_x = None;
         }
         match event.keystroke.key.as_str() {
-            "enter" if self.multiline && !modifiers.secondary(cx) => {
+            "enter" if self.multiline && !self.breadcrumb && !modifiers.secondary(cx) => {
                 self.replace_text_in_range(None, "\n", window, cx)
             }
             "enter" => cx.emit(InputEvent::Submitted),
@@ -1231,7 +1236,7 @@ impl EntityInputHandler for TextInput {
             range,
             text,
             Some(selected.unwrap_or(end..end)),
-            self.multiline,
+            self.multiline && !self.breadcrumb,
         );
         self.changed(accepted, cx);
     }
@@ -1347,7 +1352,7 @@ impl Render for TextInput {
             }))
             .role(if self.secret {
                 Role::PasswordInput
-            } else if self.multiline {
+            } else if self.multiline && !self.breadcrumb {
                 Role::MultilineTextInput
             } else {
                 Role::TextInput
@@ -1819,7 +1824,7 @@ impl TextInput {
         let target_x = *self.preferred_x.get_or_insert(cur_x);
         if up {
             if cur_flat_ix == 0 {
-                return Some((0, false));
+                return (!self.editor_keys).then_some((0, false));
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix - 1];
             let (range, _, line) = &self.rows[target_source_ix];
@@ -1831,7 +1836,7 @@ impl TextInput {
             ))
         } else {
             if cur_flat_ix + 1 >= flat.len() {
-                return Some((self.buffer.text.len(), false));
+                return (!self.editor_keys).then_some((self.buffer.text.len(), false));
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix + 1];
             let (range, _, line) = &self.rows[target_source_ix];

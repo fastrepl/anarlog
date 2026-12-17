@@ -38,6 +38,9 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     let title = tree.root().items(Role::TextInput)[0];
     assert_eq!(title.value(), Some("Weekly product sync"));
     assert_eq!(title.raw().placeholder(), Some("Untitled"));
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(title.raw().bounds().unwrap().y0 >= more.y1);
+    tree.find(Role::Link, "Maya Chen");
 
     let editor = tree.root().items(Role::MultilineTextInput)[0];
     assert_eq!(editor.id, tree.focus, "{}", tree.outline());
@@ -1007,6 +1010,18 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .unwrap();
     drag(center(search), below);
     assert_eq!(window.borrow().moves, 2);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let tree = app.tree();
+    let title = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    drag(center(title), below);
+    assert_eq!(window.borrow().moves, 2);
+    drag(gpui::point(center(title).x, center(more).y), below);
+    assert_eq!(window.borrow().moves, 3);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -1282,12 +1297,34 @@ fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
 }
 
 #[test]
+fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let tree = app.tree();
+    let event = tree.find(Role::Button, "Hiring debrief");
+    assert!(
+        event.raw().bounds().unwrap().y0
+            > tree.find(Role::Button, "More").raw().bounds().unwrap().y1
+    );
+    app.press(event.id);
+    app.tree().find(Role::Group, "Meeting info");
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
     let tree = app.tree();
     let views = tree.find(Role::TabList, "Session note views");
     let tabs = views.items(Role::Tab);
+    assert!(tree.try_find(Role::TextInput, "Session title").is_none());
+    let editor = tree.root().items(Role::MultilineTextInput)[0];
+    assert_eq!(
+        editor.value().unwrap().matches("Design critique").count(),
+        1
+    );
+    tree.find(Role::Link, "Maya Chen");
+    tree.find(Role::Link, "Priya Patel");
     assert!(tabs.len() > 1, "{}", views.outline());
     assert_eq!(
         tabs.iter()
@@ -1295,9 +1332,19 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
             .count(),
         1
     );
-    let memos = views.find(Role::Tab, "Memos").id;
-    app.press(memos);
+    app.press(views.find(Role::Tab, "Transcript").id);
+    let transcript = app.tree();
+    assert_eq!(
+        transcript.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
+    transcript.find(Role::Link, "Maya Chen");
+    app.press(transcript.find(Role::Tab, "Memos").id);
     let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
     assert_eq!(
         tree.find(Role::TabList, "Session note views")
             .find(Role::Tab, "Memos")
@@ -1934,6 +1981,13 @@ fn a_standalone_note_window_locks_with_the_app() {
         "{}",
         app.window_tree(note).outline()
     );
+    let tree = app.window_tree(note);
+    let bounds = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(bounds.y0 >= tree.find(Role::Button, "More").raw().bounds().unwrap().y1);
 
     app.app.update(lock::main_hidden);
     app.settle();

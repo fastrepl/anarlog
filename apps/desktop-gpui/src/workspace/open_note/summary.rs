@@ -1556,7 +1556,6 @@ impl NoteView {
         document: Option<&DocumentId>,
         has_content: bool,
         unwritten: bool,
-        title: &str,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1571,7 +1570,7 @@ impl NoteView {
                 Slot::Failed(failed) => {
                     return Some(self.enhance_error(failed.error.clone(), colors, cx));
                 }
-                Slot::Running(job) => return Some(self.streaming(job, title, colors, cx)),
+                Slot::Running(job) => return Some(self.streaming(job, colors, cx)),
                 Slot::Claiming { .. } | Slot::Deferred { .. } => {}
             }
         }
@@ -1785,13 +1784,7 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn streaming(
-        &self,
-        job: &ActiveSummaryJob,
-        title: &str,
-        colors: Theme,
-        cx: &gpui::App,
-    ) -> AnyElement {
+    fn streaming(&self, job: &ActiveSummaryJob, colors: Theme, cx: &gpui::App) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
         let frame = div().px_3().pt_2();
         if job.text.trim().is_empty() {
@@ -1852,27 +1845,6 @@ impl NoteView {
         let body = frame
             .pb(px(96.))
             .debug_selector(|| "summary-streaming".into())
-            .child(
-                div()
-                    .mb_4()
-                    .min_h(px(30.))
-                    .text_size(px(24.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::BOLD)
-                    .map(|view| {
-                        if title.trim().is_empty() {
-                            view.child(pulse(
-                                div()
-                                    .text_color(colors.muted_foreground.opacity(0.6))
-                                    .child(crate::i18n::t("Generating title...", cx)),
-                                "summary-title",
-                            ))
-                        } else {
-                            view.text_color(colors.foreground)
-                                .child(SharedString::from(title.trim().to_owned()))
-                        }
-                    }),
-            )
             .children(
                 markdown_blocks(&job.text)
                     .into_iter()

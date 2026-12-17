@@ -747,7 +747,7 @@ pub fn render_row(
     let font_size = if rule {
         1.
     } else if title {
-        24.
+        28.
     } else if row.kind == "heading" {
         match row.level {
             1 => 20.,
@@ -867,7 +867,7 @@ pub fn render_row(
     let line_height = if rule {
         1.
     } else if title {
-        30.
+        35.
     } else if row.kind == "heading" {
         match row.level {
             1 => 28.,
@@ -1021,7 +1021,7 @@ pub fn render_row(
             ),
             _ if title => view
                 .pt(px(4.))
-                .pb(px(19.))
+                .pb(px(3.))
                 .pl(px(inset + indent))
                 .pr(px(inset)),
             _ => view
