@@ -98,7 +98,7 @@ pub struct WorkspaceView {
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: bool,
     ready: bool,
-    pub(super) picker_open: bool,
+    pub(crate) picker_open: bool,
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,

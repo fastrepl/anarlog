@@ -1417,6 +1417,33 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
 }
 
 #[test]
+fn the_note_picker_blocks_docked_chat_actions() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let close = app
+        .tree()
+        .find(Role::Button, "Close chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    }]);
+    app.tree().find(Role::Dialog, "Search notes and pages...");
+    app.click(center(close));
+    app.tree().find(Role::Complementary, "Chat");
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));

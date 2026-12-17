@@ -325,13 +325,13 @@ impl ApplicationView {
         };
         let chat_view = workspace.chat().clone();
         let chat = crate::chat::reserved_width(&chat_view, window, cx);
+        let leading_width = button_width(start.len());
         let trailing = button_width(end.len());
-        let room = f32::from(window.viewport_size().width)
-            - button_width(start.len())
-            - trailing.max(chat);
+        let room = f32::from(window.viewport_size().width) - leading_width - trailing.max(chat);
         let compact = room < if DRAWS_MENUS { 550. } else { 360. };
         let route = workspace.current_route();
         let note_bar = leading.is_some() && matches!(route, Route::Session(_));
+        let picker_open = note_bar && workspace.picker_open;
         let actions = if let Route::Session(id) = route
             && leading.is_some()
         {
@@ -462,6 +462,18 @@ impl ApplicationView {
             .when(pad_end, |bar| bar.pr_1())
             .when(!end.is_empty(), |bar| {
                 bar.child(self.window_button_group(end, window, cx))
+            })
+            .when(picker_open, |bar| {
+                bar.relative().child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .h_full()
+                        .left(px(leading_width))
+                        .right(px(trailing))
+                        .occlude()
+                        .bg(gpui::black().opacity(0.2)),
+                )
             });
         Some(bar)
     }
