@@ -4,8 +4,10 @@ import {
   MARKETING_PLAN_TIERS,
   type MarketingPlanData,
   type MarketingPlanPrice,
+  type PlanFeature,
   PlanFeatureList,
 } from "@anlg/pricing";
+import { CaretDown } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
 export function PricingSection({
@@ -74,7 +76,11 @@ function PricingCard({ plan }: { plan: MarketingPlanData }) {
       </div>
 
       <div className="mt-5">
-        <PlanFeatureList features={visibleFeatures} dense />
+        {plan.id === "pro" ? (
+          <ProFeatures features={visibleFeatures} />
+        ) : (
+          <PlanFeatureList features={visibleFeatures} dense />
+        )}
       </div>
 
       <div className="mt-auto pt-6">
@@ -91,6 +97,62 @@ function PricingCard({ plan }: { plan: MarketingPlanData }) {
         </Link>
       </div>
     </article>
+  );
+}
+
+function ProFeatures({ features }: { features: PlanFeature[] }) {
+  const groups: Record<string, PlanFeature[]> = {
+    "AI & dictation": [],
+    "Sync & sharing": [],
+    Team: [],
+  };
+  const included = [];
+  for (const feature of features) {
+    switch (feature.label) {
+      case "Everything in Free":
+        included.push(feature);
+        break;
+      case "Cloud sync (unlimited devices)":
+      case "End-to-end encryption (E2EE)":
+      case "Share individual notes":
+      case "Integrations and personal automations":
+      case "Folder sharing with access controls":
+        groups["Sync & sharing"].push(feature);
+        break;
+      case "Shared workspaces and notes":
+      case "Members, roles, and invitations":
+      case "Centralized per-seat billing":
+      case "Shared team folders":
+      case "Shared team templates":
+      case "Shared team automations":
+        groups.Team.push(feature);
+        break;
+      default:
+        groups["AI & dictation"].push(feature);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <PlanFeatureList features={included} dense />
+      <div className="border-color-subtle divide-y divide-[var(--color-border-subtle)] border-y">
+        {Object.entries(groups).map(([title, items], index) => (
+          <details key={title} open={index === 0} className="group">
+            <summary className="text-fg flex cursor-pointer items-center justify-between py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+              {title}
+              <CaretDown
+                aria-hidden="true"
+                size={14}
+                className="transition-transform group-open:rotate-180"
+              />
+            </summary>
+            <div className="pb-3">
+              <PlanFeatureList features={items} dense />
+            </div>
+          </details>
+        ))}
+      </div>
+    </div>
   );
 }
 
