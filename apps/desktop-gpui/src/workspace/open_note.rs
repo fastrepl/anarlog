@@ -5815,10 +5815,22 @@ mod tests {
     fn native_memo_copy_does_not_read_a_different_note(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = summary_fixture(cx, "New note", &["summary"]);
         fixture.note.update(cx, |note, cx| {
+            let session = &fixture.open.summary.id;
             note.view = Some(NoteTab::Memos);
             note.details.memo = ("Private memo".into(), "markdown".into());
+            note.choose_native_tab_menu(session, TabMenu::Memo, "Copy", cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("Private memo".into())
+            );
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("unchanged".into()));
             note.choose_native_tab_menu(&SessionId("previous".into()), TabMenu::Memo, "Copy", cx);
+            crate::application::lock::install_for_test(
+                fixture.runtime.clone(),
+                [session.clone()].into(),
+                cx,
+            );
+            note.choose_native_tab_menu(session, TabMenu::Memo, "Copy", cx);
             assert_eq!(
                 cx.read_from_clipboard().and_then(|item| item.text()),
                 Some("unchanged".into())

@@ -4606,10 +4606,19 @@ mod tests {
     #[gpui::test]
     fn transcript_copy_from_an_open_menu_stops_when_the_note_locks(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, _) = editing(cx);
+        view.update(cx, |view, cx| view.set_edit_mode(false, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update(cx, |view, cx| {
+            assert!(view.text_selection.select_all());
+            view.text_menu_action(true, 0, cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("Hello there.".into())
+            );
             cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
             lock::install_for_test(runtime.clone(), [view.session.clone()].into(), cx);
             view.choose_tab_action(TabAction::Copy, cx);
+            view.text_menu_action(true, 0, cx);
             assert_eq!(
                 cx.read_from_clipboard().and_then(|item| item.text()),
                 Some("unchanged".into())
