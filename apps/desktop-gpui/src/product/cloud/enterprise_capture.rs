@@ -1,8 +1,3 @@
-//! Shipping's enterprise capture delivery (`enterprise-capture/{lifecycle,sync,client,store}`):
-//! every 15 seconds, shared workspaces with the `enterprise.capture` capability pull captured
-//! sessions from the enterprise server, apply them locally, acknowledge them, and queue the
-//! finished meetings for their meeting-completed automations.
-
 use std::time::Duration;
 
 use desktop_runtime::{Result, ServiceError, Services, SessionId};
@@ -17,7 +12,6 @@ const MAX_PAGES_PER_SYNC: usize = 100;
 const MAX_PAGE_BYTES: usize = 24 * 1024 * 1024;
 const PAGE_LIMIT: u32 = 10;
 
-/// `VITE_ENTERPRISE_API_URL`; without it there is no enterprise delivery.
 pub fn server() -> Option<Url> {
     std::env::var("VITE_ENTERPRISE_API_URL")
         .ok()
@@ -27,15 +21,12 @@ pub fn server() -> Option<Url> {
         .ok()
 }
 
-/// A finished captured meeting whose automations have not run yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Completion {
     pub source_id: String,
     pub session: SessionId,
 }
 
-/// One poll's result: the meetings to complete, and the first failure, which shipping reports
-/// only after dispatching what it could.
 #[derive(Debug, Default)]
 pub struct Delivery {
     pub completions: Vec<Completion>,
@@ -73,7 +64,6 @@ fn nonempty(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }
 
-/// `parseDeliveryItem`.
 fn item(value: &Value) -> Result<Item> {
     let envelope = &value["envelope"];
     if !envelope.is_object()
@@ -125,7 +115,6 @@ fn item(value: &Value) -> Result<Item> {
     })
 }
 
-/// `parseDeliveryPage`: items, the next cursor and whether more remain.
 fn page(value: &Value) -> Result<(Vec<Item>, i64, bool)> {
     let items = value["items"]
         .as_array()
@@ -161,7 +150,6 @@ struct Context<'a> {
 }
 
 impl Core {
-    /// `client.ts`'s `request`: bearer auth, a 30-second limit and a 24 MiB bounded body.
     async fn capture_request(
         &self,
         lease: &AuthLease,
@@ -251,7 +239,6 @@ impl Core {
         Ok(())
     }
 
-    /// `syncEnterpriseWorkspace`.
     async fn sync_capture_workspace(
         &self,
         context: &Context<'_>,
@@ -412,7 +399,6 @@ async fn query(services: &Services, sql: &str, params: Vec<Value>) -> Result<Vec
         .map_err(failure)
 }
 
-/// `applySessionIngest`: `true` when applied (or already applied), `false` when rejected.
 async fn apply(services: &Services, workspace: &str, envelope: &Value) -> Result<bool> {
     let Ok(envelope) = serde_json::from_value(envelope.clone()) else {
         tracing::warn!(%workspace, "rejected malformed session ingest envelope");
@@ -430,8 +416,6 @@ async fn apply(services: &Services, workspace: &str, envelope: &Value) -> Result
     }
 }
 
-/// `recordAppliedDelivery` / `recordRejectedDelivery`: the cursor, a receipt to acknowledge,
-/// and for an applied finished meeting, its completion.
 async fn record(
     services: &Services,
     key: (&str, &str, &str),
@@ -500,8 +484,6 @@ async fn mark_acknowledged(
 }
 
 impl CloudServices {
-    /// One poll of every eligible workspace; the host runs the completions' automations and
-    /// then calls `complete_capture`.
     pub fn deliver_captures(&self, server: Url) -> BoxFuture<'static, Result<Delivery>> {
         let this = self.clone();
         Box::pin(async move {
@@ -519,7 +501,6 @@ impl CloudServices {
         })
     }
 
-    /// `markCompletionDispatched`.
     pub fn complete_capture(&self, source_id: String) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {

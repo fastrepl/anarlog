@@ -1,5 +1,3 @@
-//! Conservative identity matching for named voiceprints.
-
 pub const MIN_UNIQUE_SCORE: f32 = 0.62;
 pub const MIN_UNIQUE_MARGIN: f32 = 0.08;
 
@@ -136,10 +134,6 @@ fn is_unique_best(best: f32, second: f32, min_score: f32, min_margin: f32) -> bo
     best >= min_score && (second.is_infinite() || best - second >= min_margin)
 }
 
-/// When a channel holds exactly as many speakers as there are people who could
-/// be on it, and every speaker but one and every person but one is already
-/// paired, the last speaker is the last person. The count must match exactly:
-/// a no-show or an uninvited guest breaks the inference, so nothing is guessed.
 pub fn complete_by_elimination(
     speakers: &[VoiceprintSpeakerKey],
     people: &[String],
@@ -331,12 +325,10 @@ mod tests {
     fn elimination_refuses_when_speaker_and_participant_counts_differ() {
         let people = ["ada".to_string(), "bob".to_string()];
 
-        // A no-show: two invited, one spoke.
         assert_eq!(
             complete_by_elimination(&[speaker(1, 0)], &people, &[], &[]),
             None
         );
-        // An uninvited guest: two invited, three spoke, one already named.
         assert_eq!(
             complete_by_elimination(
                 &[speaker(1, 0), speaker(1, 1), speaker(1, 2)],

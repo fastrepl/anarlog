@@ -114,9 +114,7 @@ export function prepareShareRoutePrivacy() {
           SHARE_TOKEN_STORAGE_KEY,
           JSON.stringify(inMemoryToken),
         );
-      } catch {
-        // The in-memory copy still supports the current page when storage is unavailable.
-      }
+      } catch {}
     } else {
       inMemoryToken = readStoredToken(tokenPathname);
     }
@@ -153,9 +151,7 @@ export function retainShareRouteToken(pathname: string, token: string) {
       SHARE_TOKEN_STORAGE_KEY,
       JSON.stringify(inMemoryToken),
     );
-  } catch {
-    // The in-memory copy still supports the current page when storage is unavailable.
-  }
+  } catch {}
   return true;
 }
 
@@ -182,9 +178,7 @@ export function clearPersistedShareRouteToken(pathname: string) {
     if (stored?.pathname === tokenPathname) {
       window.sessionStorage.removeItem(SHARE_TOKEN_STORAGE_KEY);
     }
-  } catch {
-    // Storage cleanup is best-effort.
-  }
+  } catch {}
 }
 
 function readStoredToken(pathname: string) {

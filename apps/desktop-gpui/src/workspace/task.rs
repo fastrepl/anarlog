@@ -1,6 +1,3 @@
-//! Shipping's Task tab (`task/*`): the GitHub issues and pull requests linked from a note,
-//! opened by clicking their chips (`editor-bridge/app-link-view.tsx`).
-
 use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::{Result, RuntimeHandle, ServiceError};
@@ -77,7 +74,6 @@ impl Resource {
     }
 }
 
-/// The tab for these resources; equal lists are the same tab, like `openTaskTab`.
 pub fn route(resources: &[Resource]) -> Route {
     Route::Task(
         resources
@@ -93,8 +89,6 @@ pub fn resources(route: &str) -> Vec<Resource> {
     route.split(' ').filter_map(Resource::parse).collect()
 }
 
-/// `collectSiblingResources`: the GitHub issues and PRs in the clicked chip's list item, or
-/// in the whole note outside lists. Empty unless the clicked chip is one of them.
 pub fn sibling_resources(document: &Document, position: usize, clicked: &Value) -> Vec<Resource> {
     if Resource::from_app_link(&clicked["attrs"]).is_none() {
         return Vec::new();
@@ -195,12 +189,10 @@ impl Comment {
     }
 }
 
-/// The public GitHub REST API (`plugin-todo`'s unauthenticated client).
 pub trait Github: Send + Sync {
     fn get(&self, path: String) -> BoxFuture<'static, Result<Value>>;
 }
 
-/// Replaces the public GitHub API (tests and screenshots).
 #[derive(Clone)]
 pub struct GithubOverride(pub Arc<dyn Github>);
 
@@ -216,7 +208,7 @@ struct PublicGithub(RuntimeHandle);
 
 impl Github for PublicGithub {
     fn get(&self, path: String) -> BoxFuture<'static, Result<Value>> {
-        let reply = self.0.service(move |_| async move {
+        let reply = self.0.abandonable_service(move |_| async move {
             let failed = |error: reqwest::Error| ServiceError::Failed(error.to_string().into());
             let response = reqwest::Client::new()
                 .get(format!("https://api.github.com{path}"))
@@ -237,7 +229,6 @@ impl Github for PublicGithub {
     }
 }
 
-/// `searchGitHubRepos`: up to six `owner/repo` names; failures read as no results.
 pub async fn search_repositories(github: Arc<dyn Github>, query: String) -> Vec<String> {
     let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
     github
@@ -257,7 +248,6 @@ enum Load {
     Ready(Issue, Option<Vec<Comment>>),
 }
 
-/// `TabContentTask`.
 pub struct TaskView {
     resources: Vec<Resource>,
     details: HashMap<Resource, Load>,
@@ -338,7 +328,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Parses `#rrggbb` label colors with an alpha byte, as shipping's inline styles do.
 fn label_color(hex: &str, alpha: u8) -> Hsla {
     let value = u32::from_str_radix(hex, 16).unwrap_or(0x525252);
     gpui::rgba((value << 8) | alpha as u32).into()
@@ -375,7 +364,6 @@ impl TaskView {
     }
 
     fn badge(issue: &Issue, cx: &App) -> Div {
-        // Tailwind's purple/red/green 100 and 700.
         let (label, background, foreground, path) = if issue.pull && issue.merged {
             ("Merged", 0xf3e8ff, 0x8200db, "product/GitMergeIcon.svg")
         } else if issue.closed {
@@ -650,7 +638,6 @@ impl TaskView {
 }
 
 impl TaskView {
-    /// The section nearest the top of the scroll area, as shipping's scroll listener picks it.
     fn track_active(&mut self, cx: &mut Context<Self>) {
         let top = self.scroll.bounds().top();
         let active = (0..self.resources.len())
@@ -707,7 +694,6 @@ impl Render for TaskView {
                         ))
                 }))
         });
-        // The nav sits beside the scroll area, where shipping keeps it with `sticky top-0`.
         div()
             .size_full()
             .flex()
@@ -758,7 +744,6 @@ mod tests {
             ]},
         ]});
         let document = Document::parse(body.to_string().into()).unwrap();
-        // Inside the first list item: doc > bulletList > listItem > paragraph, after "Fix ".
         let position = 3 + 3 + 4;
         let found = sibling_resources(&document, position, &chip("issue", 2));
         assert_eq!(
@@ -769,7 +754,6 @@ mod tests {
             unreachable!()
         };
         assert_eq!(resources(&key), found);
-        // Outside a list, every issue and PR chip in the note.
         assert_eq!(sibling_resources(&document, 1, &chip("issue", 1)).len(), 4);
         assert!(sibling_resources(&document, position, &chip("commit", 4)).is_empty());
     }

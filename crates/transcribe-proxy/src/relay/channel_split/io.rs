@@ -29,8 +29,6 @@ enum GatedUpstreamState {
     Ready,
 }
 
-/// Upstream sink that explicitly transitions from `WaitingForReady` (bounded FIFO queue)
-/// to `Ready` once the upstream acknowledges readiness.
 pub(super) struct GatedUpstream {
     inner: UpstreamSender,
     state: GatedUpstreamState,

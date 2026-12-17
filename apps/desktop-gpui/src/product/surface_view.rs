@@ -110,11 +110,6 @@ impl SurfaceView {
         }
     }
 
-    /// The signed-in Teams and Sync pages draw their own title, like shipping's pages.
-    pub fn titled(&self) -> bool {
-        matches!(self.mounted, Mounted::Teams(_) | Mounted::Sync(_))
-    }
-
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         match &self.mounted {
             Mounted::Teams(view) => view.read(cx).has_unsaved(),
@@ -126,10 +121,17 @@ impl SurfaceView {
         }
     }
 
-    /// Expands Integrations' Advanced group; other surfaces have none.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
-        if let Mounted::Developers(view) = &self.mounted {
-            view.update(cx, |view, cx| view.open_advanced(cx));
+        match &self.mounted {
+            Mounted::Developers(view) => view.update(cx, |view, cx| view.open_advanced(cx)),
+            Mounted::Teams(view) => view.update(cx, |view, cx| view.open_advanced(cx)),
+            _ => {}
+        }
+    }
+
+    pub fn select_workspace(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        if let Mounted::Teams(view) = &self.mounted {
+            view.update(cx, |view, cx| view.select_workspace(id, cx));
         }
     }
 
@@ -145,11 +147,9 @@ impl SurfaceView {
 
     pub fn change_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         match &self.mounted {
-            // These follow the app-wide account, not the pane's scope.
             Mounted::Teams(_) | Mounted::Sync(_) => {}
             Mounted::Cloud(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
             Mounted::Local(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
-            // The page follows the app-wide account itself.
             Mounted::Developers(_) => {}
             Mounted::Generic(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
         }

@@ -36,8 +36,6 @@ impl RestartTracker {
         }
     }
 
-    /// Records a restart and returns whether the budget still allows it.
-    /// `true` = within budget, `false` = meltdown threshold exceeded.
     pub fn record_restart(&mut self, budget: &RestartBudget) -> bool {
         let now = Instant::now();
         if now.duration_since(self.window_start) > budget.max_window {
@@ -48,7 +46,6 @@ impl RestartTracker {
         self.count <= budget.max_restarts
     }
 
-    /// Resets the counter if quiet for longer than `budget.reset_after`.
     pub fn maybe_reset(&mut self, budget: &RestartBudget) {
         if let Some(reset_after) = budget.reset_after {
             let now = Instant::now();

@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "utoipa")]
 use utoipa::ToSchema;
 
-// === Enums ===
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -47,8 +45,6 @@ pub enum MessageListVisibility {
     Unknown,
 }
 
-// === Request types ===
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct ListMessagesRequest {
@@ -73,8 +69,6 @@ pub struct GetMessageRequest {
     #[serde(default)]
     pub metadata_headers: Option<Vec<String>>,
 }
-
-// === Response types ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -206,8 +200,6 @@ pub struct Attachment {
     pub data: Option<String>,
 }
 
-// === Profile ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -220,8 +212,6 @@ pub struct Profile {
     #[serde(default)]
     pub history_id: Option<String>,
 }
-
-// === Thread types ===
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -283,8 +273,6 @@ pub struct GetThreadRequest {
     #[serde(default)]
     pub metadata_headers: Option<Vec<String>>,
 }
-
-// === History types (incremental sync) ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]

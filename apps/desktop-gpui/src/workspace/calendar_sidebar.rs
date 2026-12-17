@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -12,8 +11,8 @@ use futures::{
 };
 use gpui::{
     Animation, AnimationExt, App, Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Transformation, Window,
-    anchored, deferred, div, img, percentage, prelude::*, px, radians, rgb, svg,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Transformation, Window, div,
+    img, percentage, prelude::*, px, radians, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +22,9 @@ use super::{
         Accounts, AppleAccess, CalendarAccounts, CalendarSync, Connection, Flow, SyncStatus,
     },
     mutations::{statement, transaction},
-    resource_list::{dialog_button, glass_dialog, modal},
+    resource_list::{
+        MenuItem, dialog_button, drawn_context_menu, glass_dialog, modal, native_context_menu,
+    },
 };
 use crate::product::local::calendar::CalendarSyncIssue;
 use crate::ui::a11y::Accessible;
@@ -31,7 +32,6 @@ use crate::ui::theme::{Theme, radius, theme};
 
 pub enum CalendarSidebarEvent {
     Back,
-    /// Account services are unavailable here; the product Calendar screen explains why.
     Connect,
 }
 
@@ -59,7 +59,6 @@ impl Provider {
         }
     }
 
-    /// Apple Calendar is read through EventKit; the others are cloud account integrations.
     fn cloud(self) -> bool {
         self != Self::Apple
     }
@@ -87,7 +86,6 @@ pub struct CalendarRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CalendarGroup {
     pub source: Arc<str>,
-    /// The account the group's calendars came from, when known.
     pub connection: Arc<str>,
     pub calendars: Vec<CalendarRow>,
     pub issue: Option<CalendarSyncIssue>,
@@ -95,13 +93,10 @@ pub struct CalendarGroup {
 
 const SUBSCRIBED: &str = "Subscribed Calendars";
 
-/// Groups a provider's calendars by account/source like the shipping sidebar.
 pub fn groups(provider: Provider, rows: &[CalendarRow]) -> Vec<CalendarGroup> {
     groups_with_issues(provider, rows, &[], &BTreeMap::new())
 }
 
-/// Groups a provider's calendars by account/source and attaches per-connection sync issues,
-/// matching shipping's `useOAuthCalendarSelection`.
 pub fn groups_with_issues(
     provider: Provider,
     rows: &[CalendarRow],
@@ -254,7 +249,6 @@ pub fn rows(values: &[Value]) -> Vec<CalendarRow> {
         .collect()
 }
 
-/// Mirrors the shipping toggle: disabling a calendar also tombstones its stored events.
 pub fn set_enabled(runtime: &RuntimeHandle, id: Arc<str>, enabled: bool) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -279,100 +273,9 @@ pub fn set_enabled(runtime: &RuntimeHandle, id: Arc<str>, enabled: bool) -> Resu
     })
 }
 
-/// One row of an in-app context menu.
-#[derive(Clone)]
-pub struct MenuItem {
-    label: SharedString,
-    disabled: bool,
-    separator: bool,
-}
-
-impl MenuItem {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-            disabled: false,
-            separator: false,
-        }
-    }
-
-    pub fn after_separator(mut self) -> Self {
-        self.separator = true;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
-
-/// Stands in for shipping's native context menus, styled like the timeline's note menu.
-pub fn context_menu(
-    id: &'static str,
-    position: Point<Pixels>,
-    items: impl IntoIterator<Item = MenuItem>,
-    colors: Theme,
-    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    on_dismiss: impl Fn(&(), &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let on_select = Rc::new(on_select);
-    deferred(
-        anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
-                .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
-                .bg(colors.card)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
-                .occlude()
-                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
-                .children(items.into_iter().enumerate().map(|(index, item)| {
-                    let on_select = on_select.clone();
-                    div()
-                        .when(item.separator, |row| {
-                            row.child(div().my_1().h(px(1.)).bg(colors.border))
-                        })
-                        .child(
-                            div()
-                                .id(index)
-                                .a11y_menu_item(item.label.clone())
-                                .a11y_disabled(item.disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .map(|row| {
-                                    if item.disabled {
-                                        row.opacity(0.5)
-                                    } else {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_select(&index, window, cx)
-                                            })
-                                    }
-                                })
-                                .child(item.label),
-                        )
-                })),
-        ),
-    )
-    .with_priority(1)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 enum Menu {
     Provider(Provider),
-    /// A cloud account's Reconnect / Disconnect.
     Account(Provider, Arc<str>),
 }
 
@@ -380,14 +283,10 @@ pub struct CalendarSidebar {
     runtime: RuntimeHandle,
     calendars: Arc<[CalendarRow]>,
     open: HashSet<Provider>,
-    /// Which accounts were connected when `open` was last reset; like the shipping
-    /// accordion, expansion returns to its defaults when that changes.
     open_key: Option<Vec<bool>>,
     pending: HashMap<Arc<str>, bool>,
     apple_access: AppleAccess,
-    /// The Calendar permission request is in flight (shipping `calendar.isPending`).
     apple_pending: bool,
-    /// The browser flow being opened (shipping `openingAction`).
     opening: Option<(Provider, Flow)>,
     menu: Option<(Point<Pixels>, Menu)>,
     permission_dialog: bool,
@@ -495,7 +394,6 @@ impl CalendarSidebar {
         .detach();
     }
 
-    /// Like shipping's `useConnections(isPaid)`, only paid accounts list their connections.
     fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
         if self.signed_in && crate::product::account::is_paid(cx) {
             self.sync.update(cx, |sync, cx| sync.refresh_accounts(cx));
@@ -525,7 +423,6 @@ impl CalendarSidebar {
         self.reset_open(cx);
     }
 
-    /// The provider's accounts, once the account list has loaded.
     fn connections(&self, provider: Provider, cx: &App) -> Option<Vec<Connection>> {
         match &self.sync.read(cx).accounts {
             Accounts::Ready(connections) => Some(
@@ -552,7 +449,6 @@ impl CalendarSidebar {
             .map(|provider| self.connected(*provider, cx))
             .collect::<Vec<_>>();
         if self.open_key.as_ref() != Some(&key) {
-            // Local providers and connected accounts start expanded.
             self.open = Provider::visible()
                 .iter()
                 .copied()
@@ -562,7 +458,6 @@ impl CalendarSidebar {
         }
     }
 
-    /// Shipping's `canAddAccount`: a paid, signed-in account whose list has loaded.
     fn can_add_account(&self, provider: Provider, cx: &App) -> bool {
         provider.cloud()
             && self.signed_in
@@ -580,7 +475,6 @@ impl CalendarSidebar {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    // Like shipping, events follow five seconds after the last toggle.
                     Ok(()) => this.sync.update(cx, |sync, cx| sync.schedule_debounced(cx)),
                     Err(error) => {
                         if this.pending.get(&id) == Some(&enabled) {
@@ -603,8 +497,6 @@ impl CalendarSidebar {
         });
     }
 
-    /// Opens shipping's browser flow for a cloud account; connecting and reconnecting then
-    /// watch for the account to appear.
     fn start_flow(
         &mut self,
         provider: Provider,
@@ -645,8 +537,6 @@ impl CalendarSidebar {
         .detach();
     }
 
-    /// Shipping's `handleAppleConnect`: denied access explains how to turn it on, otherwise
-    /// the system asks.
     fn connect_apple(&mut self, cx: &mut Context<Self>) {
         if self.apple_pending {
             return;
@@ -781,10 +671,32 @@ impl CalendarSidebar {
             .hover(move |style| style.bg(colors.accent))
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, menu: Menu, cx: &mut Context<Self>) {
-        self.menu = Some((position, menu));
+    fn open_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: Menu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
+        let items = self.menu_items(&menu, cx);
+        let chosen = menu.clone();
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.choose(chosen, index, cx)
+        }) {
+            self.menu = Some((position, menu));
+        }
         cx.notify();
+    }
+
+    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<MenuItem> {
+        match menu {
+            Menu::Provider(provider) => self.provider_menu(*provider, cx),
+            Menu::Account(..) => vec![
+                MenuItem::new(crate::i18n::t("Reconnect", cx)),
+                MenuItem::new(crate::i18n::t("Disconnect", cx)),
+            ],
+        }
     }
 
     fn provider(&self, provider: Provider, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -831,8 +743,8 @@ impl CalendarSidebar {
                     .when(has_menu, |row| {
                         row.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                this.open_menu(event.position, Menu::Provider(provider), cx)
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                this.open_menu(event.position, Menu::Provider(provider), window, cx)
                             }),
                         )
                     })
@@ -927,10 +839,11 @@ impl CalendarSidebar {
                                         .text_color(colors.muted_foreground),
                                 )
                                 .on_click(cx.listener(
-                                    move |this, event: &gpui::ClickEvent, _, cx| {
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
                                         this.open_menu(
                                             event.position(),
                                             Menu::Provider(provider),
+                                            window,
                                             cx,
                                         )
                                     },
@@ -960,7 +873,6 @@ impl CalendarSidebar {
             })
     }
 
-    /// Shipping's underlined `text-xs` connect links.
     fn link(
         id: SharedString,
         label: impl Into<SharedString>,
@@ -978,7 +890,6 @@ impl CalendarSidebar {
             .items_center()
             .gap_1()
             .text_xs()
-            // The link sits in the accordion's text-sm line box.
             .line_height(px(20.))
             .underline()
             .text_color(color)
@@ -1015,7 +926,6 @@ impl CalendarSidebar {
                 ),
             );
         }
-        // Shipping gates connecting a cloud calendar on Pro (`PlanGate`).
         if !crate::product::account::is_pro(cx) {
             return content.child(
                 div().pt_1().pb_2().flex().child(
@@ -1170,8 +1080,6 @@ impl CalendarSidebar {
             )
     }
 
-    /// Shipping's `CalendarSelection`: calendars grouped by account, each account header with
-    /// its hover "…" menu, or the empty state with a refresh button.
     fn selection(
         &self,
         provider: Provider,
@@ -1181,7 +1089,6 @@ impl CalendarSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         if groups.is_empty() {
-            // Only cloud accounts show loading, as in shipping.
             let loading = provider.cloud() && self.sync.read(cx).status() == SyncStatus::Syncing;
             return div()
                 .px_4()
@@ -1357,10 +1264,11 @@ impl CalendarSidebar {
                     .hover(move |style| style.bg(colors.accent))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.open_menu(
                                 event.position,
                                 Menu::Account(provider, right_click.clone()),
+                                window,
                                 cx,
                             )
                         }),
@@ -1378,13 +1286,16 @@ impl CalendarSidebar {
                                     .size(px(16.))
                                     .text_color(colors.muted_foreground),
                             )
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                this.open_menu(
-                                    event.position(),
-                                    Menu::Account(provider, account.clone()),
-                                    cx,
-                                )
-                            }))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    this.open_menu(
+                                        event.position(),
+                                        Menu::Account(provider, account.clone()),
+                                        window,
+                                        cx,
+                                    )
+                                },
+                            ))
                     })
             })
     }
@@ -1429,7 +1340,7 @@ impl CalendarSidebar {
                             svg()
                                 .path("workspace/CheckIcon.svg")
                                 .size(px(12.))
-                                .text_color(colors.primary_foreground),
+                                .text_color(Theme::light().primary_foreground),
                         )
                     }),
             )
@@ -1444,7 +1355,6 @@ impl CalendarSidebar {
             )
     }
 
-    /// Shipping's `AppleCalendarPermissionDialog`.
     fn permission_dialog(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let colors = theme(window);
         let title = crate::i18n::t_resolved("Apple Calendar access is off", cx);
@@ -1549,7 +1459,6 @@ fn apple_authorized() -> bool {
     }
 }
 
-/// Shipping's `CircleNotch` spinner.
 fn spinner(size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path("chat/LoaderCircleIcon.svg")
@@ -1579,14 +1488,8 @@ impl Render for CalendarSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let menu = self.menu.clone().map(|(position, menu)| {
-            let items = match &menu {
-                Menu::Provider(provider) => self.provider_menu(*provider, cx),
-                Menu::Account(..) => vec![
-                    MenuItem::new(crate::i18n::t("Reconnect", cx)),
-                    MenuItem::new(crate::i18n::t("Disconnect", cx)),
-                ],
-            };
-            context_menu(
+            let items = self.menu_items(&menu, cx);
+            drawn_context_menu(
                 "calendar-sidebar-menu",
                 position,
                 items,
@@ -1735,7 +1638,6 @@ mod tests {
             CalendarSyncIssue::OutlookMailboxUnavailable,
         )]);
 
-        // Before discovery: creates an account group showing the issue.
         let before_discovery = groups_with_issues(
             Provider::Outlook,
             &[],
@@ -1749,7 +1651,6 @@ mod tests {
             Some(CalendarSyncIssue::OutlookMailboxUnavailable)
         );
 
-        // Single existing group for the connection attaches the issue even if source differs.
         let single = groups_with_issues(
             Provider::Outlook,
             &[row("cal-1", "outlook", "Alex Rivera", "conn-1")],
@@ -1763,7 +1664,6 @@ mod tests {
             Some(CalendarSyncIssue::OutlookMailboxUnavailable)
         );
 
-        // Multiple owner groups sharing a connection with no identity match split out the warning.
         let ambiguous = groups_with_issues(
             Provider::Outlook,
             &[
@@ -1789,7 +1689,6 @@ mod tests {
             ]
         );
 
-        // Two connections sharing a source name do not claim an orphan calendar.
         let shared_source = groups_with_issues(
             Provider::Outlook,
             &[

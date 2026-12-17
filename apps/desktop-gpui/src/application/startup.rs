@@ -1,8 +1,3 @@
-//! Shipping's `LongLoadGate`: while the library takes long to open, the main window says why
-//! (waiting for the app an update replaced, or migrating), and a database from a newer app
-//! shows "Anarlog needs an update". Notes shipping has yet to move from an older storage folder
-//! keep the library closed, and the window says where they are.
-
 use std::time::Duration;
 
 use anlg_desktop_identity::vault::UnfinishedMove;
@@ -21,7 +16,6 @@ use crate::{
     },
 };
 
-/// Shipping's `LONG_LOAD_SPLASH_DELAY_MS`.
 const DELAY: Duration = Duration::from_millis(400);
 const NEEDS_UPDATE: &str = "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up.";
 const SUPPORT_EMAIL: &str = "team@fastrepl.com";
@@ -84,7 +78,6 @@ struct Refusal {
     copy_text: String,
 }
 
-/// Follows the runtime's startup; observe [`StartupGate`] to redraw.
 pub fn install(runtime: &RuntimeHandle, cx: &mut App) {
     cx.set_global(StartupGate {
         notice: None,
@@ -201,8 +194,6 @@ fn refusal_for(notice: &Notice) -> Option<Refusal> {
     }
 }
 
-/// Startup refused the library and the window says why. Shipping exits then, so closing the
-/// window quits: a hidden process would answer the next launch without checking again.
 pub fn refused(cx: &App) -> bool {
     cx.try_global::<StartupGate>()
         .and_then(|gate| gate.notice.as_ref())
@@ -459,7 +450,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         .justify_center()
                                         .border_1()
                                         .border_color(if focus.quit.is_focused(window) {
-                                            colors.ring
+                                            colors.muted_foreground
                                         } else {
                                             colors.primary
                                         })
@@ -474,7 +465,14 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                             quit_focus.focus(window, cx);
                                             cx.stop_propagation();
                                         })
-                                        .on_click(|_, _, cx| cx.quit())
+                                        .on_click(|_, _, cx| {
+                                            std::thread::spawn(|| {
+                                                crate::telemetry::close_sentry(Duration::from_secs(
+                                                    2,
+                                                ))
+                                            });
+                                            cx.quit()
+                                        })
                                         .child(quit.text)
                                 }),
                         )

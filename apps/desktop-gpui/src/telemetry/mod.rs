@@ -1,5 +1,6 @@
 mod analytics;
 mod device;
+mod hang;
 mod reason;
 mod schema;
 mod sentry;
@@ -18,22 +19,20 @@ pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
     is_retryable, setup_reason,
 };
+#[cfg(test)]
+pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
-/// Consents turned off in this session, held until they are turned on again.
 static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
 static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
-/// Whether error reports follow usage data, as of the last applied settings snapshot.
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// Called first in `main`, so `app_start_ms` counts from process start.
 pub fn mark_process_start() {
     LazyLock::force(&PROCESS_START);
 }
 
-/// Milliseconds since `mark_process_start`.
 pub fn app_start_ms() -> u64 {
     PROCESS_START.elapsed().as_millis() as u64
 }
@@ -53,10 +52,6 @@ pub fn set_crash_reporting_enabled(enabled: bool) {
     sentry::refresh_session();
 }
 
-/// Called as a consent setting is written. Turning a consent off applies at once, before the
-/// settings watch reports the write, and holds until the consent is turned on again, so neither
-/// a snapshot read earlier nor a failed write can turn it back on. Error reports follow usage
-/// data while their own consent is at its default.
 pub fn consent_saving(key: &str, value: &Value) {
     let Some(enabled) = value.as_bool() else {
         return;
@@ -81,7 +76,6 @@ pub fn consent_saving(key: &str, value: &Value) {
     }
 }
 
-/// Applies the consent a settings snapshot stores, keeping revocations made in this session.
 pub fn apply_consent(snapshot: &Snapshot) {
     let telemetry_revoked = TELEMETRY_REVOKED.load(Ordering::SeqCst);
     let crash_follows_telemetry = snapshot
@@ -97,8 +91,6 @@ pub fn apply_consent(snapshot: &Snapshot) {
     );
 }
 
-/// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
-/// clears revocations an earlier test left behind.
 #[cfg(test)]
 pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -130,8 +122,6 @@ pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {
     (telemetry, crash)
 }
 
-/// Reads managed settings (fail-closed on any validation/read error) and existing local
-/// SQLite consent flags before `init_sentry` / `init_analytics`, without modifying or creating DB files.
 pub fn load_startup_consent(database: &Path) -> (bool, bool) {
     let managed = match database
         .parent()
@@ -271,8 +261,6 @@ pub fn init_analytics(channel: Option<Channel>, shipping_store: Option<Arc<Store
     report_distinct_id();
 }
 
-/// Gives Sentry the distinct id analytics now sends as, once analytics has started. Reading and
-/// handing it over under one lock keeps a report racing a newer one from handing over an older id.
 fn report_distinct_id() {
     static REPORTING: Mutex<()> = Mutex::new(());
     let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -302,18 +290,18 @@ pub fn capture_operational_error(
     sentry::capture_operational_error(operation, stage, error, provider, status_code, None);
 }
 
-/// Ends the release-health session and sends queued reports, waiting up to `timeout`.
+pub fn start_hang_detection(cx: &mut gpui::App) {
+    hang::start(cx);
+}
+
 pub fn close_sentry(timeout: Duration) {
     sentry::close(timeout);
 }
 
-/// Captures a Sentry event for a failure also reported to PostHog, while crash reporting is on,
-/// and returns its id for the event's `sentry_event_id` property. Takes codes, never error text.
 pub fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
     sentry::report_failure(event, failure_stage, error_code)
 }
 
-/// `capture_operational_error` tagged with a content-free `error.code` when one is known.
 pub fn capture_operational_error_with_code(
     operation: &'static str,
     stage: Option<&'static str>,
@@ -324,6 +312,17 @@ pub fn capture_operational_error_with_code(
     sentry::capture_operational_error(operation, stage, error, provider, None, error_code);
 }
 
+pub fn capture_operational_error_with_status_and_code(
+    operation: &'static str,
+    stage: Option<&'static str>,
+    error: &str,
+    provider: Option<&str>,
+    status_code: Option<u16>,
+    error_code: Option<&'static str>,
+) {
+    sentry::capture_operational_error(operation, stage, error, provider, status_code, error_code);
+}
+
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
     analytics::track(event, props);
 }
@@ -332,8 +331,6 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
-/// Attributes analytics to the locally signed-in account as soon as it is known, before the
-/// account and its plan load. Only whether the email is on a team domain is kept.
 pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
     analytics::set_account(user_id, email);
     report_distinct_id();
@@ -354,8 +351,6 @@ pub fn sync_settings_properties(snapshot: &Snapshot) {
     analytics::sync_settings_properties(snapshot);
 }
 
-/// Startup has restored the saved sign-in, or found none. Settings are sent from then on, so
-/// they reach the person the restored session belongs to.
 pub fn restore_identity_finished() {
     analytics::restore_identity_finished();
 }
@@ -364,12 +359,10 @@ pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
 }
 
-/// Whether `first_summary_viewed` can still be sent; cheap enough to check on every render.
 pub fn first_summary_viewed_pending() -> bool {
     analytics::first_summary_viewed_pending()
 }
 
-/// Sends `first_summary_viewed` once per install, skipping the onboarding demo note.
 pub fn track_first_summary_viewed(onboarding_demo: bool) {
     analytics::track_first_summary_viewed(onboarding_demo);
 }
@@ -432,8 +425,6 @@ mod tests {
         assert_eq!(consent_from_settings(&direct_override), (true, false));
     }
 
-    /// Onboarding no longer offers the usage-data switch, so a fresh install shares usage data
-    /// and error reports, without the API opt-out header, until Settings → Privacy turns it off.
     #[test]
     fn a_fresh_install_shares_usage_data_until_it_opts_out() {
         let _consent = consent_test_guard();

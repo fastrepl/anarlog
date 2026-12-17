@@ -9,8 +9,6 @@ use model_downloader::{
     DownloadStatus, DownloadableModel, Error, ModelDownloadManager, ModelDownloaderRuntime,
 };
 
-// --- test fixtures ---
-
 struct TestRuntime {
     temp_dir: Arc<tempfile::TempDir>,
     progress_log: Arc<Mutex<Vec<(String, model_downloader::DownloadStatus)>>>,
@@ -110,8 +108,6 @@ impl DownloadableModel for TestModel {
     }
 }
 
-// --- helpers ---
-
 async fn start_mock_server(route: &str, body: Vec<u8>) -> MockServer {
     let server = MockServer::start().await;
     let len = body.len().to_string();
@@ -188,8 +184,6 @@ fn part_files_in(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
-
-// --- tests ---
 
 #[tokio::test]
 async fn download_success() {

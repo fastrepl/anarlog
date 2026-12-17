@@ -1,6 +1,3 @@
-//! Self-update like shipping's `tauri-plugin-updater`: the channel's feed and signing key,
-//! and per package the artifact it publishes and the way it installs it.
-
 mod deb;
 mod feed;
 pub mod pending;
@@ -24,12 +21,7 @@ use crate::platform::{
     windows::Restart,
 };
 
-/// The flags shipping's updater runs the NSIS installer with (`installMode` "passive"): a
-/// progress-only install that relaunches the app, followed by the app's own arguments.
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
-/// The same passive install for an update installed as the app quits, which doesn't relaunch it.
-pub const NSIS_INSTALL_ARGS: [&str; 2] = ["/P", "/UPDATE"];
-/// How long a launch waits for the feed before it opens without installing a pending update.
 const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
 const STAGE_LOCK_FILE: &str = "stage.lock";
@@ -108,8 +100,6 @@ fn executable_lock_path() -> Result<PathBuf> {
     Ok(std::env::temp_dir().join(format!("anarlog-exec-{hex}.lock")))
 }
 
-/// Holds a shared lock for the running executable so Windows self-updates detect concurrent
-/// profiles before NSIS passive mode force-terminates processes sharing this binary name.
 pub fn hold_executable_lock() {
     let mut guard = EXEC_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     if guard.is_some() {
@@ -121,7 +111,6 @@ pub fn hold_executable_lock() {
     }
 }
 
-/// Releases this process's executable lock right before handing off to a restart or installer.
 pub fn release_executable_lock() {
     let mut guard = EXEC_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     guard.take();
@@ -152,14 +141,11 @@ fn downgrade_executable_lock() {
     }
 }
 
-/// Prunes completed NSIS staging directories left by earlier Windows updates.
 pub fn cleanup_stale_installers() {
     cleanup_stale_installers_in(&std::env::temp_dir());
 }
 
 fn cleanup_stale_installers_in(root: &Path) {
-    // Skip cleanup while another process holds the staging root lock between mkdir and stage.lock
-    // creation so a nascent staging directory is never deleted before its stage lock exists.
     let Ok(root_lock) = open_lock_file(&root.join(STAGING_ROOT_LOCK_FILE)) else {
         return;
     };
@@ -213,9 +199,6 @@ fn stage_windows_installer_in_with(
     if !bytes.starts_with(b"MZ") {
         return Err(failure("Expected a signed NSIS executable"));
     }
-    // Serialize mkdir -> stage.lock creation with stale-temp cleanup, keep the TempDir guard until
-    // write and sync finish so failures clean up automatically, and hold `stage.lock` until exit
-    // after spawning NSIS so sibling channels don't prune a pending installer mid-drain.
     let root_lock = open_lock_file(&root.join(STAGING_ROOT_LOCK_FILE))?;
     root_lock.lock().map_err(failure)?;
     let stage = tempfile::Builder::new()
@@ -246,12 +229,10 @@ pub enum PackageKind {
 }
 
 impl PackageKind {
-    /// The package this binary was installed from, which decides how an update replaces it.
     pub fn current() -> Result<Self> {
         Self::of(package::bundle_type())
     }
 
-    /// Shipping publishes updates for these packages only (`desktop-release-platforms.json`).
     fn of(bundle: Option<BundleType>) -> Result<Self> {
         match bundle {
             Some(BundleType::App) => Ok(Self::MacBundle),
@@ -274,7 +255,6 @@ impl PackageKind {
     }
 }
 
-/// `tauri-plugin-updater`'s `{{arch}}`.
 fn arch() -> &'static str {
     match std::env::consts::ARCH {
         "x86" => "i686",
@@ -283,8 +263,6 @@ fn arch() -> &'static str {
     }
 }
 
-/// This build's feed (`feed::feed`): shipping's for its channel and package, in a channel run.
-/// Builds without a channel have none.
 pub fn config(channel_run: bool) -> Result<UpdateConfig> {
     let none = || ServiceError::Unsupported("This build doesn't update itself.".into());
     let channel = package::channel().ok_or_else(none)?;
@@ -315,8 +293,6 @@ pub fn config(channel_run: bool) -> Result<UpdateConfig> {
     ))
 }
 
-/// Whether a downloaded update installs on its own, as the app quits or at the next launch. A deb
-/// update asks for an administrator password, so it installs only through Restart.
 pub fn installs_automatically() -> bool {
     matches!(
         PackageKind::current(),
@@ -324,10 +300,6 @@ pub fn installs_automatically() -> bool {
     )
 }
 
-/// Installs the update an earlier run downloaded but didn't install as it quit, before this
-/// launch opens a window. It installs only while the feed still offers that version and policy
-/// allows automatic updates; an offline launch keeps it for later. Returns the relaunch into the
-/// new version; on `None` the app opens as usual.
 pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -> Option<Restart> {
     let (version, path) = pending::find(dir)?;
     let installs = version != package::VERSION
@@ -349,14 +321,11 @@ pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -
     installed
 }
 
-/// `managed_settings.json` allows automatic updates; `None` when the policy can't be read,
-/// which the app's startup refuses anyway.
 fn managed_automatic_updates(path: &Path) -> Option<bool> {
     let settings = anlg_db_app::read_managed_settings(path).ok()?;
     Some(settings.get("automatic_updates") != Some(&serde_json::Value::Bool(false)))
 }
 
-/// `Ok(None)` when the feed couldn't be asked, which keeps the update for a later launch.
 fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result<Option<Restart>> {
     let updater = NativeUpdater::new(config(channel_run)?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -371,8 +340,6 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
         }
         None => return Ok(None),
     };
-    // Only the exact version downloaded installs: one the feed withdrew or replaced (a rollback
-    // or a newer release) is dropped.
     let Some(release) = offered.filter(|release| release.version.to_string() == version) else {
         return Err(failure("The feed no longer offers this update"));
     };
@@ -382,8 +349,6 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
         .map(Some)
 }
 
-/// `future` on `runtime` for at most `limit`; `None` once it runs out. The timer starts inside
-/// the runtime, which Tokio requires.
 fn block_on_within<T>(
     runtime: &tokio::runtime::Runtime,
     limit: Duration,
@@ -392,11 +357,9 @@ fn block_on_within<T>(
     runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() })
 }
 
-/// The installed package an update replaces.
 #[derive(Clone, Debug)]
 pub struct NativeInstaller {
     kind: PackageKind,
-    /// The `.app` bundle or the AppImage file; the deb and NSIS installers find their own.
     installation: PathBuf,
 }
 
@@ -419,7 +382,6 @@ impl NativeInstaller {
         Ok(Self { kind, installation })
     }
 
-    /// Installs the verified update and returns what has to run once the app has quit.
     pub async fn install(self, update: VerifiedUpdate) -> Result<Restart> {
         tokio::task::spawn_blocking(move || self.install_verified(update.bytes()))
             .await
@@ -493,8 +455,6 @@ impl NativeInstaller {
         Ok(Restart::App)
     }
 
-    /// The new bundle must carry the running app's designated requirement (its identifier and
-    /// signing team), which its privacy permissions and keychain access are granted to.
     fn install_bundle(&self, bytes: &[u8]) -> Result<()> {
         let requirement = designated_requirement(&self.installation)?;
         let parent = self
@@ -507,7 +467,6 @@ impl NativeInstaller {
                 verify_bundle(&package, &requirement)?;
                 replace_with_backup(&package, &self.installation)?;
             }
-            // Like shipping's updater, a folder the user can't write asks for an administrator.
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                 let stage = tempfile::tempdir().map_err(failure)?;
                 let package = extract_single_package(bytes, stage.path(), true)?;
@@ -516,7 +475,6 @@ impl NativeInstaller {
             }
             Err(error) => return Err(failure(error)),
         }
-        // Shipping touches the bundle so Finder and Launch Services see the new version.
         let _ = super::process::command("/usr/bin/touch")
             .arg(&self.installation)
             .status();
@@ -524,7 +482,6 @@ impl NativeInstaller {
     }
 }
 
-/// `/Applications/Anarlog.app` for `/Applications/Anarlog.app/Contents/MacOS/anarlog`.
 fn app_bundle(executable: &Path) -> Option<PathBuf> {
     let macos = executable.parent()?;
     let bundle = macos.parent()?.parent()?;
@@ -578,8 +535,6 @@ fn stage_deb_package(bytes: &[u8]) -> Result<(tempfile::TempDir, PathBuf)> {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        // Allow `_apt` to traverse the staging directory and read `package.deb` without
-        // falling back to an unsandboxed root download.
         fs::set_permissions(&package, fs::Permissions::from_mode(0o644)).map_err(failure)?;
         fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755)).map_err(failure)?;
     }
@@ -602,8 +557,6 @@ fn admin_replace_args(package: &Path, installation: &Path) -> Result<[String; 2]
     Ok([argument(installation)?, argument(package)?])
 }
 
-/// Stages the incoming and previous bundles in an administrator-owned directory beside the
-/// install, replaces atomically on that volume, and removes the stage once complete.
 fn replace_as_administrator(package: &Path, installation: &Path) -> Result<()> {
     let args = admin_replace_args(package, installation)?;
     let moved = super::process::command("/usr/bin/osascript")
@@ -691,8 +644,6 @@ fn relative_path(path: &Path) -> bool {
     depth > 0
 }
 
-/// Keeps the replaced version as the one rollback copy; older copies, whose versions ran
-/// well enough to install this update, are removed.
 fn replace_with_backup(package: &Path, installation: &Path) -> Result<PathBuf> {
     let backup = installation.with_extension(format!("previous-{}", uuid::Uuid::new_v4()));
     fs::rename(installation, &backup).map_err(failure)?;
@@ -740,9 +691,6 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
 mod tests {
     use super::*;
 
-    /// Whether to run `test` here: false once a new process of this test binary ran it alone
-    /// and it passed. A process another test spawns holds copies of this process's descriptors
-    /// until it execs, and a copied lock file keeps its lock after this test closes it.
     fn alone(test: &str) -> bool {
         const ALONE: &str = "ANLG_UPDATER_TEST_ALONE";
         if std::env::var_os(ALONE).is_some() {
@@ -896,7 +844,6 @@ mod tests {
         let second = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
         assert!(!first.try_upgrade_exclusive().unwrap());
 
-        // `first` must have re-acquired its shared lock after failing to upgrade.
         let mut probe = ExecutableLock::acquire_shared(lock_path).unwrap();
         drop(second);
         assert!(!first.try_upgrade_exclusive().unwrap());

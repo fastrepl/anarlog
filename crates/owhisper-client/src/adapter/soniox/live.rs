@@ -7,8 +7,6 @@ use super::{SonioxAdapter, language, words};
 use crate::adapter::RealtimeSttAdapter;
 use crate::adapter::parsing::{WordBuilder, calculate_time_span, ms_to_secs_opt};
 
-// https://soniox.com/docs/stt/rt/real-time-transcription
-// https://soniox.com/docs/stt/api-reference/websocket-api
 impl RealtimeSttAdapter for SonioxAdapter {
     fn provider_name(&self) -> &'static str {
         "soniox"
@@ -43,7 +41,6 @@ impl RealtimeSttAdapter for SonioxAdapter {
         None
     }
 
-    // https://soniox.com/docs/stt/rt/connection-keepalive
     fn keep_alive_message(&self) -> Option<Message> {
         Some(Message::Text(r#"{"type":"keepalive"}"#.into()))
     }
@@ -68,11 +65,8 @@ impl RealtimeSttAdapter for SonioxAdapter {
         };
 
         let language_hints = language::language_hints(&params.languages);
-        // A second spoken language Soniox can't hint still rules out restricting it to the first.
         let language_hints_strict = language_hints.len() == 1 && params.languages.len() == 1;
 
-        // The realtime API has no speaker-count fields; declaring exactly one speaker
-        // makes diarization pointless, so that is how a single-speaker stream opts out.
         let single_speaker = params.num_speakers == Some(1) || params.max_speakers == Some(1);
 
         let cfg = SonioxConfig {
@@ -154,7 +148,6 @@ impl RealtimeSttAdapter for SonioxAdapter {
         responses
     }
 
-    // https://soniox.com/docs/stt/rt/manual-finalization
     fn finalize_message(&self) -> Message {
         Message::Text(r#"{"type":"finalize"}"#.into())
     }

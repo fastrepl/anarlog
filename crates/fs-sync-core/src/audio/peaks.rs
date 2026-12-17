@@ -32,8 +32,6 @@ struct CachedPeaks {
     peaks: AudioPeaks,
 }
 
-/// Returns the waveform peaks for `audio_path`, reusing `cache_path` while the
-/// audio file is unchanged.
 pub fn cached_peaks(audio_path: &Path, cache_path: &Path) -> io::Result<AudioPeaks> {
     let lock = cache_lock(cache_path);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -44,7 +42,6 @@ pub fn cached_peaks(audio_path: &Path, cache_path: &Path) -> io::Result<AudioPea
     }
 
     let peaks = compute_peaks(audio_path, PEAKS_PER_CHANNEL)?;
-    // The recording may have been deleted or replaced while decoding.
     if source_stamp(audio_path).ok().as_ref() != Some(&source) {
         return Ok(peaks);
     }
@@ -54,8 +51,6 @@ pub fn cached_peaks(audio_path: &Path, cache_path: &Path) -> io::Result<AudioPea
     Ok(peaks)
 }
 
-// Concurrent requests for the same recording wait for the first computation
-// and then read its cache instead of decoding the audio again.
 fn cache_lock(cache_path: &Path) -> Arc<Mutex<()>> {
     static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
         LazyLock::new(Default::default);
@@ -77,8 +72,6 @@ fn source_peaks(source: impl Source, peaks_per_channel: usize) -> io::Result<Aud
     let sample_rate = f64::from(source.sample_rate().get());
     let kept_channels = channels.min(MAX_CHANNELS);
 
-    // Per-block max magnitudes; adjacent blocks are merged whenever the
-    // buffer doubles so memory stays bounded for arbitrarily long files.
     let mut blocks = vec![Vec::with_capacity(peaks_per_channel * 2); kept_channels];
     let mut block_frames = 1_usize;
     let mut current = vec![0_f32; kept_channels];

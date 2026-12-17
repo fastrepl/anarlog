@@ -340,7 +340,6 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             self.assertTrue(bundle.patch_bundle_type_marker(binary, "nsis"))
             patched = binary.read_bytes()
             self.assertEqual(patched, b"prefix__TAURI_BUNDLE_TYPE_VAR_NSSsuffix")
-            # Re-running on an already-stamped binary (e.g. Authenticode-signed Windows exe) is a no-op.
             self.assertFalse(bundle.patch_bundle_type_marker(binary, "nsis"))
             self.assertEqual(binary.read_bytes(), patched)
 
@@ -677,7 +676,6 @@ shutil.copytree({str(payload_dir)!r}, dest)
         deb_desktop = bundle.render_linux_desktop_entry(config, "deb")
         appimage_desktop = bundle.render_linux_desktop_entry(config, "appimage")
 
-        # AppImage must reject an absolute /usr/bin Exec line.
         with tempfile.TemporaryDirectory() as tmp:
             bundle_dir = Path(tmp) / "bundle"
             appimage_dir = bundle_dir / "appimage"
@@ -704,7 +702,6 @@ shutil.copytree({str(payload_dir)!r}, dest)
                 checks.failures,
             )
 
-        # .deb must accept Exec=/usr/bin/<exe> %u and reject bare Exec=<exe> %u.
         for label, rendered_desktop, expect_ok in [
             ("deb_absolute_exec", deb_desktop, True),
             ("deb_relative_exec", appimage_desktop, False),
@@ -829,7 +826,6 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
             )
             self.assertEqual(ok.failures, [])
 
-            # Even without --meeting-helpers, a broken extension directory still fails verification.
             (contents / "Resources" / bundle.MEETING_EXTENSION_RESOURCE).mkdir(
                 parents=True
             )
@@ -976,7 +972,6 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Compile a tiny real Mach-O executable that implements `--print-package`.
             src = root / "stub.c"
             src.write_text(
                 r"""
@@ -1019,7 +1014,6 @@ int main(int argc, char **argv) {
                 path.chmod(0o755)
 
             helpers_dir = self._stage_helpers(root)
-            # Record a sentinel file inside Anarlog Camera.app to prove it is copied intact and never re-signed.
             camera_sig = (
                 helpers_dir
                 / bundle.CAMERA_HELPER_SRC
@@ -1071,7 +1065,6 @@ int main(int argc, char **argv) {
             )
             self.assertFalse((app / "Contents/MacOS/check-permissions").exists())
 
-            # Verify updater tarball has exactly one top-level `.app` entry (no `._*` AppleDouble).
             tarball = (
                 release / "bundle" / "macos" / f"{config['productName']}.app.tar.gz"
             )
@@ -1081,7 +1074,6 @@ int main(int argc, char **argv) {
                 }
             self.assertEqual(top_levels, {f"{config['productName']}.app"})
 
-            # Verify signing mode signs capture helper with entitlements and never re-signs Anarlog Camera.app.
             signed_calls = []
 
             def spy_codesign(path, identity, entitlements=None):

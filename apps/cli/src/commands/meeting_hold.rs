@@ -15,8 +15,6 @@ fn failure(error: impl std::fmt::Display) -> Error {
     Error::operation("preserve local meeting", error.to_string())
 }
 
-/// The recorder can retain files after every corresponding SQLite row is gone.
-/// Read only its sessions tree; never follow links or silently truncate inventory.
 fn recording_locations(db: &anlg_db_core::Db) -> Result<BTreeMap<String, Vec<String>>> {
     let options = db.pool().connect_options();
     let base = options
@@ -157,8 +155,6 @@ pub async fn list(
     Ok(())
 }
 
-/// NDJSON preserves raw SQLite cells in bounded chunks in one read transaction.
-/// Opaque JSON/text is never normalized; even a single large note stays bounded.
 pub async fn export(db: &anlg_db_core::Db, id: &str, database_only: bool) -> Result<()> {
     let locations = if database_only {
         Vec::new()
@@ -205,8 +201,6 @@ pub async fn export(db: &anlg_db_core::Db, id: &str, database_only: bool) -> Res
             let Some(rowid) = rowid else { break };
             for column in &table.columns {
                 let name = anlg_db_app::quote_hold_identifier(column);
-                // SQLite's extended formatter round-trips REAL values; ordinary
-                // CAST can lose precision. Other storage classes remain exact.
                 let bytes = format!(
                     "CASE WHEN typeof({name})='real' THEN CAST(printf('%!.26g',{name}) AS BLOB) ELSE CAST({name} AS BLOB) END"
                 );

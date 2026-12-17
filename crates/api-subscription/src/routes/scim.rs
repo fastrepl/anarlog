@@ -327,7 +327,6 @@ mod tests {
 
     #[tokio::test]
     async fn users_outside_the_directory_get_scim_not_found() {
-        // PostgREST reports the function's P0002 as a 500.
         let (status, body) = provision(ResponseTemplate::new(500).set_body_json(json!({
             "code": "P0002",
             "message": "scim user not found",

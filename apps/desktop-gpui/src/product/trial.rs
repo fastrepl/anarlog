@@ -1,11 +1,3 @@
-//! The personal Pro trial dialogs from `auth/billing.tsx`: trial started, payment reminder
-//! (7 and 3 days before the end, without a payment method) and trial ended. Each shows once
-//! per account; shipping keeps that in localStorage, the native app in `app_settings`. A channel
-//! run also counts the dialogs shipping showed, from its bridge release's mirror.
-//! The reminder ends with shipping's referral nudge when the account can still refer friends.
-//! An EU account that just turned paid also chooses here where its meetings are processed
-//! (FAS-78, `processing`).
-
 use std::collections::BTreeSet;
 
 use anlg_desktop_identity::webview_storage::{
@@ -40,16 +32,12 @@ pub enum Dialog {
         days: i64,
     },
     Ended,
-    /// Where the account's meetings are processed; it has no close button. `device` offers
-    /// this computer as the second choice.
     Processing {
         account: std::sync::Arc<str>,
         device: bool,
     },
 }
 
-/// Shipping's `canShowPersonalTrialDialogs`: signed in, account loaded, and every workspace
-/// seat on the free tier.
 fn personal(account: &Account) -> bool {
     account.user.is_some()
         && account.claims.is_some()
@@ -60,7 +48,6 @@ fn personal(account: &Account) -> bool {
         })
 }
 
-/// The dialog to show now and the key that marks it seen.
 pub fn next(account: &Account, now: i64, seen: &BTreeSet<String>) -> Option<(Dialog, String)> {
     if !personal(account) {
         return None;
@@ -100,8 +87,6 @@ pub fn next(account: &Account, now: i64, seen: &BTreeSet<String>) -> Option<(Dia
     None
 }
 
-/// The dialogs shipping marked seen (`anarlog:<key>` = `"1"`); the keys here are the same without
-/// the `anarlog:` prefix.
 fn shipping_seen(mirror: &Snapshot) -> impl Iterator<Item = String> + '_ {
     [
         TRIAL_STARTED_SEEN,
@@ -118,15 +103,12 @@ fn shipping_seen(mirror: &Snapshot) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Shipping's `canRefer`: referrals are on, the account is eligible and has friends left.
 pub fn can_refer(referrals: &Referrals) -> bool {
     referrals.enabled && referrals.eligible && referrals.remaining > 0
 }
 
-/// The reminder's "Invite friends" link; the host opens Settings › Invite friends in a new tab.
 pub struct ReferFriend;
 
-/// A processing choice other than Anarlog Cloud; the host opens Settings › Transcription.
 pub struct OpenProviderSettings;
 
 pub struct TrialDialogs {
@@ -135,7 +117,6 @@ pub struct TrialDialogs {
     seen: Option<BTreeSet<String>>,
     open: Option<Dialog>,
     can_refer: bool,
-    /// The processing choice keeps keyboard focus inside the dialog, on its two choices.
     focus: FocusHandle,
     choices: [FocusHandle; 2],
     _account: gpui::Subscription,
@@ -146,7 +127,6 @@ impl EventEmitter<ReferFriend> for TrialDialogs {}
 impl EventEmitter<OpenProviderSettings> for TrialDialogs {}
 
 impl TrialDialogs {
-    /// `shipping`: the bridge release's mirror, in a channel run.
     pub fn new(
         runtime: RuntimeHandle,
         shipping: Option<WebviewStorage>,
@@ -169,9 +149,6 @@ impl TrialDialogs {
             _ask: ask,
         };
         cx.spawn(async move |this, cx| {
-            // Before the runtime is ready, reads fail as busy and every dialog would show again; a
-            // channel run is ready only after the replaced app released its locks, so its mirror
-            // below holds that app's last writes too.
             if !crate::runtime_bridge::ready(&runtime).await {
                 return;
             }
@@ -181,7 +158,6 @@ impl TrialDialogs {
                 .flatten()
                 .and_then(|value| serde_json::from_value::<BTreeSet<String>>(value).ok())
                 .unwrap_or_default();
-            // Showing a dialog saves the merged set to `app_settings`.
             if let Some(shipping) = shipping {
                 match cx.background_spawn(async move { shipping.read() }).await {
                     Ok(Some(mirror)) => seen.extend(shipping_seen(&mirror)),
@@ -204,7 +180,6 @@ impl TrialDialogs {
         self.cloud = Some(cloud);
     }
 
-    /// For previews without a cloud account: whether the reminder offers referrals.
     pub fn set_can_refer(&mut self, can_refer: bool, cx: &mut Context<Self>) {
         self.can_refer = can_refer;
         cx.notify();
@@ -282,7 +257,6 @@ impl TrialDialogs {
         cx.notify();
     }
 
-    /// Shipping's referral summary query; the nudge appears once it says the account can refer.
     fn load_referrals(&mut self, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.clone() else {
             return;
@@ -316,8 +290,6 @@ impl TrialDialogs {
         self.evaluate(cx);
     }
 
-    /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
-    /// choice opens the provider settings instead.
     fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
         let Some(Dialog::Processing { account, device }) = self.open.clone() else {
             return;
@@ -407,7 +379,6 @@ fn button(
     }
 }
 
-/// One processing choice. Both look the same so neither reads as the default.
 fn choice(
     id: &'static str,
     title: crate::i18n::LocalizedText,
@@ -455,7 +426,6 @@ fn choice(
         )
 }
 
-/// `TrialDialogIcon`: the app icon, warm for an active trial and dimmed once it ended.
 fn icon(started: bool) -> impl IntoElement {
     div()
         .size(px(56.))
@@ -927,7 +897,6 @@ mod tests {
             next(&account(ended.clone(), None), now, &seen),
             Some((Dialog::Ended, _))
         ));
-        // Team seats are billed by the workspace, so no personal trial dialogs.
         assert_eq!(
             next(&account(ended, Some(WorkspaceTier::Team)), now, &seen),
             None
@@ -969,8 +938,6 @@ mod tests {
         ));
     }
 
-    /// Created before the runtime was ready, the dialogs read their seen state as busy and showed
-    /// an already seen dialog again: in a channel run the runtime waits for the replaced app.
     #[gpui::test]
     fn a_seen_dialog_stays_seen_when_created_before_the_runtime_is_ready(
         cx: &mut gpui::TestAppContext,
@@ -1002,7 +969,6 @@ mod tests {
             })
             .unwrap();
         block_on(saved.receive()).unwrap();
-        // The previous process still holds the profile, so this runtime is starting.
         let startup = Startup {
             lock_wait: Duration::from_secs(30),
             ..Startup::default()
@@ -1010,7 +976,6 @@ mod tests {
         let (runtime, ready) = RuntimeHandle::start_with(profile(), startup).unwrap();
         let trialing = Claims {
             subscription_status: Some("trialing".into()),
-            // Five days left: the 7-day reminder is due, the started dialog was seen.
             trial_end: Some(account::now() + 5 * 86_400),
             has_payment_method: Some(false),
             ..Claims::default()
@@ -1036,8 +1001,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// A processing choice that failed to save closed the dialog anyway, so the account stayed
-    /// pending with no way to answer until the app restarted. The question now comes back.
     #[gpui::test]
     fn a_processing_choice_that_fails_to_save_is_asked_again(cx: &mut gpui::TestAppContext) {
         use desktop_runtime::Profile;

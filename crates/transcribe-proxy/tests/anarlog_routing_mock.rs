@@ -377,7 +377,6 @@ async fn batch_gladia_preserves_explicit_solaria3_model_for_supported_language()
 
 #[tokio::test]
 async fn streaming_anarlog_uses_soniox_v6_and_falls_back_to_deepgram_nova3() {
-    // 1. Primary path: Soniox receives stt-rt-v6 in its initial config.
     let dg_mock = start_mock_ws().await;
     let (sox_url, sox_initial_rx) = start_soniox_initial_message_capture().await;
     let proxy = start_proxy(Some(&dg_mock.ws_url()), Some(&sox_url)).await;
@@ -394,8 +393,6 @@ async fn streaming_anarlog_uses_soniox_v6_and_falls_back_to_deepgram_nova3() {
         "deepgram should not be used when Soniox succeeds"
     );
 
-    // 2. Mono failover: refusing Soniox upstream falls back seamlessly to Deepgram nova-3
-    // and delivers the client's queued audio frame before replying.
     let (failing_sox_url, sox_attempts) = start_refusing_ws_upstream().await;
     let (dg_fallback_url, dg_fallback_rx) =
         start_audio_gated_deepgram_mock("hello from deepgram fallback").await;
@@ -434,8 +431,6 @@ async fn streaming_anarlog_uses_soniox_v6_and_falls_back_to_deepgram_nova3() {
         other => panic!("expected transcript response, got {other:?}"),
     }
 
-    // 3. Stereo failover: Soniox ChannelSplit fails over cleanly to Deepgram native multichannel
-    // and delivers the client's queued stereo frame.
     let (failing_sox_url, sox_stereo_attempts) = start_refusing_ws_upstream().await;
     let (dg_stereo_url, dg_stereo_rx) =
         start_audio_gated_deepgram_mock("stereo deepgram fallback").await;
@@ -584,7 +579,6 @@ async fn streaming_failover_recovers_from_deferred_session_init_failure_and_time
 
 #[tokio::test]
 async fn streaming_failover_recovers_from_retryable_soniox_startup_error_and_replays_audio() {
-    // 1. Mono: Soniox accepts WS + initial config + audio, then returns retryable 503.
     let (sox_503_url, sox_attempts) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
     let (dg_url, dg_rx) = start_audio_gated_deepgram_mock("deepgram after soniox 503").await;
@@ -617,7 +611,6 @@ async fn streaming_failover_recovers_from_retryable_soniox_startup_error_and_rep
         other => panic!("expected transcript response, got {other:?}"),
     }
 
-    // 2. Stereo: Soniox ChannelSplit returns retryable 503 after initial config + audio.
     let (sox_stereo_503_url, sox_stereo_attempts) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
     let (dg_stereo_url, dg_stereo_rx) =
@@ -654,7 +647,6 @@ async fn streaming_failover_recovers_from_retryable_soniox_startup_error_and_rep
         "expected stereo fallback transcript in {messages:?}"
     );
 
-    // 3. Non-retryable 400 error from Soniox should surface to the client without failing over.
     let (sox_400_url, _) = start_soniox_error_after_audio_mock(400, "Invalid audio format.").await;
     let dg_unused = start_mock_ws().await;
     let proxy = start_proxy(Some(&dg_unused.ws_url()), Some(&sox_400_url)).await;
@@ -770,7 +762,7 @@ async fn streaming_channel_split_failover_interrupts_backpressured_upstream_writ
     use std::sync::atomic::AtomicBool;
 
     const CHUNK_BYTES: usize = 8;
-    const MAX_CHUNKS: usize = 48_000; // 384 KiB < 512 KiB MAX_STARTUP_REPLAY_BYTES; >3.3 MiB on wire via ElevenLabs JSON wrapping
+    const MAX_CHUNKS: usize = 48_000;
 
     let first_audio = split_test_audio_frame();
     let chunk_audio = vec![0xAAu8, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44];
@@ -807,7 +799,6 @@ async fn streaming_channel_split_failover_interrupts_backpressured_upstream_writ
                 let _ = ready_tx.send(()).await;
 
                 if is_stalled_channel {
-                    // Never drain frames on this channel so its TCP window fills and blocks writes.
                     futures_util::future::pending::<()>().await;
                 } else {
                     let mut count = 0usize;
@@ -844,8 +835,6 @@ async fn streaming_channel_split_failover_interrupts_backpressured_upstream_writ
         }
     });
 
-    // Deepgram fallback mock reads all stereo audio through tail_sentinel, emits transcript,
-    // and stays open until the client finishes reading and closes.
     let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dg_addr = dg_listener.local_addr().unwrap();
     let sentinel_for_dg = tail_sentinel.clone();
@@ -873,7 +862,6 @@ async fn streaming_channel_split_failover_interrupts_backpressured_upstream_writ
                             ))
                             .unwrap();
                             let _ = ws.send(Message::Text(payload.into())).await;
-                            // Keep socket open until the client closes after reading the transcript.
                             let _ = tokio::time::timeout(TIMEOUT, async {
                                 while let Some(Ok(msg)) = ws.next().await {
                                     if matches!(msg, Message::Close(_)) {
@@ -1155,6 +1143,7 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
                                             reason: "server error".into(),
                                         })))
                                         .await;
+                                    while let Some(Ok(_)) = ws.next().await {}
                                     break;
                                 }
                                 _ => {}
@@ -1168,7 +1157,6 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
         format!("ws://{addr}")
     };
 
-    // 1. Mono: retryable 503 after deliverable transcript must NOT fail over to Deepgram.
     let sox_url = start_soniox_transcript_then_503().await;
     let dg_unused = start_mock_ws().await;
     let proxy = start_proxy(Some(&dg_unused.ws_url()), Some(&sox_url)).await;
@@ -1203,7 +1191,6 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
         result.responses
     );
 
-    // 2. Stereo ChannelSplit: retryable 503 after deliverable transcript must NOT fail over.
     let sox_stereo_url = start_soniox_transcript_then_503().await;
     let dg_stereo_unused = start_mock_ws().await;
     let proxy = start_proxy(Some(&dg_stereo_unused.ws_url()), Some(&sox_stereo_url)).await;
@@ -1229,7 +1216,6 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
 
 #[tokio::test]
 async fn streaming_failover_exhaustion_sends_structured_terminal_error() {
-    // 1. Soniox returns retryable 503 after audio and final Deepgram backup refuses handshake.
     let (sox_503_url, _) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
     let (failing_dg_url, dg_attempts) = start_refusing_ws_upstream().await;
@@ -1261,7 +1247,6 @@ async fn streaming_failover_exhaustion_sends_structured_terminal_error() {
         result.terminal_error
     );
 
-    // 2. Soniox returns retryable 503 after audio and final deferred Gladia candidate fails session init.
     let (sox_503_url, _) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
     let (gladia_init_url, gladia_init_attempts) =
@@ -1310,8 +1295,6 @@ async fn streaming_failover_exhaustion_sends_structured_terminal_error() {
     assert_eq!(messages[0]["provider"], "soniox");
     assert_eq!(close_info, Some((4500, "provider error".to_string())));
 
-    // 3. Soniox returns retryable 503 after audio and final Deepgram backup accepts handshake
-    // then closes with 1011 before emitting any deliverable transcript.
     let (sox_503_url, _) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
     let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1463,8 +1446,6 @@ async fn streaming_channel_split_immediate_replay_write_failure_returns_terminal
             tokio::spawn(async move {
                 if is_reset_channel {
                     if let Ok(ws) = accept_async(stream).await {
-                        // Send TCP RST right after handshake so the proxy's first replay write
-                        // fails before either upstream reader is polled.
                         let raw_stream = ws.into_inner();
                         let _ = raw_stream.set_zero_linger();
                         drop(raw_stream);
@@ -1612,7 +1593,6 @@ async fn streaming_channel_split_final_fallback_flushes_buffered_finalize_transc
     env.stt.deepgram_api_key = Some("test-key".to_string());
     env.stt.soniox_api_key = Some("test-key".to_string());
 
-    // 1. Nonempty buffered finalize transcript on final stereo fallback must be flushed before close.
     let dg_url = start_deepgram_1011_after_audio().await;
     let nonempty_finalize = serde_json::json!({
         "tokens": [
@@ -1658,7 +1638,6 @@ async fn streaming_channel_split_final_fallback_flushes_buffered_finalize_transc
     );
     assert_eq!(close_info, Some((1011, "speaker_failed".to_string())));
 
-    // 2. Empty finalize marker stays non-committing so sibling 1011 still reports terminal error.
     let dg_url = start_deepgram_1011_after_audio().await;
     let empty_finalize = serde_json::json!({
         "tokens": [
@@ -1716,13 +1695,9 @@ async fn streaming_final_fallback_disarms_after_startup_audio_budget_and_records
         }
     }
 
-    // Candidate 1 (Soniox) returns retryable 503 after first audio chunk so failover populates
-    // a withheld error and enters ReportPreCommitFailure on Candidate 2 (Deepgram).
     let (sox_503_url, _) =
         start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
 
-    // Candidate 2 (Deepgram) accepts replayed audio + >512 KiB of silent audio without committing
-    // any transcript, then closes with 1011.
     const STARTUP_BUDGET_BYTES: usize = 512 * 1024;
     let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dg_addr = dg_listener.local_addr().unwrap();
@@ -1777,7 +1752,6 @@ async fn streaming_final_fallback_disarms_after_startup_audio_budget_and_records
         "ws://{proxy}/listen?provider=anarlog&model=cloud&language=en&encoding=linear16&sample_rate=16000&channels=1"
     );
     let mut ws = connect_to_url(&url).await;
-    // First small chunk triggers Soniox 503 failover to Deepgram (ReportPreCommitFailure).
     ws.send(Message::Binary(vec![0u8; 4].into()))
         .await
         .expect("failed to send initial chunk");
@@ -1786,7 +1760,6 @@ async fn streaming_final_fallback_disarms_after_startup_audio_budget_and_records
         .expect("timed out waiting for failover to Deepgram")
         .expect("Deepgram signal dropped");
 
-    // Stream past the 512 KiB startup audio budget in 32 KiB chunks on the final candidate.
     let chunk = vec![0u8; 32 * 1024];
     for _ in 0..17 {
         if ws
@@ -1823,8 +1796,6 @@ async fn streaming_unmapped_non_retryable_upstream_error_closes_without_hanging(
         {
             while let Some(Ok(msg)) = ws.next().await {
                 if matches!(msg, Message::Binary(_)) {
-                    // Deepgram auth error detected by Provider::detect_any_error (401 non-retryable),
-                    // unmapped by DeepgramAdapter::parse_response, while upstream keeps socket open.
                     let _ = ws
                         .send(Message::Text(
                             r#"{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials.","request_id":"req-1"}"#
@@ -1905,7 +1876,6 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
                 let _ = ready_tx.send(()).await;
 
                 if is_stalled_channel {
-                    // Never drain frames so the TCP send window fills and blocks audio + close writes.
                     futures_util::future::pending::<()>().await;
                 } else {
                     let mut count = 0usize;

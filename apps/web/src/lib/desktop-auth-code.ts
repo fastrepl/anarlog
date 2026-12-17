@@ -28,8 +28,6 @@ export type DesktopAuthCodeStore = {
   ) => Promise<{ codeChallenge: string; sealedSession: Buffer } | null>;
 };
 
-// The session is sealed with a key derived from the code, which only the app receives, and is
-// released only to a caller holding the PKCE verifier for the stored challenge.
 export async function issueDesktopAuthCode(
   store: DesktopAuthCodeStore,
   tokens: DesktopSessionTokens,

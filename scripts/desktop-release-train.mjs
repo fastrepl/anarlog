@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import { desktopUsers, sentryToken } from "./desktop-release-watch.mjs";
 import { readReleaseVersion } from "./release-version.mjs";
 
-// Paths whose changes reach the desktop app users install, from desktop_ci.yaml's push filter.
 export const DESKTOP_PATHS = [
   ".cargo/config.toml",
   "Cargo.lock",
@@ -27,11 +26,6 @@ export const DESKTOP_PATHS = [
   "tools/meeting-capture",
 ];
 
-// The train releases on its own only once a release with the quiet updater, which installs updates
-// at quit or launch instead of prompting for a restart, has rolled out, so a release every 12 hours
-// interrupts no one. QUIET_UPDATER is that release's version; null holds the train until it ships.
-// It has rolled out when, of the desktop users Sentry release health counted in the last 24 hours
-// (at least ROLLOUT.minUsers), ROLLOUT.share ran it or a newer release.
 export const QUIET_UPDATER = null;
 export const ROLLOUT = { share: 0.8, minUsers: 50 };
 
@@ -65,10 +59,6 @@ function newest(tags) {
     .at(-1);
 }
 
-// The train ships what changed since the newest published release. Its version is the one main
-// already prepares when that is ahead of every tag (a hand-prepared minor or a train that didn't
-// publish), otherwise the next patch after the newest tag, since a tag whose publication failed
-// can't be reused.
 export function nextVersion(tags, published, prepared) {
   const latest = newest(tags);
   const released = newest(published);
@@ -87,8 +77,6 @@ export function nextVersion(tags, published, prepared) {
   };
 }
 
-// Each user counts once per release they ran that day, so an update that day counts against the
-// share until the older release ages out of the window.
 export function rollout(users, quietUpdater = QUIET_UPDATER, limits = ROLLOUT) {
   if (!quietUpdater) {
     return {
@@ -116,7 +104,6 @@ export function rollout(users, quietUpdater = QUIET_UPDATER, limits = ROLLOUT) {
       };
 }
 
-// Conventional PR titles: feat is an improvement, fix/perf/revert a fix, every other type internal.
 export function classify(subject) {
   const match = /^(\w+)(?:\([^)]*\))?(!)?:\s*(.+)$/.exec(subject.trim());
   if (!match) return null;

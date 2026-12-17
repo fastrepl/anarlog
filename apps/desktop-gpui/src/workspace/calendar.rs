@@ -22,24 +22,28 @@ use super::{
     calendar_rules::{self, RuleChange, SeriesRules, TemplateRuleChange},
     folder_picker::{FolderPicker, FolderPickerEvent},
     mutations::{failure, statement, transaction},
+    resource_list::{MenuItem, drawn_context_menu, native_context_menu},
     series_template_picker::{
         SeriesTemplatePicker, SeriesTemplatePickerEvent, resolve_series_template,
     },
     templates::{self, Library as TemplateLibrary},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, monospace_font, radius, theme};
+use crate::ui::{
+    components::floating,
+    theme::{Theme, monospace_font, radius, theme},
+};
 
 const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
 const MAX_ITEMS: usize = 1000;
 const HEADER_HEIGHT: f32 = 48.;
 const WEEKDAY_HEIGHT: f32 = 33.;
-// Cell border (1) + vertical padding (2 × 6) + day badge (28) + its bottom margin (4).
 const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
 const ALL_DAY_CHIP_HEIGHT: f32 = 19.;
 const CHIP_GAP: f32 = 2.;
+const PICKER_PADDING: Pixels = px(8.);
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 pub fn visible_columns(width: f32) -> usize {
@@ -54,9 +58,6 @@ pub fn visible_columns(width: f32) -> usize {
     }
 }
 
-/// The first weekday (0 = Sunday, 1 = Monday) for the `week_start` setting, resolved like
-/// shipping's `useWeekStartsOn`: an explicit choice wins; otherwise Monday only where the
-/// system locale's week starts on Monday.
 pub fn week_start(preference: &str, locale: Option<&str>) -> u8 {
     match preference {
         "monday" => 1,
@@ -65,8 +66,6 @@ pub fn week_start(preference: &str, locale: Option<&str>) -> u8 {
     }
 }
 
-/// The days shown for `month`: whole weeks from the one containing the 1st to the one
-/// containing the last day.
 pub fn month_days(month: NaiveDate, week_start: u8) -> Vec<NaiveDate> {
     let week_start = u32::from(week_start.min(6));
     let first = month.with_day(1).unwrap_or(month);
@@ -81,7 +80,6 @@ pub fn month_days(month: NaiveDate, week_start: u8) -> Vec<NaiveDate> {
     start.iter_days().take_while(|day| *day <= end).collect()
 }
 
-/// The scrollable strip shown when the calendar is too narrow for a month grid.
 pub fn compact_days(start: NaiveDate) -> Vec<NaiveDate> {
     let first = start - Days::new(COMPACT_PAST_DAYS);
     first
@@ -98,7 +96,6 @@ fn is_weekend_weekday_index(weekday_index: usize) -> bool {
     matches!(weekday_index % 7, 0 | 6)
 }
 
-/// How many chips fit in a day cell, reserving a row for "+N more" when some are hidden.
 pub fn visible_count(total: usize, chip: f32, available: Option<f32>) -> usize {
     let Some(available) = available else {
         return total;
@@ -156,7 +153,6 @@ impl Clock {
     }
 }
 
-/// Stored timestamps are RFC 3339; zone-less values are UTC, as in the shipping app.
 pub(crate) fn parse_instant(value: &str) -> Option<DateTime<Utc>> {
     let value = value.trim();
     DateTime::parse_from_rfc3339(value)
@@ -191,14 +187,12 @@ pub(crate) fn parse_color(value: &str) -> Option<Hsla> {
 #[derive(Clone)]
 enum ChipMenu {
     Note(SessionId),
-    /// An event's tracking id and recurring series.
     Event(Arc<str>, Arc<str>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CalendarItem {
     pub id: Arc<str>,
-    /// A note without a calendar event, shown with an outlined marker.
     pub note: bool,
     pub title: Arc<str>,
     pub start: Arc<str>,
@@ -209,11 +203,8 @@ pub struct CalendarItem {
     pub meeting_link: Arc<str>,
     pub description: Arc<str>,
     pub session: Option<SessionId>,
-    /// Folder of the note itself, or of the note linked to the event.
     pub folder: Arc<str>,
-    /// Recurring series of an event; empty for one-off events and notes.
     pub series: Arc<str>,
-    /// The provider's id for hiding an event; empty for notes.
     pub tracking: Arc<str>,
 }
 
@@ -243,8 +234,6 @@ impl CalendarItem {
     }
 }
 
-/// Places items on their start day and orders each day like the shipping calendar:
-/// events (all-day first, then by start), then notes by creation time.
 pub fn by_day(items: &[CalendarItem], clock: &Clock) -> HashMap<NaiveDate, Vec<CalendarItem>> {
     let mut days = HashMap::<NaiveDate, Vec<CalendarItem>>::new();
     for item in items {
@@ -285,9 +274,6 @@ fn field(row: &Value, key: &str) -> Arc<str> {
         .into()
 }
 
-/// Calendar's link from event `e` in calendar `c` to a note made from the same provider event in
-/// the same calendar, possibly on another device: the `FROM` and `WHERE` of a subquery over
-/// `sessions s`.
 macro_rules! note_by_identity {
     () => {
         "FROM sessions s
@@ -397,8 +383,6 @@ const ITEM_QUERY: &str = concat!(
     ORDER BY start, id LIMIT 1001"
 );
 
-/// Stored timestamps are UTC, so the query is padded by a day on each side and the
-/// exact local day is decided in `by_day`.
 fn query_bounds(from: NaiveDate, to: NaiveDate) -> [Value; 2] {
     [
         json!((from - Days::new(1)).to_string()),
@@ -528,7 +512,6 @@ async fn resolve_event_session(
         .map(|id| SessionId(id.into())))
 }
 
-/// Returns an already-existing session linked to `event_id` without creating a new note.
 pub(super) async fn find_event_session(
     executor: &anlg_db_execute::DbExecutor,
     event_id: &str,
@@ -879,10 +862,6 @@ async fn classify_brief_commit_conflict(
     }
 }
 
-/// Atomically re-validates `event_id` and commits `brief_body` into its linked note (creating the
-/// session + populated brief memo + folder rule + participants in a single SQLite transaction when
-/// no session exists yet), so a canceled, expired, or rescheduled event never leaves an orphaned
-/// empty note.
 pub(super) fn commit_scheduled_brief_for_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
@@ -891,6 +870,7 @@ pub(super) fn commit_scheduled_brief_for_event(
     brief_body: String,
     cancellation: CancellationToken,
 ) -> Result<Reply<AtomicBriefCommit>> {
+    let brief_marker = super::open_note::brief::brief_marker(&brief_body);
     runtime.submit(move |services| async move {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -958,6 +938,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                         format!(
                             "UPDATE session_documents
                              SET body = ?1, body_format = 'prosemirror_json',
+                                 generation_metadata_json = json_set(CASE WHEN json_valid(generation_metadata_json) THEN generation_metadata_json ELSE '{{}}' END, '$.pre_meeting_brief', ?10),
                                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                              WHERE id = ?2 AND session_id = ?3 AND body = ?4 AND body_format = ?5
                                AND updated_at = ?6 AND deleted_at IS NULL
@@ -975,6 +956,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                             json!(event_id),
                             json!(started_at),
                             json!(current_start_ms),
+                            json!(brief_marker),
                         ],
                         Some(1),
                     )],
@@ -1010,8 +992,8 @@ pub(super) fn commit_scheduled_brief_for_event(
                     executor,
                     vec![statement(
                         format!(
-                            "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                             SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id
+                            "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, generation_metadata_json, created_by, updated_by)
+                             SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, json_object('pre_meeting_brief', ?7), owner_user_id, owner_user_id
                              FROM sessions
                              WHERE id = ?3 AND deleted_at IS NULL
                                AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
@@ -1021,6 +1003,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                                kind = 'note',
                                body_format = excluded.body_format,
                                body = excluded.body,
+                               generation_metadata_json = excluded.generation_metadata_json,
                                updated_by = excluded.updated_by,
                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                                deleted_at = NULL
@@ -1034,6 +1017,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                             json!(event_id),
                             json!(started_at),
                             json!(current_start_ms),
+                            json!(brief_marker),
                         ],
                         Some(1),
                     )],
@@ -1089,11 +1073,11 @@ pub(super) fn commit_scheduled_brief_for_event(
                 Some(1),
             ),
             statement(
-                "INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by)
-                 SELECT id,workspace_id,id,'note','prosemirror_json',?2,owner_user_id,owner_user_id
+                "INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,generation_metadata_json,created_by,updated_by)
+                 SELECT id,workspace_id,id,'note','prosemirror_json',?2,json_object('pre_meeting_brief',?3),owner_user_id,owner_user_id
                  FROM sessions WHERE id=?1"
                     .into(),
-                vec![json!(id), json!(brief_body)],
+                vec![json!(id), json!(brief_body), json!(brief_marker)],
                 Some(1),
             ),
         ];
@@ -1186,7 +1170,6 @@ pub fn open_event(
         .ok_or(ServiceError::Conflict)?
         .0
         .to_string();
-        // A new note of a recurring meeting goes into the series' auto-add folder, if it exists.
         if id == created {
             crate::telemetry::track("note_created", &[("has_event_id", json!(true))]);
         }
@@ -1223,9 +1206,7 @@ pub struct CalendarView {
     today: NaiveDate,
     week_start: u8,
     columns: usize,
-    /// First day of the month shown in the month grid.
     month: NaiveDate,
-    /// The day the compact strip is centred on; the strip spans six weeks either side.
     compact_start: NaiveDate,
     compact_scroll: ScrollHandle,
     compact_recentre: bool,
@@ -1241,18 +1222,14 @@ pub struct CalendarView {
     dismissed: Option<Popover>,
     opening: bool,
     panel: Panel,
-    /// Set when the folder picker closes, so a changed folder can offer auto-add (shipping
-    /// `pickerClosed` and `folderAtPickerOpen`).
     picker_closed: bool,
     folder_at_open: Arc<str>,
-    /// A chip's right-click menu, at the pointer.
     menu: Option<(Point<Pixels>, ChipMenu)>,
     focus: FocusHandle,
     sync: Entity<CalendarSync>,
     snap: Option<Task<()>>,
     folder_picker: Entity<FolderPicker>,
     template_picker: Entity<SeriesTemplatePicker>,
-    /// The event whose folder or recurring-series rule is being picked.
     picking: Option<CalendarItem>,
     filing: bool,
     saving_template: bool,
@@ -1269,25 +1246,17 @@ pub struct CalendarView {
 impl EventEmitter<CalendarOpen> for CalendarView {}
 impl EventEmitter<super::library::OpenNote> for CalendarView {}
 
-/// What the event popover shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Panel {
     Main,
-    /// The folder picker, for this note or (`rule`) for the series' future notes.
-    Folders {
-        rule: bool,
-    },
-    /// The series' auto-add folder and its actions.
+    Folders { rule: bool },
     Manage,
-    /// The template picker for the series' default summary template.
     Templates,
 }
 
-/// Requests the folders route ("See all folders").
 pub struct CalendarFolders;
 impl EventEmitter<CalendarFolders> for CalendarView {}
 
-/// Requests the templates route ("See all templates").
 pub struct CalendarTemplates;
 impl EventEmitter<CalendarTemplates> for CalendarView {}
 
@@ -1299,9 +1268,13 @@ impl CalendarView {
     pub fn new(runtime: RuntimeHandle, sync: Entity<CalendarSync>, cx: &mut Context<Self>) -> Self {
         let clock = Clock::default();
         let today = clock.today();
-        let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
+        let folder_picker = cx.new(|cx| {
+            FolderPicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let search = cx.subscribe(&folder_picker, |this, _, event, cx| this.picked(event, cx));
-        let template_picker = cx.new(|cx| SeriesTemplatePicker::new(runtime.clone(), cx));
+        let template_picker = cx.new(|cx| {
+            SeriesTemplatePicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
             this.picked_template(event, cx)
         });
@@ -1472,7 +1445,6 @@ impl CalendarView {
         let (Some(&from), Some(&to)) = (days.first(), days.last()) else {
             return;
         };
-        // The providers fill in the shown days, not only the default sync window.
         self.sync
             .update(cx, |sync, cx| sync.sync_range(from, to, cx));
         self.cancel.cancel();
@@ -1516,13 +1488,10 @@ impl CalendarView {
         self.width / self.columns.max(1) as f32
     }
 
-    /// Left edge of the `index`th compact column. Edges are whole pixels so that rounding
-    /// fractional widths over six weeks of columns cannot drift the strip off a day boundary.
     fn compact_left(&self, index: usize) -> f32 {
         (index as f32 * self.compact_day_width()).round()
     }
 
-    /// The first fully visible day of the compact strip, from its scroll position.
     fn compact_visible_start(&self) -> NaiveDate {
         let width = self.compact_day_width();
         if self.compact_recentre || width <= 0. {
@@ -1535,7 +1504,6 @@ impl CalendarView {
         compact_days(self.compact_start)[index.min(total.saturating_sub(self.columns))]
     }
 
-    /// Scrolls the compact strip so `start` is its first visible day.
     fn scroll_compact_to(&self, start: NaiveDate) {
         let first = self.compact_start - Days::new(COMPACT_PAST_DAYS);
         let index = (start - first).num_days().max(0) as usize;
@@ -1574,7 +1542,6 @@ impl CalendarView {
         self.load(cx);
     }
 
-    /// Shipping's refresh: a calendar sync now, with 1.5 seconds of feedback.
     fn manual_refresh(&mut self, cx: &mut Context<Self>) {
         let generation = self.refreshing.advance();
         self.showing_refresh = true;
@@ -1598,7 +1565,6 @@ impl CalendarView {
     }
 
     fn toggle_popover(&mut self, popover: Popover, window: &mut Window, cx: &mut Context<Self>) {
-        // Clicking the open popover's trigger first dismisses it via mouse-down-out; keep it closed.
         if self.dismissed.as_ref() == Some(&popover) {
             return;
         }
@@ -1606,7 +1572,6 @@ impl CalendarView {
         self.panel = Panel::Main;
         self.picker_closed = false;
         self.menu = None;
-        // Escape closes the popover, so keys must reach the calendar.
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -1632,7 +1597,6 @@ impl CalendarView {
             .unwrap_or_default()
     }
 
-    /// The folder picker closed after a choice ("See all folders" included).
     fn close_picker(&mut self) {
         self.picker_closed = true;
         self.panel = Panel::Main;
@@ -1699,7 +1663,6 @@ impl CalendarView {
             let _ = this.update(cx, |this, cx| {
                 this.saving_template = false;
                 match result {
-                    // Rules are not part of the watched rows, so reload the page directly.
                     Ok(()) => this.load(cx),
                     Err(error) => {
                         this.message = format!("Could not update default template: {error}")
@@ -1760,8 +1723,6 @@ impl CalendarView {
         cx.notify();
     }
 
-    /// Files the event's note (creating it first when needed); an empty `folder` takes it out
-    /// of its folder.
     fn file_item(
         &mut self,
         item: &CalendarItem,
@@ -1802,7 +1763,6 @@ impl CalendarView {
         .detach();
     }
 
-    /// The rule picker: choosing the series' folder again stops auto-adding.
     fn choose_rule_folder(
         &mut self,
         item: &CalendarItem,
@@ -1846,7 +1806,6 @@ impl CalendarView {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    // Rules are not part of the watched rows, so the watch stays quiet.
                     Ok(()) => this.load(cx),
                     Err(error) => this.message = format!("Could not update auto-add: {error}"),
                 }
@@ -1857,7 +1816,6 @@ impl CalendarView {
     }
 
     fn snap_compact(&mut self, cx: &mut Context<Self>) {
-        // Shipping's strip uses `snap-x snap-mandatory`: settle on the nearest whole day.
         self.snap = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -1981,7 +1939,6 @@ fn secondary_button(
         .child(label)
 }
 
-/// Shipping's `CircleNotch` spinner (size-3.5).
 fn spinner(id: &'static str, color: Hsla) -> impl IntoElement {
     icon("chat/LoaderCircleIcon.svg", 14., color).with_animation(
         SharedString::from(format!("{id}-spinner")),
@@ -1992,28 +1949,6 @@ fn spinner(id: &'static str, color: Hsla) -> impl IntoElement {
 
 fn separator(colors: Theme) -> gpui::Div {
     div().h(px(1.)).flex_shrink_0().bg(colors.accent)
-}
-
-/// The shipping app's "app" popover: a chrome ring around a panel.
-fn floating(width: f32, colors: Theme, content: impl IntoElement) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .text_color(colors.popover_foreground)
-        .shadow_lg()
-        .child(
-            div()
-                .rounded(radius::LG)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_panel)
-                .overflow_hidden()
-                .child(content),
-        )
 }
 
 fn meeting_domain(link: &str) -> Option<String> {
@@ -2061,10 +1996,12 @@ impl CalendarView {
                     chip.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.menu = Some((event.position, ChipMenu::Note(session.clone())));
-                            this.focus.focus(window, cx);
-                            cx.stop_propagation();
-                            cx.notify();
+                            this.open_chip_menu(
+                                event.position,
+                                ChipMenu::Note(session.clone()),
+                                window,
+                                cx,
+                            )
                         }),
                     )
                 },
@@ -2074,10 +2011,7 @@ impl CalendarView {
                 chip.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.menu = Some((event.position, menu.clone()));
-                        this.focus.focus(window, cx);
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.open_chip_menu(event.position, menu.clone(), window, cx)
                     }),
                 )
             });
@@ -2087,7 +2021,7 @@ impl CalendarView {
                 .rounded(radius::FULL)
                 .truncate()
                 .bg(color)
-                .text_color(colors.primary_foreground)
+                .text_color(Theme::light().primary_foreground)
                 .child(title)
         } else {
             let marker = div()
@@ -2145,7 +2079,6 @@ impl CalendarView {
         };
         let rules = self.rules();
         let rule = rules.folder(&item.series).cloned();
-        // Shipping falls back to the details once the rule it manages is gone.
         let panel = match self.panel {
             Panel::Manage if rule.is_none() => Panel::Main,
             Panel::Templates if item.series.is_empty() => Panel::Main,
@@ -2311,11 +2244,11 @@ impl CalendarView {
             .a11y_dialog(item.title(cx))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-            .child(floating(
-                if item.note { 280. } else { 320. },
-                colors,
-                content,
-            ))
+            .child(
+                floating::ring(colors)
+                    .w(px(if item.note { 280. } else { 320. }))
+                    .child(floating::panel(colors).overflow_hidden().child(content)),
+            )
     }
 
     fn folder_button(
@@ -2495,7 +2428,6 @@ impl CalendarView {
             }))
     }
 
-    /// Shipping's "manage" view of a series with an auto-add folder.
     fn manage_view(
         &self,
         item: &CalendarItem,
@@ -2590,7 +2522,6 @@ impl CalendarView {
             )
     }
 
-    /// Offered after a recurring meeting's note is filed into a folder.
     fn auto_add_view(
         &self,
         item: &CalendarItem,
@@ -2664,7 +2595,7 @@ impl CalendarView {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .child(
                 self.back_link("calendar-folder-back", colors, cx)
                     .px_2()
@@ -2678,7 +2609,7 @@ impl CalendarView {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .child(
                 self.back_link("calendar-template-back", colors, cx)
                     .px_2()
@@ -2687,7 +2618,6 @@ impl CalendarView {
             .child(self.template_picker.clone())
     }
 
-    /// Choosing an item here swaps the list for its details, anchored at the same "+N more".
     fn more_popover(
         &self,
         day: NaiveDate,
@@ -2704,25 +2634,27 @@ impl CalendarView {
             .a11y_dialog(day.format("%A, %B %-d").to_string())
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-            .child(floating(
-                220.,
-                colors,
-                div()
-                    .id("calendar-more-list")
-                    .max_h(px(296.))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .child(
+            .child(
+                floating::ring(colors).w(px(220.)).child(
+                    floating::panel(colors).overflow_hidden().child(
                         div()
-                            .mb_2()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(colors.foreground)
-                            .child(day.format("%b %-d, %Y").to_string()),
-                    )
-                    .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
-            ))
+                            .id("calendar-more-list")
+                            .max_h(px(296.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .child(
+                                div()
+                                    .mb_2()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(day.format("%b %-d, %Y").to_string()),
+                            )
+                            .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
+                    ),
+                ),
+            )
     }
 
     fn day_cell(
@@ -2746,7 +2678,6 @@ impl CalendarView {
         );
         let hidden = items.len() - shown;
         let popover_here = self.popover.as_ref().filter(|popover| popover.day() == day);
-        // An item opened from the "+N more" list stays anchored there.
         let detached = popover_here.and_then(|popover| match popover {
             Popover::Item(_, id) => items[shown..].iter().find(|item| &item.id == id),
             Popover::More(_) => None,
@@ -2876,7 +2807,6 @@ impl CalendarView {
                             .text_color(colors.foreground)
                             .child(title),
                     )
-                    // Shipping shows its spinner while a sync is scheduled or running.
                     .child(
                         if self.showing_refresh || self.sync.read(cx).status() != SyncStatus::Idle {
                             div()
@@ -2963,90 +2893,61 @@ impl CalendarView {
             )
     }
 
-    /// Shipping's native note menu (`SessionChip`): reveal the note's folder or delete it.
-    fn note_menu(
-        &self,
-        position: Point<Pixels>,
-        session: SessionId,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let reveal = crate::i18n::t(
-            if cfg!(target_os = "macos") {
-                "Show in Finder"
-            } else {
-                "Show in folder"
-            },
-            cx,
-        );
-        let items = [
-            super::calendar_sidebar::MenuItem::new(reveal),
-            super::calendar_sidebar::MenuItem::new(crate::i18n::t("Delete Note", cx))
-                .after_separator(),
-        ];
-        super::calendar_sidebar::context_menu(
-            "calendar-note-menu",
-            position,
-            items,
-            colors,
-            cx.listener(move |this, index: &usize, _, cx| {
-                this.menu = None;
-                let id = session.clone();
-                cx.emit(if *index == 0 {
-                    super::library::OpenNote::Reveal(id)
-                } else {
-                    super::library::OpenNote::Delete(vec![id].into())
-                });
-                cx.notify();
-            }),
-            cx.listener(|this, _: &(), _, cx| {
-                this.menu = None;
-                cx.notify();
-            }),
-        )
+    fn chip_menu_items(menu: &ChipMenu, cx: &App) -> Vec<MenuItem> {
+        match menu {
+            ChipMenu::Note(_) => vec![
+                MenuItem::new(crate::i18n::t(
+                    if cfg!(target_os = "macos") {
+                        "Show in Finder"
+                    } else {
+                        "Show in folder"
+                    },
+                    cx,
+                )),
+                MenuItem::new(crate::i18n::t("Delete Note", cx)).after_separator(),
+            ],
+            ChipMenu::Event(_, series) => super::timeline::event_menu_labels_for(
+                !series.is_empty(),
+                crate::i18n::current_locale(cx),
+            )
+            .into_iter()
+            .map(MenuItem::new)
+            .collect(),
+        }
     }
 
-    /// Shipping's `EventChip` menu: hide this event, or every event in its series.
-    fn event_menu(
-        &self,
+    fn open_chip_menu(
+        &mut self,
         position: Point<Pixels>,
-        tracking: Arc<str>,
-        series: Arc<str>,
-        colors: Theme,
+        menu: ChipMenu,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let items = super::timeline::event_menu_labels_for(
-            !series.is_empty(),
-            crate::i18n::current_locale(cx),
-        )
-        .into_iter()
-        .map(super::calendar_sidebar::MenuItem::new);
-        super::calendar_sidebar::context_menu(
-            "calendar-event-menu",
-            position,
-            items,
-            colors,
-            cx.listener(move |this, index: &usize, _, cx| {
-                use anlg_db_app::IgnoredCalendarItemKind;
-                this.menu = None;
-                cx.emit(if *index == 0 {
-                    super::library::OpenNote::Ignore(
-                        IgnoredCalendarItemKind::Events,
-                        tracking.clone(),
-                    )
-                } else {
-                    super::library::OpenNote::Ignore(
-                        IgnoredCalendarItemKind::Series,
-                        series.clone(),
-                    )
-                });
-                cx.notify();
-            }),
-            cx.listener(|this, _: &(), _, cx| {
-                this.menu = None;
-                cx.notify();
-            }),
-        )
+    ) {
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        let items = Self::chip_menu_items(&menu, cx);
+        let chosen = menu.clone();
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.choose_chip(chosen, index, cx)
+        }) {
+            self.menu = Some((position, menu));
+        }
+        cx.notify();
+    }
+
+    fn choose_chip(&mut self, menu: ChipMenu, index: usize, cx: &mut Context<Self>) {
+        use super::library::OpenNote;
+        use anlg_db_app::IgnoredCalendarItemKind;
+        self.menu = None;
+        cx.emit(match menu {
+            ChipMenu::Note(id) if index == 0 => OpenNote::Reveal(id),
+            ChipMenu::Note(id) => OpenNote::Delete(vec![id].into()),
+            ChipMenu::Event(tracking, _) if index == 0 => {
+                OpenNote::Ignore(IgnoredCalendarItemKind::Events, tracking)
+            }
+            ChipMenu::Event(_, series) => OpenNote::Ignore(IgnoredCalendarItemKind::Series, series),
+        });
+        cx.notify();
     }
 
     fn weekday_label(
@@ -3161,7 +3062,6 @@ impl CalendarView {
             .child(self.measure_body(cx))
     }
 
-    /// Records the height of the day area so cells can decide how many chips fit.
     fn measure_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity().downgrade();
         let known = self.body_height;
@@ -3219,7 +3119,6 @@ impl Render for CalendarView {
                     cx.stop_propagation();
                 }
             }))
-            // Clears a dismissal from the previous click before this one is dispatched.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.dismissed = None))
             .child(self.header(title, colors, cx))
             .map(|view| {
@@ -3229,15 +3128,24 @@ impl Render for CalendarView {
                     view.child(self.compact_view(colors, cx))
                 }
             })
-            .when_some(self.menu.clone(), |view, (position, menu)| match menu {
-                ChipMenu::Note(session) => view.child(
-                    self.note_menu(position, session, colors, cx)
-                        .into_any_element(),
-                ),
-                ChipMenu::Event(tracking, series) => view.child(
-                    self.event_menu(position, tracking, series, colors, cx)
-                        .into_any_element(),
-                ),
+            .when_some(self.menu.clone(), |view, (position, menu)| {
+                let id = match menu {
+                    ChipMenu::Note(_) => "calendar-note-menu",
+                    ChipMenu::Event(..) => "calendar-event-menu",
+                };
+                view.child(drawn_context_menu(
+                    id,
+                    position,
+                    Self::chip_menu_items(&menu, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_chip(menu.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .when(!self.message.is_empty(), |view| {
                 view.child(
@@ -3259,8 +3167,6 @@ impl Render for CalendarView {
                             window.defer(cx, move |_, cx| {
                                 let _ = entity.update(cx, |this, cx| {
                                     let compact_changed = (this.columns == 7) != (next == 7);
-                                    // Shipping's strip snaps to whole days; keep the first visible
-                                    // day when only the width changes.
                                     let keep =
                                         (this.columns == next && next != 7 && this.width > 0.)
                                             .then(|| this.compact_visible_start());
@@ -3295,7 +3201,6 @@ mod tests {
 
     type Range = Option<(DateTime<Utc>, DateTime<Utc>)>;
 
-    /// Calendar accounts that record each sync's range.
     #[derive(Default)]
     struct Recorder(std::sync::Mutex<Vec<Range>>);
 
@@ -3334,8 +3239,6 @@ mod tests {
         }
     }
 
-    /// Provider sync covered only a week back and a month ahead of today, so other months
-    /// never fetched their events.
     #[gpui::test]
     fn showing_another_month_syncs_its_days_from_the_providers(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -3351,7 +3254,6 @@ mod tests {
         let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
         view.update(cx, |view, cx| view.load(cx));
         cx.run_until_parked();
-        // Refreshing the same days within a minute does not fetch them again.
         view.update(cx, |view, cx| view.load(cx));
         cx.run_until_parked();
         let next = view.update(cx, |view, cx| {
@@ -3504,7 +3406,6 @@ mod tests {
             }
         };
         assert_eq!(&*folder("sync-1").await, "Weekly");
-        // A rule pointing at a folder that no longer exists leaves the note unfiled.
         assert_eq!(&*folder("other").await, "");
         runtime
             .submit(|services| async move {
@@ -3519,7 +3420,6 @@ mod tests {
             .receive()
             .await
             .unwrap();
-        // Only a newly created note is filed.
         assert_eq!(&*folder("sync-1").await, "");
         runtime.shutdown().await.unwrap();
     }
@@ -3613,7 +3513,6 @@ mod tests {
         runtime
             .submit(|services| async move {
                 for sql in [
-                    // Same provider calendar recreated across reconnect (`track-sales-cal`).
                     "INSERT INTO calendars(id,tracking_id_calendar,name,enabled,provider,connection_id,deleted_at) VALUES
                         ('cal-sales-old','track-sales-cal','Sales',0,'outlook','outlook-old','2026-11-15T00:00:00Z'),
                         ('cal-sales-new','track-sales-cal','Sales',1,'outlook','outlook-new',NULL)",
@@ -3622,7 +3521,6 @@ mod tests {
                         ('evt-recreated','ext-1','cal-sales-new','Sales Sync','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z','outlook',NULL)",
                     "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,folder_path,event_json,created_at) VALUES
                         ('sess-filed','Sales Sync','evt-old','ext-1','outlook','Sales','{\"tracking_id\":\"ext-1\",\"calendar_id\":\"cal-sales-old\"}','2026-11-16T09:00:00Z')",
-                    // Two distinct Google calendars sharing the same raw event ID `abcde`.
                     "INSERT INTO calendars(id,tracking_id_calendar,name,enabled,provider,connection_id) VALUES
                         ('cal-g-work','work@gmail.com','Work',1,'google','google-1'),
                         ('cal-g-personal','personal@gmail.com','Personal',1,'google','google-1')",
@@ -3652,7 +3550,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Same stable calendar resolves its filed note across recreated local event/calendar rows.
         let sales_item = page
             .items
             .iter()
@@ -3661,7 +3558,6 @@ mod tests {
         assert_eq!(sales_item.session, Some(SessionId("sess-filed".into())));
         assert_eq!(&*sales_item.folder, "Sales");
 
-        // Different Google calendar with identical raw event ID must NOT inherit `sess-g-work`.
         let personal_item = page
             .items
             .iter()
@@ -3670,14 +3566,12 @@ mod tests {
         assert_eq!(personal_item.session, None);
         assert_eq!(&*personal_item.folder, "");
 
-        // Standalone note from `cal-g-work` must NOT be suppressed by `cal-g-personal`'s event.
         assert!(
             page.items
                 .iter()
                 .any(|item| item.note && &*item.id == "sess-g-work-standalone")
         );
 
-        // Opening the personal event creates its own note rather than reusing `sess-g-work`.
         let opened_personal = open_event(&runtime, "evt-g-personal".into(), None)
             .unwrap()
             .receive()
@@ -3685,7 +3579,6 @@ mod tests {
             .unwrap();
         assert_ne!(opened_personal, SessionId("sess-g-work".into()));
 
-        // Once a live event with `abcde` exists on `cal-g-work`, the standalone note IS suppressed.
         runtime
             .submit(|services| async move {
                 services
@@ -3932,7 +3825,6 @@ mod tests {
             Some("es")
         );
 
-        // Compact view (< 700 px) renders its scrollable strip weekday headers and localized Today.
         let compact_window = open_calendar(320., "es");
         let _ = compact_window.draw_tree();
         let compact_tree = compact_window.draw_tree();
@@ -4041,7 +3933,6 @@ mod tests {
 
         settle(&|view| view.page.is_some());
 
-        // One-off events do not show the recurring-series default template control.
         window.update_view(|view, window, cx| {
             view.toggle_popover(Popover::Item(today, "ev-one".into()), window, cx);
         });
@@ -4052,7 +3943,6 @@ mod tests {
                 .is_none()
         );
 
-        // Recurring events show "Default template: Default (Auto)" initially.
         window.update_view(|view, window, cx| {
             view.dismiss_popover(cx);
             view.dismissed = None;
@@ -4062,7 +3952,6 @@ mod tests {
         let template_btn = tree.find(Role::Button, "Default template: Default (Auto)");
         window.press(template_btn.id);
 
-        // Pick "Standup" from the template picker.
         let picker_tree = window.draw_tree();
         let standup = picker_tree.find(Role::MenuItemCheckBox, "Standup");
         window.press(standup.id);
@@ -4076,7 +3965,6 @@ mod tests {
         let after_set = window.draw_tree();
         let set_btn = after_set.find(Role::Button, "Default template: Standup");
 
-        // Change to "Retro".
         window.press(set_btn.id);
         let picker_tree = window.draw_tree();
         let retro = picker_tree.find(Role::MenuItemCheckBox, "Retro");
@@ -4091,7 +3979,6 @@ mod tests {
         let after_change = window.draw_tree();
         let retro_btn = after_change.find(Role::Button, "Default template: Retro");
 
-        // Clear back to "Default (Auto)".
         window.press(retro_btn.id);
         let picker_tree = window.draw_tree();
         let default_auto = picker_tree.find(Role::MenuItemCheckBox, "Default (Auto)");
@@ -4100,7 +3987,6 @@ mod tests {
         let after_clear = window.draw_tree();
         let cleared_btn = after_clear.find(Role::Button, "Default template: Default (Auto)");
 
-        // Set "Retro" again, then delete it out-of-band and verify graceful fallback to Default (Auto).
         window.press(cleared_btn.id);
         let picker_tree = window.draw_tree();
         let retro = picker_tree.find(Role::MenuItemCheckBox, "Retro");
@@ -4123,7 +4009,6 @@ mod tests {
         let after_delete = window.draw_tree();
         after_delete.find(Role::Button, "Default template: Default (Auto)");
 
-        // Suspend watches before shutdown so background tasks release the runtime cleanly.
         window.update_view(|view, _, _| view.suspend());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

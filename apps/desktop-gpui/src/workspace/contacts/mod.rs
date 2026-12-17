@@ -1,7 +1,3 @@
-//! The contacts tab, ported from shipping's `contacts/*`, `crm/enrich-contact.tsx` and
-//! `sidebar/contacts.tsx`: people and organizations in the custom sidebar, and the person or
-//! organization page on the main surface. Edits save as they are typed, like shipping.
-
 pub mod assets;
 pub(crate) mod avatar;
 mod data;
@@ -32,9 +28,11 @@ use ops::{Kind, Write};
 use organization::OrganizationPage;
 use person::PersonPage;
 
-use super::sidebar::{floating_panel, floating_panel_body};
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, radius, theme};
+use crate::ui::{
+    components::floating,
+    theme::{Theme, radius, theme},
+};
 
 pub enum ContactsEvent {
     Back,
@@ -65,10 +63,8 @@ pub struct Contacts {
     selected: Option<Selection>,
     list: Entity<ContactsList>,
     page: Page,
-    /// The page header's options menu.
     menu: bool,
     menu_dismissal: Dismissal,
-    /// The CRM prompt under the Enrich button.
     prompt: bool,
     crm: crate::product::crm::Enrichment,
     scroll: ScrollHandle,
@@ -84,7 +80,6 @@ pub struct Contacts {
 
 impl EventEmitter<ContactsEvent> for Contacts {}
 
-// Tailwind's blue-600/700 and red-50/600/700/800/900 in shipping's palette.
 pub(super) const BLUE_600: u32 = 0x155dfc;
 pub(super) const BLUE_700: u32 = 0x1447e6;
 const RED_50: u32 = 0xfef2f2;
@@ -101,7 +96,6 @@ pub(super) fn text_sm<E: Styled>(view: E) -> E {
     view.text_size(px(14.)).line_height(px(20.))
 }
 
-/// Shipping's ghost `Button size="icon"`: 28px, muted until hovered.
 pub(super) fn icon_button(
     id: impl Into<SharedString>,
     icon: &'static str,
@@ -111,7 +105,6 @@ pub(super) fn icon_button(
     menu_trigger(id, icon, icon_size, false, colors)
 }
 
-/// An `icon_button` that opens a menu. Radix's modal menus block hover while they are open.
 pub(super) fn menu_trigger(
     id: impl Into<SharedString>,
     icon: &'static str,
@@ -145,8 +138,6 @@ pub(super) fn menu_trigger(
         })
 }
 
-/// Radix closes an open menu when its trigger is clicked again. GPUI closes it on the outside
-/// mouse-down first, so the trigger's click must not reopen it.
 #[derive(Default)]
 pub(super) struct Dismissal(Option<gpui::Point<gpui::Pixels>>);
 
@@ -155,7 +146,6 @@ impl Dismissal {
         self.0 = Some(event.position);
     }
 
-    /// Whether `event` is the click whose press just closed the menu.
     pub fn closed_by(&mut self, event: &gpui::ClickEvent) -> bool {
         let pressed = match event {
             gpui::ClickEvent::Mouse(click) => Some(click.down.position),
@@ -166,7 +156,6 @@ impl Dismissal {
     }
 }
 
-/// A dropdown anchored under its trigger: `align="start"` or `align="end"`.
 pub(super) fn dropdown(end: bool, top: f32, menu: impl IntoElement) -> gpui::Div {
     let anchor = div().absolute().top(px(top));
     let anchor = if end {
@@ -186,7 +175,6 @@ pub(super) fn dropdown(end: bool, top: f32, menu: impl IntoElement) -> gpui::Div
     ))
 }
 
-/// `DropdownMenuRadioItem`: a dot marks the chosen value.
 pub(super) fn radio_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -201,7 +189,7 @@ pub(super) fn radio_item(
         .py(px(6.))
         .pl(px(32.))
         .pr_3()
-        .rounded(radius::FULL)
+        .rounded(floating::inner_radius(floating::MENU_PADDING))
         .flex()
         .items_center()
         .text_color(colors.popover_foreground)
@@ -303,10 +291,8 @@ impl Contacts {
         self.notes_cancel.cancel();
     }
 
-    /// Opens `selection`, or yourself (then the first contact) when it is `None`.
     pub fn select(&mut self, selection: Option<Selection>, cx: &mut Context<Self>) {
         self.selected = selection;
-        // The list's own row click lands here while it is being updated, so it can't be leased.
         gpui::App::notify(cx, self.list.entity_id());
         cx.notify();
     }
@@ -396,7 +382,6 @@ impl Contacts {
         self.write(Write::Avatar(kind, id.to_string(), avatar), cx);
     }
 
-    /// `AvatarUploadButton`: picks an image and stores a centred, at most 256px JPEG.
     fn upload_avatar(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -458,8 +443,6 @@ impl Contacts {
         ));
     }
 
-    /// With `read`, `sql` only signals that the tables `read` reads changed, and each change
-    /// reads `read` in full: contacts outgrow a watch's 1,000 rows.
     fn watch(
         &mut self,
         sql: &'static str,
@@ -532,7 +515,6 @@ impl Contacts {
                             rows = read.into();
                             retry = None;
                         }
-                        // The change signal was already consumed; retry transient failures until a read succeeds.
                         Err(failed) => {
                             retry =
                                 if matches!(
@@ -603,7 +585,6 @@ impl Contacts {
         owner
     }
 
-    /// Rebuilds the page's inputs when the shown contact changes, like shipping's `key`.
     fn sync_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.effective_selection();
         let exists = match &selection {
@@ -640,7 +621,6 @@ impl Contacts {
         };
     }
 
-    /// `ContactPageHeader`.
     fn header(
         &self,
         title: SharedString,
@@ -742,7 +722,6 @@ impl Contacts {
             Some(Selection::Organization(id)) => (Kind::Organization, id),
             None => (Kind::Human, SharedString::default()),
         };
-        // `DropdownMenuItem`; Delete swaps the accent hover for red.
         let item = |id: &'static str, icon: &'static str, label: &'static str, danger: bool| {
             let resolved = crate::i18n::t_resolved(label, cx);
             let color = if danger {
@@ -757,7 +736,7 @@ impl Contacts {
                 .group(id)
                 .h(px(32.))
                 .px_3()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -786,7 +765,8 @@ impl Contacts {
         };
         let is_self = kind == Kind::Human && self.data.is_self(&id);
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
-        floating_panel(192., colors)
+        floating::ring(colors)
+            .w(px(192.))
             .id("contact-options-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
@@ -795,7 +775,7 @@ impl Contacts {
                 cx.notify();
             }))
             .child(
-                floating_panel_body(colors)
+                floating::menu(colors)
                     .child(
                         item(
                             "contact-pin",
@@ -860,7 +840,6 @@ impl Contacts {
             )
     }
 
-    /// `AvatarUploadButton` around a 64px avatar: a camera veil on hover opens the picker.
     fn avatar_upload(
         &self,
         kind: Kind,
@@ -899,7 +878,6 @@ impl Contacts {
     }
 }
 
-/// `compressAvatarImage`: centre-crops, scales to at most 256px and flattens onto white.
 fn avatar_data_url(bytes: &[u8]) -> anyhow::Result<String> {
     use base64::Engine;
     let image = image::load_from_memory(bytes)?;
@@ -992,7 +970,6 @@ impl Render for Contacts {
     }
 }
 
-/// `RelatedNotesSection`'s note dates and the summary placeholder share these helpers.
 pub(super) fn related_note_label(note: &RelatedNote, cx: &App) -> SharedString {
     if note.title.is_empty() {
         crate::i18n::t_shared("Untitled Note", cx)
@@ -1106,7 +1083,6 @@ mod tests {
         dismissal.record(&press(5.));
         assert!(dismissal.closed_by(&click(5.)));
         assert!(!dismissal.closed_by(&click(5.)));
-        // A dismissal elsewhere does not swallow a later trigger click.
         dismissal.record(&press(300.));
         assert!(!dismissal.closed_by(&click(5.)));
     }
@@ -1129,7 +1105,6 @@ mod tests {
             .unwrap();
         let decoded = image::load_from_memory(&jpeg).unwrap().to_rgb8();
         assert_eq!(decoded.dimensions(), (256, 256));
-        // Fully transparent pixels flatten onto white.
         assert!(
             decoded
                 .get_pixel(128, 128)
@@ -1187,7 +1162,6 @@ mod tests {
         }
         assert!(view.read_with(cx, |view, _| !view.message.is_empty()));
 
-        // Create and populate the read table without touching `humans` (no snapshot signal).
         block_on(
             runtime
                 .submit(|services| async move {
@@ -1276,7 +1250,6 @@ mod tests {
             .unwrap()
         };
 
-        // Hide `session_participants` so `p1`'s real `watch_notes` fails.
         run_sql("ALTER TABLE session_participants RENAME TO session_participants_hidden");
         view.update_in(cx, |contacts, window, cx| {
             contacts.data = Arc::new(data::ContactsData {
@@ -1306,7 +1279,6 @@ mod tests {
         }
         assert!(view.read_with(cx, |contacts, _| !contacts.message.is_empty()));
 
-        // Restore the table and switch to `p2`: cancelling `p1`'s watch must clear the error.
         run_sql("ALTER TABLE session_participants_hidden RENAME TO session_participants");
         view.update_in(cx, |contacts, window, cx| {
             contacts.select(Some(Selection::Person("p2".into())), cx);
@@ -1400,7 +1372,6 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("contact-self-badge").is_none());
 
-        // Click "This is me" on Alice.
         let button = cx
             .debug_bounds("contact-this-is-me")
             .expect("This is me button should be mounted");
@@ -1413,7 +1384,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("contact-self-badge").is_some());
 
-        // Switch to Bob and mark Bob as "This is me".
         view.update(cx, |contacts, cx| {
             contacts.select(Some(Selection::Person("p2".into())), cx);
         });
@@ -1430,7 +1400,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("contact-self-badge").is_some());
 
-        // Click "Not me" on Bob to clear self_human_id.
         let button = cx.debug_bounds("contact-this-is-me").unwrap();
         cx.simulate_click(button.center(), gpui::Modifiers::none());
         settle(cx, &|cx| {
@@ -1439,7 +1408,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("contact-self-badge").is_none());
 
-        // Mark Bob again and delete Bob: self_human_id clears automatically.
         let button = cx.debug_bounds("contact-this-is-me").unwrap();
         cx.simulate_click(button.center(), gpui::Modifiers::none());
         settle(cx, &|cx| {

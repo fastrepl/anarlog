@@ -26,7 +26,6 @@ import pyroomacoustics as pra
 SAMPLE_RATE = 48_000
 OUT = Path(__file__).parent / "rirs"
 
-# name: (room size m, RT60 s, loudspeaker position m, microphone offset from it m)
 ROOMS = {
     "laptop_office": ((4.0, 3.5, 2.7), 0.3, (2.0, 1.6, 0.9), (0.0, 0.15, 0.05)),
     "meeting_room": ((6.0, 5.0, 3.0), 0.5, (2.5, 2.0, 1.0), (0.4, 0.3, 0.1)),

@@ -1,23 +1,14 @@
-//! FAS-78: becoming paid no longer switches an EU account's transcription and summaries to
-//! Anarlog Cloud (US) on its own. The account's region is worked out once and pinned per
-//! account on this device: EU when the sign-in page's IP country, this computer's regional
-//! format or its timezone says so, without ever asking for location. An EU account then picks
-//! where its meetings are processed before anything switches.
-
 use std::sync::Arc;
 
 use desktop_runtime::{Result, RuntimeHandle, ServiceError};
 use serde_json::{Value, json};
 
-/// EU-27 (with Åland and the outermost regions, which have their own ISO codes), the EEA,
-/// Switzerland and the UK.
 const COUNTRIES: &[&str] = &[
     "AT", "AX", "BE", "BG", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GF", "GP",
     "GR", "HR", "HU", "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MF", "MQ", "MT", "NL", "NO", "PL",
     "PT", "RE", "RO", "SE", "SI", "SK", "YT",
 ];
 
-/// The `zone.tab` zones of [`COUNTRIES`].
 const ZONES: &[&str] = &[
     "Africa/Ceuta",
     "America/Cayenne",
@@ -72,8 +63,6 @@ pub fn is_eu_country(code: &str) -> bool {
         .any(|country| country.eq_ignore_ascii_case(code))
 }
 
-/// EU when any signal says so: placing an EU user in the US is the costly mistake, while a
-/// non-EU user placed in the EU only answers one question.
 pub fn in_eu(ip_country: Option<&str>, locale: Option<&str>, timezone: &str) -> bool {
     ip_country.is_some_and(is_eu_country)
         || locale
@@ -82,7 +71,6 @@ pub fn in_eu(ip_country: Option<&str>, locale: Option<&str>, timezone: &str) -> 
         || ZONES.contains(&timezone)
 }
 
-/// This computer's regional format and timezone, read from settings the OS already exposes.
 pub fn os_in_eu() -> bool {
     #[cfg(target_os = "windows")]
     if windows_zone_in_eu() {
@@ -95,8 +83,6 @@ pub fn os_in_eu() -> bool {
     )
 }
 
-/// The Windows zones (CLDR `windowsZones`) of [`COUNTRIES`] in Europe, where Windows does not
-/// report an IANA zone. Zones that mostly cover other continents are left to the other signals.
 #[cfg(target_os = "windows")]
 const WINDOWS_ZONES: &[&str] = &[
     "Azores Standard Time",
@@ -117,17 +103,11 @@ fn windows_zone_in_eu() -> bool {
         .is_ok_and(|zone| WINDOWS_ZONES.contains(&zone.trim_end_matches('\0')))
 }
 
-/// Where a paid account's meetings are processed when it has no provider of its own, stored
-/// per account in `app_settings` as `processing_region:<account id>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessingRegion {
-    /// An EU account that has not chosen yet: nothing switches to Anarlog Cloud.
     Pending,
-    /// Anarlog Cloud (US). Accounts outside the EU get it without being asked.
     Us,
-    /// Transcription and summaries on this computer.
     Device,
-    /// A provider the user sets up in Settings.
     OwnProvider,
 }
 
@@ -148,12 +128,8 @@ impl ProcessingRegion {
     }
 }
 
-/// Whether this computer can run transcription and summaries itself: on-device models need
-/// Apple Silicon.
 pub const DEVICE_AVAILABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
-/// An account waiting for its processing choice. `device` offers this computer as the second
-/// choice; without it, the second choice is the user's own provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     pub account: Arc<str>,
@@ -165,15 +141,11 @@ pub struct Ask(pub Option<Question>);
 
 impl gpui::Global for Ask {}
 
-/// Whether a sign-in in this session came from an EU IP country. It is set before that sign-in
-/// completes, so a plan that loads first cannot pin Anarlog Cloud (US) for the account. Nothing
-/// clears it, so a rejected or later callback cannot undo it; leaning EU only asks once more.
 #[derive(Clone, Copy, Default)]
 pub struct SignedInFromEu(pub bool);
 
 impl gpui::Global for SignedInFromEu {}
 
-/// The sign-in page's IP country, carried on the desktop auth link.
 pub fn sign_in_country(url: &url::Url) -> Option<String> {
     url.query_pairs()
         .find(|(key, _)| key == "country")
@@ -188,9 +160,6 @@ fn failure(error: impl ToString) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// The account's stored region, storing `default` first when it has none, so a later sign-in
-/// from somewhere else never moves it. `None` is a value this build does not know, such as a
-/// region a newer build added; it never switches anything.
 pub async fn pin(
     runtime: &RuntimeHandle,
     account: &str,
@@ -225,8 +194,6 @@ pub async fn pin(
         .await
 }
 
-/// Pins the EU region for an account whose sign-in page saw an EU IP country. Any other country
-/// decides nothing on its own: the OS signals still count when the account turns paid.
 pub async fn pin_sign_in(
     runtime: &RuntimeHandle,
     account: &str,
@@ -238,7 +205,6 @@ pub async fn pin_sign_in(
     Ok(())
 }
 
-/// Saves the user's answer.
 pub async fn choose(
     runtime: &RuntimeHandle,
     account: &str,

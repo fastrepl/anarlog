@@ -13,7 +13,6 @@ export async function enrollInTrial({
   signal: AbortSignal;
   request?: typeof fetch;
 }): Promise<boolean> {
-  // Read consent per request so an opt-out after the eligibility check applies.
   const headers = async () => ({
     ...(await usageDataHeaders?.()),
     Authorization: `Bearer ${accessToken}`,

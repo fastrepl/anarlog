@@ -814,7 +814,6 @@ pub(super) fn send_meeting_chat_message(
             };
         }
     };
-    // AX chat mutation is macOS-only (see supports_meeting_chat_mutation), so every app is refused.
     let scoped_platform = classify_bundle(&scoped_bundle_id);
     let scoped_surface = classify_surface(&scoped_bundle_id, &scoped_platform);
     MeetingChatSendResult {

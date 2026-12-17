@@ -1,5 +1,3 @@
-//! Contact writes, matching the shipping calendar plugin's contact commands over `db-app`.
-
 use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError};
 use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -19,7 +17,6 @@ impl Kind {
     }
 }
 
-/// Editable person fields and their `humans` columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
@@ -79,8 +76,6 @@ pub enum Write {
         selected: String,
         duplicate: String,
     },
-    /// The calendar plugin's `apply_contact_enhancement`: (re)creates the person when asked,
-    /// fills the given fields and links the company when the person has none.
     Enhance {
         id: String,
         owner: String,
@@ -134,7 +129,6 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             )
             .await
             .map_err(failure)?;
-            // A new primary must not also stay in the additional list.
             if field == Field::Email {
                 let stored = stored_additional_emails(conn, &id).await?;
                 let normalized = db::normalize_additional_emails(&value, stored.iter().cloned());
@@ -281,8 +275,6 @@ fn merge_text(primary: &str, duplicate: &str) -> String {
     }
 }
 
-/// `merge_humans`: the self contact always survives; the duplicate's details, emails, note
-/// participation and speaker assignments move onto the primary before it is deleted.
 async fn merge(
     conn: &mut SqliteConnection,
     selected: &str,
@@ -402,7 +394,6 @@ async fn reassign_speakers(
             let Some(value) = hint.get_mut("value") else {
                 continue;
             };
-            // Older imports encode assignment values as JSON strings.
             if let Some(encoded) = value.as_str() {
                 let Ok(mut assignment) = serde_json::from_str::<Value>(encoded) else {
                     continue;
@@ -727,13 +718,10 @@ mod tests {
             apply(&runtime, Write::SetSelfHuman(None)).await;
             assert_eq!(self_setting().await, Value::Null);
 
-            // Deleting the marked contact clears self_human_id in the same transaction.
             apply(&runtime, Write::SetSelfHuman(Some("a".into()))).await;
             apply(&runtime, Write::Delete(Kind::Human, "a".into())).await;
             assert_eq!(self_setting().await, Value::Null);
 
-            // Merging the marked duplicate into a surviving contact remaps self_human_id,
-            // plus per-transcript and session self_human_id metadata even without speaker_context intervals.
             runtime
                 .submit(|services| async move {
                     sqlx::raw_sql(

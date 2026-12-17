@@ -1397,7 +1397,6 @@ async fn accepted_refresh_resumes_after_restart_without_exposing_partial_rows() 
         )
         .await
         .unwrap();
-        // Put the row identity and title on the page after a possible legacy cutover.
         uploads.sort_by_key(|upload| {
             let field = key
                 .open_field("user-a", &upload.record_id, &upload.payload)
@@ -1718,7 +1717,6 @@ async fn accepted_sync_recovers_a_lost_receipt_without_losing_a_newer_offline_ed
             .mutation_id,
         frozen.mutation_id
     );
-    // A newly constructed client must recover solely from durable SQLite state.
     make_client().initialize(db.pool(), &key).await.unwrap();
     assert!(
         anlg_db_app::pending_e2ee_cloud_batch(db.pool(), "user-a", false)
@@ -1739,7 +1737,6 @@ async fn accepted_sync_recovers_a_lost_receipt_without_losing_a_newer_offline_ed
             .unwrap(),
         "Newer offline edit"
     );
-    // Receipts can be durable before the paginated read cursor advances.
     sqlx::query("UPDATE e2ee_witness_state SET last_sequence = 0 WHERE workspace_id = 'user-a'")
         .execute(db.pool())
         .await
@@ -1802,7 +1799,6 @@ async fn cloud_acceptance_preserves_offline_notes_and_speaker_conflicts_in_eithe
                 .await
                 .unwrap();
         }
-        // Both devices edit the same accepted baseline while disconnected.
         for (index, db) in devices.iter().enumerate() {
             let body = if index == 0 {
                 document("desktop edit", "second")
@@ -1831,7 +1827,6 @@ async fn cloud_acceptance_preserves_offline_notes_and_speaker_conflicts_in_eithe
         }
         let winner = if order[1] == 0 { "alice" } else { "bob" };
         let loser = if order[0] == 0 { "alice" } else { "bob" };
-        // A fresh replica must reconstruct the same accepted state without device clocks.
         let fresh = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         anlg_db_app::prepare_schema(&fresh).await.unwrap();
         client.initialize(fresh.pool(), &key).await.unwrap();
@@ -2261,7 +2256,6 @@ async fn adaptive_replica_sync_relaxes_to_heartbeat_while_watch_healthy() {
         std::time::Duration::from_millis(50),
         std::time::Duration::from_millis(280),
     );
-    // `set_replica_witness` queues one immediate startup sync; drain it before timing the intervals.
     let initial_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
     while responder.accepted_gets.load(Ordering::SeqCst) == 0 {
         assert!(tokio::time::Instant::now() < initial_deadline);
@@ -2305,7 +2299,6 @@ async fn bootstrap_from_snapshot_and_410_recovery_preserves_unsent_local_edits()
     let workspace_key = recovery_key.workspace_key("user-a").unwrap();
     let keyring = anlg_e2ee::WorkspaceKeyring::new(workspace_key.clone());
 
-    // Build canonical witness history 1..=N in a seed DB using accepted replica encryption.
     let seed_db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
     anlg_db_app::prepare_schema(&seed_db).await.unwrap();
     anlg_db_app::configure_e2ee_cloud_authority(seed_db.pool(), "user-a", Some(0))
@@ -2351,7 +2344,6 @@ async fn bootstrap_from_snapshot_and_410_recovery_preserves_unsent_local_edits()
         .unwrap();
     let initial_seq = seq;
 
-    // Update s1 title on cloud before creating the compacted snapshot so it competes with dormant_db.
     sqlx::query("UPDATE sessions SET title = 'Remote Snapshot Title' WHERE id = 's1'")
         .execute(seed_db.pool())
         .await
@@ -2396,7 +2388,6 @@ async fn bootstrap_from_snapshot_and_410_recovery_preserves_unsent_local_edits()
     let snapshot_bytes = anlg_e2ee::seal_snapshot(&workspace_key, &snapshot_payload).unwrap();
     let snapshot_sha = anlg_e2ee::bytes_sha256(&snapshot_bytes);
 
-    // Append one tail session s2 after the compacted snapshot sequence.
     sqlx::query("INSERT INTO sessions(id, workspace_id, owner_user_id, title) VALUES('s2', 'user-a', 'user-a', 'Tail Session')")
         .execute(seed_db.pool())
         .await
@@ -2546,7 +2537,6 @@ async fn bootstrap_from_snapshot_and_410_recovery_preserves_unsent_local_edits()
         .mount(&server)
         .await;
 
-    // Fresh device at cursor=0 hits 410, bootstraps snapshot, applies tail s2, and hydrates both rows.
     let fresh_db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
     anlg_db_app::prepare_schema(&fresh_db).await.unwrap();
     let fresh_hook = Arc::new(crate::E2eeSyncHook::default());
@@ -2579,9 +2569,6 @@ async fn bootstrap_from_snapshot_and_410_recovery_preserves_unsent_local_edits()
     assert_eq!(s1_title, "Remote Snapshot Title");
     assert_eq!(s2_title, "Tail Session");
 
-    // Dormant device had synced older event 1 (title 'Initial Title'), fell behind before compaction,
-    // and created an offline session 's-offline' + updated 's1' title. It must recover via 410
-    // snapshot without losing 's-offline' or its offline edit on 's1'.
     let dormant_db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
     anlg_db_app::prepare_schema(&dormant_db).await.unwrap();
     anlg_db_app::configure_e2ee_cloud_authority(dormant_db.pool(), "user-a", Some(0))
@@ -2720,7 +2707,6 @@ async fn opportunistic_snapshot_publish_uploads_and_commits_above_threshold() {
     .unwrap();
     let cancel = E2eeWitnessCancellation::default();
 
-    // Below threshold: returns Ok(None) without issuing any HTTP request.
     assert_eq!(
         client
             .maybe_publish_snapshot_cancellable(db.pool(), &keyring, 2000, None, &cancel)
@@ -2788,7 +2774,6 @@ async fn opportunistic_snapshot_publish_uploads_and_commits_above_threshold() {
         .await
         .unwrap();
     assert_eq!(seq, Some(5));
-    // After restart (`last_published_sequence == None`), an up-to-date remote snapshot skips upload.
     *remote_snapshot.lock().unwrap() = Some(5);
     let skipped = client
         .maybe_publish_snapshot_cancellable(db.pool(), &keyring, 2, None, &cancel)
@@ -2992,7 +2977,6 @@ impl Respond for PeerReplicaEndpoint {
                 ws.receipts
                     .insert(mutation_id.clone(), (next_seq, receipts.clone()));
                 drop(map);
-                // Fan out wakes across all simulated API instances.
                 self.cluster.notify_all();
                 ResponseTemplate::new(200).set_body_json(json!({
                     "initializedAt": "2026-10-05T00:00:00Z",
@@ -3126,8 +3110,6 @@ async fn start_wait_http_peer(
                             .await
                             .is_err()
                         {
-                            // Match the server's bounded idle hold so healthy /wait watchers can
-                            // report health cleanly even when no further writes arrive immediately.
                             break (init, head);
                         }
                     };
@@ -3141,7 +3123,6 @@ async fn start_wait_http_peer(
                     let _ = socket.write_all(reply.as_bytes()).await;
                     return;
                 }
-                // Proxy any non-/wait call straight to the backing MockServer!
                 let body_split = req_text.split("\r\n\r\n").nth(1).unwrap_or_default();
                 let method = first_line.split_whitespace().next().unwrap_or("GET");
                 let mut total_body = body_split.as_bytes().to_vec();
@@ -3214,7 +3195,6 @@ async fn mount_peer_mock(
         .mount(&mock)
         .await;
     let addr = start_wait_http_peer(peer_index, cluster, &mock).await;
-    // Keep MockServer alive for test duration via leak? Better: return MockServer or spawn wait proxy using peer's base URL.
     std::mem::forget(mock);
     addr
 }
@@ -3246,7 +3226,6 @@ async fn e2e_two_devices_converge_live_across_peer_wakes_and_offline_restarts() 
         .to_string()
     };
 
-    // Part A: Live convergence across peer instances while Device B's /wait is parked.
     let db_a = Arc::new(
         anlg_db_core::Db::connect_local_plain(&path_a)
             .await
@@ -3315,7 +3294,6 @@ async fn e2e_two_devices_converge_live_across_peer_wakes_and_offline_restarts() 
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 
-    // Wait for watch_b to park on /wait before Peer 1 receives an update.
     let healthy_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     while !hook_b.witness_watch_healthy() {
         assert!(tokio::time::Instant::now() < healthy_deadline);
@@ -3348,7 +3326,6 @@ async fn e2e_two_devices_converge_live_across_peer_wakes_and_offline_restarts() 
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 
-    // Part B: Offline edits + full disk DB restart + document/title convergence + zero tx leaks.
     drop(_watch_b);
     drop(_task_b);
     sqlx::query("UPDATE session_documents SET body = ? WHERE id = 'd-live'")
@@ -3515,7 +3492,6 @@ async fn e2e_shared_workspace_snapshot_bootstrap_and_dormant_410_recovery() {
         ])
     };
 
-    // Owner writes s1 under retired key and syncs. Dormant Device D syncs s1 before going offline.
     sqlx::query("INSERT INTO sessions(id, workspace_id, owner_user_id, title) VALUES('s1', ?, 'owner', 'Shared 1')")
         .bind(ws)
         .execute(db_owner.pool())
@@ -3569,7 +3545,6 @@ async fn e2e_shared_workspace_snapshot_bootstrap_and_dormant_410_recovery() {
         crate::ReplicaSyncOutcome::Settled
     );
 
-    // Owner rotates to active key, adds s2 + s3, syncs, publishes snapshot, and server compacts!
     owner_keyring = member_keyring.clone();
     hook_owner
         .set_workspaces(
@@ -3607,7 +3582,6 @@ async fn e2e_shared_workspace_snapshot_bootstrap_and_dormant_410_recovery() {
         .unwrap()
         .expect("snapshot published");
 
-    // Compact server through `snap_seq`, then append s4 after compaction.
     {
         let mut map = cluster.workspaces.lock().unwrap();
         let ws_state = map.get_mut(ws).unwrap();
@@ -3627,7 +3601,6 @@ async fn e2e_shared_workspace_snapshot_bootstrap_and_dormant_410_recovery() {
         crate::ReplicaSyncOutcome::Settled
     );
 
-    // Fresh Member C bootstraps from snapshot + pulls tail s4.
     let hook_fresh = Arc::new(crate::E2eeSyncHook::default());
     hook_fresh
         .set_workspaces(
@@ -3655,7 +3628,6 @@ async fn e2e_shared_workspace_snapshot_bootstrap_and_dormant_410_recovery() {
             .unwrap();
     assert_eq!(fresh_count, 4);
 
-    // Dormant Member D created offline note s-dormant before hitting 410 compaction.
     sqlx::query("INSERT INTO sessions(id, workspace_id, owner_user_id, title) VALUES('s-dormant', ?, 'member-d', 'Dormant Offline')")
         .bind(ws)
         .execute(db_dormant.pool())
@@ -4088,7 +4060,6 @@ async fn replica_sync_with_healthy_wait_uploads_local_edit_before_heartbeat() {
         std::time::Duration::from_secs(5),
     );
 
-    // Wait for initial sync request triggered by `set_replica_witness` to settle.
     let initial_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     while hook.replica_status().last_sync_at_ms.is_none() {
         assert!(tokio::time::Instant::now() < initial_deadline);
@@ -4100,7 +4071,6 @@ async fn replica_sync_with_healthy_wait_uploads_local_edit_before_heartbeat() {
     assert!(settled_gets >= 1);
     assert_eq!(post_calls.load(std::sync::atomic::Ordering::Acquire), 0);
 
-    // Confirm multiple idle local-work probes emit zero network calls.
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     assert_eq!(
         get_calls.load(std::sync::atomic::Ordering::Acquire),
@@ -4108,8 +4078,6 @@ async fn replica_sync_with_healthy_wait_uploads_local_edit_before_heartbeat() {
     );
     assert_eq!(post_calls.load(std::sync::atomic::Ordering::Acquire), 0);
 
-    // Insert a local edit WITHOUT calling `request_replica_sync()`. Local-work check must
-    // trigger an upload well before the 300s heartbeat.
     sqlx::query("INSERT INTO sessions(id, workspace_id, owner_user_id, title) VALUES('s-fast', 'user-a', 'user-a', 'Fast Upload')")
         .execute(db.pool())
         .await

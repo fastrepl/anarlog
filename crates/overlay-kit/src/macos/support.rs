@@ -14,21 +14,16 @@ pub fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
-/// Rounds `layer`'s corners with the continuous ("squircle") curve used across
-/// overlay chrome.
 pub fn apply_continuous_corner(layer: &CALayer, radius: f64) {
     layer.setCornerRadius(radius);
     layer.setCornerCurve(unsafe { kCACornerCurveContinuous });
 }
 
-/// Background and optional border colors for a layer-backed rounded view.
 pub struct FillStyle<'a> {
     pub background: &'a NSColor,
     pub border: Option<(&'a NSColor, f64)>,
 }
 
-/// Applies a continuous rounded fill (+ optional border) to a layer-backed
-/// view, resolving colors under the view's effective appearance.
 pub fn apply_rounded_fill(view: &NSView, radius: f64, style: FillStyle<'_>) {
     let Some(layer) = view.layer() else {
         return;
@@ -60,11 +55,6 @@ pub fn is_dark_appearance(view: &NSView) -> bool {
         .is_some_and(|appearance| *appearance == *unsafe { NSAppearanceNameDarkAqua })
 }
 
-/// Resolves dynamic AppKit colors under `view`'s effective appearance.
-///
-/// Layer `CGColor`s are snapshots; re-resolve them inside
-/// `viewDidChangeEffectiveAppearance` with this helper so they track live
-/// Light/Dark Mode toggles.
 pub fn with_effective_appearance<R>(view: &NSView, f: impl FnOnce() -> R) -> R {
     let appearance = view.effectiveAppearance();
     let callback = RefCell::new(Some(f));

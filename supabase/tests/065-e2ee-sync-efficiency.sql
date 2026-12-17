@@ -481,7 +481,6 @@ select is(
   'prune_e2ee_replica_receipts removes aged receipts while keeping fresh ones'
 );
 
--- Shared workspace key check
 select tests.clear_authentication();
 select tests.authenticate_as_hyprnote_pro('eff_owner');
 select public.publish_e2ee_member_identity(rpad('effo', 43, 'A'));
@@ -550,8 +549,6 @@ select throws_ok(
   'Shared workspace snapshot commit rejects stale or foreign key_id'
 );
 
--- Split commit and read across separate statements because STABLE read RPCs
--- intentionally read a single statement snapshot.
 insert into eff_state (name, invite_token)
 select
   'shared_commit',

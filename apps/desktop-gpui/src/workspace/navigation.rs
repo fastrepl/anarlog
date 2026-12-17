@@ -35,13 +35,15 @@ impl Route {
             "automations" => Self::Automations,
             "folders" => Self::Folders,
             "audio" => Self::Settings("meetings".into()),
-            "transcription" | "intelligence" | "dictionary" | "personalization" => {
-                Self::Settings("ai".into())
+            "keyboard" | "hotkeys" => Self::Settings("shortcuts".into()),
+            "ai" | "voice" | "dictionary" | "personalization" => {
+                Self::Settings("transcription".into())
             }
             "data" => Self::Settings("imports".into()),
-            "account" | "billing" | "stats" | "insights" | "app" | "meetings" | "appearance"
-            | "sync" | "team" | "notifications" | "imports" | "developers" | "privacy"
-            | "permissions" | "ai" | "dictation" | "todo" | "referrals" | "crm" => {
+            "account" | "billing" | "profile" | "plan" | "stats" | "insights" | "app"
+            | "meetings" | "appearance" | "sync" | "team" | "notifications" | "imports"
+            | "developers" | "privacy" | "permissions" | "transcription" | "intelligence"
+            | "dictation" | "shortcuts" | "todo" | "referrals" | "crm" => {
                 Self::Settings(section.into())
             }
             _ => Self::Settings("app".into()),
@@ -54,7 +56,6 @@ impl Route {
             || self == other
     }
 
-    /// Shipping shows people and organizations inside its single contacts tab.
     pub fn contacts(&self) -> bool {
         matches!(
             self,
@@ -62,7 +63,6 @@ impl Route {
         )
     }
 
-    /// A folder's page keeps the navigation, which lists it; the Folders page has its own.
     pub fn custom_sidebar(&self) -> bool {
         matches!(
             self,
@@ -77,7 +77,6 @@ impl Route {
         )
     }
 
-    /// Note pages hide the sidebar, as the note takes the window.
     pub fn note(&self) -> bool {
         matches!(
             self,
@@ -429,11 +428,9 @@ pub struct SidebarState {
     container_width: f32,
     proportion: Option<f32>,
     pub expanded: bool,
-    /// The navigation sidebar's expansion while a custom sidebar or a note page overrides it.
-    saved_expanded: Option<bool>,
-    /// A custom sidebar is open: always expanded, at the default width.
+    collapsed_by_layout: bool,
+    saved_visibility: Option<(bool, bool)>,
     custom: bool,
-    /// The route last applied, so a resync of the same route keeps a sidebar shown by hand.
     route: Option<Route>,
     note_body_width: Option<f32>,
 }
@@ -445,7 +442,8 @@ impl Default for SidebarState {
             container_width: 0.,
             proportion: None,
             expanded: true,
-            saved_expanded: None,
+            collapsed_by_layout: false,
+            saved_visibility: None,
             custom: false,
             route: None,
             note_body_width: None,
@@ -454,6 +452,31 @@ impl Default for SidebarState {
 }
 
 impl SidebarState {
+    pub(super) fn empty() -> Self {
+        Self {
+            expanded: false,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn set_library_expanded(&mut self, expanded: bool) {
+        if let Some(saved) = &mut self.saved_visibility {
+            *saved = (expanded, false);
+        } else {
+            self.expanded = expanded;
+            self.collapsed_by_layout = false;
+            self.note_body_width = None;
+        }
+    }
+
+    pub(super) fn restore_after_layout(&mut self) -> bool {
+        if !self.collapsed_by_layout || self.expanded {
+            return false;
+        }
+        self.toggle();
+        true
+    }
+
     pub fn layout(&mut self, width: f32, route: &Route) -> Option<f32> {
         self.resize_container(width);
         if !matches!(
@@ -476,6 +499,7 @@ impl SidebarState {
             None => (body_width < minimum_body_width).then_some(minimum_body_width - body_width),
             Some(previous) if body_width < previous && body_width < minimum_body_width => {
                 self.expanded = false;
+                self.collapsed_by_layout = true;
                 self.note_body_width = None;
                 None
             }
@@ -513,17 +537,19 @@ impl SidebarState {
         }
         self.custom = route.custom_sidebar();
         if self.custom || route.note() {
-            self.saved_expanded.get_or_insert(self.expanded);
+            self.saved_visibility
+                .get_or_insert((self.expanded, self.collapsed_by_layout));
+            self.collapsed_by_layout = false;
             self.expanded = self.custom;
-        } else if let Some(saved) = self.saved_expanded.take() {
-            self.expanded = saved;
+        } else if let Some(saved) = self.saved_visibility.take() {
+            (self.expanded, self.collapsed_by_layout) = saved;
         }
     }
 
-    /// A note page's sidebar can still be shown for the visit; leaving restores the saved state.
     pub fn toggle(&mut self) {
         if !self.custom {
             self.expanded = !self.expanded;
+            self.collapsed_by_layout = false;
             self.note_body_width = None;
         }
     }
@@ -675,13 +701,18 @@ mod tests {
         assert_eq!(nav.current().unwrap().return_to.as_ref().unwrap().0, note);
         nav.close(note);
         assert!(nav.current().unwrap().return_to.is_none());
-        for old in [
-            "transcription",
-            "intelligence",
-            "dictionary",
-            "personalization",
-        ] {
-            assert_eq!(Route::settings(old), Route::Settings("ai".into()));
+        for old in ["ai", "voice", "dictionary", "personalization"] {
+            assert_eq!(
+                Route::settings(old),
+                Route::Settings("transcription".into())
+            );
+        }
+        assert_eq!(
+            Route::settings("intelligence"),
+            Route::Settings("intelligence".into())
+        );
+        for old in ["keyboard", "hotkeys"] {
+            assert_eq!(Route::settings(old), Route::Settings("shortcuts".into()));
         }
         assert_eq!(Route::settings("folders"), Route::Folders);
         assert_eq!(Route::settings("removed"), Route::Settings("app".into()));

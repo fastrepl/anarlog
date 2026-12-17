@@ -51,16 +51,12 @@ struct ScheduledRetry {
 }
 
 enum ListenerSlot {
-    /// Batch-only session: a live listener is never spawned.
     Off,
-    /// Live session whose listener is starting; the source buffers audio until it attaches.
     Connecting,
     Attached {
         cell: ActorCell,
         mic_isolated: bool,
     },
-    /// Live transcription fell back to batch. Without `retry` the failure was permanent (until
-    /// credentials change), a retry is in flight, or the session is stopping.
     Fallback {
         retry: Option<ScheduledRetry>,
         attempt: usize,
@@ -73,9 +69,23 @@ enum RecorderSlot {
     Stopped,
 }
 
+enum SourceSlot {
+    Running(ActorCell),
+    Restarting {
+        _timer: ScheduledTimer,
+        deferred: Option<ListenerWork>,
+    },
+    Stopped,
+}
+
+enum ListenerWork {
+    Refresh,
+    Retry,
+}
+
 pub struct SessionState {
     ctx: SessionContext,
-    source_cell: Option<ActorCell>,
+    source: SourceSlot,
     listener: ListenerSlot,
     recorder: RecorderSlot,
     source_restarts: anlg_supervisor::RestartTracker,
@@ -97,6 +107,9 @@ impl SessionState {
         if let RecorderSlot::Retrying { .. } = self.recorder {
             self.recorder = RecorderSlot::Stopped;
         }
+        if let SourceSlot::Restarting { .. } = self.source {
+            self.source = SourceSlot::Stopped;
+        }
     }
 
     fn schedule_recorder_retry(&mut self, myself: &ActorRef<SessionMsg>) {
@@ -108,6 +121,13 @@ impl SessionState {
                 _timer: ScheduledTimer(timer),
             }
         };
+    }
+
+    fn source_cell(&self) -> Option<&ActorCell> {
+        match &self.source {
+            SourceSlot::Running(cell) => Some(cell),
+            SourceSlot::Restarting { .. } | SourceSlot::Stopped => None,
+        }
     }
 
     fn listener_cell(&self) -> Option<&ActorCell> {
@@ -134,7 +154,6 @@ impl SessionState {
         }
     }
 
-    // The configured mode, carried through the listener slot's last transition.
     fn mode(&self) -> SessionModeState {
         let mut mode = SessionModeState::new(
             self.ctx.requested_transcription_mode,
@@ -159,6 +178,7 @@ pub enum SessionMsg {
     Shutdown,
     RetryListener(u64),
     RetryRecorder,
+    RestartSource,
     SourceHealthy,
     SourceRoutingChanged,
     UpdateCredentials(String),
@@ -182,7 +202,7 @@ impl Actor for SessionActor {
         async {
             let mut state = SessionState {
                 ctx,
-                source_cell: None,
+                source: SourceSlot::Stopped,
                 listener: ListenerSlot::Off,
                 recorder: RecorderSlot::Stopped,
                 source_restarts: anlg_supervisor::RestartTracker::new(),
@@ -208,15 +228,13 @@ impl Actor for SessionActor {
             )
             .await
             .map_err(|e| -> ActorProcessingErr { Box::new(e) })?;
-            state.source_cell = Some(source_ref.get_cell());
+            state.source = SourceSlot::Running(source_ref.get_cell());
             Ok(state)
         }
         .instrument(span)
         .await
     }
 
-    // Listener is spawned in post_start so that a connection failure enters
-    // batch fallback instead of killing the session -- source and recorder keep running.
     async fn post_start(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -242,6 +260,12 @@ impl Actor for SessionActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             SessionMsg::SourceHealthy => state.source_restarts.reset(),
+            SessionMsg::RestartSource => {
+                if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+                    let deferred = deferred.take();
+                    restart_source(&myself, state, deferred).await;
+                }
+            }
             SessionMsg::SourceRoutingChanged => {
                 refresh_listener_on_isolation_change(&myself, state).await;
             }
@@ -320,20 +344,8 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::info!(?reason, "source_terminated_attempting_restart");
-                            state.source_cell = None;
                             let is_device_change = reason.as_deref() == Some("device_change");
-                            if !children::try_restart_source(
-                                myself.get_cell(),
-                                state,
-                                !is_device_change,
-                            )
-                            .await
-                            {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            source_failed(&myself, state, !is_device_change).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::info!(?reason, "recorder_terminated_attempting_restart");
@@ -365,13 +377,7 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::warn!(?error, "source_failed_attempting_restart");
-                            state.source_cell = None;
-                            if !children::try_restart_source(myself.get_cell(), state, true).await {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            source_failed(&myself, state, true).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::warn!(?error, "recorder_failed_attempting_restart");
@@ -500,15 +506,16 @@ async fn update_config(
 }
 
 async fn refresh_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
+    if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+        deferred.get_or_insert(ListenerWork::Refresh);
+        return;
+    }
     let replay = children::stop_listener(state, "config_update").await;
     if !state.is_stopping() && matches!(state.listener, ListenerSlot::Connecting) {
         connect_listener(myself, state, Some(replay), "listener_refresh_failed").await;
     }
 }
 
-// A source restart can change audio routing (headphones unplugging, a mic swap),
-// which can flip the mic-isolation verdict the listener's provider session was
-// opened with. That session cannot be renegotiated, so refresh the listener.
 async fn refresh_listener_on_isolation_change(
     myself: &ActorRef<SessionMsg>,
     state: &mut SessionState,
@@ -541,6 +548,10 @@ fn expected_speaker_count(
 }
 
 async fn retry_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
+    if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+        *deferred = Some(ListenerWork::Retry);
+        return;
+    }
     let replay = children::prepare_listener_refresh(state).await;
     connect_listener(myself, state, Some(replay), "listener_retry_failed").await;
 }
@@ -572,7 +583,6 @@ async fn handle_listener_failure(
     apply_listener_event(myself, state, Err((degraded, retry_after))).await;
 }
 
-// Every listener slot transition: an attach attempt's outcome or a running listener's failure.
 async fn apply_listener_event(
     myself: &ActorRef<SessionMsg>,
     state: &mut SessionState,
@@ -713,6 +723,38 @@ fn listener_retry_delay(
 fn uses_local_live_model(state: &SessionState) -> bool {
     state.ctx.params.uses_local_soniqo_live_model()
         || state.ctx.params.uses_local_apple_speech_live_model()
+}
+
+async fn source_failed(myself: &ActorRef<SessionMsg>, state: &mut SessionState, budgeted: bool) {
+    state.source = SourceSlot::Stopped;
+    if !budgeted {
+        return restart_source(myself, state, None).await;
+    }
+    let Some(delay) = children::source_restart_backoff(state) else {
+        tracing::error!("source_restart_limit_exceeded_meltdown");
+        return meltdown(myself.clone(), state).await;
+    };
+    let timer = myself.send_after(delay, || SessionMsg::RestartSource);
+    state.source = SourceSlot::Restarting {
+        _timer: ScheduledTimer(timer),
+        deferred: None,
+    };
+}
+
+async fn restart_source(
+    myself: &ActorRef<SessionMsg>,
+    state: &mut SessionState,
+    deferred: Option<ListenerWork>,
+) {
+    if !children::try_restart_source(myself.get_cell(), state).await {
+        tracing::error!("source_restart_limit_exceeded_meltdown");
+        return meltdown(myself.clone(), state).await;
+    }
+    match deferred {
+        Some(ListenerWork::Retry) => retry_listener(myself, state).await,
+        Some(ListenerWork::Refresh) => refresh_listener(myself, state).await,
+        None => refresh_listener_on_isolation_change(myself, state).await,
+    }
 }
 
 async fn meltdown(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
@@ -934,7 +976,7 @@ mod tests {
     pub(super) fn test_state(ctx: SessionContext) -> SessionState {
         let mut state = SessionState {
             ctx,
-            source_cell: None,
+            source: SourceSlot::Stopped,
             listener: ListenerSlot::Off,
             recorder: RecorderSlot::Stopped,
             source_restarts: RestartTracker::new(),
@@ -1075,7 +1117,6 @@ mod tests {
         ));
     }
 
-    /// Audio that keeps arriving in real time until the session stops.
     #[derive(Clone, Default)]
     struct SteadyAudio {
         samples: Arc<std::sync::atomic::AtomicUsize>,
@@ -1158,7 +1199,6 @@ mod tests {
         Crash,
     }
 
-    /// An on-device live model that stops keeping up with audio, or crashes on it.
     struct FailingLocalModel(LocalModelFailure);
 
     #[ractor::async_trait]
@@ -1196,9 +1236,6 @@ mod tests {
         }
     }
 
-    /// The session supervisor with its real recorder and source, but a live listener that
-    /// fails the way an on-device model does. Native models can't run here, so this stands in
-    /// for the listener and reports retries instead of spawning the native model again.
     struct LocalLiveSession {
         failure: LocalModelFailure,
         retries: tokio::sync::mpsc::UnboundedSender<u64>,
@@ -1505,7 +1542,7 @@ mod tests {
 
         let mut state = SessionState {
             ctx: test_ctx(),
-            source_cell: Some(source_ref.get_cell()),
+            source: SourceSlot::Running(source_ref.get_cell()),
             listener: ListenerSlot::Attached {
                 cell: listener_ref.get_cell(),
                 mic_isolated: false,
@@ -1616,8 +1653,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Repeatedly trigger listener failure before any timer fires: each reschedule must abort
-        // and supersede the prior timer instead of letting multiple retry chains run in parallel.
         let mut scheduled_generations = Vec::new();
         for _ in 0..4 {
             handle_listener_failure(
@@ -1631,8 +1666,6 @@ mod tests {
         }
         let stale_gen = scheduled_generations[0];
 
-        // Refreshing credentials cancels the pending timer, runs one immediate attempt, and
-        // schedules a single replacement timer.
         SessionActor
             .handle(
                 supervisor.clone(),
@@ -1646,8 +1679,6 @@ mod tests {
         let active_gen = pending_retry(&state).unwrap();
         assert!(active_gen > *scheduled_generations.last().unwrap());
 
-        // A stale RetryListener message that already reached the mailbox before cancellation must
-        // be ignored without spawning another connection attempt or rescheduling timers.
         SessionActor
             .handle(
                 supervisor.clone(),
@@ -1659,7 +1690,6 @@ mod tests {
         assert_eq!(connections.load(Ordering::SeqCst), attempts_after_refresh);
         assert_eq!(pending_retry(&state).unwrap(), active_gen);
 
-        // Only the single active timer generation fires.
         let fired = tokio::time::timeout(Duration::from_secs(4), retry_rx.recv())
             .await
             .expect("the single active retry timer should fire")
@@ -1672,7 +1702,6 @@ mod tests {
             "superseded retry timers must not fire alongside the active schedule"
         );
 
-        // Shutting down cancels any newly scheduled timer.
         handle_listener_failure(
             &supervisor,
             &mut state,
@@ -1791,7 +1820,6 @@ mod tests {
             mic_isolated: false,
         };
         let live = "fallback retry=true attempt=1";
-        // (start, event, next slot, live listener spawns, Active lifecycle events)
         let table = [
             (Slot::Off, Attach, "off", 0, 0),
             (Slot::Connecting, Attach, "attached", 0, 0),
@@ -1943,7 +1971,6 @@ mod tests {
         let unchanged = Slot::Attached {
             mic_isolated: verdict,
         };
-        // (start, slot after the source restarts, live listener spawns)
         let table = [
             (Slot::Off, "off", 0),
             (Slot::Connecting, "connecting", 0),
@@ -1968,7 +1995,7 @@ mod tests {
                 tx,
             };
             let (source, _) = Actor::spawn(None, probe, ()).await.unwrap();
-            state.source_cell = Some(source.get_cell());
+            state.source = SourceSlot::Running(source.get_cell());
             let before = connections.load(std::sync::atomic::Ordering::SeqCst);
 
             let device_change = Some("device_change".to_string());
@@ -1979,7 +2006,7 @@ mod tests {
                 .unwrap();
 
             let spawned = connections.load(std::sync::atomic::Ordering::SeqCst) - before;
-            assert!(state.source_cell.is_some(), "{slot:?}: source restarted");
+            assert!(state.source_cell().is_some(), "{slot:?}: source restarted");
             assert_eq!(
                 (slot_label(&state.listener).as_str(), spawned),
                 (next, spawns),

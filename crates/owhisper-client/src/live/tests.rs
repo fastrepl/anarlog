@@ -126,8 +126,6 @@ async fn split_dual_builds_mic_request_from_mic_speaker_params() {
         .await
         .unwrap();
 
-    // URL-configured providers read the speaker cap from the connection URI, so
-    // the mic side of a split session needs a request built from the mic params.
     let mic_uri = client
         .mic_request
         .as_ref()
@@ -245,8 +243,6 @@ async fn split_stop_still_finalizes_the_socket_left_after_one_closes() {
     );
 }
 
-// Records each connection's frames until the provider's finalize message, as a provider would
-// transcribe them: everything after finalize is too late for the final transcript.
 async fn frames_until_finalize(
     listener: tokio::net::TcpListener,
     connections: usize,
@@ -295,8 +291,6 @@ async fn stop_sends_audio_queued_before_it_ahead_of_finalize() {
     use crate::FinalizeHandle;
     use owhisper_interface::MixedMessage;
 
-    // More than a split session's per-channel buffer, so some of it is still waiting to be
-    // split when Stop arrives.
     const CHUNKS: usize = 40;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

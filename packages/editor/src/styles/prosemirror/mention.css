@@ -1,4 +1,3 @@
-/* Mention dropdown — same card/row language as the slash menu. */
 .mention-container {
   background: var(--color-popover, #ffffff);
   color: var(--color-popover-foreground, #111827);
@@ -48,8 +47,6 @@
   color: var(--color-muted-foreground, #a3a3a3);
 }
 
-/* Inline mention chip. Hover, arrow-key node selection, and focus are one
- * state: a dashed underline marking the chip as the center of attention. */
 .mention {
   display: inline;
   vertical-align: baseline;
@@ -107,7 +104,6 @@
   height: 1em;
 }
 
-/* NodeView wrapper for inline mention rendering */
 span[data-node-view-wrapper] {
   display: inline !important;
   white-space: normal;

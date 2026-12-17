@@ -60,8 +60,6 @@ pub(crate) async fn run_with_limits(
     limits: ShutdownLimits,
 ) -> Result<()> {
     let services_ended = CancellationToken::new();
-    // Keep the service queue and background search indexer on separate Tokio tasks so
-    // synchronous disk commits never stall foreground database reads or writes.
     let service_task = tokio::spawn(service_queue(
         service_receiver,
         services.clone(),
@@ -181,8 +179,6 @@ pub(crate) async fn run_with_limits(
             }
         }
     }
-    // Close Tantivy before releasing the profile lease so a subsequent launch does not hit a
-    // stale writer lock on `<vault>/search_index`.
     services.search.close().await;
     services.watches.close().await;
     if tokio::time::timeout(limits.pool_close_timeout, services.db.pool().close())
@@ -208,8 +204,6 @@ enum DbItem {
     Background(Work),
 }
 
-/// Shutdown stops admitting handle work at once, but the queue closes only after the service
-/// jobs ended: they may still record their outcomes through `Services::submit`.
 async fn database_queue(
     mut receiver: mpsc::Receiver<Command>,
     mut background_receiver: mpsc::Receiver<Work>,
@@ -305,8 +299,6 @@ async fn service_queue(
                     ServiceDrainStage::Running => {}
                     ServiceDrainStage::Grace => {
                         stage = ServiceDrainStage::Finalizing;
-                        // Stop starting queued jobs and tell durable producers to cancel in-flight
-                        // I/O and persist their terminal state before `database_queue` closes.
                         while receiver.try_recv().is_ok() {
                             dropped += 1;
                         }
@@ -340,10 +332,12 @@ async fn service_queue(
                                 dropped,
                                 grace_ms = grace.as_millis() as u64,
                                 finalize_grace_ms = finalize_grace.as_millis() as u64,
-                                "aborted stalled service jobs during shutdown drain"
+                                "abandoned stalled service jobs during shutdown drain"
                             );
+                        }
+                        if unaborted > 0 {
                             errors.push(format!(
-                                "Timed out draining {aborted} service job(s) during shutdown"
+                                "{unaborted} service job(s) did not stop during shutdown"
                             ));
                         }
                         break;
@@ -361,15 +355,12 @@ async fn service_queue(
             }
         }
     }
-    if dropped > 0 && errors.is_empty() {
+    if dropped > 0 {
         tracing::warn!(
             dropped,
             grace_ms = grace.as_millis() as u64,
             "dropped queued service jobs after shutdown grace cutoff"
         );
-        errors.push(format!(
-            "Dropped {dropped} queued service job(s) during shutdown"
-        ));
     }
     if errors.is_empty() {
         Ok(())

@@ -1,8 +1,3 @@
-//! Hosts `meeting::schedule` in the application: the scheduled-meeting watch and timer, the
-//! auto-stop confirmation and its prompt, and the disclosure and chat/screen capture that run
-//! while a meeting is listening. Decisions live in `meeting::schedule`; this file only feeds
-//! them the clock, the calendar, the capture phase and the meeting-app adapter.
-
 use std::{
     collections::VecDeque,
     sync::Arc,
@@ -76,7 +71,6 @@ fn spawn_schedule_watch<T: 'static>(
         };
         let mut retry: Option<Duration> = None;
         loop {
-            // Drain transient errors without dropping the watch; terminal errors stop below.
             while watch.errors.try_recv().is_ok() {}
             watch.snapshots.borrow_and_update();
             let read = async { runtime.read_rows(read_sql.into(), vec![])?.receive().await };
@@ -88,7 +82,6 @@ fn spawn_schedule_watch<T: 'static>(
                         break;
                     }
                 }
-                // The change signal was already consumed; retry transient failures until a read succeeds.
                 Err(error) => {
                     if matches!(error, desktop_runtime::ServiceError::Closed) {
                         break;
@@ -134,13 +127,10 @@ pub(super) struct MeetingSchedule {
     tasks: Vec<Task<()>>,
     started: bool,
     phase: Option<(Phase, Option<SessionId>)>,
-    /// Apps found carrying the live call besides detection's own triggers.
     triggers: Vec<String>,
     prompts: Prompts,
     recording: Option<auto_stop::Recording>,
-    /// The auto-stop confirmation or inspection under way.
     check: Option<Task<()>>,
-    /// The listening session's disclosure and chat and screen capture.
     capture: Option<(SessionId, Vec<Task<()>>)>,
     disclosure: Option<Task<()>>,
     disclosed: VecDeque<SessionId>,
@@ -152,6 +142,7 @@ pub(super) struct MeetingSchedule {
     brief_timer: Option<Task<()>>,
     brief_task: Option<Task<()>>,
     brief_cancel: Option<CancellationToken>,
+    brief_run_access: Option<automation_runner::BriefAccess>,
     brief_schedule: Option<automation_runner::BriefAutomationSchedule>,
     brief_running: bool,
 }
@@ -181,10 +172,6 @@ impl MeetingSchedule {
             .unwrap_or(default)
     }
 
-    /// Folds in the calls apps reported starting and ending. An app starting a call becomes a
-    /// trigger, like one starting the microphone: one already on the microphone, as in a lobby,
-    /// starts nothing else. A trigger back on a call invalidates a stop, or a countdown,
-    /// scheduled after its last call ended.
     fn calls_changed(
         &mut self,
         session: &SessionId,
@@ -204,7 +191,6 @@ impl MeetingSchedule {
         add(&mut self.triggers, started);
     }
 
-    /// Every auto-stop transition; the recording follows the `live` capture, not the phase tick.
     fn apply_auto_stop(
         &mut self,
         live: Option<SessionId>,
@@ -212,7 +198,6 @@ impl MeetingSchedule {
         detection: &[String],
     ) -> Option<Effect> {
         if self.recording.as_ref().map(|state| &state.session) != live.as_ref() {
-            // Every "Did your meeting end?" countdown and trigger ends with its recording.
             self.prompts = Prompts::default();
             self.triggers.clear();
             self.recording = live.clone().map(|session| auto_stop::Recording {
@@ -232,7 +217,6 @@ impl MeetingSchedule {
                 .filter(|session| live.as_ref() == Some(session))
                 .map(Effect::Stop),
             (Event::Calls(session, changes, stops), _) if live.as_ref() == Some(session) => {
-                // Calls a failed first read missed.
                 add(&mut self.triggers, &changes.seed);
                 let mut triggers = detection.to_vec();
                 add(&mut triggers, &self.triggers);
@@ -262,7 +246,6 @@ impl MeetingSchedule {
                 Pending::after_stop(recording.session.clone(), &triggers, apps, current)
                     .and_then(|pending| recording.confirm(pending))
             }
-            // The arm above answers a check without a stop pending.
             (Event::Checked(_, mic, calls), Some(recording)) => {
                 let pending = recording.stop.clone()?;
                 let (mic, calls) = (mic.as_deref().ok_or(()), calls.as_deref().ok_or(()));
@@ -296,6 +279,18 @@ impl MeetingSchedule {
             self.check = None;
         }
         effect
+    }
+
+    fn brief_access(&self, pro: bool) -> automation_runner::BriefAccess {
+        automation_runner::brief_access(
+            |key| {
+                self.preferences
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.get(key))
+                    .map_or(Value::Null, |setting| setting.value.clone())
+            },
+            pro,
+        )
     }
 
     fn prompts_enabled(&self) -> bool {
@@ -332,16 +327,12 @@ impl ApplicationView {
         apps::installed(cx)
     }
 
-    /// Once native services are up: watch scheduled meetings, poll microphone holds near
-    /// them, and (only with the real meeting-app adapter) keep calendars fresh.
     pub(super) fn start_schedule(&mut self, cx: &mut Context<Self>) {
         if self.schedule.started {
             return;
         }
         self.schedule.started = true;
         self.start_meeting_integrations(cx);
-        // Every meeting in the calendars' history outgrows a watch's 1,000 rows, so a small
-        // watch signals changes and each change reads the meetings in full.
         self.schedule.tasks.push(spawn_schedule_watch(
             &self.runtime,
             "SELECT EXISTS(SELECT 1 FROM events) AS events, EXISTS(SELECT 1 FROM app_settings) AS settings",
@@ -398,8 +389,6 @@ impl ApplicationView {
             }
         }));
         if self.meeting_apps(cx).is_some() {
-            // Shipping refreshes calendars every minute, which keeps the attendance snapshot
-            // fresh enough to start on. Only the real app does: tests never read calendars.
             self.schedule.tasks.push(cx.spawn(async move |this, cx| {
                 loop {
                     if this
@@ -549,8 +538,6 @@ impl ApplicationView {
                                     return;
                                 }
                             };
-                            // Resolve the same effective microphone `CaptureService` will use
-                            // before creating a note so a legacy-only microphone refuses cleanly.
                             if let Err(message) =
                                 check_extension_start_capability(&runtime, &capture).await
                             {
@@ -674,9 +661,19 @@ impl ApplicationView {
         if let Some(notices) = &self.schedule.notices {
             notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
         }
-        // Turning automatic stop off withdraws a stop it already has under way.
         if !self.schedule.flag("auto_stop_meetings", true) {
             self.auto_stop(Event::Disabled, cx);
+        }
+        if let Some(running) = self.schedule.brief_run_access {
+            let now = self
+                .schedule
+                .brief_access(crate::product::account::is_pro(cx));
+            if (running.auto && !now.auto) || (running.automations && !now.automations) {
+                self.schedule.brief_epoch = self.schedule.brief_epoch.wrapping_add(1);
+                if let Some(cancel) = self.schedule.brief_cancel.take() {
+                    cancel.cancel();
+                }
+            }
         }
         if self.schedule.started {
             self.schedule_tick(cx);
@@ -684,13 +681,15 @@ impl ApplicationView {
         }
     }
 
-    pub(super) fn cancel_brief_schedule(&mut self) {
+    pub(super) fn cancel_brief_schedule(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.schedule.brief_cancel.take() {
             cancel.cancel();
         }
         self.schedule.brief_task = None;
         self.schedule.brief_timer = None;
         self.schedule.brief_running = false;
+        self.schedule.brief_run_access = None;
+        automation_runner::PreparingBrief::set(None, cx);
     }
 
     pub(super) fn refresh_brief_after_account_or_client(
@@ -740,15 +739,18 @@ impl ApplicationView {
             self.schedule.brief_timer = None;
             return;
         };
-        let Some(lead_minutes) = schedule.max_lead_minutes else {
+        let access = self
+            .schedule
+            .brief_access(crate::product::account::is_pro(cx));
+        let automations = schedule.max_lead_minutes.filter(|_| access.automations);
+        let auto = access
+            .auto
+            .then_some(automation_runner::AUTO_BRIEF_LEAD_MINUTES);
+        let Some(lead_minutes) = automations.max(auto) else {
             self.schedule.brief_timer = None;
             return;
         };
-        let requires_crm = schedule.crm_filter.requires_crm();
-        if !crate::product::account::is_pro(cx) {
-            self.schedule.brief_timer = None;
-            return;
-        }
+        let requires_crm = access.automations && schedule.crm_filter.requires_crm();
         let now = now_ms();
         let due = self.schedule.brief_scheduler.select_due(now, lead_minutes);
         if !due.is_empty() {
@@ -770,11 +772,13 @@ impl ApplicationView {
                 self.schedule.brief_running = true;
                 self.schedule.brief_timer = None;
                 self.schedule.brief_cancel = Some(cancel.clone());
+                self.schedule.brief_run_access = Some(access);
                 let runtime = self.runtime.clone();
                 let viewer = self.viewer();
                 let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
                 let start_ms = meeting.start_ms();
                 let event_id = meeting.id.clone();
+                automation_runner::PreparingBrief::set(Some(event_id.clone()), cx);
                 self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
                     let result = async {
                         automation_runner::run_pre_meeting_briefs_for_event(
@@ -785,6 +789,7 @@ impl ApplicationView {
                             client,
                             minutes_until_start,
                             start_ms,
+                            access,
                             cancel,
                         )?
                         .receive()
@@ -795,6 +800,8 @@ impl ApplicationView {
                         this.schedule.brief_running = false;
                         this.schedule.brief_task = None;
                         this.schedule.brief_cancel = None;
+                        this.schedule.brief_run_access = None;
+                        automation_runner::PreparingBrief::set(None, cx);
                         let now = now_ms();
                         let stale = this.schedule.brief_epoch != epoch;
                         match result {
@@ -803,10 +810,6 @@ impl ApplicationView {
                                     &event_id,
                                     BriefAttemptOutcome::Written,
                                     now,
-                                );
-                                crate::application::toasts::info(
-                                    crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
-                                    cx,
                                 );
                             }
                             Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
@@ -818,11 +821,21 @@ impl ApplicationView {
                                     );
                                 }
                             }
-                            Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
+                            Ok(automation_runner::PreMeetingBriefRun::RetryLater) => {
                                 if !stale && !this.closing && !this.writers_paused {
                                     this.schedule.brief_scheduler.mark_outcome(
                                         &event_id,
                                         BriefAttemptOutcome::RetryLater,
+                                        now,
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "pre-meeting brief failed");
+                                if !stale && !this.closing && !this.writers_paused {
+                                    this.schedule.brief_scheduler.mark_outcome(
+                                        &event_id,
+                                        BriefAttemptOutcome::Failed,
                                         now,
                                     );
                                 }
@@ -848,8 +861,6 @@ impl ApplicationView {
         }
     }
 
-    /// Called every native tick: reacts to capture phase changes like shipping's listener
-    /// store subscriptions.
     pub(super) fn schedule_capture_phase(&mut self, cx: &mut Context<Self>) {
         if let Some(services) = &self.services {
             let viewer = self.viewer();
@@ -928,9 +939,6 @@ impl ApplicationView {
         }
     }
 
-    /// Shipping's `startScheduledMeeting` and `ScheduledSessionAutoStart`: every check is
-    /// repeated right before the link opens and capture starts, so a last-second decline,
-    /// cancellation or reschedule triggers neither.
     async fn start_scheduled(
         this: gpui::WeakEntity<Self>,
         meeting: Meeting,
@@ -938,8 +946,6 @@ impl ApplicationView {
     ) -> Result<Outcome> {
         let closed = || desktop_runtime::ServiceError::Closed;
         let check = |this: &mut Self, cx: &mut Context<Self>| -> Option<Outcome> {
-            // A storage move or quit holds writers paused; a new note would land in the old
-            // profile.
             if !this.auto_start_enabled(cx)
                 || this.services.is_none()
                 || this.writers_paused
@@ -1013,14 +1019,11 @@ impl ApplicationView {
             .and_then(|cloud| cloud.scope().account_id)
     }
 
-    /// Entry point for meeting detection: apps that started using the microphone. While a
-    /// meeting is listening they become its triggers (shipping's `captureTriggerApps`).
     pub fn meeting_mic_started(&mut self, apps: &[MicApp], cx: &mut Context<Self>) {
         self.auto_stop(Event::MicStarted(apps), cx);
         cx.notify();
     }
 
-    /// Entry point for meeting detection: apps that stopped using the microphone.
     pub fn meeting_mic_stopped(&mut self, apps: &[MicApp], cx: &mut Context<Self>) {
         self.schedule.scheduler.mic_stopped(apps);
         if self.schedule.started {
@@ -1031,7 +1034,6 @@ impl ApplicationView {
         }
     }
 
-    /// Applies one auto-stop event and carries out its effect; a check answers for its attempt.
     fn auto_stop(&mut self, event: Event, cx: &mut Context<Self>) {
         let detection = crate::meeting::schedule::notices(cx)
             .map(|notices| notices.trigger_apps(cx))
@@ -1058,7 +1060,6 @@ impl ApplicationView {
                     let _ = this.update(cx, |this, cx| this.auto_stop(event, cx));
                 }));
             }
-            // Both are for `live`, the session listening now.
             (Some(Effect::Prompt(pending)), _) => self.show_meeting_ended_prompt(&pending, cx),
             (Some(Effect::Stop(session)), _) => self.stop_capture(&session, cx),
             (Some(Effect::Confirm(_) | Effect::Inspect(_)), None) | (None, _) => {}
@@ -1078,7 +1079,6 @@ impl ApplicationView {
         }
     }
 
-    /// Notification actions for keys this host posted. Returns whether the key was ours.
     pub fn schedule_notification_action(
         &mut self,
         key: &str,
@@ -1088,8 +1088,6 @@ impl ApplicationView {
         if auto_stop::parse(key).is_none() {
             return false;
         }
-        // Clicking the banner only opens the app; Stop and the countdown stop listening.
-        // The countdown stops only while automatic stop is still on.
         let stops = match action {
             Action::Accept => true,
             Action::Timeout => self.schedule.flag("auto_stop_meetings", true),
@@ -1112,8 +1110,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Shipping's `useStartListening` tail: chat and screen capture run for the whole
-    /// recording (each checks its setting every round), the disclosure is posted once.
     fn start_meeting_capture(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let Some(apps) = self.meeting_apps(cx) else {
             return;
@@ -1135,8 +1131,6 @@ impl ApplicationView {
         self.live_phase() == (Phase::Listening, Some(session.clone()))
     }
 
-    /// Meeting apps already on a call when recording starts become triggers, so auto-stop sees
-    /// them hang up. Afterwards, a call an app reported itself stops the recording once it ends.
     fn watch_calls(
         &mut self,
         session: SessionId,
@@ -1151,8 +1145,6 @@ impl ApplicationView {
             }
             let reported = first.as_deref().unwrap_or_default();
             let on_call = on_call_when_recording_starts(&apps, reported, cx).await;
-            // Unlike a microphone start, these triggers leave a pending stop alone: a start
-            // snapshot can be older than the event that scheduled it.
             let seed = on_call.into_iter().map(|app| app.id).collect();
             let mut changes = CallChanges {
                 seed,
@@ -1209,7 +1201,6 @@ impl ApplicationView {
                             if let Some(warning) = sample.warning {
                                 let id = "meeting-chat-capture-warning";
                                 let _ = this.update(cx, |_, cx| match warning {
-                                    // Settings > Permissions shows the missing permission.
                                     capture::Warning::AccessibilityPermission => {
                                         super::toasts::show(
                                             super::toasts::Toast::warning(warning.message()).id(id),
@@ -1230,8 +1221,6 @@ impl ApplicationView {
                                         if declined {
                                             let _ = this.update(cx, |this, cx| {
                                                 if this.listening(&session) {
-                                                    // The note's chat keeps the decline, and
-                                                    // listening visibly stops.
                                                     super::toasts::show(
                                                         super::toasts::Toast::warning(
                                                             capture::PARTICIPANT_DECLINED,
@@ -1337,9 +1326,6 @@ impl ApplicationView {
         })
     }
 
-    /// Shipping's `sendMeetingRecordingDisclosure`: up to 30 attempts a second apart while
-    /// the session keeps listening, each attempt recorded once and coordinated through
-    /// `local_meeting_notice_claims` so the browser extension and native sender never double-post.
     fn post_disclosure(
         &mut self,
         session: SessionId,
@@ -1480,8 +1466,6 @@ fn spawn_post_disclosure(
                     }
                 }
             }
-            // Hand off only when the Meet extension actively acquires and confirms takeover;
-            // otherwise retain or reclaim ownership so takeover never drops the disclosure.
             if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                 match active_claim.yield_if_requested(capture, target.0).await {
                     NativeYieldOutcome::Retained(kept) => claim = Some(*kept),
@@ -1653,14 +1637,10 @@ fn spawn_post_disclosure(
     })
 }
 
-/// Shipping's capture warnings: a `toast.warning` that stays until dismissed. Each is posted
-/// once, and nothing else in the app says why chat or screens weren't captured or that the
-/// participants weren't told.
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
     super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }
 
-/// Apps reporting a call in progress themselves, read off the UI thread.
 async fn calls(apps: &Arc<dyn MeetingApps>, cx: &gpui::AsyncApp) -> Option<Vec<String>> {
     let apps = apps.clone();
     let executor = cx.background_executor();
@@ -1669,8 +1649,6 @@ async fn calls(apps: &Arc<dyn MeetingApps>, cx: &gpui::AsyncApp) -> Option<Vec<S
     calls.inspect_err(warn).ok()
 }
 
-/// Meeting apps on a call as a recording starts. Only apps holding the microphone without
-/// reporting their call send the meeting window through accessibility.
 async fn on_call_when_recording_starts(
     apps: &Arc<dyn MeetingApps>,
     reported: &[String],
@@ -1716,7 +1694,6 @@ async fn transact(
         .await
 }
 
-/// Stores new chat and the consent replies among it; true when someone declined.
 async fn persist_chat(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -1737,7 +1714,7 @@ async fn persist_chat(
         let statement =
             capture::consent_statement(&session.0, message.sender.as_deref(), consent, &now_iso());
         if let Err(error) = transact(runtime, vec![statement]).await {
-            tracing::warn!(%error, "failed to persist participant consent");
+            tracing::error!(%error, "failed to persist participant consent");
         }
     }
     Ok(declined)
@@ -1752,11 +1729,10 @@ async fn record_disclosure(
 ) {
     let statement = capture::disclosure_statement(&session.0, &now_iso(), target, delivery, reason);
     if let Err(error) = transact(runtime, vec![statement]).await {
-        tracing::warn!(%error, "failed to persist disclosure attempt");
+        tracing::error!(%error, "failed to persist disclosure attempt");
     }
 }
 
-/// Shipping's `readDueScheduledMeeting`: the event as stored now, if it is still due.
 async fn read_due(runtime: &RuntimeHandle, event: &Arc<str>) -> Result<Option<Meeting>> {
     let event = event.clone();
     let rows = runtime
@@ -1778,7 +1754,6 @@ async fn read_due(runtime: &RuntimeHandle, event: &Arc<str>) -> Result<Option<Me
         .filter(|meeting| meeting.due(now_ms())))
 }
 
-/// The note may record automatically: still there, and not locked unless revealed.
 async fn session_eligible(runtime: &RuntimeHandle, session: &SessionId) -> Result<bool> {
     let session = session.clone();
     let rows = runtime
@@ -1858,8 +1833,6 @@ mod tests {
         }
     }
 
-    /// Applies one auto-stop event while `live` listens, with Zoom as detection's trigger, and
-    /// checks its effect, then the recording's latest attempt and whether a stop is pending.
     #[track_caller]
     fn step(
         schedule: &mut MeetingSchedule,
@@ -1898,12 +1871,10 @@ mod tests {
 
         step(s, None, Event::MicStopped(&quiet), None, None);
         step(s, live, Event::PhaseChanged, None, Some((0, false)));
-        // Zoom left the microphone and is back on it: keep recording.
         let confirm = Some(Effect::Confirm(1));
         step(s, live, Event::MicStopped(&quiet), confirm, Some((1, true)));
         let back = Event::Checked(1, Some(quiet.to_vec()), Some(Vec::new()));
         step(s, live, back, None, Some((1, true)));
-        // The window still shows the call, so confirm again; then it shows none, so stop.
         let confirm = Some(Effect::Confirm(2));
         step(s, live, Event::MicStopped(&quiet), confirm, Some((2, true)));
         let inspect = Some(Effect::Inspect(2));
@@ -1926,7 +1897,6 @@ mod tests {
             stop,
             Some((3, false)),
         );
-        // An unreadable window asks first.
         let confirm = Some(Effect::Confirm(4));
         step(s, live, Event::MicStopped(&quiet), confirm, Some((4, true)));
         let unreadable = Event::Checked(4, None, Some(Vec::new()));
@@ -1939,14 +1909,12 @@ mod tests {
         );
         let prompt = Some(Effect::Prompt(pending));
         step(s, live, Event::Inspected(4, None), prompt, Some((4, false)));
-        // Zoom back on the microphone, or automatic stop turned off, withdraws a stop.
         let confirm = Some(Effect::Confirm(5));
         step(s, live, Event::MicStopped(&quiet), confirm, Some((5, true)));
         step(s, live, Event::MicStarted(&quiet), None, Some((5, false)));
         let confirm = Some(Effect::Confirm(6));
         step(s, live, Event::MicStopped(&quiet), confirm, Some((6, true)));
         step(s, live, Event::Disabled, None, Some((6, false)));
-        // Zoom's reported call ends: confirm while automatic stop is on, for this session only.
         let other = SessionId("s-2".into());
         step(
             s,
@@ -1970,12 +1938,10 @@ mod tests {
             confirm,
             Some((7, true)),
         );
-        // A prompt stops its listening session when answered with Stop or its countdown.
         let key = s.prompts.key(&session);
         step(s, live, Event::Prompt(&key, false), None, Some((7, true)));
         let stop = Some(Effect::Stop(session.clone()));
         step(s, live, Event::Prompt(&key, true), stop, Some((7, true)));
-        // The recording ends, and a check still under way is stale.
         step(s, None, Event::PhaseChanged, None, None);
         step(s, None, nothing_on_the_mic(7), None, None);
     }
@@ -2016,7 +1982,6 @@ mod tests {
         let quiet = [zoom()];
         let s = &mut MeetingSchedule::default();
         step(s, None, Event::MicStopped(&quiet), None, None);
-        // Capture listens before the tick registers it: the stop still confirms.
         let confirm = Some(Effect::Confirm(1));
         step(
             s,
@@ -2025,7 +1990,6 @@ mod tests {
             confirm,
             Some((1, true)),
         );
-        // The user stopped before the next tick: the late check inspects no window.
         step(s, None, nothing_on_the_mic(1), None, None);
     }
 
@@ -2105,14 +2069,12 @@ mod tests {
             rows: Vec::new(),
         });
 
-        // Initial read fails because `retry_probe` does not exist yet.
         for _ in 0..20 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(probe.read_with(cx, |probe, _| probe.rows.is_empty()));
 
-        // Create and populate `retry_probe` without touching `events` (no snapshot signal).
         block_on(
             runtime
                 .submit(|services| async move {
@@ -2410,8 +2372,6 @@ mod tests {
         let notices = NoticeCoordinator::new(runtime.clone());
         notices.set_enabled(true);
 
-        // 1. Transient `ServiceError::Busy`: retries while capture is current and sends once the
-        // DB queue drains.
         let capture_busy = meeting.begin_recording("acct-1", "s-busy", None).unwrap();
         let (release_tx, blocker, fillers) = saturate_runtime_queue(&runtime);
         let apps = Arc::new(StubDisclosureApps::succeeding());
@@ -2441,13 +2401,11 @@ mod tests {
             })
         });
 
-        // Attempt 0 hits Busy and enters the retry wait without exiting or failing.
         cx.run_until_parked();
         assert!(!done.load(Ordering::SeqCst));
         assert_eq!(apps.send_calls.load(Ordering::SeqCst), 0);
         assert!(!failed.load(Ordering::SeqCst));
 
-        // Drain the DB queue and advance the retry clock -> retry succeeds and sends disclosure.
         let _ = release_tx.send(());
         block_on(blocker.receive()).unwrap();
         for filler in fillers {
@@ -2471,7 +2429,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Claim already held: exits early without sending or surfacing a failure warning.
         let capture_held = meeting.begin_recording("acct-1", "s-held", None).unwrap();
         assert!(block_on(notices.claim_extension(&capture_held, meeting.as_ref())).is_some());
         let apps_held = Arc::new(StubDisclosureApps::succeeding());
@@ -2515,7 +2472,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 3. Persistent `ServiceError::Busy`: after exhausting attempts, reports the failure warning.
         let capture_unavail = meeting
             .begin_recording("acct-1", "s-unavail", None)
             .unwrap();
@@ -2608,8 +2564,6 @@ mod tests {
         let notices = NoticeCoordinator::new(runtime.clone());
         notices.set_enabled(true);
 
-        // 1. Task cancelled during retry wait after `mic_apps()` failed (no `send_chat` dispatch):
-        // the durable claim row must be released so re-recording the note can still disclose.
         let capture_a = meeting.begin_recording("acct-1", "s-retry", None).unwrap();
         let apps_a = Arc::new(StubDisclosureApps::failing_mic());
         let task_a = cx.update(|cx| {
@@ -2641,7 +2595,6 @@ mod tests {
             "claim should be held while waiting to retry"
         );
 
-        // Dropping the GPUI task cancels it before the retry timer fires.
         drop(task_a);
         cx.run_until_parked();
         block_on(runtime.flush().unwrap().receive()).unwrap();
@@ -2668,8 +2621,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Task cancelled while `send_chat` is in flight (dispatch may have occurred):
-        // the durable claim row must be retained to prevent a duplicate notice.
         let capture_b = meeting
             .begin_recording("acct-1", "s-inflight", None)
             .unwrap();
@@ -2830,9 +2781,6 @@ mod tests {
         let notices = NoticeCoordinator::new(runtime.clone());
         notices.set_enabled(true);
 
-        // 1. Slack Send press error with combined warnings > 64 chars: must store `unconfirmed`
-        // in the delivery ledger with a bounded reason code, skip writing legacy `not_sent`,
-        // retain the claim, and stop retries without posting a second time.
         let long_warnings = vec![
             "meeting chat composer changed concurrently; its current value was left untouched"
                 .to_owned(),
@@ -2878,7 +2826,6 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Advance past several retry windows to prove retries stopped immediately.
         for _ in 0..3 {
             cx.executor().advance_clock(capture::DISCLOSURE_RETRY);
             cx.run_until_parked();
@@ -2920,8 +2867,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Lost worker reply after dispatch: retains claim as unconfirmed, records `no_answer`
-        // in the delivery ledger (no legacy `not_sent`), and stops retries after one call.
         let capture_b = meeting
             .begin_recording("acct-1", "s-worker-lost", None)
             .unwrap();
@@ -3024,8 +2969,6 @@ mod tests {
         let notices = NoticeCoordinator::new(runtime.clone());
         notices.set_enabled(true);
 
-        // 1. Recording stops (`is_listening` becomes false) during the retry wait after
-        // `send_chat` failed its microphone recheck before dispatching: claim must be released.
         let capture_a = meeting
             .begin_recording("acct-1", "s-stop-presend", None)
             .unwrap();
@@ -3098,8 +3041,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Dropping the disclosure task during retry wait after a pre-send error also releases
-        // the durable claim so the next recording can claim the notice.
         let capture_b = meeting
             .begin_recording("acct-1", "s-drop-presend", None)
             .unwrap();
@@ -3177,6 +3118,8 @@ mod tests {
         use anlg_storage::StorageRuntime;
         use futures::channel::oneshot;
 
+        use crate::test_support::wait_until;
+
         struct TempStorage(PathBuf);
         impl StorageRuntime for TempStorage {
             fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
@@ -3251,20 +3194,6 @@ mod tests {
             }
         }
 
-        fn wait_for(
-            cx: &mut gpui::TestAppContext,
-            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
-        ) {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if ready(cx) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("condition did not become true in time");
-        }
-
         let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         crate::platform::os::go_headless();
         cx.executor().allow_parking();
@@ -3314,13 +3243,17 @@ mod tests {
             )
         });
         let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
-        wait_for(cx, |cx| {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.read(|cx| {
-                let app = app_entity.read(cx);
-                app.services.is_some() && app.schedule.started && app.schedule.browser.is_some()
-            })
-        });
+        wait_until(
+            cx.executor(),
+            "the app's services and browser bridge",
+            || {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app_entity.read(cx);
+                    app.services.is_some() && app.schedule.started && app.schedule.browser.is_some()
+                })
+            },
+        );
 
         let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
             Box::pin(async move {
@@ -3347,6 +3280,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -3359,7 +3293,9 @@ mod tests {
         .unwrap();
         capture.set_account(Some("acct-1".into()));
         let mut ready_rx = capture.devices().unwrap();
-        wait_for(cx, |_| ready_rx.try_recv().is_ok());
+        wait_until(cx.executor(), "the capture devices", || {
+            ready_rx.try_recv().is_ok()
+        });
 
         let (playback, playback_rx) = playback::Playback::test_channel();
         let watermark = anlg_camera_watermark_core::CameraWatermark::new(
@@ -3403,7 +3339,7 @@ mod tests {
                     *result_slot.lock().unwrap() = Some(outcome);
                 });
                 let mut req = None;
-                wait_for(cx, |_| {
+                wait_until(cx.executor(), "the start request", || {
                     tokio_rt.block_on(tokio::task::yield_now());
                     if let Ok(cmd) = bridge_rx.try_recv() {
                         req = Some(cmd);
@@ -3417,7 +3353,7 @@ mod tests {
                 handler_tx.unbounded_send(req).unwrap();
 
                 let mut go = None;
-                wait_for(cx, |_| {
+                wait_until(cx.executor(), "the Go answer", || {
                     tokio_rt.block_on(tokio::task::yield_now());
                     if let Ok(cmd) = bridge_rx.try_recv() {
                         go = Some(cmd);
@@ -3431,8 +3367,6 @@ mod tests {
                 (go, result)
             };
 
-        // 1. Writers paused AFTER Request passed and BEFORE Go is handled: Go must refuse via
-        // StartReply::Done without touching playback or capture.
         let (go_paused, result_paused) =
             drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
         let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
@@ -3441,7 +3375,7 @@ mod tests {
             let _ = pause_tx.send(pause.await);
         })
         .detach();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the writers pausing", || {
             pause_rx
                 .try_recv()
                 .ok()
@@ -3452,7 +3386,7 @@ mod tests {
         });
 
         handler_tx.unbounded_send(go_paused).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the start refused while paused", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_paused.lock().unwrap().is_some()
         });
@@ -3470,14 +3404,12 @@ mod tests {
 
         cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
 
-        // 2. Closing set AFTER Request passed and BEFORE Go is handled: Go must refuse via
-        // StartReply::Done without touching playback or capture.
         let (go_closing, result_closing) =
             drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
         cx.update(|cx| app_entity.update(cx, |app, _| app.closing = true));
 
         handler_tx.unbounded_send(go_closing).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the start refused while closing", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_closing.lock().unwrap().is_some()
         });
@@ -3495,11 +3427,9 @@ mod tests {
 
         cx.update(|cx| app_entity.update(cx, |app, _| app.closing = false));
 
-        // 3. Valid Go when writers are not paused and app is not closing proceeds: pauses playback
-        // and starts extension capture.
         let (go_ok, result_ok) = drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
         handler_tx.unbounded_send(go_ok).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the extension capture", || {
             tokio_rt.block_on(tokio::task::yield_now());
             capture.active_capture().is_some()
         });
@@ -3528,7 +3458,7 @@ mod tests {
                 },
             )
             .unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the started capture", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_ok.lock().unwrap().is_some()
         });
@@ -3611,7 +3541,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // Re-enabling consent lets a subsequent recording claim the notice.
         notices.set_enabled(true);
         let capture_2 = meeting
             .begin_recording("acct-1", "s-consent-off", None)
@@ -3648,8 +3577,6 @@ mod tests {
         let capture_1 = meeting
             .begin_recording("acct-1", "s-stop-before-dispatch", None)
             .unwrap();
-        // Finish capture in MeetingRuntime right before dispatch (simulating Stop during handoff
-        // reclaim while `is_listening` has not yet observed the phase update).
         let stop_meeting = meeting.clone();
         let stop_capture = capture_1.clone();
         let apps = Arc::new(StubDisclosureApps {
@@ -3811,7 +3738,6 @@ mod tests {
                         )
                         .await
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                    // Past note with Grace so `ev-written` generates a brief on the initial pass.
                     services
                         .executor
                         .execute(
@@ -3993,8 +3919,6 @@ mod tests {
             );
         });
 
-        // Initial pass writes `ev-written` via past notes and skips `ev-reconnect` while HubSpot
-        // returns 424 reconnect_required.
         wait_for(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| {
@@ -4025,7 +3949,6 @@ mod tests {
         assert_eq!(count_sessions("ev-written"), 1);
         assert_eq!(count_sessions("ev-reconnect"), 0);
 
-        // Reconnect HubSpot and deliver the successful integration callback deep link.
         reconnected.store(true, Ordering::SeqCst);
         let _ = cx.update(|cx| {
             cx.update_window(main_window, |_, window, cx| {
@@ -4045,8 +3968,6 @@ mod tests {
             })
         });
 
-        // The previously skipped meeting is revisited and receives its brief; the already-written
-        // meeting is not regenerated.
         wait_for(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| {
@@ -4190,7 +4111,6 @@ mod tests {
                         )
                         .await
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                    // Seed past meeting notes with Ada so local context ALREADY exists.
                     services
                         .executor
                         .execute(
@@ -4336,7 +4256,6 @@ mod tests {
                 context: existing.context,
                 approvals: existing.approvals,
             });
-            // Simulate account/viewer transition: Pro is active while `automation_client` is None.
             crate::product::account::set(
                 Account {
                     user: Some(User {
@@ -4355,7 +4274,6 @@ mod tests {
             );
         });
 
-        // `brief_tick` backs off via RetryLater instead of writing a CRM-less brief from past notes.
         wait_for(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| {
@@ -4386,8 +4304,6 @@ mod tests {
         .unwrap();
         assert!(sessions_before.is_empty());
 
-        // Once the automation client arrives, `refresh_brief_after_account_or_client(true, cx)`
-        // wakes immediately and writes the brief WITH HubSpot CRM context.
         let client = automation_runner::AutomationClient::new(
             &server.uri(),
             "fixture-token".into(),
@@ -4616,7 +4532,6 @@ mod tests {
             })
         };
 
-        // Simulate offline startup: token refresh fails with 503 while stored session is expired.
         let offline_attempts = Arc::new(AtomicUsize::new(0));
         let offline_counter = offline_attempts.clone();
         let offline_mock = rt.block_on(
@@ -4772,9 +4687,6 @@ mod tests {
             app.update(cx, |app, cx| app.watch_cloud(cloud.clone(), cx));
         });
 
-        // Even with offline startup refresh failures, `watch_cloud` installs the account-bound
-        // automation client immediately (instead of leaving it `None` until identity changes),
-        // and no brief is written while credentials remain unrenewed.
         wait_for(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| {
@@ -4788,8 +4700,6 @@ mod tests {
         });
         assert_eq!(ai_calls.load(Ordering::SeqCst), 0);
 
-        // Connectivity recovers: token refresh succeeds for the SAME account identity, and CRM
-        // endpoints accept the renewed bearer token.
         drop(offline_mock);
         let bearer = format!("Bearer {renewed_jwt}");
         rt.block_on(async {
@@ -4835,8 +4745,6 @@ mod tests {
                 .await;
         });
 
-        // Trigger account refresh without changing account identity; `account_refresh::watch`
-        // renews credentials and immediately wakes `brief_tick`.
         cloud.notify_manual_refresh(true);
 
         wait_for(cx, |cx| {
@@ -4891,7 +4799,6 @@ mod tests {
 
         use crate::meeting::capture::{CaptureConfig, CaptureService, StartResolver};
 
-        /// Mock audio whose next microphone probe holds the capture worker until released.
         struct HeldAudio(
             anlg_audio_mock::MockAudio,
             Mutex<Option<mpsc::Receiver<()>>>,
@@ -5030,6 +4937,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -5076,9 +4984,6 @@ mod tests {
             })
         });
 
-        // The worker is held while the countdown for the earlier recording runs out, so its stop
-        // is decided while that recording listens and reaches the worker only after the user
-        // stopped it and started the next note.
         let (release, held) = mpsc::channel();
         *audio.1.lock().unwrap() = Some(held);
         let probe = capture.microphone(None).unwrap();
@@ -5102,7 +5007,6 @@ mod tests {
             Some(later.0.to_string())
         );
 
-        // The later recording's own countdown still stops it.
         let countdown = cx.update(|cx| {
             app.update(cx, |app, cx| {
                 app.auto_stop(Event::PhaseChanged, cx);

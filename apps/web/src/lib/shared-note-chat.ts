@@ -13,8 +13,6 @@ export const MAX_SHARED_NOTE_CHAT_CONTEXT_CHARS = 64_000;
 export const MAX_SHARED_NOTE_CHAT_RESPONSE_CHARS = 32_000;
 export const MAX_SHARED_NOTE_SSE_BUFFER_CHARS = 64_000;
 
-// Replies are model output, so images render as text and the viewer's browser never
-// requests a URL the model wrote.
 export const sharedNoteChatMarkdownComponents = {
   img: ({ alt, src }: ComponentProps<"img">) =>
     createElement("span", null, alt || (typeof src === "string" ? src : "")),
@@ -174,8 +172,6 @@ export async function streamSharedNoteChat({
   signal?: AbortSignal;
   snapshot: SharedNoteSnapshot;
 }): Promise<void> {
-  // Dynamic imports keep this module loadable under node --test, which cannot
-  // resolve the "@/" alias used by the env and Supabase auth modules.
   const [{ env }, { getAccessToken }] = await Promise.all([
     import("@/env"),
     import("@/functions/access-token"),

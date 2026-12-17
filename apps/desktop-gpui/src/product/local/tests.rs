@@ -250,7 +250,6 @@ async fn calendar_uses_typed_auth_and_fetches_all_event_pages() {
     assert_eq!(events[0]["title"], "Meeting");
     assert_eq!(events[0]["calendar_id"], id);
     assert!(events[0]["deleted_at"].is_null());
-    // Declined events are not kept; the attendance seen now gates automatic recording.
     let attendance = events[0]["attendance_json"].as_str().unwrap();
     assert!(attendance.contains(r#""self_status":"organizer""#));
     assert!(
@@ -324,7 +323,6 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
     );
     let server = thread::spawn(move || {
         let replies = [
-            // Pass 1: Outlook mailbox unavailable, Google discovers both, cal-1-ok succeeds, cal-2-flaky fails.
             (
                 "/calendar/outlook/list-calendars",
                 "424 Failed Dependency",
@@ -350,7 +348,6 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
                 "500 Internal Server Error",
                 json!({"error":"upstream failed"}),
             ),
-            // Pass 2: Outlook and both Google calendars recover.
             (
                 "/calendar/outlook/list-calendars",
                 "200 OK",
@@ -478,8 +475,6 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
     assert!(service.sync_issues().is_empty());
     assert_eq!(live_titles(&runtime).await, ["Fresh", "Recovered"]);
 
-    // Discovery success clears only connection-level issues and preserves unresolved per-calendar
-    // failures for still-enabled calendars outside page 1 (25th calendar).
     let mut discovered_page = (1..=25)
         .map(|i| json!({"id": format!("cal-{i:02}"), "enabled": true}))
         .collect::<Vec<_>>();
@@ -746,7 +741,6 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
     let server_end = end_iso.clone();
     let server = thread::spawn(move || {
         let replies = [
-            // Pass 1: `outlook-old` replaced by `outlook-new` (same mailbox), `outlook-other` kept.
             (
                 "/nango/connections",
                 json!({"connections":[
@@ -779,8 +773,6 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
                     {"id":"track-other-evt","subject":"Keep Other Meeting","start":{"dateTime":server_start,"timeZone":"UTC"},"end":{"dateTime":server_end,"timeZone":"UTC"}}
                 ]}),
             ),
-            // Pass 2: `outlook-new` retired and replaced by a different mailbox `outlook-carol`
-            // (which even has Alice's calendar shared as non-default); selections must not copy.
             (
                 "/nango/connections",
                 json!({"connections":[
@@ -855,8 +847,6 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
         state: None,
     };
 
-    // Pass 1: same-mailbox replacement retires `outlook-old`, preserves enabled calendars on
-    // `outlook-new`, syncs fresh events, and keeps `outlook-other` untouched.
     service
         .mark_reconnect_replacement(
             &runtime,
@@ -942,7 +932,6 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
         vec!["Keep Other Meeting", "Moved 11am Meeting"]
     );
 
-    // Pass 2: different-mailbox replacement retires `outlook-new` without copying its selections.
     service
         .mark_reconnect_replacement(
             &runtime,
@@ -1024,9 +1013,7 @@ async fn calendar_retire_missing_connections_preserves_other_accounts_and_legacy
         .unwrap();
 
     let (api_base, server) = spawn_json_server(vec![
-        // Account B has no integrations.
         ("/nango/connections", json!({"connections":[]})),
-        // Account A later sees `outlook-legacy` active (associating ownership)...
         (
             "/nango/connections",
             json!({"connections":[
@@ -1034,7 +1021,6 @@ async fn calendar_retire_missing_connections_preserves_other_accounts_and_legacy
                 {"integration_id":"outlook","connection_id":"outlook-legacy","account_identity":"legacy@work.com"}
             ]}),
         ),
-        // ...and then Account A removes `outlook-legacy`.
         (
             "/nango/connections",
             json!({"connections":[
@@ -1074,8 +1060,6 @@ async fn calendar_retire_missing_connections_preserves_other_accounts_and_legacy
         .await
         .unwrap();
 
-    // Switch to account-bob with an empty connection list: Alice's calendars and the unowned
-    // legacy calendar stay untouched while Bob's own stale connection is retired.
     auth.set_account(Some("account-bob"));
     let bob_snapshot = service
         .server_connections(CancellationToken::new())
@@ -1141,8 +1125,6 @@ async fn calendar_retire_missing_connections_preserves_other_accounts_and_legacy
         )
     );
 
-    // Switch back to account-alice: once `outlook-legacy` is observed under Alice, a later
-    // removal from Alice's account cleanly retires it while keeping `outlook-alice`.
     auth.set_account(Some("account-alice"));
     let alice_with_legacy = service
         .server_connections(CancellationToken::new())
@@ -1223,9 +1205,7 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
         .unwrap();
 
     let (api_base, server) = spawn_json_server(vec![
-        // Pass 1 (before restart): stale `outlook-old` disappears during browser sign-in.
         ("/nango/connections", json!({"connections":[]})),
-        // Pass 2 (after restart): replacement `outlook-new` appears for the same mailbox.
         (
             "/nango/connections",
             json!({"connections":[
@@ -1245,8 +1225,6 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
                 {"id":"track-after-restart","subject":"After Restart Meeting","start":{"dateTime":start_iso,"timeZone":"UTC"},"end":{"dateTime":end_iso,"timeZone":"UTC"}}
             ]}),
         ),
-        // Pass 3: background sync retires `outlook-new` before explicit disconnect clears it,
-        // then a later fresh connect starts disabled.
         ("/nango/connections", json!({"connections":[]})),
         (
             "/nango/connections",
@@ -1278,8 +1256,6 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
         .await
         .unwrap();
 
-    // Pass 1: desktop reconnect fallback marks `outlook-old`, then periodic sync retires it
-    // while the user is still authorizing in the browser.
     service_before_restart
         .mark_reconnect_replacement(
             &runtime,
@@ -1322,7 +1298,6 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
     };
     assert_eq!(retired_setting_count(&runtime).await, 1);
 
-    // Reconstruct the service (simulating an app quit/restart before browser auth finishes).
     let service_after_restart = CalendarService::new(api_base.clone(), Arc::new(FixtureAuth));
     let callback = || desktop_runtime::deeplink::IntegrationCallback {
         integration_id: "outlook".into(),
@@ -1384,11 +1359,8 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
             ),
         ]
     );
-    // Persisted recovery snapshot is consumed once the verified replacement commits.
     assert_eq!(retired_setting_count(&runtime).await, 0);
 
-    // Pass 3: retirement followed by an explicit disconnect clears the persisted snapshot so a
-    // subsequent fresh connection starts disabled.
     service_after_restart
         .mark_reconnect_replacement(
             &runtime,
@@ -1479,7 +1451,6 @@ async fn calendar_filed_meeting_note_stays_linked_and_unfilable_after_same_mailb
         .await
         .unwrap();
 
-    // Open the meeting note and file it under "Sales".
     let session_id = crate::workspace::calendar::open_event(&runtime, "evt-sales".into(), None)
         .unwrap()
         .receive()
@@ -1554,8 +1525,6 @@ async fn calendar_filed_meeting_note_stays_linked_and_unfilable_after_same_mailb
         .await
         .unwrap();
 
-    // Reconnect reused the local calendar and event IDs, so the calendar item stays linked to
-    // the filed note and can be unfiled cleanly.
     let page =
         crate::workspace::calendar::load_calendar(&runtime, day, day, CancellationToken::new())
             .unwrap()
@@ -1571,7 +1540,6 @@ async fn calendar_filed_meeting_note_stays_linked_and_unfilable_after_same_mailb
     assert_eq!(event_item.session.as_ref(), Some(&session_id));
     assert_eq!(&*event_item.folder, "Sales");
 
-    // Unfiling the note via its calendar item's linked session succeeds.
     crate::workspace::folder_picker::move_notes(
         &runtime,
         vec![event_item.session.clone().unwrap()].into(),
@@ -1636,9 +1604,7 @@ async fn calendar_web_portal_disconnect_does_not_restore_selections_after_restar
         .unwrap();
 
     let (api_base, server) = spawn_json_server(vec![
-        // Periodic sync observes removal after web-portal disconnect (no desktop callback).
         ("/nango/connections", json!({"connections":[]})),
-        // After desktop restart, user connects the same mailbox freshly.
         (
             "/nango/connections",
             json!({"connections":[
@@ -1683,7 +1649,6 @@ async fn calendar_web_portal_disconnect_does_not_restore_selections_after_restar
         .unwrap();
     drop(service_before_restart);
 
-    // Web-portal disconnect must retire rows without saving a transferable selection snapshot.
     let retired_rows = runtime
         .submit(|services| async move {
             services
@@ -1701,7 +1666,6 @@ async fn calendar_web_portal_disconnect_does_not_restore_selections_after_restar
         .unwrap();
     assert!(retired_rows.is_empty());
 
-    // Simulate desktop restart, then a fresh connection to the same mailbox.
     let service_after_restart = CalendarService::new(api_base, Arc::new(FixtureAuth));
     service_after_restart
         .reconcile(
@@ -1770,7 +1734,6 @@ async fn calendar_retirement_failure_defers_provider_discovery_without_blocking_
         .unwrap();
 
     let (api_base, server) = spawn_json_server(vec![
-        // Retry pass after the transient failure clears: Outlook replacement inherits selection.
         (
             "/calendar/outlook/list-calendars",
             json!({"value":[
@@ -1828,7 +1791,6 @@ async fn calendar_retirement_failure_defers_provider_discovery_without_blocking_
         ],
     };
 
-    // Outlook retirement fails: Outlook discovery must be deferred while Google proceeds.
     let (ready, deferred) = service
         .retire_missing_and_filter_connections(&runtime, &snapshot)
         .await
@@ -1839,7 +1801,6 @@ async fn calendar_retirement_failure_defers_provider_discovery_without_blocking_
     assert_eq!(ready[0].provider, CalendarProviderType::Google);
     assert_eq!(ready[0].connection_id, "google-1");
 
-    // Cached Outlook calendar remains intact and `outlook-new` was not created disabled.
     let before_retry = runtime
         .submit(|services| async move {
             services
@@ -1860,7 +1821,6 @@ async fn calendar_retirement_failure_defers_provider_discovery_without_blocking_
     assert_eq!(before_retry[0]["connection_id"], "outlook-old");
     assert_eq!(before_retry[0]["enabled"], 1);
 
-    // Once retirement can succeed, retrying retires `outlook-old` and inherits its selection.
     runtime
         .submit(|services| async move {
             services
@@ -1944,7 +1904,6 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
     let (request_seen_tx, request_seen_rx) = tokio::sync::oneshot::channel::<()>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let server = thread::spawn(move || {
-        // Request 1 (stale `outlook-old`): wait until the test reassigns `cal-shared`, then return empty.
         let (mut socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1980,7 +1939,6 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
         )
         .unwrap();
 
-        // Request 2 (current `outlook-new`): normal refresh commits cleanly.
         let (mut socket, _) = listener.accept().unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -2034,10 +1992,8 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
         })
     };
 
-    // Wait until the stale refresh has read `outlook-old` and sent its request.
     request_seen_rx.await.unwrap();
 
-    // Simulate reconnect moving `cal-shared` to `outlook-new` and syncing a new meeting.
     runtime
         .submit(|services| async move {
             for sql in [
@@ -2057,7 +2013,6 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
         .await
         .unwrap();
 
-    // Let the stale `outlook-old` response finish; it must fail the commit guard without deleting `evt-from-new`.
     release_tx.send(()).unwrap();
     let stale_result = stale_refresh.await.unwrap();
     assert!(matches!(stale_result, Err(ServiceError::Conflict)));
@@ -2080,7 +2035,6 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
     assert_eq!(live_after_stale.len(), 1);
     assert_eq!(live_after_stale[0]["title"], "Replacement Meeting");
 
-    // A normal refresh on the current `outlook-new` connection still commits.
     service
         .refresh(
             &runtime,
@@ -2115,9 +2069,6 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
     runtime.shutdown().await.unwrap();
 }
 
-/// Onboarding's on-device choice leaves a signed-out profile with models that record and
-/// summarize. It never replaces a choice made after it read the rows (signing in applies the
-/// account's models) or one managed settings lock, and it fails rather than claim success.
 #[tokio::test]
 async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_managed() {
     use crate::product::onboarding;
@@ -2160,10 +2111,8 @@ async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_
     }
     let root = tempfile::tempdir().unwrap();
     let fresh = runtime(root.path()).await;
-    // An account signed in once the rows are read: its models apply, nothing is written.
     assert!(!onboarding::use_on_device(&fresh, || true).await.unwrap());
     assert_eq!(choices(&fresh).await, ["", "", "", ""]);
-    // Models written after the read, before the identity shows: they stand and it fails.
     let hosted = onboarding::use_on_device(&fresh, || {
         futures::executor::block_on(insert(
             &fresh,
@@ -2228,8 +2177,6 @@ async fn runtime(root: &std::path::Path) -> RuntimeHandle {
     runtime
 }
 
-/// A user who finished onboarding in the shipping app isn't sent back to it, and finishing it
-/// here is recorded where a rollback reads it.
 #[tokio::test]
 async fn channel_onboarding_follows_shipping_store_json() {
     use crate::product::onboarding;
@@ -2689,13 +2636,11 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
         }
     };
 
-    // Unset defaults to "You" for DirectMic and "Speaker 1" for remote.
     let (speakers, md, self_id) = export_speakers(Format::Markdown, "unset.md").await;
     assert_eq!(speakers, ["You", "Speaker 1"]);
     assert!(md.contains("You") && md.contains("My update."), "{md}");
     assert_eq!(self_id, None);
 
-    // Selecting "This is me" names DirectMic in Markdown, Text, and Canonical JSON exports.
     ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
         .unwrap()
         .receive()
@@ -2712,7 +2657,6 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
         "{txt}"
     );
 
-    // Blank/whitespace name falls back to "You".
     ops::submit(&runtime, Write::SetSelfHuman(Some("h-blank".into())))
         .unwrap()
         .receive()
@@ -2722,9 +2666,6 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
     assert_eq!(speakers, ["You", "Speaker 1"]);
     assert!(md.contains("You: My update."), "{md}");
 
-    // Canonical JSON preserves `self_human_id` and the self contact row, and importing into a
-    // destination profile with a different "This is me" contact preserves the original mic speaker
-    // on both rendering and re-export without overwriting the destination's global setting.
     ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
         .unwrap()
         .receive()
@@ -2774,7 +2715,6 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
     .unwrap();
     assert_eq!(imported_ids, vec![desktop_runtime::SessionId("s".into())]);
 
-    // Destination profile's global "This is me" remains Bob.
     let dest_global_self = dest_runtime
         .submit(
             |services| async move { crate::meeting::speaker::load_self_identity(&services).await },
@@ -2785,7 +2725,6 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
         .unwrap();
     assert_eq!(dest_global_self.human_id.as_deref(), Some("h-bob"));
 
-    // Re-exporting and rendering the imported meeting preserve Jane (not Bob).
     let reexported_snap = data::snapshot(&dest_runtime, desktop_runtime::SessionId("s".into()))
         .await
         .unwrap();
@@ -2823,7 +2762,6 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
     assert_eq!(loaded_speakers, ["Jane Doe", "Speaker 1"]);
     dest_runtime.shutdown().await.unwrap();
 
-    // Deleting the "This is me" contact clears the setting and keeps exports labeled "You".
     ops::submit(&runtime, Write::Delete(Kind::Human, "h-me".into()))
         .unwrap()
         .receive()
@@ -2843,7 +2781,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
     use crate::meeting::store::{SpeakerAssignment, SpeakerScope, TranscriptStore};
     use crate::workspace::contacts::ops::{self, Write};
 
-    // Source profile (Jane) exports a meeting with unassigned DirectMic words.
     let jane_dir = tempfile::tempdir().unwrap();
     let jane_runtime = runtime(jane_dir.path()).await;
     jane_runtime
@@ -2887,7 +2824,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
     .unwrap();
     jane_runtime.shutdown().await.unwrap();
 
-    // Destination profile (Bob) imports Jane's export and resumes listening with a new transcript.
     let bob_dir = tempfile::tempdir().unwrap();
     let bob_runtime = runtime(bob_dir.path()).await;
     bob_runtime
@@ -2916,7 +2852,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
         .await
         .unwrap();
 
-    // Resuming listening inserts a fresh live_capture transcript without a per-transcript override.
     bob_runtime
         .submit(|services| async move {
             services
@@ -2957,7 +2892,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
         ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
     );
 
-    // Export renders Jane's imported turn as Jane and Bob's resumed turn as Bob.
     let bob_snap = data::snapshot(&bob_runtime, desktop_runtime::SessionId("s".into()))
         .await
         .unwrap();
@@ -2977,7 +2911,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
     assert!(bob_md.contains("Jane Doe: Jane update."), "{bob_md}");
     assert!(bob_md.contains("Bob Smith: Bob follow-up."), "{bob_md}");
 
-    // Re-exporting canonical JSON and importing into a third profile preserves both speakers.
     let bob_json_path = bob_dir.path().join("bob.json");
     export::export(
         &bob_snap,
@@ -3018,7 +2951,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
     );
     third_runtime.shutdown().await.unwrap();
 
-    // Clearing Bob's "This is me" switches Bob's resumed mic turn to "You" while keeping Jane.
     ops::submit(&bob_runtime, Write::SetSelfHuman(None))
         .unwrap()
         .receive()
@@ -3043,7 +2975,6 @@ async fn resuming_listening_on_canonical_import_uses_local_self_without_overwrit
         ["Jane Doe", "Speaker 1", "You", "Speaker 1"]
     );
 
-    // Apply-to-all speaker assignment on Bob's resumed turn does not overwrite Jane's imported turn.
     ops::submit(&bob_runtime, Write::SetSelfHuman(Some("h-bob".into())))
         .unwrap()
         .receive()
@@ -3100,7 +3031,6 @@ async fn merging_imported_mic_contact_preserves_attribution_in_transcript_and_ex
     use crate::meeting::store::TranscriptStore;
     use crate::workspace::contacts::ops::{self, Write};
 
-    // Export a meeting with Jane as self and no speaker_context intervals.
     let jane_dir = tempfile::tempdir().unwrap();
     let jane_runtime = runtime(jane_dir.path()).await;
     jane_runtime
@@ -3144,7 +3074,6 @@ async fn merging_imported_mic_contact_preserves_attribution_in_transcript_and_ex
     .unwrap();
     jane_runtime.shutdown().await.unwrap();
 
-    // Import into Bob's profile and merge Jane's imported contact into an existing local contact.
     let bob_dir = tempfile::tempdir().unwrap();
     let bob_runtime = runtime(bob_dir.path()).await;
     bob_runtime
@@ -3239,7 +3168,6 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
     use crate::meeting::store::TranscriptStore;
     use crate::workspace::contacts::ops::{self, Write};
 
-    // Jane exports a meeting where her mic is attributed to Jane Doe.
     let jane_dir = tempfile::tempdir().unwrap();
     let jane_runtime = runtime(jane_dir.path()).await;
     jane_runtime
@@ -3283,8 +3211,6 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
     .unwrap();
     jane_runtime.shutdown().await.unwrap();
 
-    // Bob (with no "This is me" contact configured) imports Jane's meeting, resumes recording,
-    // and exports the combined session.
     let bob_dir = tempfile::tempdir().unwrap();
     let bob_runtime = runtime(bob_dir.path()).await;
     data::import_files(&bob_runtime, vec![jane_export], CancellationToken::new())
@@ -3324,8 +3250,6 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
     .unwrap();
     bob_runtime.shutdown().await.unwrap();
 
-    // Alice (with "This is me" = Alice) imports Bob's export. Bob's unnamed mic speech must stay
-    // "You" instead of inheriting Alice, while a new recording resumed by Alice uses "Alice".
     let alice_dir = tempfile::tempdir().unwrap();
     let alice_runtime = runtime(alice_dir.path()).await;
     alice_runtime
@@ -3369,8 +3293,6 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
         .collect();
     assert_eq!(imported_speakers, ["Jane Doe", "You"]);
 
-    // Alice resumes recording and exports again; Markdown & canonical exports must keep Jane,
-    // anonymous "You", and Alice distinct.
     alice_runtime
         .submit(|services| async move {
             services
@@ -3424,7 +3346,6 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
     .unwrap();
     alice_runtime.shutdown().await.unwrap();
 
-    // Carol importing Alice's export must also preserve Jane, unnamed "You", and Alice.
     let carol_dir = tempfile::tempdir().unwrap();
     let carol_runtime = runtime(carol_dir.path()).await;
     carol_runtime
@@ -3507,7 +3428,6 @@ async fn importing_solo_meetings_after_editing_self_contact_does_not_conflict_or
         .await
         .unwrap();
 
-    // Edit Jane's contact between exports so the two snapshots carry different human rows.
     jane_runtime
         .submit(|services| async move {
             services
@@ -3530,7 +3450,6 @@ async fn importing_solo_meetings_after_editing_self_contact_does_not_conflict_or
         .unwrap();
     jane_runtime.shutdown().await.unwrap();
 
-    // Batch import into a fresh database must succeed without Conflict and keep attribution.
     let batch_dir = tempfile::tempdir().unwrap();
     let batch_runtime = runtime(batch_dir.path()).await;
     data::import_meetings(
@@ -3554,8 +3473,6 @@ async fn importing_solo_meetings_after_editing_self_contact_does_not_conflict_or
     }
     batch_runtime.shutdown().await.unwrap();
 
-    // Sequential import into a database that already has a locally edited contact row must also
-    // succeed without overwriting the destination contact.
     let seq_dir = tempfile::tempdir().unwrap();
     let seq_runtime = runtime(seq_dir.path()).await;
     seq_runtime
@@ -3682,8 +3599,6 @@ async fn snapshot_strips_legacy_session_self_human_id_while_import_preserves_leg
         .await
         .unwrap();
 
-    // With "This is me" unset, snapshot strips legacy session.metadata_json.self_human_id while
-    // preserving other metadata fields.
     let snap = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-stale".into()))
         .await
         .unwrap();
@@ -3694,8 +3609,6 @@ async fn snapshot_strips_legacy_session_self_human_id_while_import_preserves_leg
     assert_eq!(exported_meta["custom"], "keep");
     src_runtime.shutdown().await.unwrap();
 
-    // Reimporting the snapshot into a DB that knows h-stale must keep the transcript anonymous
-    // ("You") instead of restoring h-stale from stale session metadata.
     let dest_dir = tempfile::tempdir().unwrap();
     let dest_runtime = runtime(dest_dir.path()).await;
     dest_runtime
@@ -3729,8 +3642,6 @@ async fn snapshot_strips_legacy_session_self_human_id_while_import_preserves_leg
         .unwrap();
     assert_eq!(loaded.segments[0].speaker_label, "You");
 
-    // Genuine legacy export files that only stored self_human_id in session.metadata_json must
-    // still be honored on import and stripped from the stored session metadata.
     let mut legacy = snap;
     legacy.session["id"] = json!("s-legacy");
     legacy.session["metadata_json"] = json!(r#"{"self_human_id":"h-legacy","custom":"old"}"#);
@@ -3808,8 +3719,6 @@ async fn importing_meeting_rejects_soft_deleted_existing_speaker_contact_with_co
         .unwrap();
     src_runtime.shutdown().await.unwrap();
 
-    // Destination already has a soft-deleted row for h-jane: speaker-only import must fail with
-    // Conflict instead of silently reusing the tombstoned contact.
     let dest_dir = tempfile::tempdir().unwrap();
     let dest_runtime = runtime(dest_dir.path()).await;
     dest_runtime
@@ -3900,7 +3809,6 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
         .await
         .unwrap();
 
-    // Rename Jane and export a participant note.
     src_runtime
         .submit(|services| async move {
             services
@@ -3923,7 +3831,6 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
             .await
             .unwrap();
 
-    // Rename Jane a third time and export another participant note.
     src_runtime
         .submit(|services| async move {
             services
@@ -3947,9 +3854,6 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
             .unwrap();
     src_runtime.shutdown().await.unwrap();
 
-    // 1) Importing a solo note then a separate participant note upgrades the untouched
-    // speaker-only contact in place, clears the internal tracking entry, and blocks subsequent
-    // conflicting participant imports.
     let upgrade_dir = tempfile::tempdir().unwrap();
     let upgrade_runtime = runtime(upgrade_dir.path()).await;
     data::import_meetings(
@@ -4017,8 +3921,6 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
         assert_eq!(loaded.segments[0].speaker_label, "Jane Doe");
     }
 
-    // Once upgraded to a full participant contact, a later conflicting participant import must
-    // still raise ServiceError::Conflict.
     let third_err = data::import_meetings(
         &upgrade_runtime,
         vec![second_participant_snap],
@@ -4029,8 +3931,6 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
     assert!(matches!(third_err, ServiceError::Conflict), "{third_err:?}");
     upgrade_runtime.shutdown().await.unwrap();
 
-    // 2) If the user locally edits the speaker-only imported contact before importing the
-    // participant note, preserve ServiceError::Conflict and keep the local edit intact.
     let edited_dir = tempfile::tempdir().unwrap();
     let edited_runtime = runtime(edited_dir.path()).await;
     data::import_meetings(&edited_runtime, vec![solo_snap], CancellationToken::new())
@@ -4119,7 +4019,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
     .await
     .unwrap();
 
-    // Jane adds her phone number before exporting solo recordings.
     src_runtime
         .submit(|services| async move {
             services
@@ -4195,8 +4094,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
         }
     };
 
-    // 1) Cross-import reverse order: importing an older participant export after a newer
-    // speaker-only export must keep Jane's newer contact details and untrack the contact.
     let cross_dir = tempfile::tempdir().unwrap();
     let cross_runtime = runtime(cross_dir.path()).await;
     data::import_meetings(
@@ -4237,8 +4134,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
     assert!(matches!(later_err, ServiceError::Conflict), "{later_err:?}");
     cross_runtime.shutdown().await.unwrap();
 
-    // 2) Batched tracked-existing upgrade path: DB already has tracked newer speaker-only row,
-    // and the follow-up batch carries another speaker-only note before the older participant note.
     let tracked_batch_dir = tempfile::tempdir().unwrap();
     let tracked_batch_runtime = runtime(tracked_batch_dir.path()).await;
     data::import_meetings(
@@ -4274,8 +4169,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
     );
     tracked_batch_runtime.shutdown().await.unwrap();
 
-    // 3) Batched fresh-insert path: importing newer solo then older participant in one batch
-    // must keep Jane's newer phone number.
     let fresh_batch_dir = tempfile::tempdir().unwrap();
     let fresh_batch_runtime = runtime(fresh_batch_dir.path()).await;
     data::import_meetings(
@@ -4301,8 +4194,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
     );
     fresh_batch_runtime.shutdown().await.unwrap();
 
-    // 4) Revision comparison parses RFC 3339 offsets instead of raw string order and rejects
-    // equal or missing timestamps when fields differ.
     let tz_dir = tempfile::tempdir().unwrap();
     let tz_runtime = runtime(tz_dir.path()).await;
     data::import_meetings(&tz_runtime, vec![newer_solo_1], CancellationToken::new())
@@ -4327,8 +4218,6 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
         "{missing_err:?}"
     );
 
-    // 2026-12-02T08:00:00+09:00 == 2026-12-01T23:00:00Z (older than 2026-12-02T00:00:00Z even
-    // though its string sorts after it).
     let mut older_offset = older_participant_snap;
     older_offset.humans[0]["updated_at"] = json!("2026-12-02T08:00:00+09:00");
     data::import_meetings(&tz_runtime, vec![older_offset], CancellationToken::new())

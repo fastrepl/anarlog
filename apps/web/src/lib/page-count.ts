@@ -57,7 +57,6 @@ function toAnonymousEvent(
   return {
     event: "anonymous_pageview",
     properties: {
-      // PostHog path properties allow :param, not TanStack's $param.
       ...(route && { $pathname: route.replaceAll("$", ":") }),
       analytics_consent: payload.analytics_consent,
       landing: payload.landing,
@@ -65,9 +64,6 @@ function toAnonymousEvent(
   };
 }
 
-// Only the schema fields above reach the event. The request's IP address,
-// cookies, and referrer are never read, and the User-Agent is read only to
-// drop obvious bots.
 export async function handlePageCountRequest(
   request: Request,
   capture: (event: AnonymousEvent) => Promise<void>,
@@ -94,9 +90,6 @@ export async function handlePageCountRequest(
   let route: string | undefined;
   if (payload.type === "pageview") {
     if (payload.analytics_consent === "denied") return noContent();
-    // Clients send route templates such as /invite/$code, older ones the raw
-    // path. Only the template of the route it matches is recorded, so no value
-    // from an address is forwarded; an unknown path is counted without one.
     if (payload.pathname) {
       route = await matchRoute(payload.pathname).catch(() => undefined);
       if (

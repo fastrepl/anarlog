@@ -41,8 +41,6 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
       - run: pnpm -F @anlg/mobile exec expo prebuild --platform ios
-      # expo run:ios insists on a signing team because of the app's entitlements.
-      # Simulator builds only need an ad-hoc signature.
       - name: Build and install the app
         working-directory: apps/mobile/ios
         run: |
@@ -113,7 +111,6 @@ jobs:
           packages: platform-tools
       - name: Select the Android NDK
         run: |
-          # @sentry/react-native builds native code without setting ndkVersion, so AGP falls back to its default NDK (27.0.12077973).
           sdkmanager "ndk;27.1.12297006" "ndk;27.0.12077973"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - run: cargo xtask mobile-bridge android
@@ -144,7 +141,6 @@ jobs:
           target: google_apis
           profile: pixel_7
           script: |
-            # A fresh emulator's launcher can stall and raise an ANR dialog over the app.
             adb shell settings put global hide_error_dialogs 1
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             maestro test apps/mobile/.maestro --exclude-tags ios --format junit --output "$RUNNER_TEMP/e2e/report.xml" --test-output-dir "$RUNNER_TEMP/e2e" --debug-output "$RUNNER_TEMP/e2e/debug"

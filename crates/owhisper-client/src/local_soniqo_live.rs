@@ -128,7 +128,6 @@ async fn run_single(
 
     loop {
         tokio::select! {
-            // Audio queued before Stop is transcribed before finalize.
             biased;
 
             maybe_msg = stream.next() => {
@@ -184,7 +183,6 @@ async fn run_dual(
 
     loop {
         tokio::select! {
-            // Audio queued before Stop is transcribed before finalize.
             biased;
 
             maybe_msg = stream.next() => {

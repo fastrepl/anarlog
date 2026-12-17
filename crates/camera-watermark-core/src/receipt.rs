@@ -5,17 +5,9 @@ use anlg_audio::meeting::{CameraBackgroundRequest, CameraOutputReceipt};
 use crate::helper::{Snapshot, now_ms};
 use crate::prefs::CameraBackground;
 
-/// How long Anarlog waits for Anarlog Camera's receipt before it leaves the app's effect on: the
-/// agent reads `state.json` twice a second and rewrites its status at least every 2 s.
 pub const RECEIPT_WAIT: Duration = Duration::from_secs(4);
 const RECEIPT_POLL: Duration = Duration::from_millis(250);
 
-/// Whether `snapshot` proves that frames hiding the room for exactly `request_id` went out to
-/// meeting apps, in a status the agent wrote at or after `since_ms`: the agent was last told
-/// `expected` under `request_id` (no newer request), and its `protected_background_id` names that
-/// request. A Background that only was asked for, an older request, a stalled or older agent, or
-/// a status from before the wait began proves nothing. Frames a meeting app already buffered are
-/// beyond it.
 pub fn confirms(
     snapshot: &Snapshot,
     expected: CameraBackground,
@@ -51,7 +43,6 @@ pub fn confirms(
     .confirms(&request, since_ms)
 }
 
-/// Waits up to `wait` for [`confirms`]; false on timeout or once `cancelled` says so.
 pub fn wait_for(
     snapshot: impl Fn() -> Snapshot,
     expected: CameraBackground,
@@ -132,7 +123,6 @@ mod tests {
             "b-2",
             5
         ));
-        // A receipt from an earlier request, even for the same blur.
         assert!(!confirms(
             &agent(Some("b-1"), Some(10)),
             CameraBackground::Blur,
@@ -159,12 +149,10 @@ mod tests {
 
     #[test]
     fn fails_closed_when_the_request_or_the_agent_changed() {
-        // Another Background was asked for meanwhile.
         assert!(!confirms(&agent(Some("b-2"), Some(10)), DUSK, "b-2", 5));
         let mut gone = agent(Some("b-2"), Some(10));
         gone.running = false;
         assert!(!confirms(&gone, CameraBackground::Blur, "b-2", 5));
-        // No Background never hides the room, whatever the agent says.
         let mut plain = agent(Some("b-2"), Some(10));
         plain.background = CameraBackground::None;
         assert!(!confirms(&plain, CameraBackground::None, "b-2", 5));

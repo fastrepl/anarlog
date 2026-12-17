@@ -134,7 +134,6 @@ class Traffic:
             raise RuntimeError(self.errors[0])
 
     async def requests(self):
-        # Readiness deliberately becomes 503 while draining; probe client liveness here.
         async with httpx.AsyncClient(timeout=60) as client:
 
             async def health():
@@ -267,7 +266,6 @@ def fixture_audio():
 
 
 async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
-    # The exact production image runs on loopback, with no customer ingress or cleanup worker.
     await command("flyctl", "auth", "docker")
     await command("docker", "pull", args.image)
     name = "anlg-drain-qa-" + uuid.uuid4().hex
@@ -320,8 +318,6 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                 await traffic.record(name)
                 monitor = asyncio.create_task(traffic.requests())
                 await traffic.hold(5, "isolated_recording")
-                # Without Fly Proxy in front of this single loopback container,
-                # new streaming LLM requests during drain return 503 + fly-replay.
                 traffic.draining_direct = True
                 await command("docker", "kill", "--signal", "SIGUSR1", name)
                 response = await client.get(base + "/drain")
@@ -394,7 +390,6 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                 if monitor is not None:
                     await monitor
             finally:
-                # Only this runner-owned, loopback-only container can be removed here.
                 if created:
                     await command("docker", "rm", "--force", name)
 
@@ -420,7 +415,6 @@ async def run(args):
         return
     if args.verified_image_digest:
         deploy.adopt_drain_image(args.app, args.verified_image_digest, args.image)
-    # The immutable candidate is built separately so recording time excludes remote builds.
     all_machines = await asyncio.to_thread(deploy.list_machines, args.app)
     machines = deploy.serving_machines(all_machines)
     machines = [machine for machine in machines if deploy.is_started(machine)]

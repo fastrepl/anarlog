@@ -1,6 +1,3 @@
-//! `settings/stats/{badges,badge-queries,badge-collection}`: "Your badges", their progress and
-//! the collected state shipping keeps per owner in `app_settings`.
-
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{Arc, OnceLock},
@@ -25,7 +22,6 @@ pub enum Metric {
 }
 
 pub struct Badge {
-    /// Persisted; keep stable when names or artwork change.
     pub id: &'static str,
     pub metric: Metric,
     pub target: u32,
@@ -115,7 +111,6 @@ pub const BADGES: [Badge; 9] = [
     },
 ];
 
-/// `getBadgeProgress`: each badge's value, capped at its target.
 pub fn progress(
     records: &[Record],
     signed_up: bool,
@@ -161,7 +156,6 @@ fn prefix(owner: &str) -> String {
     format!("personal-badges.v1:{owner}:")
 }
 
-/// `parseCollectedBadges`: collected time by badge id; malformed rows are skipped.
 pub fn parse_collected(rows: &[Value]) -> HashMap<&'static str, DateTime<Utc>> {
     let mut collected = HashMap::new();
     for row in rows {
@@ -222,7 +216,6 @@ pub async fn load(runtime: &RuntimeHandle, owner: String) -> Result<Collection> 
         .await
 }
 
-/// `collectBadges`: a badge is collected once; later collections keep the first time.
 pub async fn collect(runtime: &RuntimeHandle, owner: String, ids: Vec<&'static str>) -> Result<()> {
     let at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     runtime
@@ -254,9 +247,6 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// Shipping draws the line art with `mix-blend-multiply` (light) or `invert` plus
-/// `mix-blend-screen` (dark). For grey art on white that equals ink whose alpha is the
-/// darkness, black in light mode and white in dark mode.
 fn emblem_image(art: &[u8], dark: bool) -> Option<Arc<RenderImage>> {
     let decoded = image::load_from_memory_with_format(art, image::ImageFormat::WebP).ok()?;
     let gray = image::imageops::resize(
@@ -275,7 +265,6 @@ fn emblem_image(art: &[u8], dark: bool) -> Option<Arc<RenderImage>> {
 
 type Emblems = HashMap<(&'static str, bool), Arc<RenderImage>>;
 
-/// Decoded once per process, off the UI thread.
 pub fn emblems() -> &'static OnceLock<Emblems> {
     static EMBLEMS: OnceLock<Emblems> = OnceLock::new();
     &EMBLEMS
@@ -295,7 +284,6 @@ pub fn decode_emblems() {
     });
 }
 
-/// `BadgeEmblem`.
 pub fn emblem(id: &'static str, collected: bool, large: bool, colors: &Theme) -> gpui::Div {
     let size = if large { 144. } else { 96. };
     let dark = colors.background.l < 0.5;

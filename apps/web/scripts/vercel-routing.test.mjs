@@ -26,7 +26,6 @@ function matches(condition, request, headers) {
   return false;
 }
 
-// Vercel appends the request's query to a redirect's Location (desktop.anarlog.so does today).
 function routeFor(url, routes = vercelBuildConfig.routes, headers = {}) {
   const request = new URL(url);
   for (const route of routes) {
@@ -293,7 +292,6 @@ test("public asset redirects and legacy host redirects preserve suffixes", () =>
   assert.equal(routeFor("https://anarlog.so/blog/old-article/"), undefined);
 });
 
-// Canonical navigation uses trailingSlash: "always". CDN redirects run first.
 test("exact page redirects accept canonical trailing slashes", () => {
   for (const [host, path, destination] of [
     ["anarlog.so", "/faq", "/"],

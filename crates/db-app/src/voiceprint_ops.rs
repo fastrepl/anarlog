@@ -6,8 +6,6 @@ use crate::{
     VoiceprintCandidate, VoiceprintExemplar, VoiceprintExemplarError, VoiceprintSecretRef,
 };
 
-// `isolated_mic_capture`: the recording ran with headphone output, so the direct-mic channel
-// could only carry the local user. That is the one automatic signal strong enough to confirm.
 const CONFIRMATION_SOURCES: &[&str] = &["manual_speaker_assignment", "isolated_mic_capture"];
 
 pub async fn insert_voiceprint_exemplar(
@@ -205,9 +203,6 @@ pub async fn insert_voiceprint_candidate(
     validate_candidate(&candidate)?;
     let mut transaction = pool.begin().await?;
 
-    // The attachment is validated against the session rather than through
-    // transcripts.audio_attachment_id — transcript rows do not reliably carry
-    // that link today.
     let source_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(
            SELECT 1
@@ -350,10 +345,6 @@ pub async fn list_active_voiceprint_candidates_for_speaker(
     .await
 }
 
-// The caller owns the keyring move: copy the candidate secret into the
-// exemplar scope BEFORE calling this, and delete the candidate secret only
-// after this commits. That ordering means a crash can leave an orphan secret
-// but never an exemplar row without its vector.
 pub async fn promote_voiceprint_candidate(
     pool: &SqlitePool,
     promotion: PromoteVoiceprintCandidate<'_>,
@@ -392,10 +383,6 @@ pub async fn promote_voiceprint_candidate(
         return Err(VoiceprintExemplarError::HumanNotFound);
     }
 
-    // Unlike insert_voiceprint_exemplar, no audio-attachment liveness check:
-    // promotion happens from the transcript editor, possibly long after
-    // audio retention deleted the recording. The source was validated when
-    // the candidate was captured.
     sqlx::query(
         "INSERT INTO voiceprint_exemplars (
            id, workspace_id, human_id, keyring_scope, keyring_key, sync_scope,

@@ -309,7 +309,6 @@ async fn refreshed_credentials_resume_live_transcription_after_authentication_fa
     assert_eq!(chunks.len(), 1);
     assert!(!crate::actors::recorder::delete_transcribed_capture_audio(&session_dir).unwrap());
 
-    // This runtime emits transcript events without a persistence worker to acknowledge audio.
     for chunk in chunks {
         crate::actors::recorder::acknowledge_recovery_chunk(&session_dir, &chunk.id).unwrap();
     }
@@ -409,7 +408,6 @@ async fn live_words_resume_after_stalled_streams_without_restarting_recorder() {
                 }
             }
         }
-        // The first finalized response resets the audio count for the stalled period.
         send_audio(&listener).await;
         let recovered = wait_for_listener(&session_id, Some(listener.get_id())).await;
         assert_eq!(
@@ -447,5 +445,163 @@ async fn live_words_resume_after_stalled_streams_without_restarting_recorder() {
                 .len()
                 > 0
         );
+    }
+}
+
+#[tokio::test]
+async fn stop_during_source_restart_backoff_finishes_promptly() {
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
+    let vault = tempfile::tempdir().unwrap();
+    let mut ctx = test_ctx();
+    ctx.app_dir = vault.path().to_path_buf();
+    ctx.params.session_id = uuid::Uuid::new_v4().to_string();
+    ctx.requested_transcription_mode = crate::TranscriptionMode::Batch;
+    ctx.params.transcription_mode = crate::TranscriptionMode::Batch;
+    let session_id = ctx.params.session_id.clone();
+    let (supervisor, supervisor_task) = Actor::spawn(None, SessionActor, ctx).await.unwrap();
+    let source = registry::where_is(SourceActor::name(&session_id)).unwrap();
+    source
+        .stop_and_wait(Some("capture_failed".into()), Some(Duration::from_secs(5)))
+        .await
+        .unwrap();
+
+    let stop_requested = std::time::Instant::now();
+    supervisor.cast(SessionMsg::Shutdown).unwrap();
+    timeout(Duration::from_secs(10), supervisor_task)
+        .await
+        .unwrap()
+        .unwrap();
+    let stopped_after = stop_requested.elapsed();
+    assert!(
+        stopped_after < Duration::from_millis(800),
+        "{stopped_after:?}"
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BackoffListenerWork {
+    LanguageChange,
+    CredentialRefresh,
+}
+
+#[tokio::test]
+#[allow(
+    clippy::result_large_err,
+    reason = "Tungstenite requires an unboxed HTTP response in handshake callbacks"
+)]
+async fn source_restarts_on_time_while_listener_work_waits_for_it() {
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
+    for work in [
+        BackoffListenerWork::LanguageChange,
+        BackoffListenerWork::CredentialRefresh,
+    ] {
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for connection in 0.. {
+                let Ok((stream, _)) = socket.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let ws = match (work, connection) {
+                        (BackoffListenerWork::CredentialRefresh, 0) => {
+                            let _ = tokio_tungstenite::accept_hdr_async(
+                                stream,
+                                |_: &Request, _: Response| {
+                                    Err(Response::builder()
+                                        .status(401)
+                                        .body(Some("Expired".into()))
+                                        .unwrap())
+                                },
+                            )
+                            .await;
+                            return;
+                        }
+                        (BackoffListenerWork::CredentialRefresh, _) => {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            accept_async(stream).await
+                        }
+                        (BackoffListenerWork::LanguageChange, _) => accept_async(stream).await,
+                    };
+                    let Ok(mut ws) = ws else {
+                        return;
+                    };
+                    let answers_finalize =
+                        !matches!((work, connection), (BackoffListenerWork::LanguageChange, 0));
+                    while let Some(Ok(message)) = ws.next().await {
+                        if answers_finalize
+                            && matches!(&message, Message::Text(text) if text.contains("Finalize"))
+                        {
+                            let _ = ws.close(None).await;
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let vault = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx();
+        ctx.app_dir = vault.path().to_path_buf();
+        ctx.params.session_id = uuid::Uuid::new_v4().to_string();
+        ctx.params.base_url = format!("http://{address}/stt");
+        ctx.params.model = "cloud".into();
+        ctx.params.languages = vec![anlg_language::ISO639::En.into()];
+        let session_id = ctx.params.session_id.clone();
+        let (supervisor, supervisor_task) = Actor::spawn(None, SessionActor, ctx).await.unwrap();
+        let listener = match work {
+            BackoffListenerWork::LanguageChange => {
+                Some(wait_for_listener(&session_id, None).await.get_id())
+            }
+            BackoffListenerWork::CredentialRefresh => None,
+        };
+        let source = registry::where_is(SourceActor::name(&session_id)).unwrap();
+        source
+            .stop_and_wait(Some("capture_failed".into()), Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        let failed_at = std::time::Instant::now();
+
+        let message = match work {
+            BackoffListenerWork::LanguageChange => {
+                SessionMsg::UpdateConfig(crate::actors::SessionConfigUpdate {
+                    session_id: session_id.clone(),
+                    languages: vec![anlg_language::ISO639::Ko.into()],
+                    participant_human_ids: vec![],
+                    self_human_id: None,
+                    speaker_assignments: vec![],
+                })
+            }
+            BackoffListenerWork::CredentialRefresh => {
+                SessionMsg::UpdateCredentials("refreshed-token".into())
+            }
+        };
+        supervisor.cast(message).unwrap();
+        let restarted = timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(actor) = registry::where_is(SourceActor::name(&session_id))
+                    && actor.get_status() == ActorStatus::Running
+                    && actor.get_id() != source.get_id()
+                {
+                    return failed_at.elapsed();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the source should restart after its backoff");
+        assert!(
+            restarted >= Duration::from_millis(900) && restarted < Duration::from_millis(2500),
+            "{work:?}: {restarted:?}"
+        );
+        wait_for_listener(&session_id, listener).await;
+
+        supervisor.cast(SessionMsg::Shutdown).unwrap();
+        timeout(Duration::from_secs(20), supervisor_task)
+            .await
+            .unwrap()
+            .unwrap();
+        server.abort();
     }
 }

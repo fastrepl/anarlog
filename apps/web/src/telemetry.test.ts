@@ -65,7 +65,6 @@ test("browser tracing stays off without analytics consent and aborts when revoke
     getWebAutoInstrumentations: () => [],
   };
 
-  // 1. No analytics consent -> does not even load the SDK.
   await bootstrapBrowserTelemetry({
     deploymentEnvironment: "production",
     endpoint: "https://otel.example.com",
@@ -78,7 +77,6 @@ test("browser tracing stays off without analytics consent and aborts when revoke
   assert.equal(starts, 0);
   assert.equal(fakeWindow.__anarlogWebOtelSdk, undefined);
 
-  // 2. Analytics consent revoked while dynamic SDK import is in flight -> does not start.
   cookieValue = consentCookie(["necessary", "analytics"]);
   let releaseImport!: () => void;
   const revokedBootstrap = bootstrapBrowserTelemetry({
@@ -97,7 +95,6 @@ test("browser tracing stays off without analytics consent and aborts when revoke
   assert.equal(starts, 0);
   assert.equal(fakeWindow.__anarlogWebOtelSdk, undefined);
 
-  // 3. stopBrowserTelemetry() called while dynamic SDK import is in flight -> does not start.
   cookieValue = consentCookie(["necessary", "analytics"]);
   const stoppedBootstrap = bootstrapBrowserTelemetry({
     deploymentEnvironment: "production",
@@ -115,7 +112,6 @@ test("browser tracing stays off without analytics consent and aborts when revoke
   assert.equal(starts, 0);
   assert.equal(fakeWindow.__anarlogWebOtelSdk, undefined);
 
-  // 4. Analytics consent stays granted -> starts SDK and stopBrowserTelemetry shuts it down.
   await bootstrapBrowserTelemetry({
     deploymentEnvironment: "production",
     endpoint: "https://otel.example.com",

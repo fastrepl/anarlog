@@ -59,7 +59,6 @@ async fn do_transcribe_file(
         form = form.text("keyterm", keyword.clone());
     }
 
-    // xAI requires every option to precede the file part.
     form = form.part("file", streaming_file_part(&file_path).await?);
 
     let mut url: url::Url = if api_base.is_empty() {

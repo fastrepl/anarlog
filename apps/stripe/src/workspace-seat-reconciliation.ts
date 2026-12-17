@@ -231,9 +231,6 @@ export async function reconcileWorkspaceSeatEvent(
 
   if (active.length === 0 && !hasIncompleteSubscription) {
     if (event.quantity === 0 || event.workspace_deleted) {
-      // Close any payable Checkout session before retiring a deleted
-      // workspace's queue events, and re-check subscriptions in case a session
-      // completed concurrently so the created subscription gets reconciled to 0.
       const checkoutSweep = await expireOpenCheckoutSessions(
         event.customer_id,
         stripe,
@@ -307,7 +304,6 @@ export async function reconcileWorkspaceSeatEvent(
     };
   }
 
-  // A retry after Stripe succeeded but the database commit failed is a no-op.
   if (
     subscription.metadata.anarlog_seat_event_id ===
     `${event.workspace_id}:${event.id}`
@@ -328,8 +324,6 @@ export async function reconcileWorkspaceSeatEvent(
 
   const effectiveOccurredAt = options?.boundaryProrationAt ?? event.occurred_at;
   const occurredAt = Math.floor(effectiveOccurredAt.getTime() / 1000);
-  // Never silently reprice a historical change in a later billing period.
-  // A pre-checkout event may be applied at the subscription's first period start.
   const prorationDate = Math.max(occurredAt, subscription.start_date);
   const currentTime = now();
   const isPastDueOrUnpaid =
@@ -376,8 +370,6 @@ export async function reconcileWorkspaceSeatEvent(
     };
   }
 
-  // Preserve the invoiced quantity baseline until payment settles. The durable
-  // queue then replays every change at its original time, with valid credits.
   if (isPastDueOrUnpaid) {
     if (
       currentTime >=

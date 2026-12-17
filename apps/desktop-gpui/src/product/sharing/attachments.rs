@@ -1,7 +1,3 @@
-//! Shared-note attachment metadata matching, blind reference derivation, TipTap JSON
-//! attachment ID rewriting (`add_shared_attachment_ids` / `restore_local_attachment_ids`), and
-//! viewer attribute hydration (`apps/desktop/src/session-sharing/attachments.ts`).
-
 use std::collections::{HashMap, VecDeque};
 
 use anlg_attachment_sync_core::valid_sha256;
@@ -13,7 +9,6 @@ use crate::product::cloud::shared_view::SharedNoteAttachment;
 
 const MAX_SHARED_ATTACHMENT_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
 
-/// Local session attachment metadata evaluated for owner share publishing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionShareAttachment {
     pub id: String,
@@ -60,8 +55,6 @@ pub fn attachment_metadata_matches(
         && local.sha256 == shared.sha256
 }
 
-/// Maps local attachment IDs to published shared attachment IDs by metadata, consuming each
-/// local attachment at most once so duplicate files map 1-to-1.
 pub fn match_shared_attachments_to_local(
     local_attachments: &[SessionShareAttachment],
     shared_attachments: &[SharedNoteAttachment],
@@ -80,7 +73,6 @@ pub fn match_shared_attachments_to_local(
     local_to_shared
 }
 
-/// Derives the server blind `attachmentRef` and `versionRef` for a shared attachment upload.
 pub fn derive_shared_attachment_refs(
     share_id: &str,
     attachment: &SessionShareAttachment,
@@ -102,8 +94,6 @@ fn derive_blind_ref(input: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest)
 }
 
-/// Rewrites `image` and `fileAttachment` nodes in a local TipTap document so published snapshots
-/// carry only `sharedAttachmentId` (or `{}` when unshared) instead of local file identifiers.
 pub fn add_shared_attachment_ids(
     document: &Value,
     local_attachments: &[SessionShareAttachment],
@@ -113,8 +103,6 @@ pub fn add_shared_attachment_ids(
     map_document_node(document, &source_to_shared)
 }
 
-/// Restores local `attachmentId` and preserved local node attrs from a shared TipTap document
-/// (e.g. when merging web edits back into the owner's local note).
 pub fn restore_local_attachment_ids(
     document: &Value,
     local_document: &Value,
@@ -131,8 +119,6 @@ pub fn restore_local_attachment_ids(
     restore_document_node(document, &shared_to_source, &mut local_attrs)
 }
 
-/// Hydrates `{name, mimeType, size}` on `fileAttachment` nodes and `alt` on `image` nodes from
-/// the shared note's `attachments_json` manifest for read-only shared views.
 pub fn hydrate_shared_attachment_attrs(
     body: &Value,
     attachments: &[SharedNoteAttachment],
@@ -432,7 +418,6 @@ mod tests {
         );
         assert_eq!(published["content"][1]["attrs"], json!({}));
 
-        // Hydrate viewer attrs from the shared manifest.
         let hydrated = hydrate_shared_attachment_attrs(
             &json!({
                 "type": "doc",
@@ -454,7 +439,6 @@ mod tests {
         assert_eq!(hydrated["content"][1]["attrs"]["mimeType"], "audio/ogg");
         assert_eq!(hydrated["content"][1]["attrs"]["size"], 2048);
 
-        // Restore local IDs preserving original attrs (`alt`, `width`).
         let restored =
             restore_local_attachment_ids(&published, &local_doc, &locals, &local_to_shared)
                 .unwrap();
@@ -463,7 +447,6 @@ mod tests {
             json!({ "attachmentId": "photo.png", "alt": "Whiteboard", "width": 640 })
         );
 
-        // Unknown sharedAttachmentId fails closed.
         let unknown = json!({
             "type": "doc",
             "content": [{

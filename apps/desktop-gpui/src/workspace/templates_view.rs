@@ -1,26 +1,22 @@
-//! The templates route: `TemplatesSidebarContent` in the left panel and `TemplateView` (the
-//! template form, or Auto's summary format) in the main surface.
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, anchored,
-    deferred, div, prelude::*, px, rgb,
+    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, rgb,
 };
 
 use super::{
     icon_picker::{IconPicker, IconPickerEvent},
-    resource_list::{
-        self as list, Glyph, MenuOwner, context_item, context_menu, dropdown, floating_menu,
-        floating_menu_body, ghost_icon_button, icon, menu_item,
-    },
+    resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
+    template_text,
     templates::{self, Changes, Library, Section, Selection, Sort},
 };
 use crate::ui::a11y::Accessible;
 use crate::{
-    contracts::ProductRoute,
+    contracts::{LaneContext, ProductRoute},
+    editor::{EditorPane, comment_anchors::EditorExternalEvent},
     product::{
         account,
         cloud::resources::ResourceKind,
@@ -30,8 +26,9 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
-        theme::{Theme, is_dark, monospace_font, radius, theme},
+        theme::{Theme, is_dark, radius, theme},
     },
 };
 
@@ -39,7 +36,6 @@ const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 pub enum TemplatesEvent {
     Back,
-    /// Sign in, or upgrade to Pro.
     Product(ProductRoute),
     Navigate(super::navigation::Route),
 }
@@ -56,11 +52,10 @@ enum Menu {
 
 struct SectionInputs {
     title: Entity<TextInput>,
-    description: Entity<TextInput>,
+    description: Arc<str>,
+    editor: Option<(Entity<EditorPane>, Subscription)>,
 }
 
-/// The open template's editable fields; edits autosave like shipping's form listener. Saves
-/// go through the runtime's FIFO queue, so they land in edit order.
 struct Form {
     id: Arc<str>,
     title: Entity<TextInput>,
@@ -70,13 +65,11 @@ struct Form {
     sections: Vec<SectionInputs>,
     icon: Glyph,
     pending: Changes,
-    /// What the form's saves in flight write, repeated by each newer save.
     saving: Changes,
-    /// The form's newest save, numbered by `TemplatesView::saves`.
     latest_save: u64,
     revision: u64,
     _subscriptions: [Subscription; 2],
-    section_subscriptions: Vec<Subscription>,
+    section_titles: Vec<Subscription>,
 }
 
 pub struct TemplatesView {
@@ -88,7 +81,6 @@ pub struct TemplatesView {
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Arc<str>)>,
     form: Option<Form>,
-    /// Template saves started, which number them across rebuilt forms.
     saves: u64,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     signed_in: bool,
@@ -98,13 +90,10 @@ pub struct TemplatesView {
     cancel: CancellationToken,
     focus: FocusHandle,
     auto: Option<AutoEditor>,
-    /// The section being dragged by its grip, at its current index.
     dragged_section: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// A section dragged by its grip; the list reorders under the pointer like shipping's
-/// `Reorder.Group`, so the drag itself draws nothing.
 struct SectionDrag;
 
 impl Render for SectionDrag {
@@ -113,19 +102,18 @@ impl Render for SectionDrag {
     }
 }
 
-/// Auto's editable summary format, rebuilt when the stored format changes (shipping keys its
-/// form by the stored value).
 struct AutoEditor {
     stored: Arc<str>,
     initial: String,
-    input: Entity<TextInput>,
+    text: String,
+    editor: Entity<EditorPane>,
     _subscription: Subscription,
 }
 
 impl TemplatesView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search templates...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search templates...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -159,10 +147,12 @@ impl TemplatesView {
                         input.set_placeholder(section_title);
                         cx.notify();
                     });
-                    section.description.update(cx, |input, cx| {
-                        input.set_placeholder(section_desc);
-                        cx.notify();
-                    });
+                    if let Some((editor, _)) = &section.editor {
+                        editor.update(cx, |editor, cx| {
+                            editor.set_placeholder(Some(section_desc.into()));
+                            cx.notify();
+                        });
+                    }
                 }
             }
             cx.notify();
@@ -229,7 +219,6 @@ impl TemplatesView {
         self.sync_form(cx);
     }
 
-    /// Shipping's `ResourceShareButton` dialog for the selected template.
     fn share(&mut self, cx: &mut Context<Self>) {
         let (source, title): (Arc<str>, Arc<str>) = match self.current() {
             Selection::Mine(id) => {
@@ -264,7 +253,6 @@ impl TemplatesView {
         self.library.templates.iter().find(|t| t.id.as_ref() == id)
     }
 
-    /// Opens the form for the resolved selection, saving the previous form's edits first.
     fn sync_form(&mut self, cx: &mut Context<Self>) {
         let id = match self.current() {
             Selection::Mine(id) => Some(id),
@@ -336,49 +324,112 @@ impl TemplatesView {
             latest_save: 0,
             revision: 0,
             _subscriptions: subscriptions,
-            section_subscriptions: Vec::new(),
+            section_titles: Vec::new(),
         };
         for section in &template.sections {
-            let inputs = self.section_inputs(section, cx);
-            form.section_subscriptions
-                .extend(Self::watch_section(&inputs, cx));
+            let inputs = Self::section_inputs(section, cx);
+            form.section_titles.push(Self::watch_section(&inputs, cx));
             form.sections.push(inputs);
         }
         form
     }
 
-    fn section_inputs(&self, section: &Section, cx: &mut Context<Self>) -> SectionInputs {
+    fn section_inputs(section: &Section, cx: &mut Context<Self>) -> SectionInputs {
         SectionInputs {
             title: cx.new(|cx| {
                 let mut input = TextInput::new(crate::i18n::t("Untitled", cx), cx).inline();
                 input.set_text(section.title.to_string(), cx);
                 input
             }),
-            description: cx.new(|cx| {
-                let mut input = TextInput::new(
-                    crate::i18n::t(
-                        "Template content with Jinja2: {{ variable }}, {% if condition %}",
-                        cx,
-                    ),
-                    cx,
-                )
-                .inline()
-                .multiline()
-                .fill();
-                input.set_text(section.description.to_string(), cx);
-                input
-            }),
+            description: section.description.clone(),
+            editor: None,
         }
     }
 
-    fn watch_section(inputs: &SectionInputs, cx: &mut Context<Self>) -> [Subscription; 2] {
-        [&inputs.title, &inputs.description].map(|input| {
-            cx.subscribe(input, |this, _, event, cx| {
-                if matches!(event, InputEvent::Changed) {
-                    this.sections_changed(cx);
-                }
-            })
+    fn watch_section(inputs: &SectionInputs, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(&inputs.title, |this, _, event, cx| {
+            if matches!(event, InputEvent::Changed) {
+                this.sections_changed(cx);
+            }
         })
+    }
+
+    fn prompt_editor(
+        &self,
+        text: &str,
+        placeholder: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorPane> {
+        let context = LaneContext {
+            runtime: self.runtime.clone(),
+        };
+        let focus = self.focus.clone();
+        let (document, read_only) = match template_text::document(text) {
+            Some(document) => (document, false),
+            None => (template_text::document("").expect("an empty prompt"), true),
+        };
+        cx.new(|cx| {
+            let mut editor = EditorPane::external(context, document, read_only, focus, window, cx);
+            editor.set_placeholder(placeholder.map(Into::into));
+            editor
+        })
+    }
+
+    fn ensure_section_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = crate::i18n::t(
+            "Template content with Jinja2: {{ variable }}, {% if condition %}",
+            cx,
+        );
+        let missing = self.form.as_ref().map_or(Vec::new(), |form| {
+            form.sections
+                .iter()
+                .enumerate()
+                .filter(|(_, section)| section.editor.is_none())
+                .map(|(index, section)| (index, section.description.clone()))
+                .collect()
+        });
+        for (index, description) in missing {
+            let editor = self.prompt_editor(&description, Some(placeholder), window, cx);
+            let subscription = cx.subscribe(&editor, |this, _, _: &EditorExternalEvent, cx| {
+                this.read_editors(cx)
+            });
+            if let Some(section) = self
+                .form
+                .as_mut()
+                .and_then(|form| form.sections.get_mut(index))
+            {
+                section.editor = Some((editor, subscription));
+            }
+        }
+    }
+
+    fn read_editors(&mut self, cx: &mut Context<Self>) {
+        let text = |editor: &Entity<EditorPane>, cx: &gpui::App| {
+            let editor = editor.read(cx);
+            let document = editor.document_value().filter(|_| !editor.is_read_only())?;
+            Some(template_text::text(&document))
+        };
+        if let Some(auto) = &mut self.auto
+            && let Some(text) = text(&auto.editor, cx)
+            && auto.text != text
+        {
+            auto.text = text;
+            cx.notify();
+        }
+        let mut changed = false;
+        for section in self.form.iter_mut().flat_map(|form| &mut form.sections) {
+            if let Some((editor, _)) = &section.editor
+                && let Some(text) = text(editor, cx)
+                && *section.description != text
+            {
+                section.description = text.into();
+                changed = true;
+            }
+        }
+        if changed {
+            self.sections_changed(cx);
+        }
     }
 
     fn sections_changed(&mut self, cx: &mut Context<Self>) {
@@ -388,7 +439,7 @@ impl TemplatesView {
             .iter()
             .map(|inputs| Section {
                 title: inputs.title.read(cx).buffer.text.trim().into(),
-                description: inputs.description.read(cx).buffer.text.as_str().into(),
+                description: inputs.description.clone(),
             })
             .collect();
         self.edit(
@@ -421,18 +472,14 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// Saves the form's pending edits now, with those still saving. Quitting awaits it; a
-    /// failed save keeps the edits for the next one.
     pub(super) fn flush(&mut self, cx: &mut Context<Self>) -> Task<desktop_runtime::Result<()>> {
+        self.read_editors(cx);
         let Some(form) = &mut self.form else {
             return Task::ready(Ok(()));
         };
         if form.pending.is_empty() && form.saving.is_empty() {
             return Task::ready(Ok(()));
         }
-        // Each save repeats the fields still in flight, so only the newest save puts its edits
-        // back on failure: an older one restoring its values would overwrite newer edits. With
-        // nothing new pending, the repeat still makes the result cover the saves in flight.
         let mut changes = form.saving.clone();
         changes.merge(std::mem::take(&mut form.pending));
         self.saves += 1;
@@ -470,7 +517,6 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         crate::product::account::plan_required_toast(
@@ -483,7 +529,6 @@ impl TemplatesView {
         );
     }
 
-    /// Runs a write; ids it returns become the selection, errors become the message.
     fn run<T: 'static>(
         &mut self,
         reply: desktop_runtime::Result<Reply<T>>,
@@ -587,28 +632,24 @@ impl TemplatesView {
         self.run(reply, |_, (), _| {}, cx);
     }
 
-    fn auto_editor(&mut self, cx: &mut Context<Self>) -> Entity<TextInput> {
+    fn auto_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorPane> {
         let stored = self.library.auto_format.clone();
         if let Some(auto) = self.auto.as_ref().filter(|auto| auto.stored == stored) {
-            return auto.input.clone();
+            return auto.editor.clone();
         }
         let initial = templates::auto_format(&stored, Self::default_format());
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx)
-                .inline()
-                .multiline()
-                .paragraph_gap(px(4.));
-            input.set_text(initial.clone(), cx);
-            input
+        let editor = self.prompt_editor(&initial, None, window, cx);
+        let subscription = cx.subscribe(&editor, |this, _, _: &EditorExternalEvent, cx| {
+            this.read_editors(cx)
         });
-        let subscription = cx.observe(&input, |_, _, cx| cx.notify());
         self.auto = Some(AutoEditor {
             stored,
+            text: initial.clone(),
             initial,
-            input: input.clone(),
+            editor: editor.clone(),
             _subscription: subscription,
         });
-        input
+        editor
     }
 
     fn default_format() -> &'static str {
@@ -629,14 +670,13 @@ impl TemplatesView {
                 let reply = templates::save_auto_format(&self.runtime, stored.clone());
                 self.run(
                     reply,
-                    move |this, (), cx| {
-                        // Saving the value already stored rebuilds nothing, so reset the form.
-                        if let Some(auto) = &mut this.auto
-                            && auto.stored.as_ref() == stored
+                    move |this, (), _| {
+                        if this
+                            .auto
+                            .as_ref()
+                            .is_some_and(|auto| auto.stored.as_ref() == stored)
                         {
-                            auto.initial = templates::auto_format(&stored, Self::default_format());
-                            let text = auto.initial.clone();
-                            auto.input.update(cx, |input, cx| input.set_text(text, cx));
+                            this.auto = None;
                         }
                     },
                     cx,
@@ -664,17 +704,17 @@ impl TemplatesView {
             return;
         };
         change(&mut form.sections, cx);
-        form.section_subscriptions = form
+        form.section_titles = form
             .sections
             .iter()
-            .flat_map(|inputs| Self::watch_section(inputs, cx))
+            .map(|inputs| Self::watch_section(inputs, cx))
             .collect();
         self.form = Some(form);
         self.sections_changed(cx);
     }
 
     fn insert_section(&mut self, index: usize, cx: &mut Context<Self>) {
-        let inputs = self.section_inputs(
+        let inputs = Self::section_inputs(
             &Section {
                 title: "".into(),
                 description: "".into(),
@@ -716,7 +756,6 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// `TemplateTargetsInput`: comma-separated entries become tags.
     fn submit_tag(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &mut self.form else { return };
         let Some((tag, _)) = form.tag.take() else {
@@ -768,7 +807,6 @@ impl TemplatesView {
         );
     }
 
-    /// Option+Up/Down walks the list, as shipping's window-level shortcut does.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let search = self.search.read(cx).buffer.text.clone();
         let items = templates::visible(&self.library, &search, self.sort);
@@ -864,45 +902,65 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .map(|view| {
-                        if items.is_empty() {
-                            view.child(
-                                list::empty_list(
-                                    "BookOpenTextIcon",
-                                    if searching {
-                                        "No templates found"
-                                    } else {
-                                        crate::i18n::t("No templates yet", cx)
-                                    },
-                                    colors,
-                                )
-                                .when(!searching, |empty| {
-                                    empty.child(
-                                        div()
-                                            .id("create-first-template")
-                                            .a11y_button("Create my first template")
-                                            .mt_3()
-                                            .text_sm()
-                                            .underline()
-                                            .cursor_pointer()
-                                            .hover(|style| style.text_color(colors.foreground))
-                                            .child("Create my first template")
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.create(cx)),
-                                            ),
+                    .child(
+                        list::list_rows()
+                            .map(|view| {
+                                if items.is_empty() {
+                                    view.child(
+                                        list::empty_list(
+                                            "BookOpenTextIcon",
+                                            if searching {
+                                                "No templates found"
+                                            } else {
+                                                crate::i18n::t("No templates yet", cx)
+                                            },
+                                            colors,
+                                        )
+                                        .when(
+                                            !searching,
+                                            |empty| {
+                                                empty.child(
+                                                    div()
+                                                        .id("create-first-template")
+                                                        .a11y_button("Create my first template")
+                                                        .mt_3()
+                                                        .text_sm()
+                                                        .underline()
+                                                        .cursor_pointer()
+                                                        .hover(|style| {
+                                                            style.text_color(colors.foreground)
+                                                        })
+                                                        .child("Create my first template")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.create(cx)
+                                                        })),
+                                                )
+                                            },
+                                        ),
                                     )
-                                }),
-                            )
-                        } else {
-                            view.child(div().pt_1().children(items.into_iter().map(|item| {
-                                self.list_item(item.clone(), item == current, colors, cx)
-                            })))
-                        }
-                    })
-                    .child(self.shared_library.clone()),
+                                } else {
+                                    view.children(items.into_iter().map(|item| {
+                                        self.list_item(item.clone(), item == current, colors, cx)
+                                    }))
+                                }
+                            })
+                            .child(self.shared_library.clone()),
+                    ),
             )
             .when_some(self.context.clone(), |view, (position, id)| {
-                view.child(self.context_menu(position, id, colors, cx))
+                view.child(list::drawn_context_menu(
+                    "template-context-menu",
+                    position,
+                    self.context_items(&id, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_context(id.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.context = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .into_any_element()
     }
@@ -940,11 +998,11 @@ impl TemplatesView {
             Selection::Mine(id) => Some(id.clone()),
             Selection::Auto => None,
         };
-        list::list_row(key, selected, false, colors)
-            .aria_label(match subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(item.clone(), cx);
@@ -952,37 +1010,30 @@ impl TemplatesView {
             .when_some(context_id, |row, id| {
                 row.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.select(Selection::Mine(id.clone()), cx);
-                        this.context = Some((event.position, id.clone()));
+                        let items = this.context_items(&id, cx);
+                        let chosen = id.clone();
+                        if !list::native_context_menu(
+                            event.position,
+                            &items,
+                            window,
+                            cx,
+                            move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                        ) {
+                            this.context = Some((event.position, id.clone()));
+                        }
                         cx.notify();
                     }),
                 )
             })
-            .child(
-                div().flex().items_center().gap_2().child(glyph).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(title),
-                        )
-                        .when_some(subtitle, |view, subtitle| {
-                            view.child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(subtitle),
-                            )
-                        }),
-                ),
-            )
+            .child(glyph)
+            .child(list::row_label(
+                title,
+                subtitle.map(SharedString::from),
+                colors,
+            ))
             .into_any_element()
     }
 
@@ -1004,8 +1055,8 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(128.)).child(
+                floating::menu(colors)
                     .child(option("A to Z", Sort::AToZ, cx))
                     .child(option("Z to A", Sort::ZToA, cx)),
             ),
@@ -1013,51 +1064,23 @@ impl TemplatesView {
         )
     }
 
-    fn context_menu(
-        &self,
-        position: Point<Pixels>,
-        id: Arc<str>,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pinned = self.template(&id).is_some_and(|template| template.pinned);
-        let favorite = id.clone();
-        let duplicate = id.clone();
-        deferred(
-            anchored().position(position).snap_to_window().child(
-                context_menu(colors)
-                    .id("template-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        context_item(
-                            "favorite",
-                            if pinned { "Unfavorite" } else { "Favorite" },
-                            colors,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_favorite(favorite.clone(), cx)
-                        })),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(
-                        context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.duplicate(duplicate.clone(), cx)
-                            })),
-                    )
-                    .child(
-                        context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
-                        ),
-                    ),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn context_items(&self, id: &str, cx: &gpui::App) -> Vec<list::MenuItem> {
+        let pinned = self.template(id).is_some_and(|template| template.pinned);
+        vec![
+            list::MenuItem::new(if pinned { "Unfavorite" } else { "Favorite" }),
+            list::MenuItem::new(crate::i18n::t("Duplicate", cx)).after_separator(),
+            list::MenuItem::new(crate::i18n::t("Delete", cx)),
+        ]
+    }
+
+    fn choose_context(&mut self, id: Arc<str>, index: usize, cx: &mut Context<Self>) {
+        self.context = None;
+        match index {
+            0 => self.toggle_favorite(id, cx),
+            1 => self.duplicate(id, cx),
+            _ => self.delete(id, cx),
+        }
+        cx.notify();
     }
 
     fn header_button(
@@ -1283,8 +1306,6 @@ impl TemplatesView {
                                 .flex()
                                 .flex_col()
                                 .child(
-                                    // The input centers a 24px line; shipping's
-                                    // textarea sets a 20px line from the top.
                                     div()
                                         .h(px(24.))
                                         .overflow_hidden()
@@ -1315,7 +1336,6 @@ impl TemplatesView {
             .into_any_element()
     }
 
-    /// `PlanGate`: without Pro the content is dimmed and every pointer press explains why.
     fn gate(&self, content: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         if account::is_pro(cx) {
             return content.into_any_element();
@@ -1557,31 +1577,26 @@ impl TemplatesView {
                                             .when(!editable, |view| view.opacity(0.5))
                                             .child(inputs.title.clone()),
                                     )
-                                    .child(
-                                        // `min-h-[100px] p-3 text-sm`; the text scrolls inside.
+                                    .children(inputs.editor.as_ref().map(|(editor, _)| {
                                         div()
                                             .h(px(100.))
                                             .w_full()
-                                            .p_3()
+                                            .pb_1()
                                             .rounded(radius::MD)
+                                            .overflow_hidden()
                                             .border_1()
-                                            .text_sm()
-                                            .line_height(px(20.))
                                             .map(|view| {
                                                 if !editable {
                                                     view.bg(colors.muted).border_color(colors.input)
-                                                } else if inputs
-                                                    .description
-                                                    .focus_handle(cx)
-                                                    .is_focused(window)
+                                                } else if editor.focus_handle(cx).is_focused(window)
                                                 {
                                                     view.border_color(rgb(0x3b82f6))
                                                 } else {
                                                     view.border_color(colors.input)
                                                 }
                                             })
-                                            .child(inputs.description.clone()),
-                                    ),
+                                            .child(editor.clone())
+                                    })),
                             )
                     })),
             )
@@ -1638,8 +1653,8 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(160., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(160.)).child(
+                floating::menu(colors)
                     .child(item("insert-above", "Insert above", false, false).on_click(
                         cx.listener(move |this, _, _, cx| this.insert_section(index, cx)),
                     ))
@@ -1696,8 +1711,8 @@ impl TemplatesView {
         let duplicate = id.clone();
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(128.)).child(
+                floating::menu(colors)
                     .child(
                         menu_item(
                             "duplicate",
@@ -1770,15 +1785,14 @@ impl TemplatesView {
             .into_any_element()
     }
 
-    /// `AutoTemplateDetails`: the built-in summary format.
     fn render_auto(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let is_default = self.library.default_id.is_empty();
-        let editor = self.auto_editor(cx);
+        let editor = self.auto_editor(window, cx);
         let dirty = self
             .auto
             .as_ref()
-            .is_some_and(|auto| auto.input.read(cx).buffer.text != auto.initial);
+            .is_some_and(|auto| auto.text != auto.initial);
         let menu_open = self.menu == Some(Menu::AutoActions);
         div()
             .size_full()
@@ -1841,8 +1855,8 @@ impl TemplatesView {
                                     .when(menu_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
-                                            floating_menu(224., colors).child(
-                                                floating_menu_body(colors).child(
+                                            floating::ring(colors).w(px(224.)).child(
+                                                floating::menu(colors).child(
                                                     menu_item(
                                                         "reset-format",
                                                         crate::i18n::t(
@@ -1948,16 +1962,14 @@ impl TemplatesView {
                                         .child(
                                             div()
                                                 .id("auto-format")
-                                                .min_h(px(448.))
-                                                .px_4()
-                                                .py_3()
+                                                .h(px(448.))
+                                                .px_1()
+                                                .pb_2()
                                                 .rounded(radius::LG)
+                                                .overflow_hidden()
                                                 .border_1()
                                                 .border_color(colors.border)
                                                 .bg(colors.card)
-                                                .font_family(monospace_font(cx))
-                                                .text_sm()
-                                                .line_height(px(20.))
                                                 .cursor_text()
                                                 .on_click({
                                                     let focus = editor.focus_handle(cx);
@@ -1986,10 +1998,11 @@ impl TemplatesView {
                                                                 .cursor_pointer()
                                                                 .hover(|style| style.bg(colors.primary.opacity(0.9)))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    this.read_editors(cx);
                                                                     let source = this
                                                                         .auto
                                                                         .as_ref()
-                                                                        .map(|auto| auto.input.read(cx).buffer.text.clone())
+                                                                        .map(|auto| auto.text.clone())
                                                                         .unwrap_or_default();
                                                                     this.save_auto_format(source, cx)
                                                                 }))
@@ -2033,7 +2046,10 @@ impl Render for TemplatesView {
         let colors = theme(window);
         let content = match self.current() {
             Selection::Auto => self.render_auto(window, cx),
-            Selection::Mine(_) => self.render_form(window, cx),
+            Selection::Mine(_) => {
+                self.ensure_section_editors(window, cx);
+                self.render_form(window, cx)
+            }
         };
         div()
             .relative()
@@ -2064,8 +2080,6 @@ mod tests {
 
     use super::*;
 
-    /// Template edits waited on a detached timer that quitting never flushed, and a failed save
-    /// dropped them.
     #[gpui::test]
     fn template_edits_are_flushed_on_demand_and_kept_until_they_persist(
         cx: &mut gpui::TestAppContext,
@@ -2122,7 +2136,6 @@ mod tests {
                 cx,
             );
         });
-        // The row is missing, so this save fails and must keep the edit.
         let row = sql("SELECT * FROM templates WHERE id=?");
         let restore = || {
             let row = row[0].clone();
@@ -2151,7 +2164,6 @@ mod tests {
             "Weekly review"
         );
 
-        // A failed save put its title back over a newer save's, and the next flush wrote it.
         sql("DELETE FROM templates WHERE id=?");
         let save_title = |title: &str, cx: &mut gpui::TestAppContext| {
             view.update(cx, |view, cx| {
@@ -2179,8 +2191,6 @@ mod tests {
             "Final"
         );
 
-        // With the debounce's save in flight nothing was pending, so a quit's flush reported
-        // success before that save failed, and the quit dropped the edit it put back.
         sql("DELETE FROM templates WHERE id=?");
         let debounced = save_title("Shipped", cx);
         let quit = view.update(cx, |view, cx| view.flush(cx));
@@ -2199,14 +2209,164 @@ mod tests {
             sql("SELECT title FROM templates WHERE id=?")[0]["title"],
             "Shipped"
         );
-        // With nothing pending or in flight, a flush stays immediate.
         let idle = view.update(cx, |view, cx| view.flush(cx));
         assert!(idle.now_or_never().expect("nothing to save").is_ok());
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Templates drew its own Pro notice, with the old countdown strip and a timer that ignored
-    /// the pointer, instead of the app's toast.
+    #[gpui::test]
+    fn prompts_in_the_note_editor_save_back_unchanged_until_edited(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let sql = |sql: &str, params: Vec<serde_json::Value>| {
+            let sql = sql.to_owned();
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql, params)
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        let format = "# Next Steps\n- Owners, in # (h1) sections\n  - Deadlines\n\n\n1. First\n* as typed\n| a | b |";
+        let description = "## Decisions\n- {{ decision }} {% if owner %}by {{ owner }}{% endif %}\n    - why\n\n**Bold** _as typed_";
+        let sections = json!([{"title": "Decisions", "description": description}, "Legacy"]);
+        sql(
+            "INSERT INTO templates (id,title,description,pinned,icon_json,targets_json,sections_json,created_at,updated_at) VALUES ('t','Sync','',0,'',NULL,?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+            vec![json!(sections.to_string())],
+        );
+        block_on(
+            templates::save_auto_format(&runtime, format.into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = || {
+            (
+                sql("SELECT sections_json, updated_at FROM templates", vec![]),
+                sql(
+                    "SELECT value_json FROM app_settings WHERE id='auto_summary_prompt'",
+                    vec![],
+                ),
+            )
+        };
+        let before = stored();
+        let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| {
+            use crate::product::account::{self, Account, Claims};
+            let claims = Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                subscription_status: Some("active".into()),
+                ..Claims::default()
+            };
+            account::set(
+                Account {
+                    claims: Some(claims),
+                    ..Account::default()
+                },
+                cx,
+            );
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| TemplatesView::new(runtime.clone(), cx));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+        };
+        view.update(cx, |view, cx| {
+            view.apply(library, cx);
+            view.select(Selection::Auto, cx);
+        });
+        draw(cx);
+        let (text, initial) = view.read_with(cx, |view, _| {
+            let auto = view.auto.as_ref().unwrap();
+            (auto.text.clone(), auto.initial.clone())
+        });
+        assert_eq!((text.as_str(), initial.as_str()), (format, format));
+        let prompt = |format: &str| {
+            anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(
+                anlg_template_app::EnhanceSystem {
+                    language: Some("en".into()),
+                    format_override: format.into(),
+                    dictionary_terms: Vec::new(),
+                },
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            prompt(&templates::stored_format(&text, TemplatesView::default_format()).unwrap()),
+            prompt(format)
+        );
+        view.update(cx, |view, cx| view.save_auto_format(text, cx));
+        settle(cx);
+
+        view.update(cx, |view, cx| view.select(Selection::Mine("t".into()), cx));
+        draw(cx);
+        let editors = view.read_with(cx, |view, cx| {
+            view.form
+                .as_ref()
+                .unwrap()
+                .sections
+                .iter()
+                .map(|section| {
+                    let (editor, _) = section.editor.as_ref().unwrap();
+                    template_text::text(&editor.read(cx).document_value().unwrap())
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(editors, [description, ""]);
+        let flush = view.update(cx, |view, cx| view.flush(cx));
+        assert!(flush.now_or_never().expect("nothing to save").is_ok());
+        settle(cx);
+        assert_eq!(stored(), before);
+
+        cx.update(|window, cx| {
+            let form = view.read(cx).form.as_ref().unwrap();
+            let (editor, _) = form.sections[1].editor.as_ref().unwrap();
+            editor.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Owners");
+        draw(cx);
+        cx.update(|window, cx| {
+            let form = view.read(cx).form.as_ref().unwrap();
+            let editor = form.sections[1].editor.as_ref().unwrap().0.clone();
+            editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    editor, None, " 会議", None, window, cx,
+                )
+            });
+        });
+        view.update(cx, |view, cx| view.select(Selection::Auto, cx));
+        settle(cx);
+        let saved = sql("SELECT sections_json FROM templates WHERE id='t'", vec![]);
+        assert_eq!(
+            templates::decode_sections(saved[0]["sections_json"].as_str().unwrap()).unwrap(),
+            [
+                Section {
+                    title: "Decisions".into(),
+                    description: description.into(),
+                },
+                Section {
+                    title: "Legacy".into(),
+                    description: "Owners 会議".into(),
+                },
+            ]
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn the_pro_notice_is_an_app_toast_whose_upgrade_opens_billing(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();

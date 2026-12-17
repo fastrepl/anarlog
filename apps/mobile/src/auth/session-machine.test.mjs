@@ -17,8 +17,6 @@ test("stale startup getSession does not clobber or clear a newer deep-link setSe
   assert.equal(machine.getState().status, "loading");
 
   const signOutEpoch = machine.beginDeepLinkSignIn();
-  // While deep-link setSession is in flight, a fatal startup getSession error
-  // must not clear storage or transition to signed_out.
   assert.equal(machine.canApplyStartupRestore(startupEpoch), false);
 
   const fresh = fakeSession("user-fresh", "token-fresh");
@@ -30,7 +28,6 @@ test("stale startup getSession does not clobber or clear a newer deep-link setSe
   assert.equal(machine.getState().status, "signed_in");
   assert.equal(machine.getState().session?.access_token, "token-fresh");
 
-  // Late startup getSession results (null, stale session, or fatal error) are rejected.
   const staleNull = machine.commitStartupRestore(startupEpoch, {
     kind: "resolved",
     session: null,
@@ -75,15 +72,12 @@ test("offline persisted fallback and stale auth events do not resurrect an expli
   const machine = new AuthSessionMachine();
   const startupEpoch = machine.beginStartupRestore();
 
-  // Offline INITIAL_SESSION(null) while startup getSession is pending must not
-  // prematurely block offline fallback.
   assert.equal(
     machine.applyAuthStateChange("INITIAL_SESSION", null).applied,
     false,
   );
   assert.equal(machine.canApplyStartupRestore(startupEpoch), true);
 
-  // Explicit signOut advances the auth epoch before readPersistedSession resolves.
   machine.beginSignOut();
   assert.equal(machine.getState().status, "signed_out");
 
@@ -170,16 +164,11 @@ test("post-sign-out deep-link handoff with late SIGNED_OUT and expired-token TOK
   const signOutEpoch = machine.getSignOutEpoch();
   assert.equal(machine.getState().status, "signed_out");
 
-  // Handoff starts after beginSignOut while duplicate SDK SIGNED_OUT callbacks
-  // (e.g. a failed in-flight refresh plus the queued local signOut) arrive for
-  // that same sign-out.
   const handoffEpoch = machine.beginDeepLinkSignIn();
   assert.equal(machine.applyAuthStateChange("SIGNED_OUT", null).applied, false);
   assert.equal(machine.applyAuthStateChange("SIGNED_OUT", null).applied, false);
   assert.equal(machine.getSignOutEpoch(), signOutEpoch);
 
-  // Expired access tokens cause setSession to emit TOKEN_REFRESHED rather than
-  // SIGNED_IN while the machine is still signed_out.
   const refreshedB = fakeSession("user-b", "token-b-refreshed");
   const refreshed = machine.applyAuthStateChange("TOKEN_REFRESHED", refreshedB);
   assert.equal(refreshed.applied, true);
@@ -195,8 +184,6 @@ test("post-sign-out deep-link handoff with late SIGNED_OUT and expired-token TOK
   assert.equal(machine.getState().status, "signed_in");
   assert.equal(machine.getState().session?.user.id, "user-b");
 
-  // Existing SIGNED_IN path and subsequent unsolicited SIGNED_OUT stay intact,
-  // while duplicate SIGNED_OUT callbacks once already signed_out are absorbed.
   const nextSignOut = machine.applyAuthStateChange("SIGNED_OUT", null);
   assert.equal(nextSignOut.applied, true);
   assert.equal(machine.getState().status, "signed_out");

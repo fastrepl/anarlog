@@ -96,7 +96,6 @@ fn extract_date_components(components: &NSDateComponents) -> DateComponents {
     let minute = components.minute();
     let second = components.second();
 
-    // NSDateComponents uses NSIntegerMax (isize::MAX) for undefined components
     let undefined = isize::MAX;
 
     let date = if year != undefined && month != undefined && day != undefined {

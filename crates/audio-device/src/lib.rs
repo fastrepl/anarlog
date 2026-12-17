@@ -35,11 +35,6 @@ pub fn backend() -> impl AudioDeviceBackend {
     }
 }
 
-/// Returns a headphone when every output device that is currently playing audio is one.
-///
-/// Meeting apps can play through a device other than the system default, so the default alone
-/// does not tell us whether speaker output can reach the mic. When nothing is playing yet, the
-/// default output decides. Backends without running-device support fall back to the default.
 pub fn headphone_only_output() -> Option<AudioDevice> {
     let backend = backend();
     let default = backend.get_default_output_device().ok().flatten();
@@ -71,13 +66,6 @@ fn resolve_headphone_only_output(
     }
 }
 
-/// When the default input is a Bluetooth device, returns a wired microphone to use instead.
-///
-/// Opening a Bluetooth headset's mic on Windows forces the HFP call profile: the headset gates
-/// the mic to silence between words and the wearer's audio drops to 8–16 kHz. Any wired input
-/// avoids both, so built-in mics are preferred, then USB. Linux reports onboard mics as PCI
-/// rather than built-in, so PCI ranks with built-in. Line-in jacks and output loopbacks are
-/// capture endpoints too but never microphones, so they are skipped.
 pub fn wired_input_replacing_bluetooth_default() -> Option<AudioDevice> {
     let backend = backend();
     let default = backend.get_default_input_device().ok().flatten()?;
@@ -98,8 +86,6 @@ fn resolve_wired_input_replacement(
         .filter(|device| device.direction == AudioDirection::Input && device.id != default.id)
         .filter(|device| !name_suggests_non_microphone(&device.name))
         .filter_map(|device| wired_input_rank(device.transport_type).map(|rank| (rank, device)))
-        // Within a transport, a device that calls itself a microphone beats one that does not;
-        // `min_by_key` keeps list order for full ties.
         .min_by_key(|(rank, device)| (*rank, !name_suggests_microphone(&device.name)))
         .map(|(_, device)| device)
 }
@@ -213,12 +199,9 @@ impl BluetoothDefaultOwnership {
         let endpoint_ids = self.endpoint_ids.lock().unwrap_or_else(|e| e.into_inner());
         let owned = match endpoint_ids.as_ref() {
             Some(ids) => ids.contains(&current.id),
-            // Names may identify the new HFP endpoint during the initial handoff only.
             None => related_bluetooth_endpoint(&self.requested, current),
         };
         if !owned {
-            // A later user selection relinquishes ownership permanently, even if they
-            // select the headset again before the old capture finishes shutting down.
             self.active
                 .store(false, std::sync::atomic::Ordering::Release);
         }
@@ -226,7 +209,6 @@ impl BluetoothDefaultOwnership {
     }
 }
 
-/// Suppress profile-switch events only while the activated headset remains the default.
 pub fn bluetooth_input_owns_system_defaults() -> bool {
     let mut owners = BLUETOOTH_DEFAULT_OWNERS
         .lock()
@@ -264,10 +246,7 @@ fn retain_bluetooth_system_defaults(
     owner
 }
 
-/// Keeps a Bluetooth headset in HFP/SCO for the life of a capture stream.
-/// Restores the previous input only if the user has not selected another device.
 pub struct BluetoothInputActivation {
-    /// Post-handoff CPAL name to open. `None` means use the live system default.
     pub name: Option<String>,
     previous_default: Option<DeviceId>,
     ownership: Option<std::sync::Arc<BluetoothDefaultOwnership>>,
@@ -319,16 +298,6 @@ pub fn default_input_device_name() -> Option<String> {
         .map(|device| device.name)
 }
 
-/// Prepares a Bluetooth headset so opening it actually receives microphone frames.
-///
-/// On macOS, a Core Audio HAL open against AirPods (and other BT headsets) does not trigger
-/// A2DP→HFP/SCO. Setting the device as the system default input does. After that handoff the
-/// live default may be a different HAL endpoint than the A2DP-named device. `name` is that
-/// endpoint when handoff is visible; `None` means open the live system default instead of the
-/// A2DP-named device, which is usually still silent.
-///
-/// Returns `None` when `name` is not a Bluetooth input, or on platforms where opening the
-/// device already negotiates the call profile.
 pub fn prepare_bluetooth_input_for_capture(name: &str) -> Option<BluetoothInputActivation> {
     #[cfg(target_os = "macos")]
     {
@@ -404,7 +373,6 @@ fn prepare_macos_bluetooth_input(name: &str) -> Option<BluetoothInputActivation>
 pub trait AudioDeviceBackend {
     fn list_devices(&self) -> Result<Vec<AudioDevice>, Error>;
 
-    /// Output devices that some process is actively playing through right now.
     fn running_output_devices(&self) -> Result<Vec<AudioDevice>, Error> {
         Ok(Vec::new())
     }
@@ -469,8 +437,6 @@ mod tests {
                 assert!(ownership.owns_default(Some(current)));
                 if user_changed {
                     assert!(!ownership.owns_default(Some(&usb)));
-                    // Returning to the headset before capture teardown must not reclaim
-                    // the earlier app-selected default over the user's newer selection.
                     assert!(!ownership.owns_default(Some(current)));
                 }
                 let mut selected = current.id.clone();

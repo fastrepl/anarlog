@@ -1,12 +1,9 @@
-//! Recurring-series default summary template picker, shared by the calendar event popover and
-//! the open note's Meeting info panel.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use gpui::{
-    Context, Entity, EventEmitter, KeyDownEvent, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Render, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use super::{
@@ -16,11 +13,13 @@ use super::{
 };
 use crate::ui::{
     a11y::Accessible,
+    components::floating,
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
 };
 
-/// Returns the series' active default template if it still exists in `library`.
+const LIST_PADDING: Pixels = px(8.);
+
 pub fn resolve_series_template<'a>(
     rules: &SeriesRules,
     library: &'a Library,
@@ -45,7 +44,6 @@ pub fn load(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Arc<Librar
 }
 
 pub enum SeriesTemplatePickerEvent {
-    /// `None` clears the series override ("Default (Auto)"); `Some(id)` selects that template.
     Choose(Option<Arc<str>>),
     SeeAll,
     Dismiss,
@@ -65,6 +63,7 @@ pub struct SeriesTemplatePicker {
     current: Option<Arc<str>>,
     highlighted: Option<Row>,
     error: Option<String>,
+    radius: Pixels,
     _search: Subscription,
     _locale_subscription: Subscription,
 }
@@ -72,7 +71,7 @@ pub struct SeriesTemplatePicker {
 impl EventEmitter<SeriesTemplatePickerEvent> for SeriesTemplatePicker {}
 
 impl SeriesTemplatePicker {
-    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(runtime: RuntimeHandle, radius: Pixels, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search templates...", cx);
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
@@ -100,12 +99,12 @@ impl SeriesTemplatePicker {
             current: None,
             highlighted: None,
             error: None,
+            radius,
             _search: subscription,
             _locale_subscription: locale_subscription,
         }
     }
 
-    /// Resets the search for a series whose saved template rule is `current` and reloads templates.
     pub fn open(
         &mut self,
         current: Option<Arc<str>>,
@@ -230,7 +229,6 @@ impl SeriesTemplatePicker {
         match event.keystroke.key.as_str() {
             "up" => self.step(false, cx),
             "down" => self.step(true, cx),
-            // Escape also reaches the owner, which may close more than the picker.
             "escape" => return cx.emit(SeriesTemplatePickerEvent::Dismiss),
             _ => return,
         }
@@ -289,7 +287,7 @@ impl SeriesTemplatePicker {
             .gap_2()
             .px_3()
             .py(px(6.))
-            .rounded(radius::FULL)
+            .rounded(radius::nested(self.radius, floating::BORDER + LIST_PADDING))
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -329,13 +327,10 @@ impl Render for SeriesTemplatePicker {
             .flex_col()
             .capture_key_down(cx.listener(Self::key))
             .child(
-                div()
+                floating::panel(colors)
+                    .rounded(self.radius)
                     .flex()
                     .flex_col()
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
                     .overflow_hidden()
                     .child(
                         div()
@@ -385,7 +380,7 @@ impl Render for SeriesTemplatePicker {
                             .id("series-template-picker-list")
                             .max_h(px(260.))
                             .overflow_y_scroll()
-                            .p_2()
+                            .p(LIST_PADDING)
                             .flex()
                             .flex_col()
                             .when_some(self.error.clone(), |list, error| {
@@ -435,7 +430,7 @@ impl Render for SeriesTemplatePicker {
                     .gap_1()
                     .px_3()
                     .py(px(6.))
-                    .rounded_b(radius::LG)
+                    .rounded_b(self.radius)
                     .text_xs()
                     .line_height(px(16.))
                     .font_weight(crate::ui::theme::MEDIUM)

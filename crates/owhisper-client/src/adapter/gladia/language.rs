@@ -1,7 +1,6 @@
 use crate::adapter::{LanguageQuality, LanguageSupport};
 use anlg_language::ISO639;
 
-// https://docs.gladia.io/chapters/language/supported-languages
 pub(super) const SUPPORTED_LANGUAGES: &[&str] = &[
     "af", "sq", "am", "ar", "hy", "as", "az", "ba", "eu", "be", "bn", "bs", "br", "bg", "ca", "zh",
     "hr", "cs", "da", "nl", "en", "et", "fo", "fi", "fr", "gl", "ka", "de", "el", "gu", "ht", "ha",

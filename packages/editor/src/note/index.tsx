@@ -162,7 +162,6 @@ export interface NoteEditorRef {
   view: EditorView | null;
   commands: EditorCommands;
   flushPendingChanges: () => void;
-  /** Writes a local edit still waiting in the save debounce, and nothing otherwise. */
   flushQueuedChange: () => void;
 }
 
@@ -209,14 +208,9 @@ export interface NoteEditorProps {
   onViewDisposed?: (view: EditorView) => void;
   syncContentWhenFocused?: boolean;
   enforceTitleHeading?: boolean;
-  /** Fixed at mount: plugins are not reconfigurable afterwards. */
   commentAnchorsEnabled?: boolean;
   onCommentAnchorsEvent?: (event: CommentAnchorsEvent) => void;
   onCommentSelection?: () => void;
-  /**
-   * Fixed at mount. When set, the shared fragment owns the document and
-   * `initialContent` is not synced into the editor.
-   */
   collaboration?: NoteCollaboration;
 }
 
@@ -238,15 +232,6 @@ const baseNodeViews = {
 
 const COMPOSITION_SYNC_GRACE_MS = 500;
 
-// Stretching this delay does not reduce upload volume -- CloudSync stages a
-// row's current value, not one entry per write, so a sync tick ships the note
-// once however often it was written (crates/db-core/tests/write_coalescing.rs).
-// maxWait is the part that matters: trailing-only never fires while keystrokes
-// keep arriving under the delay, so a fluent burst could persist nothing for as
-// long as it lasted, losing all of it on an unclean exit and going stale for
-// readers that query session_documents instead of calling flushPendingChanges().
-// Must stay module-level -- useDebounceCallback memoizes on the options
-// identity, and a fresh object each render would drop the pending timer.
 const CHANGE_FLUSH_DEBOUNCE_MS = 500;
 const CHANGE_FLUSH_OPTIONS = { maxWait: 10_000, trailing: true } as const;
 
@@ -555,9 +540,7 @@ function EditorCommandsBridge({
                 nextDoc.content,
               ),
             );
-          } catch {
-            // invalid content
-          }
+          } catch {}
         },
         setSearch: (query: string, caseSensitive: boolean) => {
           const q = new SearchQuery({ search: query, caseSensitive });
@@ -748,8 +731,6 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
           onUpdate.cancel();
           if (view) flushChangeRef.current({ doc: view.state.doc });
         },
-        // A focused editor defers newer stored content until it blurs, so
-        // writing its view when nothing is queued could overwrite that content.
         flushQueuedChange: () => {
           onUpdate.flush();
         },
@@ -939,9 +920,7 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
             );
           }
           previousContentRef.current = reconciledInitialContent;
-        } catch {
-          // invalid content
-        }
+        } catch {}
       };
 
       syncContent();

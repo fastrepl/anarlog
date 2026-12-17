@@ -1,15 +1,3 @@
-//! GPUI adapter for the Google Meet browser-extension bridge (`anlg_transcription_core::browser_meeting`).
-//!
-//! Mirrors `apps/desktop/src-tauri/src/meeting_browser.rs` without JS/WebView round-trips:
-//! - `GpuiStartHost` + `ExtensionStarts` dispatch extension start requests over an unbounded
-//!   channel to `ApplicationView` so extension starts create a note and record through GPUI's
-//!   normal capture path.
-//! - `NoticeCoordinator` coordinates `local_meeting_notice_claims` and
-//!   `session_disclosure_deliveries` so GPUI's native auto-disclosure and the Chrome extension
-//!   never double-post.
-//! - `GpuiBrowserPort` implements `BrowserMeetingPort` over `CaptureService`, `CameraService`,
-//!   and `NoticeCoordinator`.
-
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -33,14 +21,14 @@ use anlg_desktop_identity::Channel;
 use anlg_detect::meeting_notice::{MEETING_DISCLOSURE_MESSAGE, MEETING_DISCLOSURE_MESSAGE_VERSION};
 #[cfg(unix)]
 use anlg_transcription_core::browser_meeting::{
-    BrowserMeetingRoute, Endpoint, allowed_origin, endpoint_dir, register_host_tracking, serve,
+    BrowserMeetingRoute, Endpoint, NATIVE_HOST_BINARY_NAME, allowed_origin, browsers_base,
+    endpoint_dir, host_name, register_host_tracking, resolve_extension_id, serve,
 };
 use anlg_transcription_core::{
     browser_meeting::{
         BrowserMeetingPort, CameraOutcome, ChatOutcome, DEV_EXTENSION_ID_ENV, DetachOutcome,
-        ExtensionStart, ExtensionStarts, MeetObservation, NATIVE_HOST_BINARY_NAME, NoticeKind,
-        Owner, PortError, RecordedCall, RecorderStatus, RecorderView, StartGo, StartHost,
-        StartRequest, browsers_base, host_name, resolve_extension_id,
+        ExtensionStart, ExtensionStarts, MeetObservation, NoticeKind, Owner, PortError,
+        RecordedCall, RecorderStatus, RecorderView, StartGo, StartHost, StartRequest,
     },
     meeting::{self as runtime, LinkToken, MeetingError},
 };
@@ -59,8 +47,6 @@ const CLAIM_BUSY_RETRY_ATTEMPTS: usize = 12;
 const CLAIM_BUSY_RETRY_DELAY: Duration = Duration::from_millis(15);
 pub const NEEDS_CALL_RECORDER: &str = "Only Anarlog's call recorder can confirm a Meet call, and it isn't on. Start the recording in Anarlog instead.";
 
-/// Resolves the same effective microphone device that `CaptureService` and `meeting::config`
-/// select when starting a recording.
 pub async fn effective_microphone(
     runtime: &RuntimeHandle,
     capture: &CaptureService,
@@ -72,8 +58,6 @@ pub async fn effective_microphone(
     Ok(Some(preferences.text("microphone_device")).filter(|device| !device.is_empty()))
 }
 
-/// Refuses an extension start when the effective microphone selection routes capture to the
-/// legacy recorder instead of the native call recorder.
 pub async fn check_extension_start_capability(
     runtime: &RuntimeHandle,
     capture: &CaptureService,
@@ -96,16 +80,10 @@ fn now_ms() -> i64 {
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 enum HandoffPhase {
-    /// Native holds the durable claim.
     HeldByNative,
-    /// Native is releasing the durable claim in SQLite for waiting extension(s).
     Releasing,
-    /// Native released the durable claim and is waiting for an extension waiter to acquire and
-    /// confirm takeover, or for all waiters (and any abandoned releases) to clear.
     AwaitingTakeover,
-    /// All waiters cleared without taking over; native is reclaiming the durable claim.
     Reclaiming,
-    /// An extension waiter acquired the durable claim and confirmed takeover.
     TakenByExtension,
 }
 
@@ -119,9 +97,6 @@ struct NativeClaim {
     handoff_done: Arc<tokio::sync::Notify>,
 }
 
-/// Keeps `handoff_waiters` balanced across normal returns, timeouts, and cancelled/dropped
-/// extension futures, and wakes native once the last waiter clears so native can reclaim
-/// ownership without a gap.
 struct HandoffRequestGuard {
     coordinator: NoticeCoordinator,
     capture_id: String,
@@ -171,9 +146,6 @@ impl Drop for HandoffRequestGuard {
     }
 }
 
-/// Tracks a background `release_meeting_notice` spawned when an abandoned claim could not be
-/// submitted synchronously onto the FIFO DB queue, so native waits for it before reclaiming the
-/// same `capture_id`.
 struct AbandonedReleaseGuard {
     coordinator: NoticeCoordinator,
     capture_id: String,
@@ -212,30 +184,18 @@ impl Drop for AbandonedReleaseGuard {
     }
 }
 
-/// Result of attempting to acquire a native disclosure claim.
 pub enum NativeClaimOutcome {
     Claimed(Box<NativeNoticeClaim>),
-    /// Another sender already holds the durable claim, or the capture is no longer eligible
-    /// (not current, missing account, or an attached extension already handles actions).
     Skipped,
-    /// The database queue is temporarily full; the caller should retry while the capture is current.
     Busy,
-    /// Storage failed or closed while attempting to claim.
     Failed(ServiceError),
 }
 
-/// Outcome of a cooperative native-to-extension disclosure handoff.
 pub enum NativeYieldOutcome {
-    /// Native retains (or reclaimed) the durable claim and remains the disclosure owner.
     Retained(Box<NativeNoticeClaim>),
-    /// An extension waiter acquired the durable claim and confirmed takeover.
     TakenByExtension,
-    /// Another sender already holds the durable claim, so native must not double-post.
     AlreadyHeld,
-    /// Extension did not take over, and native reclaim hit a saturated DB queue; caller should
-    /// retry reclaiming while the capture remains current.
     ReclaimBusy,
-    /// Extension did not take over, and native reclaim failed with a storage error.
     ReclaimFailed(ServiceError),
 }
 
@@ -246,9 +206,6 @@ enum ClaimAttempt {
     Failed(ServiceError),
 }
 
-/// Active native disclosure claim guard. Coordinates cooperative handoff if the Meet extension
-/// attaches between native retries, releases the durable claim if dropped before dispatch, and
-/// unblocks any waiting handoff on drop.
 pub struct NativeNoticeClaim {
     coordinator: NoticeCoordinator,
     capture_id: String,
@@ -257,21 +214,16 @@ pub struct NativeNoticeClaim {
 }
 
 impl NativeNoticeClaim {
-    /// Marks that a chat dispatch is starting so cancelling/dropping the task retains the durable
-    /// claim instead of risking a duplicate notice.
     pub fn begin_dispatch(&mut self) {
         self.disarm_release();
     }
 
-    /// Re-arms cancellation-safe durable release once a dispatch attempt definitively returned
-    /// without pressing send.
     pub fn mark_undispatched(&mut self) {
         if let Some(attempt) = self.attempt.as_mut() {
             attempt.rearm();
         }
     }
 
-    /// True once dispatch may have started and was not confirmed undispatched.
     pub fn may_have_dispatched(&self) -> bool {
         self.attempt
             .as_ref()
@@ -284,7 +236,6 @@ impl NativeNoticeClaim {
         }
     }
 
-    /// Resolves as soon as an attached browser extension asks to take over this claim.
     pub async fn handoff_requested(&self) {
         let waiter = {
             let state = self.coordinator.native_claim();
@@ -313,10 +264,6 @@ impl NativeNoticeClaim {
         notified.await;
     }
 
-    /// Releases the durable claim for an actively waiting extension handoff and waits until an
-    /// extension confirms acquisition or every waiter (and any abandoned in-flight claim release)
-    /// clears. If no extension acquires the claim, native reclaims it so ownership remains
-    /// continuous and never ends with zero senders.
     pub async fn yield_if_requested(
         mut self,
         capture: &CaptureIdentity,
@@ -401,8 +348,6 @@ impl NativeNoticeClaim {
             return NativeYieldOutcome::TakenByExtension;
         }
 
-        // Every extension waiter cancelled, became ineligible, or exhausted retries without
-        // acquiring the claim; reclaim so native keeps continuous ownership.
         match self.coordinator.try_reclaim_native_guard(capture).await {
             ClaimAttempt::Claimed(attempt) => {
                 self.attempt = Some(attempt);
@@ -447,8 +392,6 @@ impl NativeNoticeClaim {
                     .await;
             }
             NoticeOutcome::NotSent | NoticeOutcome::CancelledBeforeDispatch => {
-                // Keep `self.attempt` armed until the durable release succeeds so cancelling
-                // mid-settle still cleans up the durable row in the background.
                 if self.coordinator.release(capture).await.is_ok() {
                     self.disarm_release();
                 }
@@ -484,8 +427,6 @@ impl NativeNoticeClaim {
 
 impl Drop for NativeNoticeClaim {
     fn drop(&mut self) {
-        // Queue durable release for an undispatched claim before waking handoff waiters that may
-        // immediately try to claim the same note.
         drop(self.attempt.take());
         self.finish();
     }
@@ -498,9 +439,6 @@ enum ClaimOwnership {
     Committed,
 }
 
-/// Cancellation-safe owner for an accepted `claim_meeting_notice` DB job. If the caller's future
-/// is dropped before handing off the claim, either the DB job reverts its own commit immediately
-/// or `Drop` schedules a release, preventing 7-day lockouts when a bridge connection closes.
 struct ClaimAttemptGuard {
     coordinator: NoticeCoordinator,
     capture: CaptureIdentity,
@@ -552,9 +490,6 @@ type ClaimCommitHook = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
-/// Shared durable notice claim & delivery ledger for both GPUI native auto-disclosure and the
-/// Chrome Meet extension, backed by `local_meeting_notice_claims` and
-/// `session_disclosure_deliveries`.
 #[derive(Clone)]
 pub struct NoticeCoordinator {
     runtime: RuntimeHandle,
@@ -597,9 +532,6 @@ impl NoticeCoordinator {
         self.enabled.load(Ordering::Acquire)
     }
 
-    /// Durable claim for GPUI's native auto-disclosure path. Distinguishes an already-held or
-    /// ineligible capture (`Skipped`) from transient queue saturation (`Busy`) and other storage
-    /// failures (`Failed`) so callers can retry `Busy` and warn on persistent storage failure.
     pub async fn claim_native(
         &self,
         capture: &CaptureIdentity,
@@ -608,10 +540,6 @@ impl NoticeCoordinator {
         self.claim_native_inner(capture, authority, true).await
     }
 
-    /// Reclaims a native disclosure claim after an extension handoff failed without taking over
-    /// and immediate reclaim hit `Busy`. Unlike [`Self::claim_native`], does not defer to
-    /// `extension_handles_actions` because the attached extension already failed to acquire the
-    /// notice and browser status polls do not retry notice claims.
     pub async fn reclaim_native(
         &self,
         capture: &CaptureIdentity,
@@ -710,9 +638,6 @@ impl NoticeCoordinator {
         ClaimAttempt::Busy
     }
 
-    /// Durable claim for the browser extension attached to `capture`. Shares the exact same
-    /// `local_meeting_notice_claims` key as `claim_native` so neither side can double-post, and
-    /// coordinates handoff if native disclosure currently holds the claim between retries.
     pub async fn claim_extension(
         &self,
         capture: &CaptureIdentity,
@@ -724,9 +649,6 @@ impl NoticeCoordinator {
         {
             return None;
         }
-        // Declared before `attempt` so any cancellation/error drops `ClaimAttemptGuard` (queuing
-        // durable release or incrementing `pending_abandoned_releases`) before `HandoffRequestGuard`
-        // wakes native to reclaim.
         let mut handoff_guard: Option<HandoffRequestGuard> = None;
         let mut attempt = match self.try_claim_extension_guard(capture, authority).await {
             ClaimAttempt::Claimed(attempt) => attempt,
@@ -1152,7 +1074,7 @@ impl NoticeCoordinator {
         if let Ok(reply) = submitted
             && let Err(error) = reply.receive().await
         {
-            tracing::warn!(%error, "meeting_notice_delivery_record_failed");
+            tracing::error!(%error, "meeting_notice_delivery_record_failed");
         }
     }
 }
@@ -1183,7 +1105,6 @@ fn normalize_delivery_platform(platform: &str) -> &'static str {
     }
 }
 
-/// Commands dispatched from `GpuiStartHost` to `ApplicationView` on GPUI's executor.
 #[derive(Debug, Clone)]
 pub enum ExtensionStartCommand {
     Request(StartRequest),
@@ -1549,6 +1470,7 @@ fn current_resource_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+#[cfg(unix)]
 fn current_host_binary() -> Result<PathBuf, String> {
     if let Some(resources) = crate::platform::package::Resources::current() {
         return Ok(resources.executable(NATIVE_HOST_BINARY_NAME));
@@ -1558,8 +1480,6 @@ fn current_host_binary() -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Weak forwarding observer that prevents an ownership cycle between `MeetingRuntime` and
-/// `ExtensionStarts` (whose `GpuiStartHost` owns a `CaptureService` clone).
 struct WeakStartsObserver(Weak<ExtensionStarts<GpuiStartHost>>);
 
 impl MeetingLifecycleObserver for WeakStartsObserver {
@@ -1570,7 +1490,7 @@ impl MeetingLifecycleObserver for WeakStartsObserver {
     }
 }
 
-/// Hosts the Meet native-messaging Unix socket and browser host manifests for GPUI.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub struct MeetingBrowserBridge {
     identifier: String,
     resource_dir: Option<PathBuf>,
@@ -1627,6 +1547,7 @@ impl MeetingBrowserBridge {
         &self.starts
     }
 
+    #[cfg(unix)]
     fn extension_id(&self) -> Result<String, String> {
         resolve_extension_id(
             &self.identifier,
@@ -1648,8 +1569,6 @@ impl MeetingBrowserBridge {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Serves the Meet bridge socket and registers Chromium native-messaging host manifests.
-    /// Must run on a Tokio runtime.
     #[cfg(unix)]
     pub async fn enable(&self) -> Result<(), String> {
         self.enable_with(current_host_binary()?, endpoint_dir(), browsers_base())
@@ -1698,8 +1617,6 @@ impl MeetingBrowserBridge {
         Err("the Meet bridge isn't available on this system yet".into())
     }
 
-    /// Removes only the browser host manifests written by this bridge instance and retires any
-    /// open socket connections cleanly before shutdown.
     pub async fn disable(&self) {
         let manifests = std::mem::take(&mut *self.registered_manifests());
         for path in manifests {
@@ -1730,10 +1647,12 @@ mod tests {
         },
     };
     use anlg_storage::StorageRuntime;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use anlg_transcription_core::browser_meeting::{
+        BROWSER_FOLDERS, register_host, unregister_host,
+    };
     use anlg_transcription_core::{
-        browser_meeting::{
-            BROWSER_FOLDERS, PACKAGED_CONFIG, packaged_extension_id, register_host, unregister_host,
-        },
+        browser_meeting::{PACKAGED_CONFIG, host_name, packaged_extension_id},
         meeting::MeetingRuntime,
     };
     use desktop_runtime::Profile;
@@ -1906,7 +1825,6 @@ mod tests {
             packaged_extension_id(&config, "com.hyprnote.staging"),
             Ok(EXT_ID.to_string())
         );
-        // Channel mismatch and sandbox fail closed.
         assert!(packaged_extension_id(&config, "com.hyprnote.stable").is_err());
         assert!(packaged_extension_id(&config, SANDBOX_IDENTIFIER).is_err());
     }
@@ -1960,7 +1878,6 @@ mod tests {
         confirm_meet_call(&meeting, &capture);
 
         let coordinator = NoticeCoordinator::new(runtime.clone());
-        // Setting off: extension gets nothing.
         assert_eq!(
             coordinator
                 .claim_extension(&capture, meeting.as_ref())
@@ -1969,7 +1886,6 @@ mod tests {
         );
 
         coordinator.set_enabled(true);
-        // Extension claims first -> native claim on the same capture/session is refused.
         let message = coordinator
             .claim_extension(&capture, meeting.as_ref())
             .await;
@@ -1979,7 +1895,6 @@ mod tests {
             NativeClaimOutcome::Skipped
         ));
 
-        // Settling as NotSent releases the claim so native can claim and send.
         coordinator
             .settle(
                 &capture,
@@ -1991,7 +1906,6 @@ mod tests {
         let native_claim =
             expect_native_claim(coordinator.claim_native(&capture, meeting.as_ref()).await);
 
-        // Settling as Sent keeps the claim durably so a second attempt is refused.
         native_claim
             .settle(&capture, NoticeOutcome::Sent, "google_meet", "")
             .await;
@@ -2006,7 +1920,6 @@ mod tests {
             NativeClaimOutcome::Skipped
         ));
 
-        // Both outcomes were recorded in `session_disclosure_deliveries`.
         let deliveries: i64 = runtime
             .submit(|services| async move {
                 sqlx::query_scalar(
@@ -2057,7 +1970,6 @@ mod tests {
         let coordinator = NoticeCoordinator::new(runtime.clone());
         coordinator.set_enabled(true);
 
-        // Native claims first (simulating sleeping between retries when extension links).
         let native_claim =
             expect_native_claim(coordinator.claim_native(&capture, meeting.as_ref()).await);
         meeting
@@ -2086,15 +1998,12 @@ mod tests {
 
         let handed_notice = ext_task.await.unwrap();
         assert_eq!(handed_notice.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
-        // Single-claim deduplication still prevents a duplicate claim while extension holds it.
         assert!(matches!(
             coordinator.claim_native(&capture, meeting.as_ref()).await,
             NativeClaimOutcome::Skipped
         ));
         meeting.finish(&capture, anlg_audio::meeting::CaptureEndReason::UserStopped);
 
-        // If native does not yield before handoff timeout, extension returns None and native
-        // retains ownership instead of dropping the disclosure.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
         let native_claim2 =
@@ -2152,7 +2061,6 @@ mod tests {
         let coordinator = NoticeCoordinator::new(runtime.clone());
         coordinator.set_enabled(true);
 
-        // Hold the serialized DB queue so `try_claim()` waits inside SQLite submission.
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let blocker = runtime
@@ -2173,7 +2081,6 @@ mod tests {
                 .await
         });
 
-        // Give `claim_extension` time to pass the initial `is_enabled()` check and enqueue its DB write.
         tokio::time::sleep(Duration::from_millis(30)).await;
         coordinator.set_enabled(false);
         let _ = release_tx.send(());
@@ -2181,7 +2088,6 @@ mod tests {
 
         assert_eq!(claim_task.await.unwrap(), None);
 
-        // The undispatched claim must have been released so re-enabling can claim cleanly.
         coordinator.set_enabled(true);
         assert_eq!(
             coordinator
@@ -2214,13 +2120,11 @@ mod tests {
         )
         .unwrap();
 
-        // Default microphone uses NativeMeeting -> extension start allowed.
         assert_eq!(
             check_extension_start_capability(&runtime, &capture).await,
             Ok(())
         );
 
-        // Saved named microphone routes to legacy -> extension start refused before creating a note.
         runtime
             .submit(|services| async move {
                 services
@@ -2243,7 +2147,6 @@ mod tests {
             Err(NEEDS_CALL_RECORDER.to_string())
         );
 
-        // Runtime selection back to System Default overrides the saved setting and restores native.
         capture.microphone(None).unwrap().await.unwrap().unwrap();
         assert_eq!(
             check_extension_start_capability(&runtime, &capture).await,
@@ -2332,8 +2235,6 @@ mod tests {
         let existing_manifest = existing_hosts.join(format!("{host}.json"));
         std::fs::write(&existing_manifest, r#"{"existing":true}"#).unwrap();
 
-        // 1. Failing enable() before writing manifests (missing packaged config) must leave the
-        // pre-existing Stable manifest intact when disable() runs.
         let empty_resources = dir.path().join("missing-resources");
         std::fs::create_dir_all(&empty_resources).unwrap();
         let (failing_bridge, _rx1) = MeetingBrowserBridge::new_with(
@@ -2361,8 +2262,6 @@ mod tests {
             r#"{"existing":true}"#
         );
 
-        // 2. Partial registration failure removes only the manifests written by this attempt and
-        // leaves pre-existing manifests in later folders untouched.
         let resources = dir.path().join("valid-resources");
         let cfg_path = resources.join(PACKAGED_CONFIG);
         std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
@@ -2372,8 +2271,6 @@ mod tests {
         )
         .unwrap();
 
-        // Place a regular file where BROWSER_FOLDERS[1]/NativeMessagingHosts directory would be
-        // created so registration fails after writing BROWSER_FOLDERS[0].
         let second_browser = browsers.join(BROWSER_FOLDERS[1]);
         std::fs::create_dir_all(&second_browser).unwrap();
         std::fs::write(second_browser.join("NativeMessagingHosts"), "blocker").unwrap();
@@ -2405,9 +2302,7 @@ mod tests {
                 .is_err()
         );
         partial_bridge.disable().await;
-        // BROWSER_FOLDERS[0] was written by this attempt -> cleaned up.
         assert!(!existing_manifest.exists());
-        // BROWSER_FOLDERS[2] was never written by this attempt -> untouched.
         assert_eq!(
             std::fs::read_to_string(&third_manifest).unwrap(),
             r#"{"keep":true}"#
@@ -2451,8 +2346,6 @@ mod tests {
         let coordinator = NoticeCoordinator::new(runtime.clone());
         coordinator.set_enabled(true);
 
-        // Pause inside the DB job right after `claim_meeting_notice` commits `Ok(true)`, then
-        // abort the caller future (simulating the bridge connection closing mid-wait).
         let (committed_tx, committed_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         *coordinator.after_claim_commit_hook.lock().unwrap() = Some((committed_tx, release_rx));
@@ -2472,14 +2365,11 @@ mod tests {
         let _ = release_tx.send(());
         runtime.flush().unwrap().receive().await.unwrap();
 
-        // The abandoned committed claim must have been released so the next recording can claim.
         meeting.finish(
             &capture1,
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // Also cover `ClaimAttemptGuard::drop` scheduling release AFTER `try_claim_guard` has
-        // finished transitioning ownership from `Pending` to `Committed`.
         let capture_drop_after_commit = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture_drop_after_commit);
         let guard = match coordinator
@@ -2510,7 +2400,6 @@ mod tests {
             .await;
         assert_eq!(handed_off.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
 
-        // Once handed off, the claim must remain intact so another attempt cannot double-post.
         assert_eq!(
             coordinator
                 .claim_extension(&capture2, meeting.as_ref())
@@ -2551,7 +2440,6 @@ mod tests {
         let coordinator = NoticeCoordinator::new(runtime.clone());
         coordinator.set_enabled(true);
 
-        // 1. Extension waiter is cancelled while awaiting `timeout(...).await`.
         let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture1);
         let native1 =
@@ -2602,8 +2490,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Extension waiter is cancelled at `notified.await` after handoff timeout while native
-        // is releasing the durable claim; native sees no live waiter left and reclaims ownership.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
         let native2 =
@@ -2639,8 +2525,6 @@ mod tests {
                 .yield_if_requested(&yield_capture, "google_meet")
                 .await
         });
-        // Wait past `NATIVE_HANDOFF_TIMEOUT` so `ext_task2` transitions into `notified.await`
-        // while `native2` is blocked on the DB release.
         tokio::time::sleep(NATIVE_HANDOFF_TIMEOUT + Duration::from_millis(60)).await;
         ext_task2.abort();
         let _ = ext_task2.await;
@@ -2716,7 +2600,6 @@ mod tests {
             (entered_rx, release_tx, blocker)
         };
 
-        // 1. Transient Busy: release retries until queue capacity returns and handoff succeeds.
         let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture1);
         let native1 =
@@ -2771,8 +2654,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Persistent Busy: release cannot complete, so native keeps ownership and extension
-        // stops waiting instead of abandoning both senders.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
         let native2 =
@@ -2931,6 +2812,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -2954,7 +2836,6 @@ mod tests {
         let port =
             GpuiBrowserPort::new(capture.clone(), stub_watermark(dir.path()), notices, starts);
 
-        // Start capture 1 and saturate the bounded command queue while `devices()` holds the worker.
         capture
             .start(desktop_runtime::SessionId(s1.as_str().into()))
             .unwrap()
@@ -2978,7 +2859,6 @@ mod tests {
             Err(ServiceError::Busy)
         ));
 
-        // Both `GpuiStartHost::stop` and `GpuiBrowserPort::stop` must bypass the full bounded queue.
         host.stop(&capture1);
         let port_stop = tokio::spawn({
             let capture1 = capture1.clone();
@@ -3000,7 +2880,6 @@ mod tests {
             "saturated queue must not prevent stopping capture1"
         );
 
-        // Start a replacement capture2; a delayed stop for capture1 must not stop capture2.
         let mut idle = false;
         for _ in 0..100 {
             let phase = capture.take_update(u64::MAX).phase;
@@ -3092,6 +2971,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -3124,7 +3004,6 @@ mod tests {
             account_id: account_id.into(),
         };
 
-        // 1. Account switches A -> B before reservation: reservation rejects and no audio opens.
         capture.set_account(Some("acct-a".into()));
         let start_port = port.clone();
         let start_task =
@@ -3147,8 +3026,6 @@ mod tests {
         assert!(start_task.await.unwrap().is_err());
         assert!(capture.active_capture().is_none());
 
-        // 2. Account switches A -> B after reservation (before start_extension runs): carrying A
-        // in Go rejects before opening audio under B.
         capture.set_account(Some("acct-a".into()));
         let start_port = port.clone();
         let start_task =
@@ -3189,7 +3066,6 @@ mod tests {
         assert!(start_task.await.unwrap().is_err());
         assert!(capture.active_capture().is_none());
 
-        // 3. Staying under acct-b proceeds and records under acct-b.
         let start_port = port.clone();
         let start_task =
             tokio::spawn(async move { start_port.start(make_request("acct-b")).await });
@@ -3281,8 +3157,6 @@ mod tests {
                 .unwrap()
         };
 
-        // 1. Extension is cancelled AFTER native durably released and woke waiters, BEFORE
-        // extension attempts its post-handoff `try_claim_guard`. Native must reclaim ownership.
         let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture1);
         let native1 =
@@ -3312,7 +3186,6 @@ mod tests {
                 .await
         });
 
-        // Wait until native has released and extension woke up ready to claim, then cancel it.
         ready_rx.await.unwrap();
         ext_task1.abort();
         let _ = ext_task1.await;
@@ -3334,9 +3207,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Extension is cancelled mid-`try_claim_guard` AFTER its SQLite claim committed
-        // (simulating bridge endpoint close mid-handoff). Its abandoned claim must be released
-        // and native must reclaim continuous ownership.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
         let native2 =
@@ -3366,8 +3236,6 @@ mod tests {
                 .await
         });
 
-        // Pause after native released, arm `after_claim_commit_hook` for extension's post-handoff
-        // claim, then let extension proceed to commit and cancel it mid-commit.
         ready_rx2.await.unwrap();
         let (committed_tx, committed_rx) = tokio::sync::oneshot::channel();
         let (release_commit_tx, release_commit_rx) = tokio::sync::oneshot::channel();
@@ -3439,8 +3307,6 @@ mod tests {
             (entered_rx, release_tx, blocker)
         };
 
-        // 1. Transient `ClaimAttempt::Busy` after native yields: extension retries while eligible,
-        // acquires the claim, confirms takeover, and native yields cleanly.
         let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture1);
         let native1 =
@@ -3470,8 +3336,6 @@ mod tests {
                 .await
         });
 
-        // Wait until native durably released and woke extension, then saturate the DB queue before
-        // releasing extension into its post-handoff claim.
         ready_rx1.await.unwrap();
         let (entered_rx, release_tx, blocker) = saturate_db_queue(&runtime);
         entered_rx.await.unwrap();
@@ -3506,7 +3370,6 @@ mod tests {
             ext_task1.await.unwrap().as_deref(),
             Some(MEETING_DISCLOSURE_MESSAGE)
         );
-        // Existing claim remains terminal so a second sender cannot also post.
         assert_eq!(
             coordinator
                 .claim_extension(&capture1, meeting.as_ref())
@@ -3518,10 +3381,6 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
-        // 2. Persistent `ClaimAttempt::Busy` after native yields: extension exhausts retries and
-        // returns `None`, waking native to reclaim (returning `ReclaimBusy` while the queue stays
-        // full, then succeeding via `reclaim_native` once the queue drains even though the
-        // extension remains linked).
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
         let native2 =

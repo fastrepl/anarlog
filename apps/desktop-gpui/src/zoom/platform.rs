@@ -1,13 +1,3 @@
-//! The platform adapter behind UI zoom. Each window tells GPUI it is `1 / factor` of its real
-//! size at `factor` times the display scale, and input positions are divided by the factor, so
-//! GPUI lays out, rasterizes and hit-tests the zoomed UI at full resolution. Screen geometry
-//! (window bounds, displays) stays in real points. Line-based wheel deltas become the pixels
-//! shipping's web view scrolls on this platform, so every scroll surface moves as far per notch.
-//!
-//! Every method forwards to the native platform, including ones with default bodies, because a
-//! missing forward silently falls back to GPUI's default. Check new trait methods on GPUI bumps.
-//! Only Windows' jump list and Wayland's layer-shell edge are left out; the app uses neither.
-
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -50,8 +40,6 @@ struct TrackedWindow {
     x_window: Option<u32>,
 }
 
-/// Cross-platform window appearance override used on Windows and Linux where upstream GPUI's
-/// `Platform::set_window_appearance` is a no-op.
 #[derive(Default)]
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 struct AppearanceState {
@@ -161,7 +149,6 @@ impl ZoomPlatform {
 struct ZoomWindow {
     native: Box<dyn PlatformWindow>,
     factor: Factor,
-    /// The real content size last reported, which sets WebKitGTK's wheel step.
     content_size: Rc<Cell<Size<Pixels>>>,
     dialog_parent: Rc<crate::platform::os::DialogParentGuard>,
     #[cfg(not(target_os = "macos"))]
@@ -172,6 +159,8 @@ struct ZoomWindow {
     hwnd: windows::Win32::Foundation::HWND,
     #[cfg(target_os = "windows")]
     foreground: ForegroundExecutor,
+    #[cfg(target_os = "windows")]
+    panel_show: Option<Task<()>>,
     #[cfg(target_os = "linux")]
     x_window: Option<u32>,
 }
@@ -184,8 +173,6 @@ fn up(bounds: Bounds<Pixels>, factor: f32) -> Bounds<Pixels> {
     bounds.map(|value| value * factor)
 }
 
-/// Native input in GPUI's zoomed coordinates. Pixel scroll deltas shrink too, so content
-/// follows the pointer at any zoom, like a zoomed webview.
 pub(super) fn unzoom(event: PlatformInput, factor: f32) -> PlatformInput {
     match event {
         PlatformInput::MouseDown(mut event) => {
@@ -258,14 +245,10 @@ pub(super) fn unzoom(event: PlatformInput, factor: f32) -> PlatformInput {
     }
 }
 
-/// The engine shipping's web view runs on, which sets how far one wheel notch scrolls.
 #[derive(Clone, Copy)]
 enum Engine {
-    /// WebView2 on Windows.
     Chromium,
-    /// WKWebView on macOS.
     WebKit,
-    /// WebKitGTK on Linux.
     WebKitGtk,
 }
 
@@ -278,17 +261,10 @@ impl Engine {
         Self::WebKitGtk
     };
 
-    /// The pixels shipping scrolls for `lines` of a GPUI wheel delta along an axis `extent` long.
     fn pixels(self, lines: f32, extent: Pixels) -> Pixels {
         px(match self {
-            // GPUI sends notches times the system's wheel lines (chars sideways), and Chromium
-            // scrolls 100 px per three of them (`web_input_event_builders_win.cc`).
             Self::Chromium => lines * 100. / 3.,
-            // A line-based notch's `deltaY` times `Scrollbar::pixelsPerLineStep()`
-            // (`WebEventFactory.mm`).
             Self::WebKit => lines * 40.,
-            // GPUI sends three lines per notch (`SCROLL_LINES`), and WebKitGTK scrolls the view's
-            // extent to the 2/3 power per notch, whole pixels (`Scrollbar::pixelsPerLineStep(int)`).
             Self::WebKitGtk => {
                 let step = f64::from(f32::from(extent).trunc()).powf(2. / 3.).trunc();
                 lines * step as f32 / 3.
@@ -297,14 +273,11 @@ impl Engine {
     }
 }
 
-/// Line-based wheel deltas in the real pixels shipping scrolls; pixel deltas pass through.
-/// `content_size` is the window's real content size, as WebKitGTK sizes its step by the view.
 fn wheel_pixels(event: PlatformInput, engine: Engine, content_size: Size<Pixels>) -> PlatformInput {
     let PlatformInput::Scroll(mut event) = event else {
         return event;
     };
     if let ScrollDelta::Lines(lines) = event.delta {
-        // Shift turns the vertical wheel sideways, and WebKitGTK keeps the vertical step for it.
         let across = if event.modifiers.shift {
             content_size.height
         } else {
@@ -344,6 +317,12 @@ impl Platform for ZoomPlatform {
             options.bounds.size = options.bounds.size.max(&minimum);
             self.min_sizes.borrow_mut().push((handle, base));
         }
+        #[cfg(target_os = "windows")]
+        let panel = (options.kind == gpui::WindowKind::PopUp && !options.focus && options.show)
+            .then(|| {
+                options.show = false;
+                (options.bounds, options.display_id)
+            });
         let native = self.native.open_window(handle, options)?;
         let raw_handle = HasWindowHandle::window_handle(&*native)
             .ok()
@@ -354,6 +333,15 @@ impl Platform for ZoomPlatform {
         }
         #[cfg(target_os = "windows")]
         let hwnd = native.get_raw_handle();
+        #[cfg(target_os = "windows")]
+        let panel_show = if let Some((bounds, display)) = panel {
+            crate::platform::windows::prepare_floating_panel(hwnd, bounds, display)?;
+            Some(self.foreground_executor().spawn(async move {
+                crate::platform::windows::show_floating_panel(hwnd);
+            }))
+        } else {
+            None
+        };
         #[cfg(target_os = "windows")]
         if let Some(overridden) = self.appearance.override_value() {
             crate::platform::windows::apply_dark_mode(hwnd, is_dark(overridden));
@@ -383,6 +371,8 @@ impl Platform for ZoomPlatform {
             hwnd,
             #[cfg(target_os = "windows")]
             foreground: self.native.foreground_executor(),
+            #[cfg(target_os = "windows")]
+            panel_show,
             #[cfg(target_os = "linux")]
             x_window,
         }))
@@ -856,6 +846,20 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
+        #[cfg(target_os = "windows")]
+        if self.panel_show.is_some() {
+            let scale = self.scale_factor();
+            let target = size.to_device_pixels(scale);
+            if self.content_size().to_device_pixels(scale) != target {
+                let hwnd = self.hwnd;
+                self.foreground
+                    .spawn(async move {
+                        crate::platform::windows::resize_floating_panel(hwnd, target);
+                    })
+                    .detach();
+            }
+            return;
+        }
         let factor = self.factor.get();
         self.native.resize(size.map(|length| length * factor))
     }
@@ -921,7 +925,6 @@ impl PlatformWindow for ZoomWindow {
         self.native.a11y_tree_update(tree_update)
     }
 
-    // Input handlers already answer in real points (`ZoomedInput`).
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
         self.native.update_ime_position(bounds)
     }
@@ -992,6 +995,16 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn activate(&self) {
+        #[cfg(target_os = "windows")]
+        if self.panel_show.is_some() {
+            let hwnd = self.hwnd;
+            self.foreground
+                .spawn(async move {
+                    crate::platform::windows::raise_floating_panel(hwnd);
+                })
+                .detach();
+            return;
+        }
         self.native.activate()
     }
 
@@ -1111,9 +1124,6 @@ impl PlatformWindow for ZoomWindow {
             let (hwnd, foreground) = (self.hwnd, self.foreground.clone());
             self.native.on_appearance_changed(Box::new(move || {
                 if appearance.override_value().is_some() {
-                    // `gpui_windows` re-applies system DWM dark mode right after calling this
-                    // callback on `ImmersiveColorSet`, so restore the user's current override next
-                    // turn (reread on execution so a newer `set_window_appearance` wins).
                     #[cfg(target_os = "windows")]
                     {
                         let appearance = appearance.clone();
@@ -1190,7 +1200,6 @@ impl PlatformWindow for ZoomWindow {
         self.native.is_simple_fullscreen()
     }
 
-    // The traffic lights stay in window points.
     #[cfg(target_os = "macos")]
     fn set_traffic_light_position(&self, position: Point<Pixels>) {
         self.native.set_traffic_light_position(position)
@@ -1303,7 +1312,6 @@ impl PlatformWindow for ZoomWindow {
         self.native.gpu_specs()
     }
 
-    // Mobile-only geometry; this app runs on desktop.
     fn insets(&self) -> WindowInsets {
         self.native.insets()
     }
@@ -1422,7 +1430,6 @@ mod tests {
             pixels
         };
         let lines = |x, y| ScrollDelta::Lines(point(x, y));
-        // Windows sends a notch as its wheel-lines setting: three by default, here also six.
         assert_eq!(
             scroll(Engine::Chromium, lines(0., -3.), false),
             point(px(0.), px(-100.))
@@ -1435,8 +1442,6 @@ mod tests {
             scroll(Engine::WebKit, lines(0., -1.), false),
             point(px(0.), px(-40.))
         );
-        // An 800 px tall view steps 86 px, also when Shift turns the wheel sideways; a tilted
-        // wheel steps by the 910 px width.
         assert_eq!(
             scroll(Engine::WebKitGtk, lines(0., -3.), false),
             point(px(0.), px(-86.))
@@ -1487,11 +1492,9 @@ mod tests {
         );
         assert_eq!(hits.get(), 1);
 
-        // Re-applying the same effective appearance does not spuriously notify windows.
         state.set_override(Some(WindowAppearance::Dark), WindowAppearance::Light);
         assert_eq!(hits.get(), 1);
 
-        // Clearing the override returns to system appearance and notifies live windows.
         state.set_override(None, WindowAppearance::Light);
         assert_eq!(state.override_value(), None);
         assert_eq!(
@@ -1500,7 +1503,6 @@ mod tests {
         );
         assert_eq!(hits.get(), 2);
 
-        // Dropped windows are pruned and never invoked again.
         drop(callback);
         state.set_override(Some(WindowAppearance::Dark), WindowAppearance::Light);
         assert_eq!(hits.get(), 2);

@@ -459,10 +459,6 @@ pub(super) async fn reconcile_e2ee_witness_pending(
     Ok(())
 }
 
-/// The value this device holds is newer than a record that arrived with a
-/// higher revision. Keep the value and have the next encrypt round publish it
-/// above that revision, with its original edit time, so every replica lands on
-/// the later edit.
 pub(super) async fn mark_local_state_for_republish(
     transaction: &mut Transaction<'_, Sqlite>,
     record_id: &str,
@@ -539,15 +535,11 @@ pub(super) async fn load_or_create_writer_id(
     Ok(writer_id)
 }
 
-/// Why a received record is waiting for a more capable build instead of
-/// blocking the sync round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum E2eeParkReason {
     UnknownTable,
     UnknownField,
     TooLarge,
-    /// A row absent locally whose records may still be mid-download; it is
-    /// requeued once the CloudSync snapshot has fully arrived.
     IncompleteSnapshot,
 }
 
@@ -608,9 +600,6 @@ pub(super) async fn park_records(
     Ok(())
 }
 
-/// Moves every parked record back into the apply queue. Runs at startup, after
-/// migrations, so a build that gained a table, a column, or a larger limit
-/// retries what an older build had to skip.
 pub async fn requeue_parked_e2ee_records(pool: &SqlitePool) -> sqlx::Result<u64> {
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let requeued = sqlx::query(
@@ -793,8 +782,6 @@ pub(super) async fn delete_row(
     Ok(())
 }
 
-/// Reads a field as it would be sealed: a real column's value, or for a
-/// virtual chunk field the chunk (or chunk count) cut from its column.
 pub(super) async fn read_field(
     transaction: &mut Transaction<'_, Sqlite>,
     table: &str,

@@ -14,9 +14,6 @@ use tokio::process::Child;
 
 use super::failure;
 
-/// The executables Argmax and GGUF models run in. Shipping's packages include neither (it runs
-/// only Soniqo and Apple Speech on device, in process), so packaged builds offer these models
-/// as not available.
 pub struct EngineResources {
     pub argmax: PathBuf,
     pub llama_server: PathBuf,
@@ -26,7 +23,7 @@ pub struct EngineResources {
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
 pub const NOT_IN_BUILD: &str = "Not available in this build";
 pub(crate) const MODEL_NOT_DOWNLOADED: &str =
-    "Download the model in Manage local models before starting it";
+    "Download the model with Add model before starting it";
 pub(crate) const NEEDS_APPLE_SILICON: &str =
     "This model requires Apple Silicon; choose a cloud transcription provider on this platform";
 
@@ -72,7 +69,6 @@ pub struct ModelState {
     pub running: bool,
     pub in_use: bool,
     pub progress: Option<DownloadStatus>,
-    /// Why this model can't be downloaded or started here, if it can't.
     pub unavailable: Option<&'static str>,
 }
 
@@ -106,7 +102,6 @@ impl ModelService {
         self
     }
 
-    /// Runs `work` against the Apple Speech locale meetings transcribe in.
     async fn with_apple_speech_locale<T: Send + 'static>(
         &self,
         work: impl FnOnce(&str) -> anlg_transcribe_speechanalyzer::Result<T> + Send + 'static,
@@ -141,7 +136,12 @@ impl ModelService {
             .collect()
     }
 
-    /// Models the download manager is fetching, with their percentage, for the app toast.
+    pub fn is_language_model(id: &str) -> bool {
+        Self::registry()
+            .iter()
+            .any(|model| matches!(model, LocalModel::GgufLlm(_)) && model.cli_name() == id)
+    }
+
     pub fn active_downloads(&self) -> Vec<(String, u8)> {
         let mut downloads = self
             .runtime
@@ -170,7 +170,6 @@ impl ModelService {
             .ok_or_else(|| failure("Unknown or unsupported model"))
     }
 
-    /// Why `model` can't run here: the platform, or an engine this build doesn't include.
     pub fn unavailable(&self, model: &LocalModel) -> Option<&'static str> {
         if let LocalModel::Whisper(_) = model {
             return super::whisper::unavailable();
@@ -344,9 +343,6 @@ impl ModelService {
         }
     }
 
-    /// Soniqo and Apple Speech transcribe in process, so a batch run needs no realtime session
-    /// (which batch-only models cannot open); like shipping's `start_server`, this checks
-    /// availability and download state and returns the local pseudo-URL.
     pub async fn batch(&self, model: LocalModel, cancel: CancellationToken) -> Result<String> {
         match &model {
             LocalModel::Soniqo(_) => {
@@ -501,7 +497,6 @@ impl ModelService {
         Ok(url)
     }
 
-    /// The base URL of a whisper.cpp server for the chosen BYO-model file at `path`.
     pub async fn start_file(&self, path: &std::path::Path) -> Result<String> {
         self.whisper.start(path).await
     }
@@ -526,9 +521,6 @@ impl ModelService {
     }
 }
 
-/// Live and batch transcription run in `resolve_session_locale(meeting languages)`, so
-/// readiness, download and release must check that locale, not the primary System Settings
-/// language, or a German Mac recording English checks the German asset.
 pub(crate) fn apple_speech_locale(
     preferred: &[String],
     meeting_languages: &[anlg_language::Language],
@@ -589,7 +581,6 @@ mod tests {
             },
         );
         let am = LocalModel::Am(anlg_local_model::AmModel::ParakeetV2);
-        // x86_64 builds support no GGUF model, so this also covers the platform refusal there.
         let gguf = LocalModel::GgufLlm(anlg_local_model::GgufLlmModel::Llama3p2_3bQ4);
         for model in [am, gguf.clone()] {
             if !model.is_available_on_current_platform() {

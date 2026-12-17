@@ -468,6 +468,84 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     fixture.close().await;
 }
 
+/// A start whose chosen transcription needs setup, transcribed by an on-device engine instead,
+/// reports why from its start, so the app can say so. Without an engine it still records audio
+/// only, and a provider that is set up substitutes nothing.
+#[tokio::test]
+async fn a_start_moved_to_on_device_transcription_reports_why() {
+    use super::capture::CaptureEvent;
+    use super::config::{OnDeviceStatus, Setup};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!((config.setup, config.substituted), (None, None));
+
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(
+        (config.setup, config.substituted),
+        (Some(Setup::ApiKey), None),
+        "with no on-device engine the meeting records audio only, as before"
+    );
+
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["whisper-small".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        services.start_resolver(),
+    )
+    .unwrap();
+    let mut events = capture.events().unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let started = loop {
+        if let CaptureEvent::Started {
+            session,
+            provider,
+            setup,
+            substituted,
+        } = events.next().await.expect("the capture reports its start")
+        {
+            break (session, provider, setup, substituted);
+        }
+    };
+    assert_eq!(
+        started,
+        (
+            fixture.session.clone(),
+            "local_file".into(),
+            None,
+            Some(Setup::ApiKey)
+        )
+    );
+    capture.stop().unwrap().await.unwrap().unwrap();
+    // The save finishes after Stop replies and writes the audio into the fixture's directory.
+    while !matches!(
+        events.next().await.expect("the capture reports its end"),
+        CaptureEvent::Ended { .. }
+    ) {}
+    drop(capture);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn canonical_context_http_stream_and_tool_approval_persist() {
     let fixture = Fixture::new().await;
@@ -816,6 +894,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -829,6 +908,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
     .await
     .unwrap()
     .started;
+    // The second capture must start in a later millisecond than the first.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 
     let directory =
@@ -932,6 +1012,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1710,6 +1791,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1862,45 +1944,9 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_word(&fixture, "résumé").await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until_idle(&capture).await;
     drop(capture);
 
     assert!(audio.exists());
@@ -2590,45 +2636,16 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
         .unwrap();
     // Wait until both the live retry has persisted words and background inherited repair is
     // actively blocked inside the slow request.
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        entered_rx.await.unwrap();
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(40), entered_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    wait_for_word(&fixture, "résumé").await;
 
     // Stop must finalize to Idle promptly without waiting for the hanging inherited request.
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         capture.stop().unwrap().await.unwrap().unwrap();
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+        wait_until_idle(&capture).await;
     })
     .await
     .expect("healthy retry stop must not block on slow inherited chunk repair");
@@ -2746,45 +2763,9 @@ async fn retry_stop_finalizes_current_capture_when_inherited_repair_fails() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_word(&fixture, "résumé").await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until_idle(&capture).await;
     let update = capture.take_update(0);
     assert_eq!(update.phase, super::capture::Phase::Idle);
     assert!(inherited_chunk.exists());
@@ -2918,38 +2899,13 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+    wait_for_update(&capture, |update| {
+        update.phase == super::capture::Phase::Listening
     })
-    .await
-    .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).amplitude == (0, 0) {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    .await;
+    wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until_idle(&capture).await;
     // The current batch capture transcribed its chunk beyond page 1 and finalized cleanly,
     // while every failed inherited chunk remained on disk.
     let update = capture.take_update(0);
@@ -3065,45 +3021,9 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
     // The recorder must not create `.delete-audio-on-stop` even while the "Don't save" retry is
     // actively recording over an earlier retained archive.
     assert!(!directory.join(".delete-audio-on-stop").exists());
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_word(&fixture, "résumé").await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until_idle(&capture).await;
     // The Don't save retry cleared its own deletion marker, so the retained archive survives.
     assert!(!directory.join(".delete-audio-on-stop").exists());
     assert!(audio.exists());
@@ -3161,45 +3081,9 @@ async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio(
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_word(&fixture, "résumé").await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until_idle(&capture).await;
     assert!(
         fixture
             .sql(
@@ -3272,28 +3156,16 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+    wait_for_update(&capture, |update| {
+        update.phase == super::capture::Phase::Listening
     })
-    .await
-    .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).amplitude == (0, 0) {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    .await;
+    wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Failed {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+    wait_for_update(&capture, |update| {
+        update.phase == super::capture::Phase::Failed
     })
-    .await
-    .unwrap();
+    .await;
     drop(capture);
     let reports = super::recovery::recover_startup(
         &fixture.runtime,
@@ -3419,31 +3291,9 @@ async fn audio_lost_for_the_rest_of_a_recording_keeps_what_was_captured() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).health.mic != Some(false) {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_update(&capture, |update| update.health.mic == Some(false)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    let update = tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break update;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let update = wait_until_idle(&capture).await;
     assert!(update.audio_stopped_at_ms.is_some());
     assert!(
         fixture
@@ -3519,28 +3369,16 @@ async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
             .await
             .unwrap()
             .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            while capture.take_update(0).amplitude == (0, 0) {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
         capture.stop().unwrap().await.unwrap().unwrap();
-        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            loop {
-                let phase = capture.take_update(0).phase;
-                if matches!(
-                    phase,
-                    super::capture::Phase::Idle | super::capture::Phase::Failed
-                ) {
-                    break phase;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
+        let phase = wait_for_update(&capture, |update| {
+            matches!(
+                update.phase,
+                super::capture::Phase::Idle | super::capture::Phase::Failed
+            )
         })
         .await
-        .unwrap();
+        .phase;
         assert_eq!(
             phase == super::capture::Phase::Idle,
             saved,
@@ -3627,6 +3465,56 @@ impl Fixture {
         self.runtime.shutdown().await.unwrap();
         self.tempdir.close().unwrap();
     }
+}
+
+/// Polls `capture`'s status until `done` accepts it, and returns that status.
+async fn wait_for_update(
+    capture: &super::capture::CaptureService,
+    mut done: impl FnMut(&super::capture::CaptureUpdate) -> bool,
+) -> super::capture::CaptureUpdate {
+    let mut last = None;
+    crate::test_support::poll_until("the capture status", async || {
+        let update = capture.take_update(0);
+        let reached = done(&update);
+        last = Some(update);
+        reached
+    })
+    .await;
+    last.expect("polled at least once")
+}
+
+/// Waits for `capture` to settle at Idle, failing the test if it fails instead.
+async fn wait_until_idle(
+    capture: &super::capture::CaptureService,
+) -> super::capture::CaptureUpdate {
+    wait_for_update(capture, |update| {
+        assert_ne!(
+            update.phase,
+            super::capture::Phase::Failed,
+            "{:?}",
+            update.error
+        );
+        update.phase == super::capture::Phase::Idle
+    })
+    .await
+}
+
+/// Waits until one of the fixture note's transcripts has `word`.
+async fn wait_for_word(fixture: &Fixture, word: &str) {
+    crate::test_support::poll_until(&format!("a transcript with {word:?}"), async || {
+        let loaded = fixture
+            .store
+            .load(fixture.session.clone(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        loaded
+            .transcripts
+            .iter()
+            .any(|t| t.words.iter().any(|w| w.text.trim() == word))
+    })
+    .await;
 }
 
 fn delta(id: &str, text: &str, start_ms: i64) -> LiveTranscriptDelta {
@@ -4097,7 +3985,7 @@ async fn retention_honors_activity_and_preserves_non_audio_data() {
     fixture.sql("INSERT INTO session_attachments (id, session_id, source_type, source_id) VALUES ('audio', ?, 'session_audio', 'primary')", vec![json!(fixture.session)]).await;
     let activities = Activities::default();
     let lease = activities.acquire(fixture.session.clone()).unwrap();
-    assert!(activities.startup().is_err());
+    assert!(activities.freeze().is_err());
     assert!(
         super::retention::cleanup(
             &fixture.runtime,
@@ -4431,6 +4319,231 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn a_recovery_transcription_that_never_answers_gives_up_and_keeps_the_chunk() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let chunk_path = chunks.join("1000-0-1000-0.mp3");
+    silent_chunk(&chunk_path);
+    let chunk = super::recovery::Recovery::chunks_after(directory.clone(), None)
+        .await
+        .unwrap()
+        .remove(0);
+    let stuck: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(futures::future::pending()));
+    let recovery = super::recovery::Recovery::with_timeout(std::time::Duration::from_millis(200));
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        recovery.repair(
+            &fixture.store,
+            fixture.session.clone(),
+            fixture.transcript.clone(),
+            chunk,
+            Vec::new(),
+            &stuck,
+        ),
+    )
+    .await
+    .expect("a stuck transcription gives up on its own")
+    .unwrap_err();
+
+    assert_eq!(
+        error.kind,
+        Some(anlg_listener2_core::BatchFailureKind::Timeout)
+    );
+    assert!(
+        error
+            .error
+            .to_string()
+            .contains(super::recovery::REPAIR_TIMED_OUT)
+    );
+    assert!(chunk_path.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_removes_audio_a_killed_recovery_derived_and_keeps_its_chunks() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let chunk = chunks.join("1000-0-1000-0.mp3");
+    silent_chunk(&chunk);
+    let derived = [
+        chunks.join("anarlog_channel_a1b2c3.wav"),
+        chunks.join("anarlog_channel_d4e5f6.wav"),
+    ];
+    for file in &derived {
+        std::fs::write(file, b"resampled channel").unwrap();
+    }
+    std::fs::create_dir(chunks.join(".tmpA1b2C3")).unwrap();
+    std::fs::write(chunks.join(".tmpA1b2C3/segment-0.mp3"), b"upload").unwrap();
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000}),
+        )
+        .await;
+    let offline: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("Provider is offline.")) }));
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        offline,
+    )
+    .await
+    .unwrap();
+
+    assert!(reports[0].result.is_err());
+    assert!(chunk.exists());
+    assert!(derived.iter().all(|file| !file.exists()));
+    assert!(!chunks.join(".tmpA1b2C3").exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
+    let write_audio = |path: &std::path::Path, seconds: usize, sample: i16| {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for _ in 0..16_000 * 2 * seconds {
+            writer.write_sample(sample).unwrap();
+        }
+        writer.finalize().unwrap();
+    };
+    for (case, chunk_name, offset, settled) in [
+        ("covered", "1000-0-1000-0.mp3", 0, true),
+        ("covered append", "1000-0-1000-0.mp3", 500, true),
+        ("past the archive", "1000-0-5000-0.mp3", 0, false),
+        (
+            "appended past the archive",
+            "1000-0-1000-0.mp3",
+            1500,
+            false,
+        ),
+        ("unfinished part", "1000-0-1000-0.mp3", 0, false),
+        ("unrelated WAV", "1000-0-1000-0.mp3", 0, false),
+        ("restored other audio", "1000-0-1000-0.mp3", 0, false),
+        ("unknown append offset", "1000-0-1000-0.mp3", 0, false),
+        ("later attempt", "70000-0-1000-0.mp3", 0, false),
+        ("missing its first chunk", "1000-1500-2500-0.mp3", 0, false),
+    ] {
+        let fixture = Fixture::new().await;
+        let directory =
+            super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+        let chunks = directory.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let chunk = chunks.join(chunk_name);
+        write_audio(&chunk, 1, 1024);
+        if case == "unfinished part" {
+            std::fs::write(chunks.join("1000-1000-1000.part"), b"unreadable").unwrap();
+        }
+        let archive = directory.join(if case == "unrelated WAV" {
+            "audio.wav"
+        } else {
+            "audio.mp3"
+        });
+        write_audio(
+            &archive,
+            2,
+            if case == "restored other audio" {
+                0
+            } else {
+                1024
+            },
+        );
+        let append = offset > 0 || case == "unknown append offset";
+        let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+        fixture
+            .setting(
+                &key,
+                json!({
+                    "version": 1,
+                    "sessionId": fixture.session,
+                    "transcriptId": fixture.transcript,
+                    "retainAudio": true,
+                    "startedAt": 1000,
+                    "createdAt": "2026-12-01T00:00:00Z",
+                    "audioOffsetMs": offset,
+                    "preserveExistingTranscript": append,
+                    "preserveExistingAudio": append,
+                    "ownerUserId": "",
+                    "memo": "",
+                    "chunkedAudio": true,
+                    "phase": "finalizing",
+                    "summaryMode": "if_empty",
+                }),
+            )
+            .await;
+        let transcribed = Arc::new(AtomicBool::new(false));
+        let resolver: super::recovery::RecoveryResolver = Arc::new({
+            let transcribed = transcribed.clone();
+            move |_, _| {
+                transcribed.store(true, Ordering::SeqCst);
+                Box::pin(async { Err(super::model::failure("Provider is offline.")) })
+            }
+        });
+
+        let reports = super::recovery::recover_startup(
+            &fixture.runtime,
+            fixture.directory.clone(),
+            Activities::default(),
+            resolver,
+        )
+        .await
+        .unwrap();
+
+        assert!(!transcribed.load(Ordering::SeqCst), "{case}");
+        assert_eq!(reports.len(), 1, "{case}");
+        assert_eq!(reports[0].result.is_ok(), settled, "{case}");
+        assert_eq!(chunk.exists(), !settled, "{case}");
+        assert!(archive.exists(), "{case}");
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM session_attachments WHERE session_id = ?",
+                    vec![json!(fixture.session)],
+                )
+                .await
+                .is_empty(),
+            !settled,
+            "{case}"
+        );
+        assert_eq!(
+            fixture
+                .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
+                .await
+                .is_empty(),
+            settled,
+            "{case}"
+        );
+        let ended = fixture
+            .sql(
+                "SELECT ended_at_ms FROM transcripts WHERE id = ?",
+                vec![json!(fixture.transcript)],
+            )
+            .await;
+        assert_eq!(
+            ended[0]["ended_at_ms"].as_i64().is_some(),
+            settled,
+            "{case}"
+        );
+        fixture.close().await;
+    }
+}
+
 /// A batch provider that answers every request with `status`, counting the requests.
 async fn status_provider(status: u16) -> (NetworkFixture, Arc<std::sync::atomic::AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4512,19 +4625,55 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             )
             .await;
         let launch = async || {
-            super::recovery::recover_startup(
+            let reports = super::recovery::recover_startup(
                 &fixture.runtime,
                 fixture.directory.clone(),
                 Activities::default(),
                 fixture.providers(&server.url).recovery_resolver(),
             )
             .await
-            .unwrap()
-            .iter()
-            .filter(|report| report.result.is_err())
-            .map(|report| report.retries_next_launch)
-            .collect::<Vec<_>>()
+            .unwrap();
+            for report in reports.iter().filter(|report| !report.retries_next_launch) {
+                super::recovery::acknowledge_notice(
+                    &fixture.runtime,
+                    &Activities::default(),
+                    report.session.clone(),
+                    report.transcript.clone(),
+                )
+                .await
+                .unwrap();
+            }
+            reports
+                .iter()
+                .filter(|report| report.result.is_err())
+                .map(|report| report.retries_next_launch)
+                .collect::<Vec<_>>()
         };
+
+        if !retryable {
+            let undelivered = super::recovery::recover_session(
+                &fixture.runtime,
+                fixture.directory.clone(),
+                Activities::default()
+                    .acquire(fixture.session.clone())
+                    .unwrap(),
+                fixture.providers(&server.url).recovery_resolver(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(undelivered.result.is_err());
+            assert!(!undelivered.retries_next_launch);
+            drop(undelivered);
+            fixture
+                .sql(
+                    "UPDATE sessions SET locked = 1 WHERE id = ?",
+                    vec![json!(fixture.session)],
+                )
+                .await;
+            assert!(launch().await.is_empty());
+            super::access::open(&fixture.session.0);
+        }
 
         // Each failed report is a toast, saying whether the next launch retries.
         let toasts = [launch().await, launch().await];
@@ -4560,6 +4709,7 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
                 .await;
             assert_eq!(launch().await, [false]);
             assert_eq!(requests.load(Ordering::SeqCst), 2);
+            super::access::close(&fixture.session.0);
         }
         fixture.close().await;
     }
@@ -6681,6 +6831,7 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                 .await
         }
     });
+    // Long enough for cleanup to finish if the lock didn't hold it.
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     assert!(
         !cleanup_task.is_finished(),
@@ -6912,9 +7063,9 @@ async fn cleanup_preserves_audio_owned_by_durable_finalization_marker() {
 #[test]
 fn activity_exclusion_and_path_provenance() {
     let activities = Activities::default();
-    let startup = activities.startup().unwrap();
+    let frozen = activities.freeze().unwrap();
     assert!(activities.acquire(SessionId("session".into())).is_err());
-    drop(startup);
+    drop(frozen);
     assert!(activities.acquire(SessionId("session".into())).is_ok());
     for unsafe_id in ["", "..", "../another", "/outside", "x\\y"] {
         assert!(
@@ -6925,6 +7076,24 @@ fn activity_exclusion_and_path_provenance() {
             .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn interrupted_recording_waits_for_the_note_and_paused_writers() {
+    let activities = Activities::default();
+    let session = SessionId("interrupted".into());
+    let freeze = activities.freeze().unwrap();
+    let waiting = activities.acquire_for_recovery(&session);
+    tokio::pin!(waiting);
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(freeze);
+    let upload = activities.acquire(session.clone()).unwrap();
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(upload);
+    assert!(matches!(
+        futures::poll!(&mut waiting),
+        std::task::Poll::Ready(Ok(_))
+    ));
 }
 
 struct FixtureProvider(Arc<AtomicBool>);
@@ -7266,6 +7435,7 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7455,6 +7625,7 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7543,6 +7714,7 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -8148,6 +8320,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         }),
@@ -8163,13 +8336,10 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+    wait_for_update(&capture, |update| {
+        update.phase == super::capture::Phase::Listening
     })
-    .await
-    .unwrap();
+    .await;
     let marker = fixture
         .sql(
             "SELECT value_json FROM app_settings WHERE id = ?",
@@ -8180,15 +8350,12 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
         )
         .await;
     assert_eq!(marker.len(), 1);
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Failed {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+    wait_for_update(&capture, |update| {
+        update.phase == super::capture::Phase::Failed
     })
-    .await
-    .unwrap();
+    .await;
     assert!(
         capture
             .take_update(0)

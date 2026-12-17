@@ -269,7 +269,6 @@ pub fn try_expand(
 pub fn fit_stack(layouts: &mut [NotificationLayout], work_height: i32) -> usize {
     let minimum_height = |layout: &NotificationLayout| {
         if layout.collapse.is_some() {
-            // Keep one body line above the bottom action when space is limited.
             layout.scale(148)
         } else {
             layout.height

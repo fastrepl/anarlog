@@ -1,14 +1,3 @@
-# Apple's guidance: notarize the outermost shipped container.
-# Tauri already signs+notarizes+staples the .app; it also signs the DMG.
-# But Tauri does NOT notarize or staple the DMG itself.
-# This action closes that gap: verify the DMG is signed (sign if not),
-# then notarize and staple it as the outermost distribution artifact.
-#
-# https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution
-# https://developer.apple.com/forums/thread/794045
-# https://developer.apple.com/videos/play/wwdc2019/703/
-# https://developer.apple.com/forums/thread/122045
-
 name: "Notarize macOS DMG"
 description: "Sign (if needed), notarize, and staple a macOS DMG"
 inputs:

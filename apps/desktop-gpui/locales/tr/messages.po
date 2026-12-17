@@ -45,6 +45,11 @@ msgstr ""
 msgid "{0} is ready to use"
 msgstr ""
 
+#. placeholder {0}: the app on the microphone
+#: src/chat/view.rs
+msgid "{0} is using the mic. Click to start recording."
+msgstr ""
+
 #. placeholder {0}: number.format(stats.medianMinutes)
 #: src/settings/stats/insights.tsx
 msgid "{0} min"
@@ -69,6 +74,14 @@ msgstr ""
 #. placeholder {0}: proposals.length
 #: src/session/components/pending-proposals-banner.tsx
 msgid "{0} pending edits"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "{0} records are too large to apply"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "{0} records are waiting for an app update"
 msgstr ""
 
 #. placeholder {0}: Math.round((percentage ?? 0) * 100)
@@ -265,6 +278,10 @@ msgstr ""
 
 #: src/settings/stats/index.tsx
 msgid "Activity over the past year"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Actual size"
 msgstr ""
 
 #: src/contacts/shared.tsx
@@ -469,12 +486,20 @@ msgstr ""
 msgid "All time"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Allow Accessibility access so dictation can type into other apps."
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Allow camera"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Allow microphone access to dictate."
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -485,8 +510,24 @@ msgstr ""
 msgid "Already taken"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Also used for dictation."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Also used for meetings."
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Also edited on another device"
+msgstr ""
+
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 msgstr ""
 
 #: src/settings/appearance/app-icon.tsx
@@ -641,12 +682,28 @@ msgstr ""
 msgid "Apply to summary"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Approval cancelled"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval denied"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval was interrupted"
+msgstr ""
+
 #: src/session-sharing/access-management.tsx
 msgid "Approve"
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approve from another device"
 msgstr ""
 
 #: src/chat/components/input/index.tsx
@@ -788,6 +845,14 @@ msgstr ""
 msgid "Blur"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Body text"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Bold"
+msgstr ""
+
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
@@ -799,6 +864,10 @@ msgstr ""
 
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Bulleted list"
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx
@@ -920,6 +989,10 @@ msgstr ""
 msgid "Capture your first conversation. Every collection starts somewhere."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Change"
+msgstr ""
+
 #: src/calendar/components/event-chip.tsx
 msgid "Change auto-add folder"
 msgstr ""
@@ -946,6 +1019,11 @@ msgstr ""
 msgid "Chat history"
 msgstr ""
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "Check that your other device shows {0}, then approve it there."
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Checking availability…"
 msgstr ""
@@ -969,6 +1047,10 @@ msgstr ""
 
 #: src/settings/developers/cli.tsx
 msgid "Checking…"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Checklist"
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -1039,6 +1121,10 @@ msgstr ""
 msgid "Claim email domain"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
+msgstr ""
+
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/folders/sidebar.tsx
@@ -1062,6 +1148,10 @@ msgstr ""
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Click here, then use your dictation shortcut."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Clipboard copies clear after 60 seconds when supported."
 msgstr ""
 
 #: src/changelog/index.tsx
@@ -1126,6 +1216,14 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Code block"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Codes match"
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -1299,6 +1397,10 @@ msgstr ""
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Connector"
+msgstr ""
+
+#: src/product/profile.rs
+msgid "Contact email"
 msgstr ""
 
 #: src/contacts/contact-page-header.tsx
@@ -1760,10 +1862,6 @@ msgid "Device limit reached"
 msgstr ""
 
 #: src/settings/sync/index.tsx
-msgid "Device name"
-msgstr ""
-
-#: src/settings/sync/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Devices"
@@ -1774,8 +1872,16 @@ msgstr ""
 msgid "Dictation"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Dictation needs microphone access"
+msgstr ""
+
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
 msgstr ""
 
 #: src/settings/dictation.tsx
@@ -1804,6 +1910,10 @@ msgstr ""
 #: src/settings/sync/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Disconnect"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Disconnect another device below. This device will continue automatically."
 msgstr ""
 
 #: src/settings/todo/github.tsx
@@ -1884,6 +1994,10 @@ msgstr ""
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Earn free months"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -2117,6 +2231,14 @@ msgstr ""
 msgid "Filled {filled} from {provider}."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Find"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Find and replace"
+msgstr ""
+
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
 msgstr ""
@@ -2184,6 +2306,14 @@ msgstr ""
 msgid "Forever"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Formatting"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Forward"
+msgstr ""
+
 #: src/settings/general/billing.tsx
 msgid "Free"
 msgstr ""
@@ -2247,6 +2377,14 @@ msgstr ""
 msgid "Get started"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Global shortcut"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
+msgstr ""
+
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/custom-sidebar-header.tsx
 msgid "Go home"
@@ -2302,6 +2440,14 @@ msgstr ""
 msgid "Having trouble? Paste the redirect URL"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Heading"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Heading 1–6"
+msgstr ""
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Hello, Anarlog"
 msgstr ""
@@ -2340,6 +2486,10 @@ msgstr ""
 
 #: src/settings/ai/llm/select.tsx
 msgid "High"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Highlight"
 msgstr ""
 
 #: src/session/components/note-conflict-banner.tsx
@@ -2410,6 +2560,18 @@ msgstr ""
 msgid "Improve with examples"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "In a note"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "In Anarlog"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "In any app"
+msgstr ""
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
 msgstr ""
@@ -2435,6 +2597,10 @@ msgstr ""
 msgid "Includes imported transcripts. Deleted conversations are excluded."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Inline code"
+msgstr ""
+
 #: src/templates/sections-editor.tsx
 msgid "Insert above"
 msgstr ""
@@ -2449,6 +2615,10 @@ msgstr ""
 
 #: src/settings/developers/cli.tsx
 msgid "Install"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code."
 msgstr ""
 
 #: src/settings/developers/skills.tsx
@@ -2510,6 +2680,10 @@ msgstr ""
 
 #: src/settings/referrals.tsx
 msgid "Invites remaining"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Italic"
 msgstr ""
 
 #: src/crm/enrich-contact.tsx
@@ -2575,6 +2749,10 @@ msgstr ""
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Key name (e.g. Claude Code)"
+msgstr ""
+
+#: src/product/navigation.rs
+msgid "Keyboard shortcuts"
 msgstr ""
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
@@ -2649,6 +2827,10 @@ msgstr ""
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
+msgstr ""
+
+#: src/product/navigation.rs
+msgid "Library"
 msgstr ""
 
 #: src/settings/appearance/theme.tsx
@@ -2994,6 +3176,10 @@ msgstr ""
 msgid "Move this note"
 msgstr ""
 
+#: src/workspace/open_note.rs
+msgid "Move to"
+msgstr ""
+
 #: src/templates/sections-editor.tsx
 msgid "Move up"
 msgstr ""
@@ -3036,6 +3222,14 @@ msgstr ""
 #: src/main/empty.tsx
 #: src/main/windows-title-bar.tsx
 msgid "New Note"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "New note"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "New note and start recording"
 msgstr ""
 
 #: src/settings/referrals.tsx
@@ -3262,6 +3456,10 @@ msgstr ""
 msgid "not receiving events"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Not set up"
+msgstr ""
+
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
 msgstr ""
@@ -3313,6 +3511,10 @@ msgstr ""
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Notion update"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Numbered list"
 msgstr ""
 
 #: src/templates/template-icon-picker.tsx
@@ -3395,6 +3597,10 @@ msgstr ""
 msgid "Open meeting"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Open Permissions"
+msgstr ""
+
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
 msgstr ""
@@ -3405,6 +3611,10 @@ msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Open System Settings"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Open Team"
 msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx
@@ -3551,12 +3761,20 @@ msgstr ""
 msgid "Pin"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Plan and billing"
+msgstr ""
+
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
 msgstr ""
 
 #: src/settings/general/billing.tsx
 msgid "Plans"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Play or pause the recording in Transcript"
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -3580,6 +3798,14 @@ msgstr ""
 msgid "Post to a channel"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Prepare a brief before meetings"
+msgstr ""
+
+#: src/workspace/open_note/brief.rs
+msgid "Preparing a brief…"
+msgstr ""
+
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
 msgstr ""
@@ -3591,6 +3817,10 @@ msgstr ""
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Previous or next tab"
 msgstr ""
 
 #: src/settings/referrals.tsx
@@ -3641,12 +3871,25 @@ msgstr ""
 msgid "Production"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Profile"
+msgstr ""
+
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
 msgstr ""
 
+#. placeholder {0}: the workspace name
+#: src/product/account_view.rs
+msgid "provided by {0}"
+msgstr ""
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Quote"
 msgstr ""
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
@@ -3726,9 +3969,17 @@ msgstr ""
 msgid "Record"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Recording"
+msgstr ""
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -3754,6 +4005,10 @@ msgstr ""
 
 #: src/session/components/note-input/template-picker.tsx
 msgid "Regenerate"
+msgstr ""
+
+#: src/workspace/open_note.rs
+msgid "Regenerate brief"
 msgstr ""
 
 #: src/chat/components/message/normal.tsx
@@ -3816,14 +4071,6 @@ msgstr ""
 #: src/contacts/contact-page-header.tsx
 #: src/contacts/profile-photo.tsx
 msgid "Remove photo"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Rename device"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Rename this device"
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -3958,6 +4205,10 @@ msgstr ""
 
 #: src/settings/dictation.tsx
 msgid "Retry setup"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Review"
 msgstr ""
 
 #: src/session/components/pending-proposals-banner.tsx
@@ -4355,6 +4606,10 @@ msgstr ""
 msgid "Sharing paused to protect your edits"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Shortcuts"
+msgstr ""
+
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show app in Dock"
@@ -4386,6 +4641,14 @@ msgstr ""
 #: src/calendar/components/session-chip.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Show in folder"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Show or hide chat"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Show or hide the sidebar"
 msgstr ""
 
 #: src/settings/general/app-settings.tsx
@@ -4487,6 +4750,18 @@ msgstr ""
 msgid "Sign out of Anarlog?"
 msgstr ""
 
+#: src/product/account_view.rs
+msgid "Sign-in"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Sign-in email"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Sign-in methods"
+msgstr ""
+
 #: src/onboarding/account/after-login.tsx
 #: src/onboarding/index.tsx
 #: src/settings/general/account.tsx
@@ -4561,6 +4836,10 @@ msgstr ""
 
 #: src/settings/general/notification.tsx
 msgid "Sparkle"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Speech-to-text"
 msgstr ""
 
 #: src/settings/automations/workflow-builder.tsx
@@ -4685,6 +4964,10 @@ msgstr ""
 msgid "Story Collector"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Strikethrough"
+msgstr ""
+
 #: src/settings/general/camera-watermark.tsx
 msgid "Studio"
 msgstr ""
@@ -4806,6 +5089,10 @@ msgstr ""
 msgid "System audio"
 msgstr ""
 
+#: src/product/local/view.rs
+msgid "System permissions"
+msgstr ""
+
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Tags"
@@ -4922,13 +5209,13 @@ msgstr ""
 msgid "This guest needs Team access"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "This name is synced to your other devices signed in to this account."
-msgstr ""
-
 #: src/calendar/components/event-chip.tsx
 msgid "This note"
 msgstr ""
+
+#: src/meeting/capture.rs
+msgid "This note is already recording."
+msgstr "Bu not zaten kaydediliyor."
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "This note was edited on another device at the same time. The later edit was kept."
@@ -4937,6 +5224,10 @@ msgstr ""
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
 msgstr ""
+
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "Bu kayıt cihaz üzerinde yazıya dökme ile başladı."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
@@ -4961,6 +5252,10 @@ msgstr ""
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Title"
 msgstr ""
 
 #: src/sidebar/timeline/utils/index.ts
@@ -5028,6 +5323,10 @@ msgstr ""
 msgid "Try again"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Try again to get a new code."
+msgstr ""
+
 #: src/settings/dictation.tsx
 msgid "Try dictation"
 msgstr ""
@@ -5048,6 +5347,10 @@ msgstr ""
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Turn on notifications in Notifications to get this prompt."
+msgstr ""
+
 #: src/settings/appearance/app-icon.tsx
 msgid "Typewriter Key"
 msgstr ""
@@ -5058,6 +5361,10 @@ msgstr ""
 
 #: src/settings/developers/cli.tsx
 msgid "Unavailable"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Underline"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -5268,6 +5575,10 @@ msgstr ""
 msgid "Use this domain for links shared from this workspace."
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Use this title"
+msgstr ""
+
 #: src/lock/screen.tsx
 msgid "Use Touch ID or enter your password to view."
 msgstr ""
@@ -5282,6 +5593,10 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Version from another device"
 msgstr ""
 
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5320,6 +5635,14 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval on a device that's already syncing."
 msgstr ""
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
@@ -5442,6 +5765,11 @@ msgstr ""
 msgid "You can undo this action for a short time."
 msgstr ""
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "You confirmed {0}. Approve this device on your other device to finish."
+msgstr ""
+
 #: src/onboarding/account/after-login.tsx
 msgid "You have an active plan"
 msgstr ""
@@ -5520,6 +5848,10 @@ msgstr ""
 msgid "Your notes remain available locally. Try again in a moment."
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Your other device denied this request."
+msgstr ""
+
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Your plan"
@@ -5562,10 +5894,26 @@ msgstr ""
 msgid "Your trial or paid subscription is extended by one month. No payment from your friend is required."
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Your version from this device"
+msgstr ""
+
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"
 msgstr ""
 
+#: src/product/account_view.rs
+msgid "Your workspace provides this plan. Its owners and admins manage billing in Team."
+msgstr ""
+
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Zoom in"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Zoom out"
 msgstr ""

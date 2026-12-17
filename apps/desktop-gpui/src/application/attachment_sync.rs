@@ -1,9 +1,3 @@
-//! Background cloud attachment sync lifecycle (`apps/desktop/src/attachment-sync/lifecycle.tsx`).
-//! Runs full sync passes while signed in, Pro, cloud sync enabled, and E2EE unlocked, and still
-//! drains pending remote delete / opt-out cleanup passes for signed-in unlocked owners after
-//! downgrading or disabling device-wide cloud sync. Bumps `AttachmentsSynced` whenever transfers
-//! finish or terminally fail so open editors and players refresh.
-
 use std::{path::PathBuf, time::Duration};
 
 use desktop_runtime::{CancellationToken, Result};
@@ -31,11 +25,6 @@ use crate::product::{
 
 const PASS_INTERVAL: Duration = Duration::from_secs(20);
 
-/// Selects the attachment sync pass mode for the current signed-in state. Full sync runs only
-/// while signed in, Pro, device-wide Cloud Sync enabled, and replica E2EE unlocked. Signed-in
-/// owners with paused Cloud Sync or downgraded plans still run `DeleteOnly` cleanup (which
-/// unlocks attachment keys on demand when delete/preservation jobs are due, without restarting
-/// replica sync).
 pub(crate) async fn resolve_pass_mode(
     cloud: &CloudServices,
     paused: bool,
@@ -98,9 +87,6 @@ pub(super) fn watch(
     );
 }
 
-/// Installs `AttachmentSyncTrigger` and runs attachment sync passes whenever woken by the trigger
-/// or `interval`, bumping `AttachmentsSynced` whenever backups are queued or uploads, downloads,
-/// deletes, or terminal failures complete.
 pub(crate) fn watch_passes<V: 'static>(
     interval: Duration,
     cx: &mut Context<V>,

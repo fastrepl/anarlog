@@ -261,10 +261,6 @@ impl Db {
             sync_operation,
             sync_requested,
             change_rx: self.change_notifier().subscribe(),
-            // Every registry table, enabled or not: in E2EE mode the app tables
-            // are disabled (only e2ee_records syncs directly) yet their writes
-            // must still wake the loop, since the reconcile hook picks them up
-            // at sync time.
             synced_tables: config
                 .tables
                 .iter()

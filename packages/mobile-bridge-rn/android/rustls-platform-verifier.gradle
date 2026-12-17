@@ -30,7 +30,6 @@ rootProject.allprojects {
 }
 
 dependencies {
-  // Cargo.lock selects the crate and its bundled Maven repository version together.
   implementation "rustls:rustls-platform-verifier:latest.release"
 }
 

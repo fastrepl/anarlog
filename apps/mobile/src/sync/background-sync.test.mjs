@@ -108,8 +108,6 @@ test("serializes native enable and disable transitions across rapid stop and rea
   await flushMicrotasks();
   assert.equal(typeof releaseDisable, "function");
 
-  // Reactivating while native.setEnabled(false) is still in flight must wait
-  // for disable to finish before enabling the new epoch and re-reporting work.
   const second = coordinator.activate();
   await flushMicrotasks();
   assert.deepEqual(events, [
@@ -132,7 +130,6 @@ test("serializes native enable and disable transitions across rapid stop and rea
     "pending:1:false",
   ]);
 
-  // Stopping an already-superseded handle is a no-op.
   first.stop();
   await flushMicrotasks();
   assert.equal(events.at(-1), "pending:1:false");
@@ -183,7 +180,6 @@ test("resets lastReported per epoch, drops stale epoch updates, and retries afte
   await flushMicrotasks();
   assert.deepEqual(pendingCalls, [{ remaining: 2, synced: false }]);
 
-  // Start an update in epoch 1 that resolves only after epoch 2 is active.
   first.refresh();
   await flushMicrotasks();
   assert.equal(typeof resolveStaleCount, "function");
@@ -192,12 +188,10 @@ test("resets lastReported per epoch, drops stale epoch updates, and retries afte
   failPendingOnce = true;
   const second = coordinator.activate();
   await flushMicrotasks();
-  // First attempt in epoch 2 failed; lastReported must remain unset so retry succeeds.
   assert.deepEqual(pendingCalls, [{ remaining: 2, synced: false }]);
 
   resolveStaleCount(99);
   await flushMicrotasks();
-  // Stale epoch 1 count (99) must be ignored.
   assert.deepEqual(pendingCalls, [{ remaining: 2, synced: false }]);
 
   second.refresh();

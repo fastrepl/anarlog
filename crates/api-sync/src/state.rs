@@ -106,7 +106,6 @@ fn sign_witness_wake(key: &[u8; 32], workspace_id: &str, timestamp_secs: i64) ->
     (ts, sig)
 }
 
-/// Wake channels for witness long-polls, with optional HMAC-signed peer fan-out across instances.
 #[derive(Clone)]
 pub struct WitnessWakes {
     inner: Arc<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>,
@@ -305,16 +304,11 @@ impl ReplicaState {
     }
 }
 
-/// Error returned when a live-document WebSocket cannot be admitted because the
-/// hosting server is draining existing sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveSessionDraining;
 
-/// Opaque permit held for the lifetime of an active live-document WebSocket session.
 pub type LiveSessionPermit = Box<dyn std::any::Any + Send + Sync>;
 
-/// Admission gate integrating live-document WebSockets with the hosting server's
-/// graceful drain lifecycle without coupling `api-sync` to `transcribe-proxy`.
 pub trait LiveSessionGate: Send + Sync {
     fn try_acquire(&self) -> std::result::Result<LiveSessionPermit, LiveSessionDraining>;
 }
@@ -375,8 +369,6 @@ impl AppState {
         self
     }
 
-    /// The Supabase-backed half of sync, shared with the credential routes so
-    /// witness wakes and write admission stay per process.
     pub fn replica_state(&self) -> ReplicaState {
         self.replica.clone()
     }

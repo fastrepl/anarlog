@@ -28,12 +28,6 @@ pub(crate) fn is_unusable_input_device(name: &str) -> bool {
     is_unusable_input_device_with_id(None, name)
 }
 
-/// Like `is_unusable_input_device`, but also rejects the ALSA `null` pcm by its stable device id
-/// (`cpal::Device::id()`) when the caller has one. `null` accepts writes and produces silence
-/// with no real clock, so a capture stream opened on it free-spins the audio callback instead of
-/// blocking on hardware timing (see `new_locked`). The id check is the primary signal; the
-/// description check below is a defensive fallback for callers that only have a name, such as a
-/// device_name string loaded from settings.
 pub(crate) fn is_unusable_input_device_with_id(id: Option<&str>, name: &str) -> bool {
     if is_tap_device(name) {
         return true;
@@ -77,15 +71,6 @@ fn rank_input_devices(
     ordered
 }
 
-/// Finds the index in `listed_names` that a ranked candidate should open.
-///
-/// Candidates are normally matched by description (`name`). The default device is a special
-/// case on ALSA: `host.default_input_device()` returns a synthetic device whose description
-/// (e.g. "Default Audio Device") never matches the real ALSA hint description carried by its
-/// entry in the listed devices, so a plain name match misses it even though `rank_input_devices`
-/// ranked it correctly. When `is_default` is set, fall back to matching by stable device id
-/// (`cpal::Device::id()`) against `listed_ids` — on ALSA the "default" pcm id also shows up as
-/// its own listed hint, with the real description, whenever the system defines one.
 fn resolve_ranked_candidate(
     name: &str,
     is_default: bool,
@@ -256,8 +241,6 @@ impl<D, A> CaptureDevice<D, A> {
         bluetooth: Option<(Option<String>, A)>,
     ) -> Self {
         let bluetooth = bluetooth.and_then(|(prepared_name, activation)| {
-            // An unresolved handoff selects the live default. Keep its activation until
-            // capture ends, otherwise teardown can restore and silence that input.
             (prepared_name.as_deref().or(default_name) == Some(opened_name)).then_some(activation)
         });
         Self { handles, bluetooth }
@@ -421,13 +404,7 @@ impl MicInput {
                         .ok()
                         .and_then(|devices| take_named_device(devices, &name, get_device_name))
                 })
-                .or_else(|| {
-                    // Nothing in `listed` matches this candidate by name or id. For the default
-                    // candidate, open the live default device directly rather than silently
-                    // skipping the user's actual default input device — see
-                    // `resolve_ranked_candidate` for why name matching alone misses it.
-                    is_default.then(|| host.default_input_device()).flatten()
-                });
+                .or_else(|| is_default.then(|| host.default_input_device()).flatten());
 
                 let Some(device) = device else {
                     tracing::warn!(device_name = name, "mic_candidate_device_unresolved");
@@ -648,17 +625,11 @@ impl MicInput {
 
         match init_rx.recv_timeout(std::time::Duration::from_secs(5)) {
             Ok(Ok(())) => {}
-            // The thread returns right after reporting a failure, so joining here is
-            // immediate and guarantees the cpal stream is dropped before we return.
             Ok(Err(error)) => {
                 let _ = capture_thread.join();
                 return Err(crate::Error::MicStreamInitializationFailed(error));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Deliberately not joined: a timeout means the thread is still inside
-                // build_input_stream, and waiting on it would reintroduce exactly the
-                // block this timeout exists to avoid. The drop signal is queued, so it
-                // tears down as soon as the driver returns.
                 let _ = drop_tx.send(());
                 return Err(crate::Error::MicStreamInitializationFailed(
                     "timed out while starting the microphone stream".to_string(),
@@ -807,7 +778,6 @@ mod tests {
 
     #[test]
     fn rank_input_devices_cases() {
-        // ALSA's synthetic default description is absent from the listed hint descriptions.
         let cases: [RankInputDevicesCase<'_>; 5] = [
             (
                 "prefers named then default and skips monitors",

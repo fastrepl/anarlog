@@ -1,7 +1,3 @@
-//! Language, timezone and week-start helpers matching `settings/general/{language,timezone,
-//! week-start}.tsx`. Display names are the English `Intl.DisplayNames` output.
-
-/// `CORE_TRANSCRIPTION_LANGUAGE_CODES` with their English names.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("ar", "Arabic"),
     ("be", "Belarusian"),
@@ -54,7 +50,6 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("zh", "Chinese"),
 ];
 
-/// `COMMON_TIMEZONES`: (IANA name, label, UTC offset detail).
 pub const TIMEZONES: &[(&str, &str, &str)] = &[
     ("Pacific/Honolulu", "Hawaii", "UTC-10"),
     ("America/Anchorage", "Alaska", "UTC-9"),
@@ -80,7 +75,6 @@ pub const TIMEZONES: &[(&str, &str, &str)] = &[
     ("Pacific/Auckland", "Auckland", "UTC+12/+13"),
 ];
 
-/// The ISO 639 base of a locale tag (`en-US` → `en`), using the transcription aliases.
 pub fn base_code(code: &str) -> String {
     let language = code
         .split(['-', '_'])
@@ -108,7 +102,6 @@ pub fn language_name(code: &str) -> String {
         .unwrap_or_else(|| code.to_owned())
 }
 
-/// `getAdditionalSpokenLanguages`: base codes, without the main language or duplicates.
 pub fn additional_spoken(main: &str, stored: &str) -> Vec<String> {
     let main = base_code(main);
     let mut languages = Vec::new();
@@ -121,8 +114,6 @@ pub fn additional_spoken(main: &str, stored: &str) -> Vec<String> {
     languages
 }
 
-/// Languages offered while typing in the spoken-language field: names containing `query`,
-/// without the main language or ones already chosen.
 pub fn spoken_matches(query: &str, main: &str, selected: &[String]) -> Vec<&'static str> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -140,7 +131,6 @@ pub fn spoken_matches(query: &str, main: &str, selected: &[String]) -> Vec<&'sta
         .collect()
 }
 
-/// The IANA zone the OS uses, read from the `/etc/localtime` link on macOS and Linux.
 pub fn system_timezone() -> String {
     if let Ok(zone) = std::env::var("TZ")
         && zone.contains('/')
@@ -157,8 +147,6 @@ pub fn system_timezone() -> String {
         .unwrap_or_default()
 }
 
-/// Regions whose calendar weeks do not start on Monday (CLDR `firstDay` sun, sat or fri),
-/// matching `apps/desktop/src/settings/general/week-start.tsx` and `workspace/calendar.rs`.
 pub fn week_start_for_locale(locale: Option<&str>) -> &'static str {
     const NON_MONDAY: &[&str] = &[
         "AE", "AF", "AG", "AS", "BD", "BH", "BR", "BS", "BT", "BW", "BZ", "CA", "CN", "CO", "DJ",
@@ -179,8 +167,6 @@ pub fn week_start_for_locale(locale: Option<&str>) -> &'static str {
     }
 }
 
-/// The two-letter region of a BCP 47 or POSIX locale: `GB` in `en-GB`, `de_DE.UTF-8@euro` gives
-/// `DE` and `zh-Hant-TW` gives `TW`.
 pub fn locale_region(locale: &str) -> Option<&str> {
     locale
         .split(['.', '@'])
@@ -208,12 +194,6 @@ fn resolve_time_locale(
     }
 }
 
-/// Resolves the OS locale for week-start defaults.
-///
-/// On non-macOS Unix (e.g. Linux), `sys_locale::get_locale()` reads message-locale variables
-/// (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) and ignores `LC_TIME`, so POSIX time-format
-/// precedence (`LC_ALL`, `LC_TIME`, `LANG`) runs first. On macOS and Windows, `sys_locale`
-/// takes precedence with POSIX env fallback.
 pub fn system_time_locale() -> Option<String> {
     resolve_time_locale(
         cfg!(all(unix, not(target_os = "macos"))),
@@ -222,8 +202,6 @@ pub fn system_time_locale() -> Option<String> {
     )
 }
 
-/// Regions whose calendar weeks start on Sunday (CLDR `firstDay`), resolved from
-/// [`system_time_locale`].
 pub fn system_week_start() -> &'static str {
     week_start_for_locale(system_time_locale().as_deref())
 }
@@ -290,7 +268,6 @@ mod tests {
             1
         );
 
-        // LC_ALL overrides LC_TIME on POSIX.
         let lc_all_env = |name: &str| match name {
             "LC_ALL" => Some("en_US.UTF-8".to_owned()),
             "LC_TIME" => Some("de_DE.UTF-8".to_owned()),
@@ -299,11 +276,9 @@ mod tests {
         let lc_all_locale = resolve_time_locale(true, lc_all_env, || Some("de-DE".to_owned()));
         assert_eq!(week_start_for_locale(lc_all_locale.as_deref()), "sunday");
 
-        // When POSIX env vars are unset, fall back to sys_locale.
         let fallback_locale = resolve_time_locale(true, |_| None, || Some("fr-FR".to_owned()));
         assert_eq!(week_start_for_locale(fallback_locale.as_deref()), "monday");
 
-        // On macOS/Windows, the OS regional-format locale wins over env vars.
         let os_locale = resolve_time_locale(false, env, || Some("en-US".to_owned()));
         assert_eq!(os_locale.as_deref(), Some("en-US"));
         assert_eq!(week_start_for_locale(os_locale.as_deref()), "sunday");

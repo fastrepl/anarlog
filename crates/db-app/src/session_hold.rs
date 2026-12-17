@@ -2,8 +2,6 @@ use sqlx::{Row, Sqlite, Transaction};
 
 use super::session_purge::{CAPTURE_USAGE_SESSION_PREDICATE, capture_stop_session_predicate};
 
-/// Local preservation also includes IDs retained by child/history rows after a
-/// parent disappears. Keyset pagination never requires a live session row.
 pub async fn list_local_hold_sessions(
     tx: &mut Transaction<'_, Sqlite>,
     after: &str,
@@ -53,9 +51,6 @@ pub fn quote_hold_identifier(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 
-/// Enumerate meeting-owned data, including revisions and live partials. No
-/// global settings, account sessions, provider tokens or unrelated meetings.
-/// Names come from SQLite; identifiers are quoted, and values remain bound.
 pub async fn local_hold_tables(
     tx: &mut Transaction<'_, Sqlite>,
 ) -> Result<Vec<LocalHoldTable>, sqlx::Error> {
@@ -149,8 +144,6 @@ pub async fn local_hold_tables(
             key,
         });
     }
-    // Retained encrypted revisions are linked through their domain identity.
-    // Keep only this meeting's replicas; no workspace-wide encryption keys.
     let domain = tables
         .iter()
         .filter(|table| table.columns.iter().any(|column| column == "id"))

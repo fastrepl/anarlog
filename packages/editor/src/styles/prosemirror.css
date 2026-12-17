@@ -11,7 +11,6 @@
 @import "./prosemirror/dark.css";
 @import "./prosemirror/mention.css";
 
-/* Last so note surfaces win specificity ties against the shared rules. */
 @import "./prosemirror/note-typography.css";
 
 .ProseMirror.prompt-editor {
@@ -56,8 +55,6 @@
   height: 0;
 }
 
-/* IME composition paints glyphs in the DOM before ProseMirror state updates,
-   so empty-node placeholder decorations would otherwise overlap them. */
 .ProseMirror.is-composing .is-editor-empty:first-child::before,
 .ProseMirror.is-composing .is-empty::before,
 .ProseMirror.is-composing .react-placeholder-widget {

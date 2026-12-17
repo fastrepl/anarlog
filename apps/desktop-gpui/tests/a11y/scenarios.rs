@@ -4,8 +4,6 @@ use gpui::Role;
 
 use crate::Harness;
 
-/// Pins `ai_language` in SQLite and `LocaleState` so English accessibility assertions do not
-/// depend on ambient locale state.
 fn pin_language(app: &Harness, locale: &str) {
     let value_json = serde_json::json!(locale).to_string();
     let reply = app
@@ -47,7 +45,6 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     assert!(text.starts_with("Agenda\nRelease status"), "{text}");
     let runs = editor.items(Role::TextRun);
     assert_eq!(runs[0].value(), Some("Agenda\n"));
-    // Non-ASCII text keeps one character per grapheme, as VoiceOver moves through it.
     let korean = runs
         .iter()
         .find(|run| run.value().is_some_and(|value| value.contains("한글")))
@@ -58,8 +55,6 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     assert!(runs.iter().any(|run| run.id == selection.focus.node));
 }
 
-/// On macOS the open sidebar's top row sat inside the workspace's 4px padding, so the toggle
-/// moved right when the sidebar opened.
 #[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
@@ -76,10 +71,253 @@ fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
 }
 
 #[test]
+fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
+    let app = Harness::start_with_fixtures(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    assert!(tree.try_find(Role::Button, "New folder").is_none());
+    app.press(tree.find(Role::Button, "Show sidebar").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Settings");
+    let toggle = tree
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let add = tree
+        .find(Role::Button, "New folder")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(toggle.size(), add.size());
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(center(toggle).y, center(add).y);
+        assert!(toggle.x1 < add.x0);
+    }
+    app.click(center(add));
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    let name = tree
+        .find(Role::List, "Folders")
+        .find(Role::TextInput, "Folder name");
+    assert_eq!(name.id, tree.focus);
+    assert_eq!(name.value(), Some("New folder"));
+    let selection = name.raw().text_selection().unwrap();
+    assert_eq!(selection.anchor.character_index, 0);
+    assert_eq!(selection.focus.character_index, "New folder".len());
+    app.keys(&["d", "r", "a", "f", "t"]);
+    assert_eq!(app.tree().focused().value(), Some("draft"));
+    app.click(center(add));
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert_eq!(list.items(Role::TextInput).len(), 1);
+    assert_eq!(tree.focused().value(), Some("draft"));
+    app.key_press("escape");
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert!(list.items(Role::TextInput).is_empty());
+    assert!(list.items(Role::Button).is_empty());
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["w", "o", "r", "k"]);
+    app.key_press("enter");
+    app.until("the created folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "work")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.find(Role::List, "Folders").items(Role::Button).len(),
+        1
+    );
+}
+
+#[test]
+fn the_new_folder_button_opens_from_the_keyboard() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    for key in ["enter", "space"] {
+        app.keys(&["tab"]);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::Button, "New folder").id);
+        app.key_press(key);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::TextInput, "Folder name").id);
+        app.key_press("escape");
+    }
+}
+
+#[test]
+fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    let begin = || app.press(app.tree().find(Role::Button, "New folder").id);
+    let outside = gpui::point(gpui::px(340.), gpui::px(150.));
+    begin();
+    app.key_press("enter");
+    app.until("the default name", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder")
+            .map(|_| ())
+    });
+    begin();
+    assert_eq!(app.tree().focused().value(), Some("New folder 2"));
+    app.click(outside);
+    app.until("the unique name on blur", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder 2")
+            .map(|_| ())
+    });
+    begin();
+    app.key_press("backspace");
+    assert_eq!(app.tree().focused().value(), Some(""));
+    app.click(outside);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.items(Role::Button).len(), 2);
+    assert!(folders.items(Role::TextInput).is_empty());
+}
+
+#[test]
+fn a_case_only_folder_conflict_leaves_the_name_selected_for_correction() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["c", "l", "i", "e", "n", "t", "s"]);
+    app.key_press("enter");
+    assert_eq!(app.tree().focused().value(), Some("clients"));
+    app.keys(&["a", "c", "m", "e"]);
+    assert_eq!(app.tree().focused().value(), Some("acme"));
+    app.key_press("enter");
+    app.until("the corrected folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "acme")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.key_press("backspace");
+    let tree = app.tree();
+    let folder = tree
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Northwind");
+    app.click(center(folder.raw().bounds().unwrap()));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    assert!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .items(Role::TextInput)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
+    let app = Harness::start();
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            let sql = "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < 40)
+                   INSERT INTO folders (id, path) SELECT 'test-' || i, 'Item ' || i FROM n";
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    app.until("the longer folder list", |tree| {
+        tree.try_find(Role::Button, "Item 1").map(|_| ())
+    });
+    let list = app
+        .tree()
+        .find(Role::List, "Folders")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll_at(center(list), -2000.);
+    let visible = |role, name| {
+        app.tree()
+            .try_find(role, name)
+            .and_then(|node| node.raw().bounds())
+            .is_some_and(|bounds| bounds.y0 >= list.y0 && bounds.y1 <= list.y1)
+    };
+    assert!(!visible(Role::Button, "Clients"));
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    assert!(visible(Role::TextInput, "Folder name"));
+    app.keys(&["z", "e", "d"]);
+    app.key_press("enter");
+    app.until("the saved row in view", |tree| {
+        let bounds = tree.try_find(Role::Button, "zed")?.raw().bounds()?;
+        (bounds.y0 >= list.y0 && bounds.y1 <= list.y1).then_some(())
+    });
+}
+
+#[test]
+fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
+    use desktop_gpui::workspace::folders;
+    let app = Harness::start_with_fixtures(false);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.open(Route::Folders);
+    futures::executor::block_on(
+        folders::create(&app.runtime, "Ideas".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("Ideas in the folder manager", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    app.open(Route::Home);
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Ideas");
+    futures::executor::block_on(
+        folders::delete(&app.runtime, "Ideas".into(), None)
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("collapsed after removing the last folder", |tree| {
+        tree.try_find(Role::Button, "Show sidebar").map(|_| ())
+    });
+}
+
+#[test]
+fn note_find_does_not_take_focus_from_new_folder() {
+    let app = Harness::start();
+    let note = Route::Session(SessionId("s-sync".into()));
+    app.open(note.clone());
+    app.keys(&["secondary-\\"]);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput);
+    app.keys(&["secondary-f"]);
+    assert_eq!(app.tree().focus, tree.focus);
+    app.set_value(tree.focus, "Ideas");
+    app.key_press("enter");
+    app.until("Ideas in the sidebar", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), note);
+}
+
+#[test]
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "New note"] {
+    for name in ["Hide sidebar", "New"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -96,8 +334,6 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
-    // Upcoming lists the meeting in progress first, then the next days', above the past notes'
-    // buckets, which have no section heading of their own.
     timeline.find(Role::Heading, "Upcoming");
     timeline.find(Role::Heading, "Today");
     assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
@@ -122,8 +358,6 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         "a past note stays out of Upcoming"
     );
 
-    // Opening a note from its row shows the note's title in place of Home, with a way back. The
-    // newest note's row is clear of the Ask bar, which keeps clicks on it for itself.
     let row = rows
         .iter()
         .find(|row| row.label().starts_with("Design standup, "))
@@ -141,69 +375,164 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     app.tree().find(Role::List, "Timeline");
 }
 
-/// New note left the top row for the bottom bar, before Ask anything, and search and the sort
-/// button are gone. It shares the Ask bar's click-blocking margin, which the Ask bar's test
-/// below covers.
 #[test]
-fn new_note_sits_before_ask_anything_and_makes_a_note() {
+fn the_timeline_scenario_passes_either_side_of_midnight() {
+    for (hour, minute) in [(23, 59), (0, 30)] {
+        let output = desktop_gpui::platform::process::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scenarios::sidebar_names_its_controls_and_lists_the_timeline",
+            ])
+            .env("TZ", zone_where_it_is(hour, minute))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "at {hour:02}:{minute:02}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+fn zone_where_it_is(hour: i64, minute: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let west = now % 86_400 - (hour * 3600 + minute * 60);
+    let sign = if west < 0 { '-' } else { '+' };
+    let west = west.unsigned_abs();
+    format!(
+        "ANLG{sign}{:02}:{:02}:{:02}",
+        west / 3600,
+        west / 60 % 60,
+        west % 60
+    )
+}
+
+#[test]
+fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     let app = Harness::start();
     let tree = app.tree();
     for name in ["Search", "Sort notes"] {
         assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
     }
-    let bounds = |name| {
+    let bounds = |tree: &crate::tree::Tree, name| {
         tree.find(Role::Button, name)
             .raw()
             .bounds()
             .expect("a laid-out button")
     };
-    let (new_note, ask) = (bounds("New note"), bounds("Ask anything"));
+    let (new, ask) = (bounds(&tree, "New"), bounds(&tree, "Ask anything"));
     assert!(
-        ((new_note.y0 + new_note.y1) - (ask.y0 + ask.y1)).abs() < 2. && new_note.x1 <= ask.x0,
-        "{new_note:?} {ask:?}"
+        ((new.y0 + new.y1) - (ask.y0 + ask.y1)).abs() < 2. && new.x1 <= ask.x0,
+        "{new:?} {ask:?}"
     );
 
-    app.click(center(new_note));
+    let new_note = || {
+        app.keys(&[if cfg!(target_os = "macos") {
+            "cmd-n"
+        } else {
+            "ctrl-n"
+        }])
+    };
+    let notes = note_count(&app);
+    app.click(center(new));
     assert!(
         matches!(current_route(&app), Route::Session(_)),
         "{:?}",
         current_route(&app)
     );
+    assert_eq!(note_count(&app), notes + 1);
 
-    // A note page doesn't offer New note: Ask anything takes the whole bar, and ⌘N still makes
-    // a note there.
     let tree = app.tree();
-    assert!(tree.try_find(Role::Button, "New note").is_none());
-    let ask_on_note = tree
-        .find(Role::Button, "Ask anything")
-        .raw()
-        .bounds()
-        .expect("a laid-out button");
+    assert!(tree.try_find(Role::Button, "New").is_none());
     assert!(
-        ((ask_on_note.x1 - ask_on_note.x0) - (ask.x1 - new_note.x0)).abs() < 2.,
-        "{ask_on_note:?} {new_note:?} {ask:?}"
+        tree.try_find(Role::Button, "Stop").is_none(),
+        "{}",
+        tree.outline()
     );
+    let records = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.label() == "Record")
+        .count();
+    assert_eq!(records, 1, "{}", tree.outline());
+    let (record, ask_on_note) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+    assert!(
+        ((record.y0 + record.y1) - (ask_on_note.y0 + ask_on_note.y1)).abs() < 2.
+            && record.x1 <= ask_on_note.x0,
+        "{record:?} {ask_on_note:?}"
+    );
+    new_note();
+    assert_eq!(note_count(&app), notes + 2);
+
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    app.tree().find(Role::Button, "Record");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_newer_note_or_page_drops_news_pending_microphone_read() {
+    use futures::FutureExt as _;
+    let app = Harness::start();
+    let hold = || {
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        app.app.update(|cx| {
+            cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
+                std::sync::Arc::new(crate::journey::InCall(Some(held.shared()))),
+            ))
+        });
+        release
+    };
     let notes = note_count(&app);
+
+    let release = hold();
+    app.press(app.tree().find(Role::Button, "New").id);
     app.keys(&[if cfg!(target_os = "macos") {
         "cmd-n"
     } else {
         "ctrl-n"
     }]);
+    let plain = current_route(&app);
     assert_eq!(note_count(&app), notes + 1);
+    release.send(()).unwrap();
+    app.settle();
+    assert_eq!(note_count(&app), notes + 1);
+    assert_eq!(current_route(&app), plain);
+    assert!(app.tree().try_find(Role::Button, "Stop").is_none());
+
+    let release = hold();
+    app.open(Route::Home);
+    app.press(app.tree().find(Role::Button, "New").id);
+    app.open(Route::Folder("f-northwind".into()));
+    release.send(()).unwrap();
+    app.settle();
+    assert_eq!(note_count(&app), notes + 1);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
 }
 
-/// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
-/// lands cancels it, so no note is created and Home stays open.
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     let app = Harness::start();
-    app.press(app.tree().find(Role::Button, "New note").id);
+    let new_note = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    app.keys(&[new_note]);
     let notes = note_count(&app);
     app.set_value(
         app.tree().find(Role::TextInput, "Session title").id,
         "Vendor sync",
     );
-    // The database runs one job at a time, so this holds the title save behind it.
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
         .runtime
@@ -212,11 +541,7 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
             Ok(())
         })
         .unwrap();
-    app.keys(&[if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    }]);
+    app.keys(&[new_note]);
     app.open(Route::Home);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
@@ -256,14 +581,23 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
         tree.outline()
     );
 
-    // The first wheel lays out the rows the second one scrolls through.
+    let calendar = tree
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-100.);
+    app.tree().find(Role::Button, "Open calendar");
     app.scroll(-2000.);
     app.scroll(-2000.);
     let tree = app.tree();
     assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
     let timeline = tree.find(Role::List, "Timeline").id;
-    let button = tree.find(Role::Button, "Scroll to top").id;
-    // Tab reaches it from the timeline, and Enter takes Home back to the top.
+    assert!(tree.try_find(Role::Button, "Open calendar").is_none());
+    let back = tree.find(Role::Button, "Scroll to top");
+    let bounds = back.raw().bounds().unwrap();
+    assert_eq!((bounds.x1, bounds.y0), (calendar.x1, calendar.y0));
+    let button = back.id;
     app.focus(timeline);
     app.keys(&["tab"]);
     assert_eq!(app.tree().focus, button);
@@ -277,7 +611,6 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
     );
     assert_eq!(tree.focus, timeline);
 
-    // Scrolling back up by hand hides it without leaving the keyboard on nothing.
     app.scroll(-2000.);
     app.scroll(-2000.);
     app.keys(&["tab"]);
@@ -286,6 +619,68 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
     let tree = app.tree();
     assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
     assert_eq!(tree.focus, timeline, "{}", tree.outline());
+}
+
+#[test]
+fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["shift-down", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Scroll to top").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+    app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
+fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-timeline.height() as f32 - 10.);
+    let button = app
+        .tree()
+        .find(Role::Button, "Scroll to top")
+        .raw()
+        .bounds()
+        .unwrap();
+    let point = center(button);
+    scroll_until(&app, center(timeline), |tree| {
+        note_at(tree, point).is_some()
+    });
+    app.click(point);
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    tree.find(Role::Button, "Open calendar");
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+}
+
+#[test]
+fn resizing_deep_in_home_keeps_scroll_to_top_in_the_header() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    for width in [600., 910.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(601.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        app.tree().find(Role::Button, "Scroll to top");
+    }
 }
 
 #[test]
@@ -310,7 +705,6 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
         "{}",
         tree.outline()
     );
-    // Its note now stands in for the event, once.
     app.press(tree.find(Role::Button, "Home").id);
     let tree = app.tree();
     let upcoming = tree.find(Role::List, "Upcoming");
@@ -326,9 +720,6 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     );
 }
 
-/// Home's notes end above the floating Ask bar, whose margin still overlaps them: a click there
-/// never opens the note beneath and the wheel still scrolls the notes. A click on the bar opens
-/// the chat.
 #[test]
 fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
     let app = Harness::start();
@@ -338,8 +729,6 @@ fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
         .raw()
         .bounds()
         .expect("a laid-out Ask bar");
-    // Home's notes end above the bar, but the margin over its top edge still covers them. Near the
-    // bar's start, clear of the toast at the window's bottom right.
     let x = gpui::px(bar.x0 as f32 + 40.);
     let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
     scroll_until(&app, margin, |tree| note_at(tree, margin).is_some());
@@ -355,8 +744,6 @@ fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
     assert_eq!(current_route(&app), Route::Home);
 }
 
-/// The pinned bucket heading covers the note scrolling under it, so a click on the heading
-/// must not open that note.
 #[test]
 fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     let app = Harness::start();
@@ -370,7 +757,6 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
         gpui::px(((timeline.x0 + timeline.x1) / 2.) as f32),
         gpui::px(timeline.y0 as f32 + 10.),
     );
-    // Upcoming pins no heading; a past note does, once it scrolls under the timeline's top.
     scroll_until(&app, heading, |tree| {
         note_at(tree, heading).is_some_and(|note| {
             tree.try_find(Role::List, "Upcoming")
@@ -385,26 +771,19 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     app.click(heading);
     assert_eq!(current_route(&app), Route::Home);
 
-    // The fade under the label still lets a click reach the note showing through it.
-    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    let faded = gpui::point(heading.x, heading.y + gpui::px(40.));
     assert!(note_at(&app.tree(), faded).is_some());
     app.click(faded);
     assert_ne!(current_route(&app), Route::Home);
 }
 
-/// Toasts stacked behind the newest peek out above it; a click there must not reach the note
-/// beneath, and the stack still fans out under the pointer.
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
-    // The startup notice has to be up first, or it could land on top of the stack later; a busy
-    // machine can show it late.
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
-    // The notice times out on its own, so two sticky toasts stack above it, and a slow runner
-    // can't see either time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;
         toasts::show(toasts::Toast::info("Moved to Archive").sticky(), cx);
@@ -451,9 +830,6 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     assert!(behind.y1 <= front.y0, "the hovered stack fans out");
 }
 
-/// macOS draws no title bar, so the sidebar's top row and the row beside it stand in for one:
-/// a double-click on their empty space does what the system's title-bar setting says, and one
-/// on the sidebar toggle only presses it.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
@@ -479,11 +855,61 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
         .unwrap();
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
+
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
+    assert_eq!(app.title_bar_double_clicks(), 3);
 }
 
-/// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
-/// moves it however fast the pointer leaves, while one that starts on a control in the band, or
-/// after an earlier press ended as another button, leaves it where it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn home_starts_in_the_title_row_only_clear_of_its_controls() {
+    let app = Harness::start();
+    let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
+    let toggle = bounds(Role::Button, "Hide sidebar");
+    let calendar = bounds(Role::Button, "Open calendar");
+    let timeline = bounds(Role::List, "Timeline");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > (timeline.x0 + timeline.x1) / 2.);
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let row = f32::from(
+        app.app
+            .update(|cx| desktop_gpui::zoom::title_bar_height(cx)),
+    );
+    let meetings = bounds(Role::List, "Upcoming");
+    assert!(
+        meetings.y0 >= f64::from(row),
+        "{meetings:?} under the {row}px row"
+    );
+
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    assert!(upcoming.x0 > toggle.x1, "{upcoming:?} clear of {toggle:?}");
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(600.), gpui::px(600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
+    assert!(bounds(Role::Button, "Open calendar").y0 >= toggle.y1);
+    let notes = center(bounds(Role::List, "Timeline"));
+    app.wheel(notes, -2000.);
+    app.wheel(notes, -2000.);
+    assert!(bounds(Role::Button, "Scroll to top").y0 >= toggle.y1);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
@@ -536,29 +962,38 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
             .unwrap(),
     );
 
+    let middle = gpui::point(below.x, center(toggle).y);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(calendar), below);
+    assert_eq!(window.borrow().moves, 0);
+    drag(middle, below);
+    assert_eq!(window.borrow().moves, 1);
     drag(empty, below);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
     drag(center(toggle), empty);
-    assert_eq!(window.borrow().moves, 1);
-    // Control held as the button comes up turns its release into a right-button one.
+    assert_eq!(window.borrow().moves, 2);
     app.pointer([
         down(MouseButton::Left, empty),
         up(MouseButton::Right, empty),
     ]);
     drag(center(toggle), empty);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
 
     app.open(Route::Settings("ai".into()));
-    let manage = app
+    let add = app
         .tree()
-        .find(Role::Button, "Manage local models")
+        .find(Role::Button, "Add model")
         .raw()
         .bounds()
         .unwrap();
-    drag(center(manage), below);
-    assert_eq!(window.borrow().moves, 1);
+    drag(center(add), below);
+    assert_eq!(window.borrow().moves, 2);
 
-    // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
     let dir = tempfile::tempdir().unwrap();
     let zoom = dir.path().join("zoom.json");
     std::fs::write(&zoom, "0.5").unwrap();
@@ -571,7 +1006,7 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .bounds()
         .unwrap();
     drag(center(search), below);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -589,7 +1024,6 @@ fn center(bounds: gpui::accesskit::Rect) -> gpui::Point<gpui::Pixels> {
     )
 }
 
-/// The timeline's note row under `position`, by label.
 fn note_at(tree: &crate::tree::Tree, position: gpui::Point<gpui::Pixels>) -> Option<String> {
     let point =
         gpui::accesskit::Point::new(f32::from(position.x).into(), f32::from(position.y).into());
@@ -600,7 +1034,6 @@ fn note_at(tree: &crate::tree::Tree, position: gpui::Point<gpui::Pixels>) -> Opt
         .map(|row| row.label().to_owned())
 }
 
-/// Wheels the timeline down from over `position` until `done`, failing if it never gets there.
 fn scroll_until(
     app: &Harness,
     position: gpui::Point<gpui::Pixels>,
@@ -623,7 +1056,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let app = Harness::start();
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
-    // The tree shows no Folders heading but keeps the name for screen readers.
     assert!(
         navigation.try_find(Role::Button, "Folders").is_none(),
         "{}",
@@ -639,7 +1071,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     assert_eq!(northwind.raw().level(), Some(2));
     navigation.find(Role::Button, "Research");
 
-    // The chevron is a named button that folds the subfolders away and back.
     app.press(navigation.find(Role::Button, "Collapse").id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -651,7 +1082,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let navigation = tree.find(Role::Navigation, "Workspace");
     let northwind = navigation.find(Role::Button, "Northwind");
 
-    // A folder opens its page beside the navigation, selected in it.
     app.press(northwind.id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -683,32 +1113,34 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         );
     }
 
-    // Open calendar hides until Home scrolls on past its top, then opens the calendar, whose
-    // sidebar leads back to Home. Scrolling down hides it again.
-    let notes = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
-    let open_calendar = |app: &Harness| {
-        app.tree()
-            .try_find(Role::Button, "Open calendar")
-            .map(|node| node.id)
-    };
-    assert!(open_calendar(&app).is_none());
-    app.wheel(notes, 20.);
-    assert!(
-        open_calendar(&app).is_none(),
-        "a nudge past the top isn't enough"
-    );
-    app.wheel(notes, 20.);
-    app.press(open_calendar(&app).expect("Open calendar after a pull past the top"));
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    app.click(gpui::point(gpui::px(bar.x0 as f32 + 40.), center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Home);
+    app.click(center(calendar));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(current_route(&app), Route::Home);
-    assert!(open_calendar(&app).is_none());
-    app.wheel(notes, 60.);
-    assert!(open_calendar(&app).is_some());
-    app.wheel(notes, -20.);
-    assert!(open_calendar(&app).is_none(), "scrolling down hides it");
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Open calendar").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
 
-    // Clicking the open folder again goes back to Home.
     let northwind = |app: &Harness| {
         app.tree()
             .find(Role::Navigation, "Workspace")
@@ -720,7 +1152,6 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.press(northwind(&app));
     assert_eq!(current_route(&app), Route::Home);
 
-    // A note offers the way back to Home beside the sidebar toggle while the sidebar shows.
     app.open(Route::Session(SessionId("s-sync".into())));
     app.app.update(|cx| {
         app.window
@@ -740,7 +1171,6 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.press(tree.find(Role::Button, "Home").id);
     assert_eq!(current_route(&app), Route::Home);
 
-    // Folders, Calendar, Contacts and Templates list under App in Settings and open their pages.
     for (name, page) in [
         ("Folders", Route::Folders),
         ("Calendar", Route::Calendar),
@@ -748,10 +1178,11 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         ("Templates", Route::Templates),
     ] {
         app.open(Route::settings("app"));
+        app.scroll_at(gpui::point(gpui::px(100.), gpui::px(400.)), -600.);
         let tree = app.tree();
         let row = tree
             .find(Role::Navigation, "Settings")
-            .find(Role::List, "App")
+            .find(Role::List, "Library")
             .find(Role::Button, name);
         app.press(row.id);
         assert_eq!(current_route(&app), page, "{name}");
@@ -779,7 +1210,6 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
         navigation.find(Role::Button, "Settings").selected(),
         Some(true)
     );
-    // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
     for toggle in ["Hide sidebar", "Show sidebar"] {
         assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
     }
@@ -808,22 +1238,39 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
     tree.find(Role::Button, "Home");
 }
 
-/// Leaving Home for another page with the right panel open dropped the sidebar to restore, so
-/// closing the panel there left the sidebar it had squeezed shut.
+#[test]
+fn chat_restores_the_note_sidebar_independently_of_home() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    for leave_note_first in [false, true] {
+        app.open(Route::Session(SessionId("s-sync".into())));
+        app.keys(&["secondary-\\"]);
+        app.tree().find(Role::Navigation, "Workspace");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+        assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+        if leave_note_first {
+            app.open(Route::Home);
+        }
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        if !leave_note_first {
+            app.tree().find(Role::Navigation, "Workspace");
+            app.open(Route::Home);
+        }
+        app.tree().find(Role::Button, "Show sidebar");
+    }
+}
+
 #[test]
 fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
     use desktop_gpui::chat::state::ChatEvent;
     let app = Harness::start();
     app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
-    // The panel squeezes Home until the sidebar collapses.
     app.app.update(|cx| {
         app.window
-            .update(cx, |root, _, cx| {
-                root.workspace().clone().update(cx, |workspace, cx| {
-                    if workspace.sidebar_expanded() {
-                        workspace.toggle_sidebar(cx);
-                    }
-                })
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+                window.bounds_changed(cx);
             })
             .unwrap()
     });
@@ -857,23 +1304,22 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
             .selected(),
         Some(true)
     );
-    assert!(
-        tree.root()
-            .items(Role::ComboBox)
-            .iter()
-            .any(|combo| combo.label().starts_with("Folder: ") || combo.label() == "Select folder")
-    );
 
     app.press(tree.find(Role::Button, "More").id);
     let tree = app.tree();
     assert_eq!(tree.find(Role::Button, "More").expanded(), Some(true));
     let menu = tree.find(Role::Menu, "More");
     assert_eq!(menu.id, tree.focus, "the open menu takes focus");
-    for item in ["Meeting info", "Version history", "Export", "Delete"] {
+    for item in [
+        "Meeting info",
+        "Move to",
+        "Version history",
+        "Export",
+        "Delete",
+    ] {
         menu.find(Role::MenuItem, item);
     }
     menu.find(Role::MenuItemCheckBox, "Always on Top");
-    // Arrow keys move the highlight, and VoiceOver follows it as the active descendant.
     app.keys(&["down"]);
     let tree = app.tree();
     assert_eq!(tree.focused().role(), Role::MenuItem, "{}", tree.outline());
@@ -962,20 +1408,23 @@ fn settings_navigation_and_controls_are_named() {
     assert_eq!(
         rows.iter().map(|row| row.label()).collect::<Vec<_>>(),
         [
+            "Alex Rivera, Sign in to Anarlog",
+            "Plan and billing",
+            "Team, Requires Anarlog Pro",
             "General",
-            "Meetings",
-            "AI",
-            "Dictation, Requires Anarlog Pro",
             "Notifications",
+            "Shortcuts",
+            "Meetings",
+            "Dictation, Requires Anarlog Pro",
+            "Voice",
+            "Intelligence",
             "Privacy and data",
-            "Notes and sync, Requires Anarlog Pro",
+            "Sync, Requires Anarlog Pro",
             "Integrations",
             "Folders",
             "Calendar",
             "Contacts",
             "Templates",
-            "Account and billing",
-            "Team, Requires Anarlog Pro",
         ],
         "{}",
         nav.outline()
@@ -995,7 +1444,6 @@ fn settings_navigation_and_controls_are_named() {
             .iter()
             .all(|button| button.label() != "Show release notes")
     );
-    // Every switch is named and reports its state.
     let switches = tree.root().items(Role::Switch);
     assert!(!switches.is_empty(), "{}", tree.outline());
     for switch in &switches {
@@ -1017,9 +1465,45 @@ fn settings_navigation_and_controls_are_named() {
             .count(),
         1
     );
+
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('ai_provider:llm:ollama', ?1)"
+                        .into(),
+                    vec![serde_json::json!(
+                        r#"{"type":"llm","base_url":"http://127.0.0.1:1/v1","api_key":""}"#
+                    )],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Settings("intelligence".into()));
+    app.tree().find(Role::TextInput, "Model");
+    app.open(Route::Settings("ai".into()));
+    app.press(app.tree().find(Role::Button, "Add model").id);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "Add model");
+    let middle = center(dialog.raw().bounds().unwrap());
+    let custom = center(dialog.find(Role::Button, "Custom").raw().bounds().unwrap());
+    app.scroll_at(middle, f32::from(middle.y - custom.y));
+    app.press(
+        app.tree()
+            .find(Role::Dialog, "Add model")
+            .find(Role::Button, "Custom")
+            .id,
+    );
+    let tree = app.tree();
+    tree.find(Role::TextInput, "Base URL");
+    tree.find(Role::PasswordInput, "API Key");
 }
 
-/// Controls a screen reader can land on must say what they are.
 fn assert_named(tree: &crate::tree::Tree, place: &str) {
     let controls = [
         Role::Button,
@@ -1064,6 +1548,8 @@ fn every_page_names_its_controls() {
     }
     for page in [
         "app",
+        "profile",
+        "plan",
         "account",
         "billing",
         "referrals",
@@ -1072,6 +1558,7 @@ fn every_page_names_its_controls() {
         "sync",
         "appearance",
         "notifications",
+        "shortcuts",
         "ai",
         "dictation",
         "meetings",
@@ -1109,7 +1596,6 @@ fn onboarding_steps_have_headings_and_named_actions() {
         skipped_login: true,
         ..State::default()
     };
-    // Like shipping, only macOS asks for permissions during onboarding.
     if cfg!(target_os = "macos") {
         preview(Step::Permissions, State::default());
         app.open(Route::Onboarding);
@@ -1121,6 +1607,25 @@ fn onboarding_steps_have_headings_and_named_actions() {
             tree.outline()
         );
         assert_named(&tree, "permissions");
+        tree.find(Role::Button, "Help Anarlog read meeting activity");
+        let skip = "Continue without Accessibility";
+        assert!(tree.try_find(Role::Button, skip).is_none());
+        preview(
+            Step::Permissions,
+            State {
+                microphone: Access::Authorized,
+                system_audio: Access::Authorized,
+                accessibility: Access::Denied,
+                ..State::default()
+            },
+        );
+        app.settle();
+        let denied = app.tree();
+        let pane = *desktop_gpui::platform::permissions::ACCESSIBILITY_PANE;
+        let retry = denied.find(Role::Button, &format!("Open {pane} in System Settings"));
+        assert!(retry.clickable() && !retry.disabled());
+        assert!(denied.try_find(Role::Button, skip).is_none());
+        assert!(denied.try_find(Role::Heading, "Create account").is_none());
     } else {
         preview(Step::Login, granted.clone());
         app.open(Route::Onboarding);
@@ -1133,7 +1638,6 @@ fn onboarding_steps_have_headings_and_named_actions() {
         assert!(!tree.root().items(Role::Heading).is_empty(), "{step:?}");
     }
     app.tree().find(Role::Button, "Open Anarlog");
-    // Skipped calendar and import steps say so instead of claiming a connected calendar or imported history.
     preview(
         Step::Final,
         State {
@@ -1168,7 +1672,6 @@ fn onboarding_steps_have_headings_and_named_actions() {
     let done = app.tree();
     done.find(Role::Heading, "Calendar connected");
     done.find(Role::Heading, "Meeting history imported");
-    // A freshly connected account's calendars start disabled; onboarding lists them to enable.
     preview(
         Step::Calendar,
         State {
@@ -1188,8 +1691,6 @@ fn onboarding_steps_have_headings_and_named_actions() {
     );
     app.settle();
     app.tree().find(Role::CheckBox, "Work");
-    // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
-    // account, and once chosen the step says so rather than "Skipped".
     preview(
         Step::Login,
         State {
@@ -1342,8 +1843,6 @@ fn transcript_segments_read_as_speaker_and_text() {
         .find(Role::Tab, "Transcript")
         .id;
     app.press(tab);
-    // The transcript loads on the runtime's own threads, which can take longer than one settle
-    // on a busy machine.
     let mut tree = app.tree();
     for _ in 0..25 {
         if tree.try_find(Role::List, "Transcript").is_some() {
@@ -1406,7 +1905,6 @@ fn a_standalone_note_window_locks_with_the_app() {
             .receive(),
     )
     .unwrap();
-    // The launch prompt unlocks the app; then the note opens in its own window.
     app.settle();
     app.app.update(|cx| {
         app.window
@@ -1437,12 +1935,49 @@ fn a_standalone_note_window_locks_with_the_app() {
         app.window_tree(note).outline()
     );
 
-    // Closing the main window locks the app, and the note window with it.
     app.app.update(lock::main_hidden);
     app.settle();
     let tree = app.window_tree(note);
     tree.find(Role::Heading, "Anarlog is Locked");
     assert!(!title(&tree), "{}", tree.outline());
+}
+
+#[test]
+fn every_window_redraws_when_the_desktop_turns_dark() {
+    let app = Harness::start();
+    app.settle();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.window_tree(note);
+    let wakes = |window| app.platform.window(window).borrow().frame_wakes.get();
+    let (main_before, note_before) = (wakes(main), wakes(note));
+
+    app.platform.set_appearance(gpui::WindowAppearance::Dark);
+    app.platform.dispatcher.run_until_parked();
+
+    assert!(
+        wakes(main) > main_before,
+        "the main window asks for a frame"
+    );
+    assert!(
+        wakes(note) > note_before,
+        "the note window asks for a frame"
+    );
 }
 
 #[test]
@@ -1458,7 +1993,6 @@ fn notes_stay_read_only_while_a_slow_quit_drain_finishes() {
             .map(str::to_owned)
     };
     let before = note(&app).expect("the note editor");
-    // A shutdown participant that outlasts the 12-second quit deadline.
     let (release, held) = futures::channel::oneshot::channel::<()>();
     futures::executor::block_on(
         app.runtime
@@ -1500,9 +2034,6 @@ fn notes_stay_read_only_while_a_slow_quit_drain_finishes() {
     assert!(app.platform.quit.get(), "the app quits once the drain ends");
 }
 
-/// Notes shipping has yet to move keep the library closed, and the window says so. Closing it
-/// quits, as shipping exits on a refused startup. On macOS this platform's window can't be
-/// hidden, so close-to-hide falls back to quitting too; only Linux tells the two apart.
 #[test]
 fn an_unfinished_storage_move_keeps_the_library_closed_and_closing_quits() {
     let app = Harness::refused();
@@ -1665,7 +2196,6 @@ fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
     assert_eq!(tree.root().raw().transform(), None);
     let button = tree.find(Role::Button, "Zoom target");
     assert_eq!(button.raw().transform(), None);
-    // Zoomed layout (50, 25, 100x50) at native_scale=2, zoom=2 => physical (200, 100, 600, 300).
     assert_eq!(
         button.raw().bounds(),
         Some(accesskit::Rect {
@@ -1686,7 +2216,6 @@ fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
     };
     assert_eq!(tree.root().raw().transform(), None);
     let button = tree.find(Role::Button, "Zoom target");
-    // Zoomed layout (50, 25, 100x50) at native_scale=2, zoom=1.5 => physical (150, 75, 450, 225).
     assert_eq!(
         button.raw().bounds(),
         Some(accesskit::Rect {
@@ -1714,7 +2243,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let language = tree.find(Role::Group, "Language");
     tree.find(Role::Switch, "Start Anarlog at login");
 
-    // Pick Korean through the live searchable Language dropdown.
     let select = language.items(Role::ComboBox)[0];
     app.press(select.id);
     app.keys(&["k", "o", "r", "e", "a", "n"]);
@@ -1741,7 +2269,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("ko")
     );
     assert_eq!(region_heading.effective_language(), Some("ko"));
-    // "Language" has no Korean translation yet, while its picker's "Select language" does.
     assert_eq!(main_language_group.effective_language(), Some("en"));
     assert_eq!(
         main_language_group.items(Role::ComboBox)[0].effective_language(),
@@ -1752,7 +2279,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
-    app.open(Route::Settings("account".into()));
+    app.open(Route::Settings("plan".into()));
     assert_eq!(
         app.tree()
             .find(Role::Button, "Invite friends, Open")
@@ -1784,7 +2311,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         tree.find(Role::Heading, "회의").effective_language(),
         Some("ko")
     );
-    // The renamed rows have no Korean translation yet, so they stay tagged as English.
     assert_eq!(
         tree.find(Role::Switch, "Record scheduled meetings automatically")
             .effective_language(),
@@ -1797,7 +2323,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("en")
     );
 
-    // Returning to the untranslated English workspace must keep English AccessKit language.
     app.press(tree.find(Role::Button, "Go home").id);
     let workspace_tree = app.tree();
     assert_eq!(
@@ -1807,7 +2332,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("en")
     );
 
-    // Verify native app menus and tray model produce actual Korean labels (not English fallbacks).
     let ko_menu_state = MenuState {
         update: (UpdateMenu::CheckForUpdate.label_for("ko").into(), true),
         fullscreen: false,
@@ -1828,7 +2352,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
             if id == "anlg_tray_check_update" && label == "업데이트 확인"
     )));
 
-    // Switching back to English restores English headings immediately.
     pin_language(&app, "en");
     app.open(Route::Settings("app".into()));
     let tree = app.tree();
@@ -2013,8 +2536,6 @@ fn a11y_disabled_language_and_onboarding_localized_root() {
         Some(accesskit::TextDirection::RightToLeft)
     );
 
-    // Onboarding mounts inside `LocalizedRoot`, translating localized controls while untranslated
-    // fallbacks report "en".
     let harness = Harness::start();
     pin_language(&harness, "ko");
     harness.app.update(|cx| {
@@ -2050,17 +2571,12 @@ fn a11y_disabled_language_and_onboarding_localized_root() {
     );
 }
 
-#[test]
-fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
-    use desktop_gpui::{
-        i18n,
-        product::{
-            account::{Account, Claims, User},
-            local::developers_view::DevelopersView,
-        },
-        ui::theme::UiFonts,
-    };
-    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, accesskit, point, px, size};
+fn developers_view_tree(
+    locale: &str,
+    account: desktop_gpui::product::account::Account,
+) -> (gpui::ApplicationHandle, crate::tree::Tree) {
+    use desktop_gpui::{i18n, product::local::developers_view::DevelopersView, ui::theme::UiFonts};
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
 
     let platform = crate::platform::A11yPlatform::new();
     platform.dispatcher.allow_parking();
@@ -2069,19 +2585,8 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         .run_embedded(|_| {});
     app.update(|cx| {
         UiFonts::init(cx);
-        cx.set_global(i18n::LocaleState::new("ko"));
-        cx.set_global(Account {
-            user: Some(User {
-                id: "user-pro".into(),
-                email: Some("pro@example.com".into()),
-                created_at: None,
-            }),
-            claims: Some(Claims {
-                entitlements: vec!["hyprnote_pro".into()],
-                ..Claims::default()
-            }),
-            ..Account::default()
-        });
+        cx.set_global(i18n::LocaleState::new(locale));
+        cx.set_global(account);
     });
     let window = app.update(|cx| {
         cx.open_window(
@@ -2114,6 +2619,32 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         let state = state.borrow();
         crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
     };
+    (app, tree)
+}
+
+#[test]
+fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{Account, Claims, User},
+    };
+    use gpui::accesskit;
+
+    let (app, tree) = developers_view_tree(
+        "ko",
+        Account {
+            user: Some(User {
+                id: "user-pro".into(),
+                email: Some("pro@example.com".into()),
+                created_at: None,
+            }),
+            claims: Some(Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                ..Claims::default()
+            }),
+            ..Account::default()
+        },
+    );
 
     let expected = app.update(|cx| i18n::t_resolved("Enable Cloud API & Connectors", cx));
     let switch = tree.find(Role::Switch, expected.text);
@@ -2128,6 +2659,20 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         switch.raw().text_direction(),
         Some(accesskit::TextDirection::LeftToRight)
     );
+}
+
+#[test]
+fn signed_out_cloud_api_offers_sign_in_instead_of_loading_forever() {
+    let (_app, tree) =
+        developers_view_tree("en", desktop_gpui::product::account::Account::default());
+
+    let sign_in = tree.try_find(Role::Button, "Sign in").unwrap_or_else(|| {
+        panic!(
+            "signed-out Cloud API must offer Sign in, not a spinner:\n{}",
+            tree.outline()
+        )
+    });
+    assert!(!sign_in.raw().is_disabled());
 }
 
 #[test]
@@ -2196,8 +2741,6 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     assert_eq!(action.effective_language(), Some("ko"));
 }
 
-/// Launches with the lock setting and the note list both read before the main window opened,
-/// as `main` usually manages, and returns the tree of the window's first frame.
 #[cfg(debug_assertions)]
 fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, crate::tree::Tree) {
     use desktop_gpui::{
@@ -2205,7 +2748,6 @@ fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, cr
     };
     use desktop_runtime::{CancellationToken, LibraryQuery};
 
-    /// Leaves every prompt open, so a locked app stays locked.
     struct Unanswered(std::sync::Mutex<Vec<futures::channel::oneshot::Sender<bool>>>);
 
     impl device_auth::DeviceAuth for Unanswered {
@@ -2240,7 +2782,6 @@ fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, cr
     })
 }
 
-/// Whether any node names or holds the title of a note in the library.
 #[cfg(debug_assertions)]
 fn shows_a_note(app: &Harness, tree: &crate::tree::Tree) -> bool {
     let rows = futures::executor::block_on(
@@ -2281,8 +2822,6 @@ fn the_first_frame_shows_the_lock_screen_and_no_notes_when_the_lock_is_on() {
     assert!(!shows_a_note(&app, &tree), "{}", tree.outline());
 }
 
-/// Fails closed: a lock setting the launch could not read hides the notes until the watch
-/// reads it, here as off.
 #[cfg(debug_assertions)]
 #[test]
 fn an_unread_lock_setting_keeps_the_first_frame_blank() {
@@ -2294,8 +2833,6 @@ fn an_unread_lock_setting_keeps_the_first_frame_blank() {
     assert!(shows_a_note(&app, &app.tree()), "{}", app.tree().outline());
 }
 
-/// A library that failed to open read no notes, so the window says why instead of staying blank
-/// behind the lock gate while the lock setting is unknown.
 #[cfg(debug_assertions)]
 #[test]
 fn a_library_that_fails_to_open_says_why() {
@@ -2339,7 +2876,6 @@ fn allow_notifications_shows_the_disabled_flag_inverted() {
     );
 }
 
-/// Decorates the main window as a Linux desktop would, with its button layout and controls.
 #[cfg(target_os = "linux")]
 fn decorate(
     app: &Harness,
@@ -2354,7 +2890,6 @@ fn decorate(
     state.controls = controls;
 }
 
-/// The title row's window buttons around the sidebar toggle, left to right.
 #[cfg(target_os = "linux")]
 fn title_row(app: &Harness) -> Vec<String> {
     app.tree()
@@ -2378,7 +2913,6 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
     };
     let all = WindowControls::default();
     let cases = [
-        // GNOME's default.
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
@@ -2489,7 +3023,6 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
     app.keys(&["alt-f"]);
     assert!(app.tree().try_find(Role::Menu, "File").is_none());
 
-    // The shortcuts the menus listed still act from the keyboard.
     app.keys(&["ctrl-\\"]);
     app.tree().find(Role::Button, "Show sidebar");
     app.keys(&["ctrl-\\"]);
@@ -2499,7 +3032,6 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
     app.keys(&["ctrl-,"]);
     assert_eq!(current_route(&app), Route::settings("app"));
 
-    // Settings leaves no empty row under a desktop-drawn title bar.
     let back = app
         .tree()
         .find(Role::Button, "Go home")
@@ -2508,8 +3040,6 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
         .unwrap();
     assert!(back.y0 < 40., "{back:?}");
 
-    // Help's links and Quit open from About, at the end of General; a window tall enough for the
-    // whole page keeps them clear of the notice in the corner.
     app.app.update(|cx| {
         app.window
             .update(cx, |_, window, cx| {
@@ -2537,7 +3067,6 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
         );
     }
 
-    // Quit, for desktops that show no tray icon, dispatches Ctrl+Q's action.
     let quits = std::rc::Rc::new(std::cell::Cell::new(0));
     app.app.update(|cx| {
         let quits = quits.clone();

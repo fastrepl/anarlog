@@ -111,7 +111,6 @@ pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
     fallback_models_in(&catalog_remote::effective(), kind, provider)
 }
 
-/// The model catalog's name for `provider`'s `model`, including one no longer offered.
 pub fn catalog_label(kind: ProviderKind, provider: &str, model: &str) -> Option<String> {
     catalog_remote::effective()
         .label(catalog_kind(kind), provider, model)
@@ -125,9 +124,6 @@ fn catalog_kind(kind: ProviderKind) -> catalog_remote::Kind {
     }
 }
 
-/// `provider`'s models in the model catalog, or the built-in list when the catalog has none. A
-/// built-in model the catalog has retired is left out, so retiring the last one doesn't bring it
-/// back.
 fn fallback_models_in(
     catalog: &catalog_remote::Catalog,
     kind: ProviderKind,
@@ -187,8 +183,6 @@ fn fallback_models_in(
         .collect()
 }
 
-/// The models `provider` itself lists, or none when that fails. The picker shows the effective
-/// catalog's list in their place, so a cached failure never pins an older catalog.
 pub async fn fetch_models(
     kind: ProviderKind,
     provider: &str,
@@ -630,8 +624,6 @@ fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
                 .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none());
-            // Each test drives this shared client from its own Tokio runtime, and a pooled
-            // connection dies with the runtime that opened it.
             #[cfg(test)]
             let builder = builder.pool_max_idle_per_host(0);
             if loopback {
@@ -772,8 +764,6 @@ fn parse_lmstudio_models(
         native_entries = dedupe_entries(native_entries);
     }
 
-    // Treat a valid /v1/models catalog (even when empty) as authoritative so
-    // unloaded models from /api/v1/models are not offered when JIT loading is off.
     if let Some(body) = compat_body.filter(|body| openai_like_items(body).is_some()) {
         return parse_openai_like_models(body, Some(is_lmstudio_chat_item))
             .into_iter()
@@ -2003,7 +1993,6 @@ mod tests {
     async fn lmstudio_excludes_embeddings_and_keeps_untyped_openai_models() {
         assert!(!supports_live_models(ProviderKind::Llm, "azure_openai"));
 
-        // 1. Native /api/v1/models keeps llm entries and drops embeddings.
         let native_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v1/models"))
@@ -2032,7 +2021,6 @@ mod tests {
             }]
         );
 
-        // 2. A valid /api/v1/models response with only embeddings does not fall back to /v1/models.
         let embed_only_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v1/models"))
@@ -2062,7 +2050,6 @@ mod tests {
             .is_empty()
         );
 
-        // 3. When /api/v1/models is absent, /v1/models keeps untyped models and filters typed embeddings.
         let compat_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v1/models"))
@@ -2090,7 +2077,6 @@ mod tests {
             }]
         );
 
-        // 4. Custom loaded aliases from /v1/models are preserved while native-typed embeddings are excluded.
         let alias_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v1/models"))
@@ -2354,7 +2340,6 @@ mod tests {
         assert!(supports_live_models(ProviderKind::Llm, "custom"));
         assert!(!supports_live_models(ProviderKind::Stt, "custom"));
 
-        // 1. Keyed OpenAI-compatible gateway with path prefix and trailing slash.
         let keyed_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/openai/v1/models"))
@@ -2399,8 +2384,6 @@ mod tests {
             ]
         );
 
-        // 2. Keyless localhost gateway returning `{ "models": [...] }` (even with `"data": null`)
-        //    without sending an Authorization header.
         let keyless_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v1/models"))
@@ -2445,8 +2428,6 @@ mod tests {
             "keyless custom gateway requests must not send an Authorization header"
         );
 
-        // 3. Top-level array response (objects + strings), `/chat/completions` base normalization,
-        //    and filtering explicitly non-chat typed entries while keeping untyped aliases.
         let array_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v1/models"))
@@ -2488,7 +2469,6 @@ mod tests {
             ]
         );
 
-        // 4. Graceful empty fallback on 404, malformed JSON, empty shape, and public HTTP with key.
         let error_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/missing/models"))
@@ -2545,7 +2525,6 @@ mod tests {
         })
     }
 
-    /// A catalog whose Deepgram transcription default is `nova-3-general`.
     fn deepgram_catalog(models: Vec<Value>) -> catalog_remote::Catalog {
         serde_json::from_value(json!({
             "schema_version": 1,

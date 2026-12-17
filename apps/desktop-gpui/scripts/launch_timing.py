@@ -92,7 +92,6 @@ class Windows:
         ref = self.cf.CFDictionaryGetValue(dictionary, key)
         if not ref:
             return 0.0
-        # kCFNumberDoubleType; the value is exact for the integers and floats read here.
         self.cf.CFNumberGetValue(ref, 13, ctypes.byref(value))
         return value.value
 
@@ -120,7 +119,6 @@ class Windows:
 
     def visible(self) -> list[tuple[int, float]]:
         """Owner pid and area of each on-screen window in the normal layer."""
-        # kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
         windows = self.cg.CGWindowListCopyWindowInfo(1 | 16, 0)
         found = []
         if not windows:
@@ -189,7 +187,6 @@ def read_marks(path: Path) -> dict[str, int]:
     marks: dict[str, int] = {}
     if not path.is_file():
         return marks
-    # Whole lines only: the app may be appending the last one.
     for line in path.read_text(errors="replace").split("\n")[:-1]:
         if not line.startswith(MARK_PREFIX):
             continue
@@ -205,8 +202,6 @@ def wait_for_mark(launch: Launch, mark: str, deadline: float, window: bool) -> d
         marks = read_marks(launch.marks)
         if mark in marks:
             return marks
-        # Anarlog marks 'main' long before its window, so a window without marks is a build
-        # without the hook.
         if window and not marks:
             return marks
         if launch.exited():
@@ -254,7 +249,6 @@ def evict(paths: list[Path]) -> None:
             if not MACOS:
                 os.posix_fadvise(descriptor, 0, 0, os.POSIX_FADV_DONTNEED)
                 continue
-            # PROT_READ, MAP_SHARED, then msync(MS_INVALIDATE) as vmtouch -e does on macOS.
             address = libc.mmap(None, size, 0x1, 0x1, descriptor, 0)
             if address in (None, ctypes.c_void_p(-1).value):
                 continue
@@ -327,7 +321,6 @@ class Launch:
             if seen:
                 window, self.pid = seen
             elif not self.direct:
-                # No window before the deadline; still quit the instance 'open' started.
                 launched = self.windows.processes(executable(self.app)) - running
                 self.pid = min(launched, default=None)
         marks = (
@@ -358,7 +351,6 @@ class Launch:
             time.sleep(settle_s)
         pid = self.pid
         if MACOS and pid:
-            # Quits like Cmd-Q, so the app shuts its database down cleanly.
             subprocess.run(
                 [
                     "/usr/bin/osascript",
@@ -398,7 +390,6 @@ class Launch:
 def fixture(database: Path, notes: int) -> None:
     connection = sqlite3.connect(database)
     with connection:
-        # One transaction, so a failed seed leaves no partial library.
         connection.executescript(
             f"""
             BEGIN;
@@ -499,11 +490,9 @@ def main() -> int:
             database = profile / "library.sqlite"
             if database.exists():
                 parser.error(f"{database} already exists; seed a new profile")
-            # A new profile opens onboarding instead of the note list.
             launch.start(until="library_loaded")
             launch.quit(settle_s=3)
             fixture(database, options.notes)
-            # Lets the app catch up on the new notes (search index) before timed runs.
             launch.start()
             launch.quit(settle_s=20)
             print(f"seeded {profile} with {options.notes} notes")

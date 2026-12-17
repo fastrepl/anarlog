@@ -124,9 +124,7 @@ export const finishAccountIdentity = createServerFn({ method: "POST" })
       pending = pendingSchema.parse(
         JSON.parse(getCookie(cookieName) ?? "null"),
       );
-    } catch {
-      /* Missing or expired requests must never exchange a code. */
-    }
+    } catch {}
 
     const supabase = getSupabaseServerClient();
     try {
@@ -136,7 +134,6 @@ export const finishAccountIdentity = createServerFn({ method: "POST" })
         now: Date.now(),
         getUser: async () => (await supabase.auth.getUser()).data.user,
         exchange: async (code) => {
-          // Check the returned account before allowing the exchange to replace browser cookies.
           const result =
             await getSupabaseDesktopFlowClient().auth.exchangeCodeForSession(
               code,

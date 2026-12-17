@@ -36,7 +36,6 @@ fn build_listen_params(params: &QueryParams) -> ListenParams {
     })
 }
 
-/// One task-protocol session per upstream: `[mic, spk]`. Split mode uses both; single mode uses `[0]`.
 type DashScopeStreamingSessions = [DashScopeStreamingAdapter; 2];
 
 fn dashscope_streaming_sessions(

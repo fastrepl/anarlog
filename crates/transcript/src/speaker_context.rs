@@ -6,7 +6,6 @@ use crate::{ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, Se
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerContext {
     pub intervals: Vec<SpeakerContextInterval>,
-    /// Platform evidence per capture of this session. Malformed entries are dropped on read.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         default,
@@ -35,9 +34,7 @@ pub enum SpeakerResolutionReason {
     VirtualMeetingMicrophone,
     SoleRemoteParticipant,
     OneOnOneTitle,
-    /// The meeting app showed this participant speaking over most of the voice.
     MeetingActiveSpeaker,
-    /// The meeting app's roster showed exactly one other person while the voice spoke.
     MeetingOneOnOne,
 }
 
@@ -68,8 +65,6 @@ pub fn segment_options_for_assignments(
 }
 
 impl SpeakerContext {
-    /// A stored `speaker_context` value, keeping what is valid: malformed or empty intervals and
-    /// malformed meeting evidence are dropped instead of failing the whole context.
     pub fn from_stored_value(value: &serde_json::Value) -> Self {
         let intervals = value
             .get("intervals")
@@ -95,9 +90,6 @@ impl SpeakerContext {
         self.intervals.is_empty() && self.meetings.is_empty()
     }
 
-    /// Whether an unassigned microphone word spoken over `start_ms..end_ms` (epoch ms) is the
-    /// owner's under the interval rules [`Self::label_segments`] applies, taking it to be the
-    /// microphone's only voice: words live captions show before any diarization is stored.
     pub fn owner_microphone_at(&self, start_ms: i64, end_ms: i64) -> bool {
         self.intervals.is_empty()
             || self
@@ -118,10 +110,6 @@ impl SpeakerContext {
         self.isolated_run_at(start_ms, end_ms)
     }
 
-    // Call-evidence changes split context intervals even while `mic_isolated`
-    // stays true on both sides, so adjacent isolated intervals form one
-    // verified isolated period; a word straddling that seam still belongs to
-    // the run's first interval.
     fn isolated_run_at(&self, start_ms: i64, end_ms: i64) -> Option<usize> {
         let mut run: Option<(usize, i64, i64)> = None;
         for (index, interval) in self.intervals.iter().enumerate() {
@@ -150,9 +138,6 @@ impl SpeakerContext {
         segments: &[RenderedTranscriptSegment],
         started_at: i64,
     ) -> Vec<HashMap<Option<i32>, usize>> {
-        // Mic words per diarization voice per interval. Remote voices are not counted: diarization
-        // indices restart with every stream refresh, so their number says nothing about how
-        // many people are on the far end of a call.
         let mut local_voices = vec![HashMap::<Option<i32>, usize>::new(); self.intervals.len()];
         for segment in segments {
             if segment.key.channel != ChannelProfile::DirectMic {
@@ -172,9 +157,6 @@ impl SpeakerContext {
         local_voices
     }
 
-    /// Labels unassigned `DirectMic` turns with `default_label` when no `self_human_id` is
-    /// configured, using the exact same interval and dominant-voice eligibility rules as
-    /// `label_segments`.
     pub fn label_unnamed_direct_mic(
         &self,
         segments: Vec<RenderedTranscriptSegment>,
@@ -251,8 +233,6 @@ impl SpeakerContext {
         (result, labeled_any)
     }
 
-    /// `transcript_starts` are the epoch-ms starts of every transcript in the render; a later one
-    /// bounds a capture whose evidence never closed, so it cannot name the next recording.
     pub fn label_segments(
         &self,
         segments: Vec<RenderedTranscriptSegment>,
@@ -266,7 +246,6 @@ impl SpeakerContext {
 
         let mut result = Vec::new();
         for segment in segments {
-            // Context boundaries only affect inferred names, not explicit assignments.
             if segment.key.speaker_human_id.is_some() {
                 result.push(RenderedTranscriptSegment {
                     provisional_speaker: None,
@@ -282,8 +261,6 @@ impl SpeakerContext {
                     started_at.saturating_add(word.end_ms),
                 );
                 let mut meeting = meetings.label(&segment.key, word);
-                // An observed group call only matters where a calendar guess could apply; keep it
-                // from splitting turns elsewhere.
                 meeting.group_call &= meeting.name.is_none()
                     && interval.is_some_and(|index| {
                         self.intervals[index].active_call || self.intervals[index].calendar_call
@@ -336,25 +313,65 @@ impl SpeakerContext {
             }
         }
 
-        // Provisional names do not consume anonymous speaker numbers or become identity hints.
-        let mut unknown = std::collections::HashMap::new();
-        for segment in &mut result {
-            if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
-                let next = unknown.len() + 1;
-                let number = unknown
-                    .entry((segment.key.channel, segment.key.speaker_index))
-                    .or_insert(next);
-                segment.speaker_label = format!("Speaker {number}");
-            }
-        }
+        renumber_unknown_speakers(&mut result);
         result
     }
 }
 
-/// A later transcript within this of a capture's start is that capture's own transcript.
+pub fn label_separated_owner_microphone(
+    segments: &mut [RenderedTranscriptSegment],
+    context: Option<&SpeakerContext>,
+    self_human_id: Option<&str>,
+    humans: &[RenderTranscriptHuman],
+) {
+    if context.is_some_and(|context| !context.intervals.is_empty())
+        || !segments
+            .iter()
+            .any(|segment| segment.key.channel == ChannelProfile::RemoteParty)
+    {
+        return;
+    }
+    let self_human_id = self_human_id.map(str::trim).filter(|id| !id.is_empty());
+    let name = self_human_id
+        .and_then(|id| humans.iter().find(|human| human.human_id == id))
+        .map(|human| human.name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("You");
+    let mut labeled_any = false;
+    for segment in segments.iter_mut() {
+        if segment.key.channel == ChannelProfile::DirectMic
+            && segment.key.speaker_human_id.is_none()
+            && segment.provisional_speaker.is_none()
+        {
+            segment.speaker_label = name.to_owned();
+            segment.provisional_speaker = Some(ProvisionalSpeakerLabel {
+                name: name.to_owned(),
+                human_id: self_human_id.map(str::to_owned),
+                reason: SpeakerResolutionReason::PersonalMicrophone,
+            });
+            labeled_any = true;
+        }
+    }
+    if labeled_any {
+        renumber_unknown_speakers(segments);
+    }
+}
+
+fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
+    let mut unknown = HashMap::new();
+    for segment in segments {
+        if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
+            let next = unknown.len() + 1;
+            let number = unknown
+                .entry((segment.key.channel, segment.key.speaker_index))
+                .or_insert(next);
+            segment.speaker_label = format!("Speaker {number}");
+        }
+    }
+}
+
 const CAPTURE_START_TOLERANCE_MS: i64 = 1_000;
 
-/// The meeting-evidence names of one render's remote voices.
 struct MeetingNames<'a> {
     meetings: &'a [MeetingSpeakerEvidence],
     transcript_starts: &'a [i64],
@@ -362,7 +379,6 @@ struct MeetingNames<'a> {
     names: Vec<HashMap<VoiceKey, NamedVoice>>,
 }
 
-/// What meeting evidence says about one remote word.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct MeetingLabel {
     name: Option<NamedVoice>,
@@ -408,8 +424,6 @@ impl<'a> MeetingNames<'a> {
         names
     }
 
-    /// The capture `word` was recorded in, with its capture time: the latest capture started by
-    /// then that had neither ended nor been followed by another transcript. Ties name nobody.
     fn capture_of(&self, word: &SegmentWord) -> Option<(usize, i64)> {
         let at = self.started_at.saturating_add(word.start_ms);
         let mut best: Option<usize> = None;
@@ -459,8 +473,6 @@ fn is_unassigned_remote(key: &crate::SegmentKey) -> bool {
 }
 
 impl MeetingLabel {
-    /// Meeting evidence outranks calendar guesses; explicit assignments never reach here. A sole
-    /// invitee the app names the same keeps the invitee's provisional link.
     fn resolve(
         &self,
         inferred: Option<ProvisionalSpeakerLabel>,
@@ -483,7 +495,6 @@ impl MeetingLabel {
                     },
                 },
             }),
-            // The app shows more people than a calendar 1:1 guess allows.
             None if self.group_call => inferred.filter(|label| {
                 !matches!(
                     label.reason,
@@ -496,15 +507,12 @@ impl MeetingLabel {
     }
 }
 
-// A room mic on a call also catches nearby chatter and diarization splits of the owner's own
-// voice, so the voice carrying at least this share of the interval's mic words is the owner.
 const OWNER_VOICE_SHARE_PERCENT: usize = 80;
 
 fn is_owner_voice(voices: &HashMap<Option<i32>, usize>, speaker_index: Option<i32>) -> bool {
     if voices.len() <= 1 {
         return true;
     }
-    // Unindexed words carry no voice identity once diarized voices are present.
     if speaker_index.is_none() {
         return false;
     }
@@ -521,8 +529,6 @@ fn resolve_direct_mic_reason(
     if context.shared_microphone {
         return None;
     }
-    // A headset only hears its wearer however diarization splits the voice; a room microphone
-    // on a call is the owner only for the voice that dominates it.
     if context.mic_isolated == Some(true) {
         return Some(SpeakerResolutionReason::PersonalMicrophone);
     }
@@ -556,8 +562,6 @@ fn resolve_speaker(
                 reason,
             })
         }
-        // The far end of a call is whoever else was invited, regardless of how many voices
-        // diarization reports for it.
         ChannelProfile::RemoteParty if virtual_call => {
             let remotes = context
                 .participants
@@ -608,7 +612,6 @@ pub fn remote_name_from_title(title: &str, self_names: &[String]) -> Option<Stri
             .map(str::trim)
             .collect::<Vec<_>>()
     } else {
-        // Unseparated Korean first-name pairs are common; arbitrary multi-word titles are not names.
         let words = title.split_whitespace().collect::<Vec<_>>();
         if words.len() != 2
             || !words.iter().all(|word| {

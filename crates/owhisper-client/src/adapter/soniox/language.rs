@@ -1,6 +1,5 @@
 use crate::adapter::{LanguageQuality, LanguageSupport};
 
-// https://soniox.com/docs/stt/concepts/supported-languages
 pub(super) const SUPPORTED_LANGUAGES: &[&str] = &[
     "af", "sq", "ar", "az", "eu", "be", "bn", "bs", "bg", "ca", "zh", "hr", "cs", "da", "nl", "en",
     "et", "fi", "fr", "gl", "de", "el", "gu", "he", "hi", "hu", "id", "it", "ja", "kn", "kk", "ko",
@@ -24,8 +23,6 @@ const MODERATE_LANGS: &[&str] = &[
     "et", "ta", "cs", "ms", "pa", "lv", "fi", "eu", "ca", "ml", "tl", "kn", "fa", "gl",
 ];
 
-// Soniox refuses a whole request over one code it doesn't know, so only codes it supports are
-// hinted.
 pub(super) fn language_hints(languages: &[anlg_language::Language]) -> Vec<String> {
     languages
         .iter()

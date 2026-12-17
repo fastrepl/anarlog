@@ -89,8 +89,6 @@ const SharedReadAttachmentsContext = createContext<{
   resolve: SharedAttachmentResolver | null;
 }>({ attachments: new Map(), excluded: new Set(), resolve: null });
 
-// Tailwind's xl breakpoint — the width from which the comment rail (and its
-// draft composer) is visible.
 const RAIL_MEDIA_QUERY = "(min-width: 80rem)";
 
 function subscribeRailMedia(onChange: () => void) {
@@ -118,7 +116,6 @@ export function SharedNoteReadSurface({
   snapshot,
 }: {
   canCompose: boolean;
-  /** When set, the surface is editable and bound to the live document. */
   collaboration?: NoteCollaboration;
   excludedAttachmentIds?: readonly string[];
   manageAccess: boolean;
@@ -180,8 +177,6 @@ export function SharedNoteReadSurface({
     () => withoutDuplicateLeadingTitle(snapshot.body, snapshot.title),
     [snapshot],
   );
-  // The editor silently falls back to an empty document for content the
-  // schema rejects, so anything unparsable keeps the static renderer.
   const editorBodyIsValid = useMemo(() => {
     try {
       schema.nodeFromJSON(body).check();
@@ -258,8 +253,6 @@ export function SharedNoteReadSurface({
     [scheduleLayoutMeasure],
   );
 
-  // External sync: anchor highlights live in the ProseMirror plugin, so
-  // resolved ranges are pushed into the view whenever comments change.
   useEffect(() => {
     if (!view) return;
     const anchored = resolveSharedNoteCommentRanges(
@@ -291,8 +284,6 @@ export function SharedNoteReadSurface({
         setSelectionRect(null);
         return;
       }
-      // Only offer the pill for selections a draft can actually anchor to;
-      // startDraft silently no-ops when anchor capture fails.
       const anchorable =
         !event.empty &&
         captureCommentAnchor(
@@ -329,8 +320,6 @@ export function SharedNoteReadSurface({
     if (!captured) return;
     const top =
       currentView.coordsAtPos(from).top - container.getBoundingClientRect().top;
-    // A previous draft's failed submit must not surface its error in the
-    // composer of this new draft.
     createMutation.reset();
     setSelectionRect(null);
     setActiveCommentId(null);
@@ -344,8 +333,6 @@ export function SharedNoteReadSurface({
     createMutation.mutate(
       { anchor: fromCaptured(submitted.anchor), body: commentBody },
       {
-        // Only clear the draft this submit belongs to; a draft opened after
-        // a resize-triggered cleanup must survive the earlier completion.
         onSuccess: () =>
           setDraft((current) => (current === submitted ? null : current)),
       },

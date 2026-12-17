@@ -1,7 +1,3 @@
-//! On-device Whisper: whisper.cpp models downloaded in Manage local models, or a `.bin` file the
-//! user picks (1.4's BYO-model), transcribed after recording by an in-process whisper.cpp
-//! server. Intel Macs don't include the engine.
-
 use std::{
     fs::File,
     io::Read,
@@ -13,7 +9,6 @@ use desktop_runtime::Result;
 
 use super::failure;
 
-/// The downloadable models, from `models.anarlog.so` like 1.x.
 pub const MODELS: [WhisperModel; 7] = [
     WhisperModel::QuantizedTiny,
     WhisperModel::QuantizedTinyEn,
@@ -24,12 +19,10 @@ pub const MODELS: [WhisperModel; 7] = [
     WhisperModel::QuantizedLargeTurbo,
 ];
 
-/// Why whisper.cpp can't run on this computer, if it can't.
 pub fn unavailable() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return Some("Requires Apple Silicon.");
     }
-    // The engine is built for x86-64-v3 (AVX2, FMA, F16C) rather than the build machine's CPU.
     #[cfg(target_arch = "x86_64")]
     if !(std::is_x86_feature_detected!("avx2")
         && std::is_x86_feature_detected!("fma")
@@ -50,8 +43,6 @@ pub struct ModelFile {
     pub size_bytes: u64,
 }
 
-/// Shipping's `inspect_custom_model_path`: an absolute path to a whisper.cpp `.bin` file,
-/// canonicalized. transcribe.cpp GGUF models are recognized and refused.
 pub fn inspect(path: &Path) -> Result<ModelFile> {
     let invalid = |reason: &str| failure(format!("Invalid local transcription model: {reason}"));
     if !path.is_absolute() {
@@ -101,9 +92,6 @@ pub fn inspect(path: &Path) -> Result<ModelFile> {
     })
 }
 
-/// A whisper.cpp server per model file, started on first use. Choosing another file keeps the
-/// earlier file's server, so a batch that already resolved its URL can still reach it; an idle
-/// server holds no model.
 #[derive(Default)]
 pub struct Engine {
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
@@ -111,7 +99,6 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Checks `path` and returns the base URL of a whisper.cpp server for it.
     pub async fn start(&self, path: &Path) -> Result<String> {
         if let Some(reason) = unavailable() {
             return Err(failure(format!(
@@ -139,7 +126,6 @@ impl Engine {
         .await
     }
 
-    /// `load` checks that whisper.cpp can load the file before its server starts.
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     async fn serve_loadable(
         &self,

@@ -20,8 +20,6 @@ from a11y import Driver  # noqa: E402
 
 
 def wait_for_welcome(app, timeout=90):
-    # The tree changes while the window first lays out, so a walk can hit a removed node or miss
-    # the heading until it is laid out.
     driver = Driver(app.pid)
     deadline = time.monotonic() + timeout
     while True:

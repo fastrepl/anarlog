@@ -1,8 +1,5 @@
 use crate::adapter::{LanguageQuality, LanguageSupport};
 
-// https://elevenlabs.io/docs/overview/capabilities/speech-to-text
-// Accepts both ISO 639-1 (2-letter) and ISO 639-3 (3-letter) codes
-
 pub(super) const EXCELLENT_LANGS: &[&str] = &[
     "be", "bs", "bg", "ca", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "gl", "de", "el", "hu",
     "is", "id", "it", "ja", "kn", "lv", "mk", "ms", "ml", "no", "pl", "pt", "ro", "ru", "sk", "es",

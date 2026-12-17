@@ -243,10 +243,6 @@ async fn claim_cloudsync_workspace_in_transaction(
     Ok(())
 }
 
-/// Signing in binds the device before anything syncs, so a binding whose account
-/// never left rows behind is vestigial: releasing it lets the next account take
-/// over without touching anyone's data. Once the bound account owns local or
-/// replica rows, the device belongs to it and other accounts are rejected.
 async fn release_vestigial_binding(
     transaction: &mut Transaction<'_, Sqlite>,
     binding: CloudsyncWorkspaceBinding,
@@ -262,9 +258,6 @@ async fn release_vestigial_binding(
         return Err(CloudsyncWorkspaceError::AccountMismatch);
     }
 
-    // A claimed binding uses the account id as the local workspace id. Starting
-    // from a fresh id keeps the claim from treating the previous account as a
-    // local identity to merge into the next one.
     let workspace_id = if binding.workspace_id == bound_account_user_id {
         uuid::Uuid::new_v4().to_string()
     } else {
@@ -299,9 +292,6 @@ async fn workspace_owns_local_rows(
     Ok(false)
 }
 
-/// Claiming or connecting this library uploads its rows to the given account, so
-/// neither may happen while it holds rows that another account created or synced.
-/// Rows owned by no account, or by an unclaimed binding's local id, may move.
 pub async fn local_library_holds_other_account_rows(
     pool: &SqlitePool,
     account_user_id: &str,

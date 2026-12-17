@@ -1,9 +1,6 @@
 use crate::{Error, ISO639, Language};
 use anlg_whisper::Language as WL;
 
-// Single source of truth for Whisper language support: both conversion
-// directions and `whisper_multilingual()` derive from this table.
-// ISO 639-1 `jv` intentionally maps to Whisper's legacy `jw` code.
 pub(crate) const WHISPER_LANGUAGES: &[(ISO639, WL)] = &[
     (ISO639::Af, WL::Af),
     (ISO639::Am, WL::Am),

@@ -152,7 +152,6 @@ pub fn test_audio_stream_with_rate(
 + 'static {
     use anlg_audio_utils::AudioFormatExt;
 
-    // chunk_samples should be proportional to sample_rate to maintain 100ms chunks
     let chunk_samples = (sample_rate / 10) as usize;
 
     let audio = rodio::Decoder::new(std::io::BufReader::new(

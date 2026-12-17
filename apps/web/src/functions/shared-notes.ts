@@ -362,8 +362,6 @@ export const requestSharedNoteAccess = createServerFn({ method: "POST" })
     try {
       const requested = requestSessionAccessRowSchema.parse(rows[0]);
       const result = await loadMySharedNoteAccessRequest(data.shareId);
-      // An existing pending request is reused as-is, so compare against what
-      // the database returned rather than the capability we asked for.
       if (
         result.status !== "ready" ||
         result.request?.requestId !== requested.request_id ||

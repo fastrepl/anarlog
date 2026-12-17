@@ -1,6 +1,3 @@
-//! Editor and open-note SVGs, served to GPUI under `editor/<Name>.svg`. Hugeicons come from
-//! `export-icons.mjs`; `TaskCheck`, `TranscriptAudioIcon` and the `*Logo` marks are not.
-
 const ICONS: &[(&str, &[u8])] = &[
     (
         "AlertCircleIcon",

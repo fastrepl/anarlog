@@ -7,9 +7,6 @@ mod words;
 
 use super::LanguageSupport;
 
-// Soniox deprecated v5 and scheduled removal on 2026-12-15; v4 was removed on
-// 2026-06-30, and v3 and the preview ids were removed earlier. Every legacy id
-// is sent as v6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::AsRefStr)]
 pub enum SonioxModel {
     #[default]

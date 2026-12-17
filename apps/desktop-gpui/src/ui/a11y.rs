@@ -1,11 +1,3 @@
-//! Roles, names and states for screen readers: the native counterpart of shipping's DOM
-//! semantics (`<button>`, `aria-label`, Radix menus, dialogs, tabs and switches).
-//!
-//! GPUI hands AccessKit one node per element that has both an `.id(...)` and a role; plain
-//! text children are not nodes, so every control names itself here, from shipping's
-//! `aria-label` or its visible text. Nodes without a role are skipped and their children
-//! join the nearest ancestor that has one, so tree order is visual (DOM) order.
-
 use std::collections::HashSet;
 
 use gpui::{
@@ -20,9 +12,6 @@ struct BlockedWindows {
 
 impl Global for BlockedWindows {}
 
-/// Marks a window's content as input-blocked for accessibility action listeners (writer pauses,
-/// shutdown drain, and detached-window close/quit). Toasts use standard pointer `on_click`
-/// outside the occluded content scope so the quit escape hatch remains operable.
 pub fn set_window_input_blocked(window: AnyWindowHandle, blocked: bool, cx: &mut App) {
     if !cx.has_global::<BlockedWindows>() {
         if !blocked {
@@ -44,17 +33,14 @@ pub fn is_window_input_blocked(window: &Window, cx: &App) -> bool {
 }
 
 pub trait Accessible: StatefulInteractiveElement {
-    /// A `<button>`, named by its visible text or shipping's `aria-label`.
     fn a11y_button(self, label: impl Into<SharedString>) -> Self {
         self.role(Role::Button).aria_label(label)
     }
 
-    /// A link that leaves the app or opens a page.
     fn a11y_link(self, label: impl Into<SharedString>) -> Self {
         self.role(Role::Link).aria_label(label)
     }
 
-    /// Radix `Switch` (`role="switch"`).
     fn a11y_switch(self, label: impl Into<SharedString>, on: bool) -> Self {
         self.role(Role::Switch)
             .aria_label(label)
@@ -67,7 +53,6 @@ pub trait Accessible: StatefulInteractiveElement {
             .aria_toggled(toggled(checked))
     }
 
-    /// One choice of a segmented control or radio group.
     fn a11y_radio(self, label: impl Into<SharedString>, checked: bool) -> Self {
         self.role(Role::RadioButton)
             .aria_label(label)
@@ -84,49 +69,40 @@ pub trait Accessible: StatefulInteractiveElement {
         self.role(Role::MenuItem).aria_label(label)
     }
 
-    /// A menu item that shows a check (sort order, grouping, filters).
     fn a11y_menu_check(self, label: impl Into<SharedString>, checked: bool) -> Self {
         self.role(Role::MenuItemCheckBox)
             .aria_label(label)
             .aria_toggled(toggled(checked))
     }
 
-    /// One choice of a menu's radio group (sort order, grouping).
     fn a11y_menu_radio(self, label: impl Into<SharedString>, checked: bool) -> Self {
         self.role(Role::MenuItemRadio)
             .aria_label(label)
             .aria_toggled(toggled(checked))
     }
 
-    /// A row of a navigable list (timeline, contacts, templates, settings): a button
-    /// that reports whether it is the open one.
     fn a11y_row(self, label: impl Into<SharedString>, selected: bool) -> Self {
         self.role(Role::Button)
             .aria_label(label)
             .aria_selected(selected)
     }
 
-    /// An option of a listbox or picker; selection follows the keyboard highlight.
     fn a11y_option(self, label: impl Into<SharedString>, selected: bool) -> Self {
         self.role(Role::ListBoxOption)
             .aria_label(label)
             .aria_selected(selected)
     }
 
-    /// A named container: list, menu, tab list, toolbar, navigation or region.
     fn a11y_group(self, role: Role, label: impl Into<SharedString>) -> Self {
         self.role(role).aria_label(label)
     }
 
-    /// A modal dialog named by its title (Radix `Dialog`, `aria-modal`).
     fn a11y_dialog(self, label: impl Into<SharedString>) -> Self {
         self.role(Role::Dialog)
             .aria_label(label)
             .a11y_synthetic_children(|builder| builder.parent_node().set_modal())
     }
 
-    /// A modal dialog named by `label` with its BCP 47 language tag and text direction applied in
-    /// the same synthetic-children hook so neither overwrites the other.
     fn a11y_dialog_language(self, label: impl Into<SharedString>, locale: &'static str) -> Self {
         let locale = crate::i18n::resolve_display_locale(locale);
         self.role(Role::Dialog)
@@ -142,12 +118,10 @@ pub trait Accessible: StatefulInteractiveElement {
         self.role(Role::Heading).aria_label(label).aria_level(level)
     }
 
-    /// Static text a screen reader should reach (labels, descriptions, empty states).
     fn a11y_text(self, text: impl Into<SharedString>) -> Self {
         self.role(Role::Label).aria_value(text)
     }
 
-    /// A live region: toasts and inline errors are read without moving focus.
     fn a11y_status(self, text: impl Into<SharedString>, assertive: bool) -> Self {
         let live = if assertive {
             accesskit::Live::Assertive
@@ -159,8 +133,6 @@ pub trait Accessible: StatefulInteractiveElement {
             .a11y_synthetic_children(move |builder| builder.parent_node().set_live(live))
     }
 
-    /// A live region with its BCP 47 language tag and text direction applied in the same
-    /// synthetic-children hook so neither overwrites the other.
     fn a11y_status_language(
         self,
         text: impl Into<SharedString>,
@@ -182,8 +154,6 @@ pub trait Accessible: StatefulInteractiveElement {
             })
     }
 
-    /// The screen reader's press for a control that acts on mouse down: GPUI only wires
-    /// `on_click` to AccessKit's click action.
     fn a11y_press<T: 'static>(
         self,
         cx: &gpui::Context<T>,
@@ -198,15 +168,10 @@ pub trait Accessible: StatefulInteractiveElement {
         })
     }
 
-    /// Advertises the screen reader's press on a control whose handler is `on_mouse_down`:
-    /// GPUI answers an unclaimed press with a pointer press at the control's center.
     fn a11y_pointer_press(self) -> Self {
         self.on_click(|_, _, _| {})
     }
 
-    /// GPUI's element API has no disabled state, so it is set on the element's own node.
-    /// This takes the element's synthetic-children slot; use `a11y_disabled_language` when pairing
-    /// with a language override.
     fn a11y_disabled(self, disabled: bool) -> Self {
         if disabled {
             self.a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
@@ -215,8 +180,6 @@ pub trait Accessible: StatefulInteractiveElement {
         }
     }
 
-    /// Sets both disabled state and AccessKit BCP 47 language/text direction in a single
-    /// synthetic-children hook so neither overwrites the other.
     fn a11y_disabled_language(self, disabled: bool, locale: &'static str) -> Self {
         let locale = crate::i18n::resolve_display_locale(locale);
         self.a11y_synthetic_children(move |builder| {
@@ -228,9 +191,6 @@ pub trait Accessible: StatefulInteractiveElement {
         })
     }
 
-    /// Sets the AccessKit BCP 47 language and text direction on this element's own node.
-    /// This takes the element's synthetic-children slot; use `a11y_disabled_language`,
-    /// `a11y_dialog_language`, or `a11y_status_language` when pairing with those hooks.
     fn a11y_language(self, locale: &'static str) -> Self {
         let locale = crate::i18n::resolve_display_locale(locale);
         self.a11y_synthetic_children(move |builder| {
@@ -347,10 +307,6 @@ impl A11yTreeSink for TestA11ySink {
     }
 }
 
-/// Text runs for a custom-painted field, so a screen reader can read it and move by
-/// character, word and line with the caret. One run per source line (AccessKit counts at
-/// most 255 characters per run, so longer lines continue in linked runs). `selection` is a
-/// byte range into `text`, anchor first.
 pub fn text_runs(
     builder: &mut gpui::A11ySubtreeBuilder,
     text: &str,
@@ -358,10 +314,8 @@ pub fn text_runs(
 ) {
     use unicode_segmentation::UnicodeSegmentation;
 
-    // (id, node, first byte, byte length of each character)
     let mut runs: Vec<(accesskit::NodeId, accesskit::Node, usize, Vec<usize>)> = Vec::new();
     let mut line_start = 0;
-    // An empty field, or one ending in a newline, still has a line for the caret.
     let trailing = (text.is_empty() || text.ends_with('\n')).then_some("");
     for line in text.split_inclusive('\n').chain(trailing) {
         let graphemes = line.grapheme_indices(true).collect::<Vec<_>>();

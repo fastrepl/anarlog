@@ -1,13 +1,9 @@
-//! The on-device batch engines behind the transcription engine contract in `transcribe-core`.
-//! The batch pipeline doesn't route through these yet; the conformance checks do.
-
 use anlg_transcribe_core::{Engine, EngineError, Timing, Window, WindowText};
 
 use super::local::{
     SoniqoChunkStrategy, soniqo_chunk_strategy, soniqo_language_hint, transcribe_soniqo_samples,
 };
 
-/// Speech-aware Soniqo models get the same 25 s ceiling as other speech chunks.
 const SONIQO_SPEECH_AWARE_MAX_WINDOW_SAMPLES: usize =
     anlg_transcribe_core::TARGET_SAMPLE_RATE as usize * 25;
 
@@ -74,7 +70,6 @@ impl Engine for AppleSpeechEngine {
         "apple/speech"
     }
 
-    /// SpeechAnalyzer takes a whole channel; the batch path hands it one.
     fn max_window_samples(&self) -> usize {
         usize::MAX
     }

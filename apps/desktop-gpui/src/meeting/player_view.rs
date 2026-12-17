@@ -1,7 +1,3 @@
-//! Shipping's audio player `Timeline` (`audio-player/timeline.tsx`): play/pause, elapsed and
-//! total time, the Pro playback-rate menu, the split-channel WaveSurfer waveform, and the
-//! right-click menu (Play / Pause / Resume / Stop, Delete recording).
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -23,7 +19,6 @@ use crate::{
 const BAR_WIDTH: f32 = 3.;
 const BAR_GAP: f32 = 2.;
 const HEIGHT: f32 = 24.;
-/// WaveSurfer `splitChannels` colors: (wave, progress) per channel, drawn overlaid.
 const CHANNELS: [(u32, u32); 2] = [(0xe8d5d5, 0xc9a3a3), (0xd5dde8, 0xa3b3c9)];
 
 pub struct PlayerView {
@@ -34,9 +29,7 @@ pub struct PlayerView {
     dragging: bool,
     rates_open: bool,
     rate_button_hovered: bool,
-    /// The right-click menu, at its window position.
     menu: Option<Point<Pixels>>,
-    /// The note whose recording this is, for Delete recording.
     recording: Option<(RuntimeHandle, SessionId)>,
     _poll: Task<()>,
 }
@@ -49,8 +42,6 @@ enum MenuAction {
     Delete,
 }
 
-/// Shipping's timeline menu: the transport action for the current state, Stop unless already
-/// stopped, then Delete recording.
 fn menu_items(state: State) -> Vec<Option<(MenuAction, &'static str)>> {
     let mut items = vec![Some(match state {
         State::Paused => (MenuAction::Play, "Resume"),
@@ -123,16 +114,75 @@ impl PlayerView {
         cx.notify();
     }
 
+    fn menu_rows(
+        &self,
+        cx: &mut gpui::App,
+    ) -> Vec<Option<(MenuAction, crate::i18n::LocalizedText, bool)>> {
+        let deleting = self
+            .recording
+            .as_ref()
+            .is_none_or(|(_, session)| Uploads::global(cx).read(cx).deleting(session));
+        let state = self.snapshot.state();
+        menu_items(state)
+            .into_iter()
+            .map(|item| {
+                item.map(|(action, label)| {
+                    let localized = match action {
+                        MenuAction::Play if state == State::Paused => {
+                            crate::i18n::t_resolved("Resume", cx)
+                        }
+                        MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
+                        MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
+                        _ => crate::i18n::LocalizedText::english(label),
+                    };
+                    (
+                        action,
+                        localized,
+                        matches!(action, MenuAction::Delete) && deleting,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let (mut items, mut actions, mut separator) = (Vec::new(), Vec::new(), false);
+        for row in self.menu_rows(cx) {
+            let Some((action, label, disabled)) = row else {
+                separator = true;
+                continue;
+            };
+            let item = resource_list::MenuItem::new(label.text).disabled(disabled);
+            items.push(if separator {
+                item.after_separator()
+            } else {
+                item
+            });
+            actions.push(action);
+            separator = false;
+        }
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some(action) = actions.get(index) {
+                    this.menu_action(*action, cx);
+                }
+            },
+        ) {
+            self.menu = Some(position);
+        }
+        cx.notify();
+    }
+
     fn context_menu(
         &self,
         position: Point<Pixels>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let deleting = self
-            .recording
-            .as_ref()
-            .is_none_or(|(_, session)| Uploads::global(cx).read(cx).deleting(session));
         gpui::deferred(
             gpui::anchored().position(position).snap_to_window().child(
                 resource_list::context_menu(colors)
@@ -143,61 +193,48 @@ impl PlayerView {
                         this.menu = None;
                         cx.notify();
                     }))
-                    .children({
-                        let state = self.snapshot.state();
-                        menu_items(state)
-                            .into_iter()
-                            .enumerate()
-                            .map(move |(index, item)| {
-                                let Some((action, label)) = item else {
-                                    return div()
-                                        .id(("timeline-menu-separator", index))
-                                        .mx(px(-4.))
-                                        .my_1()
-                                        .h(px(1.))
-                                        .bg(colors.muted)
-                                        .into_any_element();
-                                };
-                                let localized = match action {
-                                    MenuAction::Play if state == State::Paused => {
-                                        crate::i18n::t_resolved("Resume", cx)
-                                    }
-                                    MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
-                                    MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
-                                    _ => crate::i18n::LocalizedText::english(label),
-                                };
-                                let disabled = matches!(action, MenuAction::Delete) && deleting;
-                                crate::i18n::locale_scope(
-                                    ("timeline-menu-locale", index),
-                                    localized.locale,
-                                    div()
-                                        .id(("timeline-menu", index))
-                                        .a11y_menu_item(localized.text)
-                                        .a11y_disabled(disabled)
-                                        .h(px(30.))
-                                        .px_3()
-                                        .rounded(radius::FULL)
-                                        .flex()
-                                        .items_center()
-                                        .text_sm()
-                                        .text_color(colors.foreground)
-                                        .when_else(
-                                            disabled,
-                                            |item| item.opacity(0.5),
-                                            |item| {
-                                                item.cursor_pointer()
-                                                    .hover(move |style| style.bg(colors.accent))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.menu_action(action, cx);
-                                                    }))
-                                            },
-                                        )
-                                        .child(localized.text),
-                                )
-                                .into_any_element()
-                            })
-                    }),
+                    .children(self.menu_rows(cx).into_iter().enumerate().map(
+                        move |(index, row)| {
+                            let Some((action, localized, disabled)) = row else {
+                                return div()
+                                    .id(("timeline-menu-separator", index))
+                                    .mx(px(-4.))
+                                    .my_1()
+                                    .h(px(1.))
+                                    .bg(colors.muted)
+                                    .into_any_element();
+                            };
+                            crate::i18n::locale_scope(
+                                ("timeline-menu-locale", index),
+                                localized.locale,
+                                div()
+                                    .id(("timeline-menu", index))
+                                    .a11y_menu_item(localized.text)
+                                    .a11y_disabled(disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(radius::FULL)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(colors.foreground)
+                                    .when_else(
+                                        disabled,
+                                        |item| item.opacity(0.5),
+                                        |item| {
+                                            item.cursor_pointer()
+                                                .hover(move |style| style.bg(colors.accent))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.menu_action(action, cx);
+                                                }))
+                                        },
+                                    )
+                                    .child(localized.text),
+                            )
+                            .into_any_element()
+                        },
+                    )),
             ),
         )
         .with_priority(2)
@@ -237,7 +274,6 @@ impl PlayerView {
     }
 }
 
-/// Shipping's `formatTime`: zero-padded minutes and seconds.
 fn clock(seconds: f32) -> String {
     let seconds = seconds.max(0.) as u64;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
@@ -247,7 +283,6 @@ fn rate_label(rate: f32) -> String {
     format!("{rate}x")
 }
 
-/// One WaveSurfer bar per `BAR_WIDTH + BAR_GAP` pixels, each the loudest peak it covers.
 fn bars(peaks: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
     let count = (width / (BAR_WIDTH + BAR_GAP)).floor().max(0.) as usize;
     if peaks.is_empty() || count == 0 {
@@ -268,7 +303,6 @@ fn bars(peaks: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Shipping offers playback speeds only on paid plans.
         let pro = account::is_pro(cx);
         let colors = theme(window);
         let row = div()
@@ -282,10 +316,9 @@ impl Render for PlayerView {
             .pr_4()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.menu = Some(event.position);
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(event.position, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             );
         let menu = self
@@ -515,7 +548,6 @@ impl Render for PlayerView {
         .child(
             div()
                 .id("waveform")
-                // A seek slider in seconds; VoiceOver's increment and decrement step 5 s.
                 .role(gpui::Role::Slider)
                 .aria_label("Playback position")
                 .aria_numeric_value(position.into())

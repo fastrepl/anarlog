@@ -7,7 +7,6 @@ export const callbackPortSchema = z.coerce
   .max(65535)
   .optional();
 
-// The desktop app accepts an integration callback only with the state it sent.
 export const integrationStateSchema = z
   .string()
   .regex(/^[\w-]{22,128}$/)
@@ -29,8 +28,6 @@ export async function returnToDesktop(deeplink: string, port?: number) {
     window.location.assign(deeplink);
     return;
   }
-  // The native listener emits the callback before closing. Do not render its
-  // HTML, which attempts to open the unregistered development URL scheme.
   await fetch(destination, {
     mode: "no-cors",
     credentials: "omit",

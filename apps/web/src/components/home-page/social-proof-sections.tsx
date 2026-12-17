@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, useId, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
@@ -8,10 +9,6 @@ import { useMountEffect } from "@/hooks/useMountEffect";
 import { assetUrl } from "@/lib/asset-url";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 
-// `width`/`height` are the intrinsic dimensions of each asset so the browser
-// can reserve the correct aspect ratio before the image loads (CLS). CSS still
-// controls the rendered size. `resizeWidth` routes oversized bitmap logos
-// through the Netlify Image CDN at ~2x their rendered width.
 const credibilityLogos: {
   name: string;
   src: string;
@@ -131,13 +128,6 @@ const testimonials = [
     url: "https://x.com/JamesKoshigoe/status/2024676687980671195",
   },
   {
-    quote: "Really liking Anarlog. Open access to my data and a GPL codebase!",
-    author: "James LePage",
-    username: "jameswlepage",
-    avatar: assetUrl("anarlog/blog/testimonials/james-l.jpg"),
-    url: "https://x.com/jameswlepage/status/2042780872693166169",
-  },
-  {
     quote:
       "I love the flexibility that Anarlog gives me to integrate personal notes with AI summaries.",
     author: "Tom Yang",
@@ -159,7 +149,6 @@ const mobileTestimonialPilePositions: TestimonialCardPosition[] = [
   { x: 7, y: 12, rotate: 1.1, scale: 0.985 },
   { x: -7, y: 24, rotate: -1.4, scale: 0.97 },
   { x: 9, y: 36, rotate: 1.7, scale: 0.955 },
-  { x: -9, y: 48, rotate: -1.7, scale: 0.94 },
 ];
 
 const mobileTestimonialSidePositions: TestimonialCardPosition[] = [
@@ -167,7 +156,6 @@ const mobileTestimonialSidePositions: TestimonialCardPosition[] = [
   { x: "calc(100vw - 5.75rem)", y: 16, rotate: 6, scale: 0.94 },
   { x: "calc(5.25rem - 100vw)", y: 44, rotate: 5, scale: 0.9 },
   { x: "calc(100vw - 5.25rem)", y: 60, rotate: -5, scale: 0.9 },
-  { x: "calc(5.75rem - 100vw)", y: 80, rotate: -2.5, scale: 0.86 },
 ];
 
 const desktopTestimonialPilePositions: TestimonialCardPosition[] = [
@@ -175,7 +163,6 @@ const desktopTestimonialPilePositions: TestimonialCardPosition[] = [
   { x: 10, y: 44, rotate: 1.7, scale: 0.985 },
   { x: -11, y: 54, rotate: -2.2, scale: 0.97 },
   { x: 14, y: 64, rotate: 2.8, scale: 0.955 },
-  { x: -14, y: 74, rotate: -3, scale: 0.94 },
 ];
 
 const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
@@ -183,7 +170,6 @@ const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
   { x: 430, y: 8, rotate: 7, scale: 0.9 },
   { x: -420, y: 132, rotate: 6, scale: 0.88 },
   { x: 420, y: 140, rotate: -6, scale: 0.88 },
-  { x: -430, y: 74, rotate: -3, scale: 0.82 },
 ];
 
 const testimonialDeckStateVersion = 3;
@@ -208,7 +194,8 @@ function TestimonialName({ name }: { name: string }) {
     hovered: false,
     focused: false,
     dismissed: false,
-    align: "left" as "left" | "right",
+    card: null as HTMLElement | null,
+    position: {} as CSSProperties,
   });
   const open = (tooltip.hovered || tooltip.focused) && !tooltip.dismissed;
 
@@ -229,17 +216,22 @@ function TestimonialName({ name }: { name: string }) {
     element: HTMLElement,
     trigger: { hovered: true } | { focused: true },
   ) => {
-    const card = element.closest("article")?.getBoundingClientRect();
-    const word = element.getBoundingClientRect();
-    const align =
-      card && word.left + word.width / 2 > card.left + card.width / 2
-        ? "right"
-        : "left";
+    const card = element.closest("article");
+    const word = element.closest("span");
+    if (!card || !word) return;
+    const { offsetLeft, offsetTop, offsetWidth } = word;
+    const offsetRight = card.clientWidth - offsetLeft - offsetWidth;
+    const alignRight = offsetRight < offsetLeft;
     setTooltip((current) => ({
       ...current,
       ...trigger,
       dismissed: false,
-      align,
+      card,
+      position: {
+        top: offsetTop,
+        left: alignRight ? undefined : offsetLeft,
+        right: alignRight ? offsetRight : undefined,
+      },
     }));
   };
 
@@ -263,34 +255,36 @@ function TestimonialName({ name }: { name: string }) {
         }
       }}
     >
+      <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
+        {name}
+      </mark>
       <button
         type="button"
-        aria-describedby={tooltipId}
+        aria-label={`About the ${name} name`}
+        aria-describedby={open ? tooltipId : undefined}
         onFocus={(event) => show(event.currentTarget, { focused: true })}
         onBlur={() => setTooltip((current) => ({ ...current, focused: false }))}
         onClick={(event) => {
           event.currentTarget.focus();
           show(event.currentTarget, { focused: true });
         }}
-        className="focus-visible:outline-fg cursor-help rounded-xs [font-family:inherit] focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
-          {name}
-        </mark>
-      </button>
-      <span
-        role="tooltip"
-        id={tooltipId}
-        hidden={!open}
-        className={cn([
-          "absolute bottom-full z-10 w-max max-w-52 pb-2",
-          tooltip.align === "right" ? "right-0" : "left-0",
-        ])}
-      >
-        <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
-          {testimonialNameContext}
-        </span>
-      </span>
+        className="focus-visible:outline-fg absolute inset-0 cursor-help rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+      />
+      {open &&
+        tooltip.card &&
+        createPortal(
+          <span
+            role="tooltip"
+            id={tooltipId}
+            className="absolute z-10 w-max max-w-52 -translate-y-full pb-2"
+            style={tooltip.position}
+          >
+            <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
+              {testimonialNameContext}
+            </span>
+          </span>,
+          tooltip.card,
+        )}
     </span>
   );
 }
@@ -317,6 +311,7 @@ function TestimonialTweetCard({
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
+      aria-description={testimonial.quote}
       inert={covered}
       data-deck-top={top || undefined}
       onClick={onMoveToSide}
@@ -333,7 +328,7 @@ function TestimonialTweetCard({
         });
       }}
       className={cn([
-        "border-color-subtle absolute rounded-xl border bg-white p-5 text-left transition-[transform,box-shadow,opacity] duration-75 select-none [corner-shape:squircle] motion-reduce:transition-none sm:p-5",
+        "border-color-subtle duration-slow absolute rounded-xl border bg-white p-5 text-left transition-[transform,opacity] select-none [corner-shape:squircle] motion-reduce:transition-none sm:p-5",
         className,
       ])}
       style={style}
@@ -389,24 +384,18 @@ function TestimonialTweetCard({
 export function CredibilityLogoMarquee() {
   return (
     <section
-      className="relative mt-6 pt-0 pb-2 text-center min-[900px]:mt-20 md:pb-0"
+      className="mt-6 pb-2 text-center md:mt-10 md:pb-0"
       aria-labelledby="credibility-heading"
     >
+      <h2
+        id="credibility-heading"
+        className="text-brand-dark/85 mb-4 font-sans text-xs font-normal tracking-[0.08em] uppercase md:mb-5"
+      >
+        People love us at
+      </h2>
       <p className="sr-only">
         {credibilityLogos.map((logo) => logo.name).join(", ")}
       </p>
-      <div
-        className="pointer-events-none absolute -top-[4.4rem] left-1/2 z-20 h-20 w-[15rem] -translate-x-[160%] text-neutral-950 max-[899px]:hidden"
-        aria-hidden="true"
-      >
-        <p className="text-brand-dark absolute top-2 left-0 w-max font-sans text-xs leading-none font-medium tracking-[0.06em] whitespace-nowrap uppercase">
-          people love us at
-        </p>
-        <ArrowRight
-          className="absolute top-[1.65rem] left-[1.15rem] h-[2.9rem] w-[4.65rem] rotate-90 text-neutral-950"
-          aria-hidden="true"
-        />
-      </div>
 
       <div className="relative left-1/2 w-[100cqw] -translate-x-1/2 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
         <div
@@ -438,7 +427,7 @@ export function CredibilityLogoMarquee() {
                   height={logo.height}
                   alt=""
                   className={cn([
-                    "h-6 w-auto max-w-none object-contain opacity-65 grayscale transition-[filter,opacity] duration-75 hover:opacity-100 hover:grayscale-0",
+                    "h-6 w-auto max-w-none object-contain opacity-65 grayscale transition-[filter,opacity] hover:opacity-100 hover:grayscale-0",
                     logo.className,
                   ])}
                   draggable={false}
@@ -448,12 +437,6 @@ export function CredibilityLogoMarquee() {
           ))}
         </div>
       </div>
-      <h2
-        id="credibility-heading"
-        className="text-brand-dark mt-2 font-sans text-xs leading-none font-medium tracking-[0.06em] uppercase min-[900px]:sr-only"
-      >
-        people love us at
-      </h2>
     </section>
   );
 }

@@ -1,6 +1,3 @@
-//! The update feed a packaged build reads: the channel's updater config, taken from the same
-//! `packaging/config/desktop.conf` files `packaging/bundle.py` merges, with URL tokens filled in.
-
 use anlg_desktop_identity::Channel;
 use serde_json::Value;
 
@@ -14,20 +11,15 @@ const NIGHTLY_MACOS: &str =
 const STABLE: &str = include_str!("../../../packaging/config/desktop.conf.stable.json");
 const STABLE_MACOS: &str = include_str!("../../../packaging/config/desktop.conf.stable-macos.json");
 
-/// Rehearsals only: another feed for this build's signed updates. The signing key stays the
-/// compiled one, so only artifacts signed for shipping install.
 pub const ENDPOINT_OVERRIDE: &str = "ANARLOG_NATIVE_UPDATE_URL";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Feed {
-    /// With `{{current_version}}` left for the update checker.
     pub endpoints: Vec<String>,
-    /// The release's platform key, as `desktop-release-platforms.json` names it.
     pub target: String,
     pub pubkey: String,
 }
 
-/// Tauri's `Installer::name`, which shipping's endpoints carry as `{{bundle_type}}`.
 fn installer(bundle: BundleType) -> &'static str {
     match bundle {
         BundleType::App => "app",
@@ -47,7 +39,6 @@ fn os_name(os: Os) -> &'static str {
     }
 }
 
-/// The config overlays merged over `desktop.conf.json` for the channel and OS.
 fn configs(channel: Channel, os: Os) -> &'static [&'static str] {
     match (channel, os) {
         (Channel::Dev, _) => &[],
@@ -59,9 +50,6 @@ fn configs(channel: Channel, os: Os) -> &'static [&'static str] {
     }
 }
 
-/// Feed for this channel and package, or `None` where updates are off (dev and staging) and in a
-/// `--profile` run (not `channel_run`), which shares the package with the channel's own runs. An
-/// override endpoint replaces the feed even there.
 pub fn feed(
     channel: Channel,
     channel_run: bool,

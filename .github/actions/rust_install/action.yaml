@@ -20,31 +20,31 @@ runs:
         fi
       shell: bash
     - if: inputs.platform == 'macos'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: aarch64-apple-darwin,x86_64-apple-darwin
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == 'ios'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: aarch64-apple-ios,x86_64-apple-ios,aarch64-apple-ios-sim
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == 'android'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == 'windows'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: x86_64-pc-windows-msvc
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == 'linux'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         components: ${{ steps.toolchain.outputs.components }}
@@ -59,19 +59,19 @@ runs:
         sudo apt-get -o Acquire::Retries=5 install -y libasound2-dev
       shell: bash
     - if: inputs.platform == 'linux-x86_64'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: x86_64-unknown-linux-gnu
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == 'linux-aarch64'
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         targets: aarch64-unknown-linux-gnu
         components: ${{ steps.toolchain.outputs.components }}
     - if: inputs.platform == ''
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: ${{ steps.toolchain.outputs.channel }}
         components: ${{ steps.toolchain.outputs.components }}
@@ -79,6 +79,4 @@ runs:
       with:
         cache-targets: "true"
         prefix-key: v0-rust${{ steps.cache-key.outputs.suffix }}
-        # PRs and branches restore main's cache. A cache they save is scoped to their ref, so no
-        # other run can restore it, and it evicts the caches that main runs share.
         save-if: ${{ github.ref == 'refs/heads/main' }}

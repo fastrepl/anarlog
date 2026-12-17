@@ -170,7 +170,6 @@ describe("syncBillingBridge", () => {
                 posthog_person_distinct_id: "user-123",
               }),
             assignProfileCustomer: async () => {
-              // A permanent failure must not be retried into a false success.
               if (failure.code === "23505" && assigned) return "cus_team123";
               assigned = true;
               throw failure;

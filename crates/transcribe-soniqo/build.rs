@@ -64,9 +64,6 @@ fn has_metal_compiler(developer_dir: Option<&Path>) -> bool {
     found && metal_compiler_runs(developer_dir)
 }
 
-/// Xcode 26 installs `metal` as a stub that exits non-zero until the Metal
-/// Toolchain component is downloaded, so locating the binary is not enough to
-/// know it can compile anything.
 #[cfg(target_os = "macos")]
 fn metal_compiler_runs(developer_dir: Option<&Path>) -> bool {
     xcrun(developer_dir)
@@ -75,8 +72,6 @@ fn metal_compiler_runs(developer_dir: Option<&Path>) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// The Command Line Tools ship no Metal compiler, so fall back to a full Xcode
-/// install when it is present but not selected via `xcode-select`.
 #[cfg(target_os = "macos")]
 fn metal_developer_dir() -> Option<PathBuf> {
     if has_metal_compiler(None) {
@@ -644,11 +639,6 @@ fn main() {
             return;
         }
 
-        // Only the MLX metallib step below needs the Metal compiler (SwiftPM
-        // cannot build `.metal` files), but check the toolchain up front.
-        // Otherwise a missing Metal Toolchain only surfaces after the
-        // multi-minute Swift package build, buried inside a nested build-script
-        // panic.
         metal_developer_dir();
 
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));

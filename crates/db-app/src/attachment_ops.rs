@@ -4,11 +4,6 @@ use crate::session_audio_ops::{
     clear_session_audio_retention_exempt, clear_session_audio_retention_exempt_if_sha_differs,
 };
 
-/// Canonical SQL predicate matching a `session_audio` row whose current version
-/// has been locally evicted (or has an unfinished local unlink) by audio retention.
-///
-/// Expects table aliases `attachment` (`session_attachments`) and `local`
-/// (`attachment_local_state`).
 pub const RETENTION_EVICTED_AUDIO_SQL: &str = "(
   attachment.source_type = 'session_audio'
   AND (
@@ -19,10 +14,6 @@ pub const RETENTION_EVICTED_AUDIO_SQL: &str = "(
   AND COALESCE(local.absent_sha256, '') = attachment.sha256
 )";
 
-/// Canonical SQL predicate matching an attachment whose local copy is present on disk
-/// and not pending unlink.
-///
-/// Expects table alias `local` (`attachment_local_state`).
 pub const ATTACHMENT_LOCAL_PRESENT_SQL: &str = "(
   COALESCE(local.availability, 'absent') = 'present'
   AND COALESCE(local.pending_unlink, 0) = 0
@@ -319,9 +310,6 @@ pub async fn complete_attachment_delete_jobs(
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    // Only complete delete jobs targeting the attachment's currently cataloged `cloud_object_key`.
-    // Orphan delete jobs for unattached/reserved object keys are the sole record capable of
-    // deleting those remote objects and must survive re-enable.
     let sql = format!(
         "UPDATE attachment_transfer_jobs
         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
@@ -345,9 +333,6 @@ pub async fn complete_failed_attachment_delete_jobs(
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    // Only complete failed delete jobs for the cataloged `cloud_object_key` (which
-    // `enqueue_attachment_delete_job_disabled` recreates). Failed orphan delete jobs for reserved
-    // keys are recreated separately so opt-out retries never strand them.
     let sql = format!(
         "UPDATE attachment_transfer_jobs
         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
@@ -365,8 +350,6 @@ pub async fn complete_failed_attachment_delete_jobs(
     Ok(result.rows_affected())
 }
 
-// A failed upload holds the live-version slot, so enabling again completes it and lets
-// `enqueue_attachment_upload_by_id` queue a fresh attempt.
 async fn complete_failed_attachment_upload_jobs(
     conn: &mut SqliteConnection,
     now: &str,
@@ -447,8 +430,6 @@ async fn requeue_failed_orphan_delete_jobs(
     Ok(recreated)
 }
 
-/// Schedules deletion of a reserved or uploaded private-cloud object that will not be
-/// attached to any live, sync-enabled `session_attachments` row.
 #[allow(clippy::too_many_arguments)]
 pub async fn enqueue_orphan_upload_delete(
     conn: &mut SqliteConnection,
@@ -505,10 +486,6 @@ pub async fn complete_attachment_upload_download_jobs(
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    // Fence active uploads and eligible downloads without enqueuing orphan remote deletes for
-    // upload object keys: unpromoted reservations expire under server GC, and promoted `current`
-    // objects are shared by `(owner, version_ref)` and may be adopted by other devices via
-    // observation without writing server dependency state.
     let sql = format!(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',

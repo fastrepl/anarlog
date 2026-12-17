@@ -131,6 +131,7 @@
   ],
   "free-transcription-software-windows": [],
   "gdpr-compliant-ai-notetaker": [],
+  "gdpr-compliant-transcription-on-device": [],
   "google-gemini-data-retention-policy": [],
   "google-gemini-meeting-notes": [
     {
@@ -341,5 +342,6 @@
       "width": 1000
     }
   ],
-  "zoom-ai-companion-review": []
+  "zoom-ai-companion-review": [],
+  "zoom-rtms-meeting-bots": []
 }

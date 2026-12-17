@@ -7,7 +7,6 @@ use crate::{DetectEvent, InstalledApp};
 use super::WorkerSignal;
 
 pub(super) struct DetectorState {
-    /// Latest physical state reported by CoreAudio.
     pub(super) last_state: bool,
     emitted_state: bool,
     last_change: Instant,
@@ -89,7 +88,6 @@ impl DetectorState {
     }
 }
 
-// `max` escalates: Listening < Polling < Off; a reason outranks one that ends sooner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum WatchMode {
     #[default]
@@ -105,7 +103,6 @@ pub(super) enum PollReason {
     ListenerAddFailed,
 }
 
-// Leaked keeps a removed device's context for queued notifications; Retained also blocks restarts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ContextRetention {
     #[default]
@@ -159,11 +156,9 @@ pub(super) struct SharedContext {
     pub(super) callback: Arc<Mutex<crate::DetectCallback>>,
     pub(super) input_devices: Arc<Mutex<Vec<cidre::core_audio::Device>>>,
     refresh_lock: Arc<Mutex<()>>,
-    // Held across CoreAudio add/remove calls, so device callbacks must never take it.
     sync_lock: Arc<Mutex<()>>,
     pub(super) state: Arc<Mutex<DetectorState>>,
     pub(super) polling_active: Arc<AtomicBool>,
-    // A leaf lock, never held across a CoreAudio call; the gate below mirrors its Off mode.
     watch: Arc<Mutex<Watch>>,
     listener_callbacks_active: Arc<AtomicBool>,
     worker_signal: Option<mpsc::SyncSender<WorkerSignal>>,

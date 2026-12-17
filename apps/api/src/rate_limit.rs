@@ -30,7 +30,6 @@ const UNKNOWN_CLIENT_IP_BUCKET: u16 = IP_RATE_LIMIT_BUCKETS as u16;
 const MAX_RATE_LIMIT_QUEUE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub fn device_management_quota() -> Quota {
-    // Five devices can poll the roster every five seconds and enrollment every fifteen seconds.
     Quota::with_period(std::time::Duration::from_millis(500))
         .unwrap()
         .allow_burst(std::num::NonZeroU32::new(20).unwrap())
@@ -226,8 +225,6 @@ pub async fn rate_limit_by_ip(
 }
 
 fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
-    // Fly Proxy supplies the address it observed. Falling back to forwarded headers would let
-    // clients manufacture unbounded limiter keys when the app is not behind a trusted proxy.
     headers
         .get("fly-client-ip")
         .and_then(|value| value.to_str().ok())

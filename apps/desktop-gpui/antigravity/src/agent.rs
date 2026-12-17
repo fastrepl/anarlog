@@ -1,7 +1,3 @@
-//! One `antigravity-acp` process spoken to over the Agent Client Protocol: newline-delimited
-//! JSON-RPC on stdin and stdout. The agent prints its Google sign-in link as a plain line instead
-//! of a message, so both output streams are watched for it.
-
 use std::{
     collections::HashMap,
     path::Path,
@@ -22,15 +18,12 @@ use tokio::{
 
 use crate::{Error, Runtime};
 
-/// The line the agent writes, on stdout or stderr depending on its version, when it starts a
-/// Google sign-in.
 pub const SIGN_IN_PREFIX: &str = "Open the following link to authenticate the ACP server: ";
 const MAX_LINE: usize = 16 * 1024 * 1024;
 const MAX_STDERR_LINE: usize = 64 * 1024;
 const MAX_URL: usize = 16 * 1024;
 const STOPPED: &str = "Google Antigravity stopped unexpectedly.";
 
-/// Environment that could pick another sign-in, account or runtime than Anarlog's own profile.
 const REMOVED_ENV: &[&str] = &[
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
@@ -51,7 +44,6 @@ const REMOVED_ENV: &[&str] = &[
     "PYTHONUNBUFFERED",
 ];
 
-/// A request that failed: the agent's JSON-RPC error, or the process went away.
 #[derive(Debug)]
 pub enum Call {
     Rpc { code: i64, message: String },
@@ -59,7 +51,6 @@ pub enum Call {
 }
 
 impl Call {
-    /// The agent answers `-32000` when it has no usable Google sign-in.
     pub fn into_error(self) -> Error {
         match self {
             Self::Rpc { code: -32000, .. } => Error::SignInRequired,
@@ -71,8 +62,6 @@ impl Call {
     }
 }
 
-/// What the agent sent on its own: a `session/update`, or a request for a tool Anarlog never
-/// grants (permissions, files, terminals).
 pub enum Incoming {
     Update(Value),
     ToolRequest,
@@ -111,18 +100,14 @@ pub struct Agent {
 fn command(runtime: &Runtime) -> tokio::process::Command {
     #[cfg_attr(not(windows), expect(unused_mut))]
     let mut command = tokio::process::Command::new(&runtime.program);
-    // A Windows release build has no console, so a console program would open a window.
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     command
 }
 
-/// A command Python's `webbrowser` runs instead of a browser and that reports success, so the
-/// agent never opens a page by itself. Anarlog opens the link it prints when a person signs in.
 pub fn browser_command() -> String {
     if cfg!(windows) {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        // `webbrowser` splits this with `shlex`, which reads backslashes as escapes.
         format!(
             "{}/System32/cmd.exe /d /c exit 0 %s",
             root.replace('\\', "/")
@@ -137,9 +122,6 @@ pub fn browser_command() -> String {
 }
 
 impl Agent {
-    /// Starts the agent on `profile`, its private `GEMINI_HOME`. Sign-in links go to
-    /// `sign_in`; without it a link means the saved sign-in is gone, and every call fails with
-    /// [`Error::SignInRequired`].
     pub fn spawn(
         runtime: &Runtime,
         profile: &Path,
@@ -200,7 +182,6 @@ impl Agent {
         })
     }
 
-    /// What the agent sends on its own. Taken once, so it can be read while a request waits.
     pub fn incoming(&mut self) -> mpsc::UnboundedReceiver<Incoming> {
         self.incoming.take().expect("incoming is taken once")
     }
@@ -209,8 +190,6 @@ impl Agent {
         self.send(method, params).await?.await
     }
 
-    /// Writes a request and returns its reply still to come, so the caller knows the whole
-    /// request went out.
     pub async fn send(
         &self,
         method: &str,
@@ -257,8 +236,6 @@ impl Agent {
             .unwrap_or_else(|| Error::Failed(STOPPED.into()))
     }
 
-    /// Lets the agent exit by closing its input, then stops it if it hasn't within 2 seconds, so
-    /// cleanup after a quit fits in the runtime's shutdown grace.
     pub async fn close(mut self) {
         self.stdin.lock().await.take();
         if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
@@ -361,7 +338,6 @@ async fn read_stdout(
             links.found(link);
             continue;
         }
-        // Anything else that isn't a message, like a runtime warning, is not part of the protocol.
         let Ok(message) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
@@ -392,7 +368,6 @@ async fn dispatch(
             }
         }
         (Some(method), Some(id)) => {
-            // Meeting notes never need the agent's tools: deny every one and say so.
             let reply = if method == "session/request_permission" {
                 json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": {"outcome": "cancelled"}}})
             } else {
@@ -419,7 +394,6 @@ async fn read_stderr(mut reader: impl AsyncBufRead + Unpin, links: Links) {
         match read_line(&mut reader, &mut line, MAX_STDERR_LINE).await {
             Ok(true) => {}
             Ok(false) => return,
-            // A long diagnostic line can't be a sign-in link; skip it.
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
             Err(_) => return,
         }
@@ -430,8 +404,6 @@ async fn read_stderr(mut reader: impl AsyncBufRead + Unpin, links: Links) {
     }
 }
 
-/// The agent's Google sign-in link, if it is one: Google's OAuth page answering to a loopback
-/// address on this computer.
 pub fn sign_in_url(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.len() > MAX_URL || raw.chars().any(char::is_whitespace) {
         return None;

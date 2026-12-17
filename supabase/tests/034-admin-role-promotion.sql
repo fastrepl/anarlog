@@ -33,7 +33,6 @@ select tests.enable_workspace_plan(
   (select workspace_id from promo_test_state where name = 'hq')
 );
 
--- Seat both teammates.
 insert into promo_test_state (name, invitation_id, invite_token)
 select 'admin_invite', invitation_id, invite_token
 from public.create_workspace_invitation(

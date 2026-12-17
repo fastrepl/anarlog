@@ -3,7 +3,6 @@ import XCTest
 
 @testable import CaptureCore
 
-/// What Anarlog's adapter reads: framed events and PCM on the tracks' own frame positions.
 final class LiveOutputTests: XCTestCase {
   final class Collector: @unchecked Sendable {
     private let lock = NSLock()
@@ -48,7 +47,6 @@ final class LiveOutputTests: XCTestCase {
       return result
     }
 
-    // One shift per statement: the inline expression is too slow for Swift to type-check.
     static func littleEndian(_ bytes: [UInt8], _ at: Int) -> UInt32 {
       var word: UInt32 = 0
       for offset in 0..<4 {
@@ -114,7 +112,6 @@ final class LiveOutputTests: XCTestCase {
     XCTAssertEqual(remote.first?.frame, 2400)
     XCTAssertEqual(mic.map(\.samples.count).reduce(0, +), 4800)
     XCTAssertEqual(remote.map(\.samples.count).reduce(0, +), 2400)
-    // The live stream and the CAF hold the same samples at the same positions.
     let micFile = try read("microphone.caf")
     for run in mic {
       for (offset, sample) in run.samples.enumerated() {
@@ -132,7 +129,6 @@ final class LiveOutputTests: XCTestCase {
     try output.pause()
     Thread.sleep(forTimeInterval: 0.2)
     try output.resume()
-    // A late callback covering the whole pause.
     output.appendMicrophone(buffer(36_000, sample: 0.5), hostTime: output.origin)
     try output.end()
     _ = try output.finish(reason: "user_stopped")
@@ -163,11 +159,9 @@ final class LiveOutputTests: XCTestCase {
     XCTAssertGreaterThan(ticks.count, 2)
     XCTAssertEqual(ticks, ticks.sorted())
     XCTAssertEqual(Set(ticks).count, ticks.count)
-    // Half a second behind the host clock: no live sample is final before the device delivered it.
     XCTAssertLessThan(ticks.last!, 48_000 * 9 / 10 - 48_000 / 2 + 4_800)
   }
 
-  /// A reader that falls behind fails the capture loudly; the tracks still finish.
   func testAReaderThatFallsBehindFailsTheCapture() throws {
     let collector = Collector()
     collector.delay = 0.05
@@ -182,7 +176,6 @@ final class LiveOutputTests: XCTestCase {
       contentsOf: directory.appendingPathComponent("capture.journal"), encoding: .utf8)
     XCTAssertTrue(journal.contains("event=live-output-overrun"))
     XCTAssertTrue(journal.contains("event=ended"))
-    // What was written before the failure stays; nothing after it is admitted.
     let remote = try read("remote.caf")
     XCTAssertGreaterThan(remote.count, 0)
     XCTAssertLessThan(remote.count, 9_600)
@@ -210,7 +203,6 @@ final class WireTests: XCTestCase {
     XCTAssertEqual(messages.count, 2)
     XCTAssertEqual(messages[0].count, 5 + 9 + WireFrame.maxSamples * 4)
     XCTAssertEqual(messages[1].count, 5 + 9 + 10 * 4)
-    // The second run starts where the first ended.
     let second = [UInt8](messages[1])
     XCTAssertEqual(second[0], WireFrame.pcm)
     XCTAssertEqual(second[5], 1)

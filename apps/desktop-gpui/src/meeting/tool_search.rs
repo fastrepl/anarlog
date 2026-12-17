@@ -1,6 +1,3 @@
-//! Shipping's read-only chat search tools: `search-meetings.ts`, `note-files.ts`,
-//! `search-contacts.ts`, `search-calendar-events.ts` and `web-search.ts`.
-
 use std::collections::HashSet;
 
 use chrono::{Local, TimeZone};
@@ -42,7 +39,6 @@ fn text(row: &Value, key: &str) -> String {
     row[key].as_str().unwrap_or_default().to_owned()
 }
 
-/// Sessions in the mentioned folders and their subfolders, newest first.
 async fn folder_sessions(
     runtime: &RuntimeHandle,
     folders: &[String],
@@ -67,7 +63,6 @@ async fn folder_sessions(
     Ok(sessions)
 }
 
-/// The `created_at` bounds of a `search_meetings` filter, in Unix milliseconds.
 #[derive(Default)]
 struct Bounds {
     gte: Option<i64>,
@@ -110,7 +105,6 @@ impl Bounds {
         }
     }
 
-    /// Shipping's `sessionMatchesCreatedAt`.
     fn matches(&self, at: i64) -> bool {
         at > 0
             && self.eq.is_none_or(|eq| at == eq)
@@ -177,7 +171,6 @@ pub async fn search_meetings(
                 .map(|(row, _)| text(row, "id"))
                 .collect();
             let mut notes = load_notes(runtime, unlocked_ids, &cancellation).await?;
-            // Locked sessions stay title-searchable without loading or revealing note bodies.
             for (row, _) in &sessions {
                 let id = text(row, "id");
                 if locked_ids.contains(&id) {
@@ -273,7 +266,6 @@ pub async fn search_meetings(
     Ok(json!({"results": results}))
 }
 
-/// A note's searchable text, like shipping's `loadNoteFile`.
 struct NoteFile {
     session_id: String,
     title: String,
@@ -417,7 +409,6 @@ fn find(haystack: &[char], needle: &[char]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Shipping's `queryTerms`: ASCII words, `@`, `-` and `.` kept, two characters or more.
 fn query_terms(query: &str) -> Vec<Vec<char>> {
     let mut terms: Vec<Vec<char>> = Vec::new();
     for term in query
@@ -452,7 +443,6 @@ struct Found {
     snippets: Vec<(String, String)>,
 }
 
-/// Shipping's `searchNote`: exact phrase, title, participant and event hits, then terms.
 fn search_note(note: &NoteFile, query: &str) -> Option<Found> {
     let terms = query_terms(query);
     let needle = lower(query);
@@ -579,7 +569,6 @@ pub async fn search_meeting_content(
     Ok(json!({"query": trimmed, "scanned": scanned, "results": results}))
 }
 
-/// Shipping's `listRelatedNotes`: same event, shared participants and nearby dates.
 pub async fn find_related(
     runtime: &RuntimeHandle,
     session: String,
@@ -726,14 +715,12 @@ pub async fn calendar_events(
     Ok(json!({"query": query, "results": results}))
 }
 
-/// The signed-in account's API access for Anarlog's research endpoint.
 #[derive(Clone)]
 pub struct WebAccess {
     pub api_url: String,
     pub cloud: CloudResolver,
 }
 
-/// Shipping's `runWebSearch`: `POST /research/search` with the account's token.
 pub async fn web_search(web: Option<&WebAccess>, body: Value) -> Result<Value> {
     let query = body["query"].clone();
     let error = |message: String| {
@@ -804,7 +791,6 @@ mod tests {
             "ship beta",
         )
         .unwrap();
-        // Two terms in the note (3 each) and one in the transcript; no exact phrase.
         assert_eq!(found.score, 9);
         assert_eq!(found.snippets[0].0, "Raw note");
         assert_eq!(found.snippets.len(), 3);
@@ -1017,7 +1003,6 @@ mod tests {
             .collect();
         assert_eq!(top_ids, vec!["new-5", "new-4", "new-3", "new-2", "new-1"]);
 
-        // Large tool limits are capped to MAX_MEETINGS_LIMIT (10) before calling Tantivy.
         let capped = search_meetings(
             &runtime,
             String::new(),
@@ -1033,7 +1018,6 @@ mod tests {
             MAX_MEETINGS_LIMIT
         );
 
-        // Zero limit returns empty without querying Tantivy.
         let zero = search_meetings(
             &runtime,
             String::new(),
@@ -1046,7 +1030,6 @@ mod tests {
         .unwrap();
         assert!(zero["results"].as_array().unwrap().is_empty());
 
-        // Locking new-5 without syncing hides its body excerpt and body-only matches immediately.
         runtime
             .submit(|services| async move {
                 services

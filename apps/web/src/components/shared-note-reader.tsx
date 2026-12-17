@@ -35,7 +35,6 @@ export function SharedNoteReader({
 }: {
   canCompose: boolean;
   excludedAttachmentIds?: readonly string[];
-  /** Explicit editors join the live document instead of the read surface. */
   liveEditing?: boolean;
   manageAccess: boolean;
   resolveAttachment?: SharedAttachmentResolver;

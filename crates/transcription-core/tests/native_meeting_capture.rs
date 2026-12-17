@@ -1,7 +1,3 @@
-//! A synthetic recording through the native meeting engine path: the router picks the engine,
-//! the existing listener records and transcribes its frames, and the runtime scopes the call,
-//! evidence and helper staging to that one capture.
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,8 +50,6 @@ impl MeetingCaptureControl for Control {
     }
 }
 
-/// Stands in for the helper adapter: 16 kHz frames on the existing stream contract, plus one
-/// accessibility observation for the capture it was opened for.
 #[derive(Default)]
 struct SyntheticEngine {
     requests: Mutex<Vec<ScopeRequest>>,
@@ -170,7 +164,6 @@ impl AudioProvider for SyntheticAudio {
     }
 }
 
-/// Mirrors the Tauri runtime's lifecycle hook: a stopped recording ends its capture.
 struct Runtime {
     vault: PathBuf,
     errors: mpsc::UnboundedSender<String>,
@@ -234,8 +227,6 @@ async fn fake_stt() -> std::net::SocketAddr {
                 let Ok(mut ws) = accept_async(stream).await else {
                     return;
                 };
-                // Answer once a full second of dual-channel 16 kHz audio has arrived, so the word's
-                // time lies inside the audio the listener sent.
                 let mut received = 0;
                 let mut answered = false;
                 while let Some(Ok(message)) = ws.next().await {
@@ -344,7 +335,6 @@ async fn a_synthetic_meeting_records_transcribes_and_scopes_its_call_per_capture
     )
     .await
     .unwrap();
-    // The root's startup cleanup must finish before a recording starts, as it does at app launch.
     timeout(Duration::from_secs(10), async {
         while let Some(error) = errors.recv().await {
             if error == "audio_deletion_completed" {
@@ -392,7 +382,6 @@ async fn a_synthetic_meeting_records_transcribes_and_scopes_its_call_per_capture
     let first_control = engine.controls.lock().unwrap()[0].clone();
     assert_eq!(first_control.stopped.load(Ordering::SeqCst), 1);
 
-    // Recording the same session again starts a new capture that rediscovers its call.
     let second = runtime
         .begin("acct", &session_id, LifecycleOwner::App)
         .unwrap();

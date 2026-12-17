@@ -1,0 +1,208 @@
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+
+use desktop_runtime::{Profile, Result};
+use futures::{channel::oneshot, future::BoxFuture};
+use gpui::{Role, px, size};
+
+use super::*;
+use crate::{
+    platform::permissions::{ACCESSIBILITY_PANE, NOT_REQUESTED, accessibility_pane},
+    product::{
+        local::PERMISSION_ALLOWED,
+        services::{Panel, Row},
+    },
+    ui::a11y::TestA11yWindow,
+};
+
+struct Permissions {
+    grants: Mutex<HashSet<Permission>>,
+    settings: mpsc::Sender<Arc<str>>,
+    busy: AtomicBool,
+    microphone_prompt: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl ProductServices for Permissions {
+    fn load(&self, surface: Surface, request: Request) -> BoxFuture<'static, Result<Panel>> {
+        assert_eq!(surface, Surface::Permissions);
+        if self.busy.load(Ordering::Relaxed) {
+            return Box::pin(async { Err(ServiceError::Busy) });
+        }
+        let grants = self.grants.lock().unwrap();
+        let rows = [
+            Permission::Microphone,
+            Permission::SystemAudio,
+            Permission::Accessibility,
+        ]
+        .map(|permission| Row {
+            id: permission.id().into(),
+            title: permission.id().into(),
+            detail: if grants.contains(&permission) {
+                PERMISSION_ALLOWED
+            } else if permission == Permission::Microphone {
+                NOT_REQUESTED
+            } else {
+                "Denied in System Settings"
+            }
+            .into(),
+        });
+        Box::pin(async move {
+            Ok(Panel {
+                scope: request.scope,
+                status: "".into(),
+                rows: rows.into(),
+                fields: Arc::from([]),
+                operations: Arc::from([]),
+                permissions_ready: false,
+            })
+        })
+    }
+
+    fn perform(
+        &self,
+        surface: Surface,
+        _: Request,
+        mutation: Mutation,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        assert_eq!(surface, Surface::Permissions);
+        let target = mutation.operation.target_id.unwrap();
+        match mutation.operation.action {
+            Action::RequestPermission if &*target == "microphone" => {
+                let prompt = self.microphone_prompt.lock().unwrap().take().unwrap();
+                Box::pin(async move {
+                    prompt.await.unwrap();
+                    Ok(Outcome::Refresh)
+                })
+            }
+            Action::RequestPermission => {
+                assert_eq!(&*target, "accessibility");
+                if self.busy.load(Ordering::Relaxed) {
+                    return Box::pin(async { Err(ServiceError::Busy) });
+                }
+                Box::pin(async { Err(ServiceError::Failed("Not trusted".into())) })
+            }
+            Action::OpenPermissionSettings => {
+                self.settings.send(target).unwrap();
+                Box::pin(async { Ok(Outcome::Refresh) })
+            }
+            action => panic!("unexpected permission action: {action:?}"),
+        }
+    }
+}
+
+#[test]
+fn meeting_activity_retries_name_the_running_macos_privacy_pane() {
+    for (version, pane) in [
+        ("26.4", "Accessibility"),
+        ("27.2.1", "Device Control and Data Access"),
+        ("27.3", "System & App Protection Override"),
+    ] {
+        assert_eq!(
+            sections::settings_label(accessibility_pane(version), "en").0,
+            format!("Open {pane} in System Settings")
+        );
+    }
+}
+
+#[test]
+fn settings_retry_keeps_the_pane_in_the_fallback_language() {
+    let (label, locale) = sections::settings_label("Microphone", "es");
+    assert!(label.contains(crate::i18n::t_static(locale, "Microphone")));
+}
+
+#[test]
+fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let (settings, opened) = mpsc::channel();
+    let (allow, prompt) = oneshot::channel();
+    let services = Arc::new(Permissions {
+        grants: Mutex::default(),
+        settings,
+        busy: AtomicBool::new(false),
+        microphone_prompt: Mutex::new(Some(prompt)),
+    });
+    let window = TestA11yWindow::open(
+        size(px(910.), px(600.)),
+        |cx| {
+            cx.set_global(crate::i18n::LocaleState::default());
+            cx.set_global(OnboardingPreview::default());
+        },
+        {
+            let services = services.clone();
+            let runtime = runtime.clone();
+            move |window, cx| OnboardingView::new(services, None, runtime, window, cx)
+        },
+    );
+    window.update_view(|view, _, cx| {
+        view.steps = steps(true);
+        view.current = Step::Permissions;
+        view.live = true;
+        view.refresh_permissions(cx);
+    });
+    let poll = || {
+        window.platform.dispatcher.advance_clock(PERMISSION_POLL);
+        window.platform.dispatcher.run_until_parked();
+    };
+    let press = |name| window.press(window.draw_tree().find(Role::Button, name).id);
+    let skip = "Continue without Accessibility";
+    assert!(window.draw_tree().try_find(Role::Button, skip).is_none());
+    press("Open System Audio in System Settings");
+    assert_eq!(&*opened.try_recv().unwrap(), "system_audio");
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::SystemAudio);
+    let microphone = "Help Anarlog listen to you";
+    press(microphone);
+    poll();
+    window.draw_tree().find(Role::Button, microphone);
+    assert!(window.draw_tree().try_find(Role::Button, skip).is_none());
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::Microphone);
+    allow.send(()).unwrap();
+    window.platform.dispatcher.run_until_parked();
+    let audio_only = window.draw_tree();
+    audio_only.find(Role::Heading, "Start with permissions");
+    assert!(audio_only.try_find(Role::Button, skip).is_none());
+    let accessibility = "Help Anarlog read meeting activity";
+    services.busy.store(true, Ordering::Relaxed);
+    press(accessibility);
+    assert!(opened.try_recv().is_err());
+    services.busy.store(false, Ordering::Relaxed);
+    poll();
+    press(accessibility);
+    assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
+    let retry = format!("Open {} in System Settings", *ACCESSIBILITY_PANE);
+    press(&retry);
+    assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
+    assert!(
+        window
+            .draw_tree()
+            .try_find(Role::Heading, "Create account")
+            .is_none()
+    );
+    services.busy.store(true, Ordering::Relaxed);
+    poll();
+    services.busy.store(false, Ordering::Relaxed);
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::Accessibility);
+    poll();
+    window.draw_tree().find(Role::Heading, "Create account");
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}

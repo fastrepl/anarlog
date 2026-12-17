@@ -21,12 +21,8 @@ pub(crate) struct OpenAICompatibleBatchConfig<'a> {
 }
 
 const MAX_PROMPT_TERMS: usize = 30;
-// Whisper reads at most 224 prompt tokens, and Groq documents the same limit without saying
-// what happens past it. Every token covers at least one byte, so 224 bytes always fits.
 const MAX_PROMPT_BYTES: usize = 224;
 
-/// Only Whisper reads the prompt; other models, such as Together's Parakeet, ignore it, so the
-/// meeting's terms are not sent to them.
 fn prompt_from_terms(model: &str, keywords: &[String]) -> Option<String> {
     if !model.contains("whisper") {
         return None;
@@ -106,9 +102,6 @@ pub(crate) async fn transcribe(
     parse_response(config.provider, response).await
 }
 
-/// Reads and converts a provider response, shared by the multipart path above
-/// and OpenRouter's JSON `input_audio` + `provider.options` path, which needs
-/// the same response shape but a different request encoding.
 pub(crate) async fn parse_response(
     provider: &str,
     response: reqwest::Response,
@@ -137,11 +130,6 @@ struct CompatibleSegment {
     end: f64,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     words: Vec<CompatibleWord>,
-    /// Some providers diarize at segment/phrase granularity rather than per
-    /// word (e.g. Azure, whose native diarization is phrase-scoped — see
-    /// `adapter::azure_speech`, which propagates `phrase.speaker` onto every
-    /// word in that phrase). `convert_response` backfills word-level speaker
-    /// from this when a word has none of its own.
     #[serde(default, deserialize_with = "deserialize_optional_speaker")]
     speaker: Option<usize>,
 }
@@ -164,8 +152,6 @@ fn default_confidence() -> f64 {
     1.0
 }
 
-/// `#[serde(default)]` only covers a missing field; some providers (e.g. Groq)
-/// send an explicit `null` instead.
 fn deserialize_null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -219,9 +205,6 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
         top_level_words
     };
 
-    // A flat top-level `words` array (needed for word timestamps) commonly
-    // carries no speaker of its own even when segments are diarized — backfill
-    // each word's speaker from whichever segment it temporally falls within.
     for word in &mut words {
         if word.speaker.is_some() {
             continue;
@@ -260,12 +243,6 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
                             start: word.start,
                             end: word.end,
                             confidence: word.confidence,
-                            // Channel 0 (DirectMic) is treated downstream as
-                            // always exactly one speaker (a real single mic),
-                            // so a diarized word from a single mixed-audio
-                            // batch upload must use the mixed-capture channel
-                            // instead, or the render pipeline collapses every
-                            // provider speaker back into one label.
                             channel: if word.speaker.is_some() {
                                 MIXED_CAPTURE_CHANNEL
                             } else {
@@ -312,9 +289,6 @@ mod tests {
 
     #[test]
     fn backfills_word_speaker_from_segment_when_only_segments_are_diarized() {
-        // Mirrors Azure's real diarization shape (phrase/segment-scoped, not
-        // per-word) as routed through OpenRouter: a flat top-level `words`
-        // array with no speaker of its own, alongside diarized `segments`.
         let payload: CompatibleResponse = serde_json::from_value(serde_json::json!({
             "text": "Hello there. Hi, how are you?",
             "segments": [
@@ -377,8 +351,6 @@ mod tests {
 
     #[test]
     fn accepts_null_list_fields() {
-        // Groq returns `"segments": null` for verbose_json requests that only
-        // ask for word timestamps.
         let payload: CompatibleResponse = serde_json::from_value(serde_json::json!({
             "task": "transcribe",
             "text": "Hello world.",

@@ -35,10 +35,6 @@ type Injection = {
 const MEET = "https://meet.google.com/abc-defg-hij";
 const HOST = "so.anarlog.browser_meeting";
 
-/**
- * `scriptResult` is what an injected function resolves to in the page; `unreadable` makes the page
- * scripts' injection fail, as it does without the click's activeTab grant.
- */
 function setup(
   withScripting = false,
   scriptResult?: unknown,
@@ -48,7 +44,6 @@ function setup(
     resolve(import.meta.dirname, "../extension/meeting-background.js"),
     "utf8",
   );
-  // The background's own globals, which an injected function sees as the page's.
   const page: Record<string, unknown> = { URL, setTimeout, clearTimeout };
   const module = vm.runInNewContext(
     `${source}\nAnarlogMeetingBackground`,
@@ -112,7 +107,6 @@ function setup(
     hosts,
     injections,
     receive,
-    /** The app's answer to a start: the host reached it, then the recording began. */
     started: (extra: Message = {}) => {
       receive({ event: "connected" });
       receive({ event: "started", pausable: true, ...extra });
@@ -234,7 +228,6 @@ describe("Meet recording controls", () => {
     expect(s.titles.at(-1)).toContain("to resume");
     s.controller.toolbar(tab);
     expect(s.commands.at(-1)).toEqual({ type: "meeting_resume" });
-    // Anarlog refused: the recording is as it was, and the person hears why.
     s.receive({
       event: "refused",
       message: "Anarlog couldn't change the recording.",

@@ -119,9 +119,6 @@ impl AlterWindow {
         }
     }
 
-    // `cloudsync_begin_alter` opens `SAVEPOINT cloudsync_alter`; in `-- no-transaction`
-    // mode there is no enclosing migration transaction, so aborting rolls back and releases
-    // that savepoint explicitly to restore triggers and return the connection to autocommit.
     async fn abort_standalone(
         &mut self,
         conn: &mut SqliteConnection,
@@ -264,10 +261,6 @@ impl<'db, 'm, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, '
             Err(err) => return Err(rollback_lock(lock, err.into()).await),
         };
 
-        // Reuse the validated pending queue across consecutive transactional
-        // commits while `PRAGMA data_version` confirms no other connection has
-        // modified the database since our last commit. Any external write or
-        // `-- no-transaction` lock yield triggers a full history re-validation.
         let (mut pending, data_version) = match self.plan.take() {
             Some(plan) if plan.data_version == current_data_version => {
                 (plan.pending, plan.data_version)
@@ -336,9 +329,6 @@ impl<'db, 'm, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, '
                 let claim_result: Result<Option<&'static str>, SqlxMigrateError> = async {
                     let alter_target =
                         resolve_alter_target(self.db, lock.conn(), step.scope).await?;
-                    // Claim the version atomically inside BEGIN IMMEDIATE before yielding to
-                    // autocommit so a concurrent opener sees `Dirty(version)` and cannot run
-                    // the same autocommit SQL a second time.
                     claim_no_transaction_migration(lock.conn(), &step.migration).await?;
                     Ok(alter_target)
                 }
@@ -444,9 +434,6 @@ async fn validate_and_collect_pending<'m>(
         max_known_version,
     )?;
 
-    // A database written by a newer build is fine to keep using as long as
-    // none of its extra migrations were marked "-- breaking"; the compat
-    // floor records the newest breaking migration ever applied.
     if min_supported_version > max_known_version {
         return Err(MigrateError::SchemaFromNewerApp {
             min_supported_version,
@@ -497,8 +484,6 @@ async fn execute_transactional_step_body(
 ) -> Result<(), SqlxMigrateError> {
     let start = Instant::now();
 
-    // Keep the compat-floor bump inside the migration's transaction so any
-    // execution or deferred-FK commit failure restores the previous floor.
     if step.breaking {
         raise_min_supported_version(conn, step.migration.version)
             .await
@@ -559,9 +544,6 @@ async fn rollback_transactional_step(
     }
 }
 
-// `sqlx::Transaction::commit()` consumes `self`, so a failed `COMMIT` (for example a
-// deferred foreign-key violation) queues an async `ROLLBACK` on Drop. Flushing with
-// `ping()` ensures SQLite finishes rolling back and releasing its lock before we return.
 async fn finalize_commit_failure(
     conn: &mut PoolConnection<Sqlite>,
     migration_error: MigrateError,
@@ -594,8 +576,6 @@ async fn apply_claimed_no_transaction_step(
 
     match alter_target {
         None => {
-            // In plain autocommit mode, an error may follow already-committed statements,
-            // so leave the `success = FALSE` claim row in place for dirty-version detection.
             execute_migration_sql(conn, &step.migration).await?;
 
             let mut finish_lock = MigrationLock::acquire(conn).await?;
@@ -643,8 +623,6 @@ async fn apply_claimed_no_transaction_step(
                 Err(migration_error) => match alter_window.abort_standalone(conn).await {
                     Ok(()) => {
                         alter_window.assert_settled();
-                        // `SAVEPOINT cloudsync_alter` rolled back the entire DDL body, so the
-                        // claim row can be cleared safely for a clean retry.
                         match clear_claimed_migration(conn, step.migration.version).await {
                             Ok(()) => Err(migration_error.into()),
                             Err(release_error) => Err(MigrateError::LockReleaseFailed {
@@ -655,8 +633,6 @@ async fn apply_claimed_no_transaction_step(
                     }
                     Err((table_name, abort_error)) => {
                         alter_window.assert_settled();
-                        // Keep the `success = FALSE` claim row because aborting the alter
-                        // window failed and partial DDL may have already escaped.
                         Err(MigrateError::CloudsyncAlterAbortFailed {
                             version: step.migration.version,
                             table_name,
@@ -800,9 +776,6 @@ fn validate_applied_migrations(
         if known_versions.contains(&applied_migration.version) {
             continue;
         }
-        // Versions above everything this build knows come from a newer build
-        // and are tolerated (subject to the compat floor); an unknown version
-        // interleaved with known ones means a divergent history.
         if applied_migration.version <= max_known_version {
             return Err(SqlxMigrateError::VersionMissing(applied_migration.version));
         }
@@ -811,11 +784,6 @@ fn validate_applied_migrations(
     Ok(())
 }
 
-// A step whose leading comment block contains a "-- breaking" line makes the
-// schema unreadable by builds that don't include it (e.g. dropped or renamed
-// columns); applying it raises the compat floor so older builds refuse to
-// open the database with a clear "update Anarlog" message instead of
-// misbehaving on a schema they don't understand.
 fn is_breaking_step(sql: &str) -> bool {
     sql.lines()
         .map(str::trim)
@@ -823,9 +791,6 @@ fn is_breaking_step(sql: &str) -> bool {
         .any(|line| line == "-- breaking")
 }
 
-// Match sqlx's `-- no-transaction` detection: only scripts that begin with
-// `-- no-transaction` opt out of transactions, so descriptive leading comments
-// never silently turn a transactional migration into autocommit.
 fn is_no_transaction_step(sql: &str) -> bool {
     sql.starts_with("-- no-transaction")
 }

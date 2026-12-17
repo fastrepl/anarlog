@@ -121,29 +121,54 @@ class Journey:
         self.driver.locator("window").first().maximize()
 
     def quit(self):
-        self.menu("File", "Quit")
+        self.open_settings()
+        self.driver.press("group[name='Quit Anarlog'] button[name='Quit']")
         try:
             self.app.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            raise AssertionError("the app was still running 60s after File > Quit")
+            raise AssertionError("the app was still running 60s after Quit")
         self.driver = None
 
-    def menu(self, menu, item):
-        self.driver.press(f"button[name='{menu}']")
-        self.driver.press(f"menu[name='{menu}'] menu_item[name='{item}']")
+    def go_home(self, timeout=30):
+        d = self.driver
+        back = d.wait_until(
+            "Home or a way back to it",
+            lambda: next(
+                (
+                    selector
+                    for selector in (
+                        "button[name='New']",
+                        "button[name='Home']",
+                        "button[name='Go home']",
+                    )
+                    if d.exists(selector)
+                ),
+                None,
+            ),
+            timeout=timeout,
+        )
+        if back != "button[name='New']":
+            d.press(back)
+            d.wait("button[name='New']")
+
+    def open_settings(self):
+        self.go_home()
+        self.driver.press("landmark[name='Workspace'] button[name='Settings']")
+        self.driver.wait("landmark[name='Settings']")
 
     def configure_custom_provider(self, page):
         d = self.driver
         d.press(f"list[name='AI'] button[name='{page}']")
         d.wait(f"heading[name='{page}']")
-        d.press("button[name='Custom']")
-        d.type_into("text_field[placeholder='Base URL']", self.base_url)
+        d.press("button[name='Add model']")
+        d.press("dialog[name='Add model'] button[name='Custom']")
+        d.type_into("text_field[name='Base URL']", self.base_url)
         d.wait_until(
             "the base URL to be saved",
             lambda: self.field_with_value(self.base_url),
         )
         d.choose("combo_box[name='Provider']", "list_item[name^='Custom']")
-        d.type_into("text_field[placeholder='Select a model']", MODEL)
+        d.type_into("text_field[name='Model']", MODEL)
         d.wait_until("the model to be saved", lambda: self.field_with_value(MODEL))
 
     def field_with_value(self, value):
@@ -239,25 +264,30 @@ class Journey:
                     "heading[name='Bring your meeting history'] button[name='Skip']"
                 )
                 self.driver.press("button[name='Open Anarlog']")
-                self.driver.wait("button[name='New note']")
+                self.go_home()
 
             with self.step("point transcription at the local fake provider"):
-                self.menu("File", "Settings")
-                self.configure_custom_provider("Transcription")
+                self.open_settings()
+                self.configure_custom_provider("Voice")
 
             with self.step("point intelligence at the local fake provider"):
                 self.configure_custom_provider("Intelligence")
 
             with self.step("create a titled note"):
-                self.menu("File", "New Note")
+                self.go_home()
+                self.driver.press("button[name='New']")
                 self.driver.type_into("text_field[name='Session title']", TITLE)
-                self.driver.wait(f"list[name='Timeline'] button[name^='{TITLE}']")
+                self.go_home()
+                self.driver.press(f"list[name='Timeline'] button[name^='{TITLE}']")
+                self.driver.wait("text_field[name='Session title']")
 
             with self.step("start recording while the fixture plays"):
                 self.play_fixture()
                 self.driver.press("button[name='Record']")
                 self.driver.wait("button[name='Stop']", timeout=30)
-                self.driver.wait("button[name='Stop listening']")
+                self.go_home()
+                self.driver.wait("list[name='Timeline'] button[name='Stop listening']")
+                self.driver.press(f"list[name='Timeline'] button[name^='{TITLE}']")
 
             with self.step(
                 "see the live transcript of both microphone and system audio"
@@ -278,7 +308,7 @@ class Journey:
             with self.step("quit and reopen the app"):
                 self.quit()
                 self.launch()
-                self.driver.wait("button[name='New note']", timeout=60)
+                self.go_home(timeout=60)
 
             with self.step(
                 "find the note with its transcript and summary after the restart"

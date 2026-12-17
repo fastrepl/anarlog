@@ -1,7 +1,3 @@
-//! Shipping's folder picker (`session/components/folder-picker.tsx`): search, the folders with
-//! the current one checked, `Create "…"` and "See all folders". The note header's folder chip
-//! and the calendar event popover both show it.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -9,19 +5,20 @@ use std::{
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, KeyDownEvent, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Render, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use super::{mutations::failure, resource_list::Glyph};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
+    components::floating,
     input::{InputEvent, TextInput},
-    theme::{Theme, radius, theme},
+    theme::{Theme, inset, radius, theme},
 };
 
-/// Folder paths the shipping picker offers: explicit folders plus folders that only exist on
-/// notes or attachments. `known` marks rows in `folders`.
+const ROW_PADDING: Pixels = px(8.);
+
 pub const FOLDER_QUERY: &str = "SELECT path, 1 AS known, icon_json FROM folders WHERE deleted_at IS NULL AND path <> ''
     UNION SELECT folder_path, 0, NULL FROM sessions WHERE deleted_at IS NULL AND folder_path <> ''
     UNION SELECT folder_path, 0, NULL FROM folder_attachments WHERE deleted_at IS NULL AND folder_path <> ''
@@ -35,8 +32,6 @@ pub struct FolderList {
 }
 
 impl FolderList {
-    /// Normalizes paths, adds their ancestors and sorts them like shipping's
-    /// `collectFolderPaths`. Rows are `(path, known, icon_json)`.
     pub fn new(rows: impl IntoIterator<Item = (String, bool, Option<String>)>) -> Self {
         let mut paths = HashSet::<Arc<str>>::new();
         let mut known = HashSet::new();
@@ -106,8 +101,6 @@ pub fn load(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Arc<Folder
     })
 }
 
-/// Files notes into `folder` ("" takes them out of their folder), creating its catalog row
-/// first when the picker offered it as new.
 pub async fn move_notes(
     runtime: &RuntimeHandle,
     ids: Arc<[SessionId]>,
@@ -125,11 +118,7 @@ pub async fn move_notes(
 }
 
 pub enum FolderPickerEvent {
-    /// `path` is "" when the current folder was chosen again, which takes the note out of it.
-    Choose {
-        path: Arc<str>,
-        create: bool,
-    },
+    Choose { path: Arc<str>, create: bool },
     SeeAll,
     Dismiss,
 }
@@ -147,6 +136,7 @@ pub struct FolderPicker {
     current: Arc<str>,
     highlighted: Option<Row>,
     error: Option<String>,
+    radius: Pixels,
     _search: Subscription,
     _locale_subscription: Subscription,
 }
@@ -154,7 +144,7 @@ pub struct FolderPicker {
 impl EventEmitter<FolderPickerEvent> for FolderPicker {}
 
 impl FolderPicker {
-    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(runtime: RuntimeHandle, radius: Pixels, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search or create folder", cx);
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
@@ -163,7 +153,6 @@ impl FolderPicker {
                     this.choose(row, cx);
                 }
             } else {
-                // cmdk keeps the highlighted value while it stays visible, else the first.
                 cx.notify();
             }
         });
@@ -182,14 +171,13 @@ impl FolderPicker {
             current: "".into(),
             highlighted: None,
             error: None,
+            radius,
             _search: subscription,
             _locale_subscription: locale_subscription,
         }
     }
 
-    /// Resets the search for a note (or rule) whose folder is `current` and reloads folders.
     pub fn open(&mut self, current: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
-        // Shipping's list starts on its first row.
         self.highlighted = None;
         self.current = current;
         self.error = None;
@@ -217,7 +205,6 @@ impl FolderPicker {
         let name = anlg_fs_sync_core::normalize_folder_path(&typed).ok();
         let list = self.folders.clone().unwrap_or_default();
         let mut paths = list.paths.clone();
-        // Shipping lists a current folder that no longer exists anywhere else, too.
         if !self.current.is_empty() && !paths.contains(&self.current) {
             paths.push(self.current.clone());
             paths.sort_by_key(|path| path.to_lowercase());
@@ -286,7 +273,6 @@ impl FolderPicker {
         match event.keystroke.key.as_str() {
             "up" => self.step(false, cx),
             "down" => self.step(true, cx),
-            // Escape also reaches the owner, which may close more than the picker.
             "escape" => return cx.emit(FolderPickerEvent::Dismiss),
             _ => return,
         }
@@ -329,14 +315,16 @@ impl FolderPicker {
         let hovered = row.clone();
         let chosen = row.clone();
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .h(px(28.))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .py(px(6.))
-            .rounded(radius::FULL)
-            .text_sm()
+            .px(ROW_PADDING)
+            .rounded(radius::nested(self.radius, floating::BORDER + inset::MENU))
+            .text_size(px(13.))
             .line_height(px(20.))
             .text_color(colors.foreground)
             .cursor_pointer()
@@ -369,16 +357,13 @@ impl Render for FolderPicker {
             .flex_col()
             .capture_key_down(cx.listener(Self::key))
             .child(
-                div()
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
+                floating::panel(colors)
+                    .rounded(self.radius)
                     .overflow_hidden()
                     .child(
                         div()
                             .h(px(32.))
-                            .px(px(10.))
+                            .px(inset::MENU + ROW_PADDING)
                             .flex()
                             .items_center()
                             .border_b_1()
@@ -401,12 +386,14 @@ impl Render for FolderPicker {
                             .id("folder-picker-list")
                             .max_h(px(300.))
                             .overflow_y_scroll()
-                            // `CommandList` and `CommandGroup` each pad by 4px.
-                            .p_2()
+                            .p(inset::MENU)
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
                             .when_some(self.error.clone(), |list, error| {
                                 list.child(
                                     div()
-                                        .px(px(10.))
+                                        .px(ROW_PADDING)
                                         .py_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
@@ -416,7 +403,7 @@ impl Render for FolderPicker {
                             .when(loaded && rows.is_empty(), |list| {
                                 list.child(
                                     div()
-                                        .px(px(10.))
+                                        .px(ROW_PADDING)
                                         .py_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
@@ -445,7 +432,7 @@ impl Render for FolderPicker {
                     .gap_1()
                     .px_3()
                     .py(px(6.))
-                    .rounded_b(radius::LG)
+                    .rounded_b(self.radius)
                     .text_xs()
                     .line_height(px(16.))
                     .font_weight(crate::ui::theme::MEDIUM)

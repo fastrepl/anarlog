@@ -74,8 +74,6 @@ impl Default for HatchStyle {
     }
 }
 
-/// Draws a clipped diagonal hatch while leaving color ownership with the
-/// consumer. Invalid style values fail closed and draw nothing.
 pub fn stroke_hatch(rect: NSRect, radius: f64, color: &NSColor, style: HatchStyle) {
     if !valid_hatch(rect, radius, style) {
         return;

@@ -5,7 +5,6 @@ export type ProviderCredential = {
   provider: string;
   baseUrl: string;
   apiKey: string;
-  // Providers whose API key is optional still need their endpoint validated.
   apiKeyRequired?: boolean;
 };
 
@@ -27,11 +26,6 @@ export function providerCredentialIdentity(credential: ProviderCredential) {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/**
- * Hosts where plaintext HTTP never leaves the machine or the user's own
- * network: loopback, RFC 1918, link-local, tailnet/CGNAT, IPv6 ULA/link-local,
- * IPv4-mapped private addresses, and mDNS `.local` names.
- */
 export function isPrivateNetworkHost(hostname: string): boolean {
   const host = hostname.trim().replace(/\.$/, "").toLowerCase();
   if (LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost")) return true;
@@ -71,8 +65,6 @@ function isPrivateIpv6(address: string): boolean {
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
 }
 
-// WHATWG URL rewrites IPv4-mapped literals (`::ffff:192.168.1.2`) to hex
-// hextets (`::ffff:c0a8:102`), so accept both spellings.
 function isPrivateIpv4Mapped(rest: string): boolean {
   if (rest.includes(".")) return isPrivateIpv4(rest);
   const parts = rest.split(":");
@@ -130,8 +122,6 @@ export async function verifyProviderCredentials(
     throw new ProviderCredentialError(
       "Enter a base URL without credentials or query parameters.",
     );
-  // Plaintext HTTP is only a credential risk when a key actually travels, and
-  // it never leaves the local network for loopback or private addresses.
   if (
     base.protocol !== "https:" &&
     !(
@@ -144,12 +134,9 @@ export async function verifyProviderCredentials(
     );
 
   signal?.throwIfAborted();
-  // These providers have no shared read-only credential probe.
-  // Authenticate on the native session or transcription request instead.
   if (usesDeferredProviderAuthentication(credential.type, credential.provider))
     return;
 
-  // A keyless endpoint has no credential to probe; its URL is already validated.
   if (!apiKey) return;
 
   const identity = providerCredentialIdentity({ ...credential, apiKey });
@@ -190,8 +177,6 @@ export async function verifyProviderCredentials(
         "The provider did not confirm this key. Check the key and connection.",
       );
 
-    // A public model catalog cannot prove that credentials work. Gateways must
-    // also reject an invalid credential before their model response is trusted.
     if (request.checkAuthentication) {
       const control = credentialRequest({
         ...credential,
@@ -217,8 +202,6 @@ export async function verifyProviderCredentials(
       }
     }
     controller.signal.throwIfAborted();
-    // Saving and refreshing availability use the same proof, without retaining
-    // raw credentials or turning a temporary network failure into a lost setup.
     recent.set(identity, Date.now() + 60_000);
     if (recent.size > 128) recent.delete(recent.keys().next().value!);
   } catch (error) {
@@ -290,7 +273,6 @@ function credentialRequest({ provider, baseUrl, apiKey }: ProviderCredential) {
       checkAuthentication = true;
       break;
     case "venice":
-      // Venice's model catalog is public, even with an invalid bearer key.
       url = `${base}/api_keys/rate_limits`;
       accept = (value) => record(record(value).data).accessPermitted === true;
       checkAuthentication = new URL(base).hostname !== "api.venice.ai";

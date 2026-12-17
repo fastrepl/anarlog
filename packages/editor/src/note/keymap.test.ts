@@ -899,9 +899,6 @@ describe("buildKeymap", () => {
       { ctrlKey: true },
     );
 
-    // A modified Backspace deletes backward instead of restoring the "-";
-    // nothing in the chain claimed it, so the arrow stays for the browser's
-    // own word-deletion to remove.
     expect(handled).toBeFalsy();
     expect(state.doc.firstChild?.textContent).toBe("a →");
   });

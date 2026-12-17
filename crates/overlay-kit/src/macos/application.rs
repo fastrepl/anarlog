@@ -1,6 +1,5 @@
 use objc2_app_kit::NSWorkspace;
 
-/// Owned identity of a running application, safe to hold beyond the query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunningApplicationIdentity {
     pub pid: i32,

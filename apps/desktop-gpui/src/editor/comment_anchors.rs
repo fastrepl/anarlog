@@ -555,9 +555,6 @@ mod tests {
         let projection = DocumentTextProjection::build(&document);
         assert_eq!(projection.text, "Alpha 🚀 beta 한국어 gamma\nSecond line");
 
-        // "Alpha " = 6 UTF-16 units; "🚀" = 2 UTF-16 units; " beta " = 6; "한국어" = 3
-        // Inside first paragraph (opens at 0, text starts at 1):
-        // "🚀 beta 한국어" spans [1 + 6, 1 + 6 + 2 + 6 + 3) = [7, 18)
         let anchor = capture_comment_anchor(&document, 7, 18).expect("anchor");
         assert_eq!(anchor.quote_exact, "🚀 beta 한국어");
         assert_eq!(anchor.quote_prefix, "Alpha ");
@@ -589,9 +586,7 @@ mod tests {
         ]));
         let projection = DocumentTextProjection::build(&document);
         assert_eq!(projection.text, "Line 1\u{fffc}Line 2\u{fffc} end");
-        // Selection covering just the hardBreak leaf (pos 7..8) is rejected.
         assert!(capture_comment_anchor(&document, 7, 8).is_none());
-        // Selection covering "Line 1" + hardBreak + "Line 2" succeeds and resolves back.
         let anchor = capture_comment_anchor(&document, 1, 14).expect("anchor");
         assert_eq!(anchor.quote_exact, "Line 1\u{fffc}Line 2");
         let resolved = resolve_comment_anchor(&document, &anchor, None, None).unwrap();
@@ -608,12 +603,6 @@ mod tests {
             },
             p("Last")
         ]));
-        // Cross-block selection starting at end of "First" (pos 6) into codeBlock
-        // includes the block separator between First and codeBlock, which should be trimmed,
-        // while the real leading/trailing `\n` inside the codeBlock stays intact.
-        // First: 0..7 (text 1..6); codeBlock: 7..32 (text 8..31, len 23); Last: 32..38 (text 33..37).
-        // Selection 6..32 spans both boundary block separators, which are trimmed while preserving
-        // the real leading and trailing `\n` inside the codeBlock.
         let anchor = capture_comment_anchor(&document, 6, 32).expect("anchor");
         assert_eq!(anchor.quote_exact, "\nlet x = 1;\nlet y = 2;\n");
         assert_eq!(anchor.from_hint, Some(8));
@@ -629,11 +618,8 @@ mod tests {
             p(&long_ascii),
             p(&"🚀".repeat(600))
         ]));
-        // Whitespace-only
         assert!(capture_comment_anchor(&document, 1, 4).is_none());
-        // Block atom leaf only (horizontalRule at pos 5..6)
         assert!(capture_comment_anchor(&document, 5, 6).is_none());
-        // Over 1024 UTF-16 code units
         let long_start = 7;
         assert!(
             capture_comment_anchor(
@@ -643,7 +629,6 @@ mod tests {
             )
             .is_none()
         );
-        // Exactly 1024 ASCII chars is accepted
         assert!(
             capture_comment_anchor(&document, long_start, long_start + MAX_ANCHOR_QUOTE_LENGTH)
                 .is_some()
@@ -652,7 +637,6 @@ mod tests {
 
     #[test]
     fn clamps_prefix_and_suffix_to_utf16_and_utf8_byte_bounds() {
-        // 100 3-byte CJK chars = 300 bytes (> 256) and 100 UTF-16 units (> 64).
         let prefix_src = "한".repeat(100);
         let suffix_src = "🚀".repeat(100);
         let text = format!("{prefix_src}TARGET{suffix_src}");
@@ -666,7 +650,6 @@ mod tests {
         assert_eq!(anchor.quote_prefix.chars().count(), 64);
         assert!(anchor.quote_suffix.encode_utf16().count() <= ANCHOR_CONTEXT_LENGTH);
         assert!(anchor.quote_suffix.len() <= MAX_ANCHOR_CONTEXT_BYTES);
-        // Each emoji is 2 UTF-16 units & 4 bytes -> 32 emojis = 64 UTF-16 units, 128 bytes.
         assert_eq!(anchor.quote_suffix.chars().count(), 32);
     }
 
@@ -678,7 +661,6 @@ mod tests {
             p("same ship same"),
             p("same ship same")
         ]));
-        // Unique context picks the second "ship"
         let second = CommentAnchor {
             quote_exact: "ship".into(),
             quote_prefix: "gamma ".into(),
@@ -693,7 +675,6 @@ mod tests {
         assert_eq!(&projection.text[start_b..end_b], "ship");
         assert!(projection.text[..start_b].ends_with("gamma "));
 
-        // Tied context on the two identical "same ship same" lines returns None
         let ambiguous = CommentAnchor {
             quote_exact: "ship".into(),
             quote_prefix: "same ".into(),
@@ -707,7 +688,6 @@ mod tests {
     #[test]
     fn fast_path_hint_requires_matching_revision_and_text() {
         let document = doc(json!([p("repeat"), p("repeat")]));
-        // Ambiguous without hint, so only the fast-path can resolve it when revisions match.
         let anchor = CommentAnchor {
             quote_exact: "repeat".into(),
             quote_prefix: String::new(),
@@ -719,7 +699,6 @@ mod tests {
             resolve_comment_anchor(&document, &anchor, Some(5), Some(5)),
             Some(ResolvedAnchorRange { from: 9, to: 15 })
         );
-        // Revision mismatch disables fast path -> falls back to context search -> tie -> None.
         assert!(resolve_comment_anchor(&document, &anchor, Some(6), Some(5)).is_none());
     }
 
@@ -727,13 +706,11 @@ mod tests {
     fn remaps_anchors_through_editor_model_mapping() {
         let document = doc(json!([p("Hello brave new world")]));
         let mut model = EditorModel::new(document);
-        // Anchor on "brave" (pos 7..12)
         let anchors = vec![ResolvedCommentAnchor {
             comment_id: "c1".into(),
             from: 7,
             to: 12,
         }];
-        // Insert "very " before "Hello" (at pos 1)
         model.select(Selection::caret(1));
         model.replace(1..1, "very ").unwrap();
         let mapping = model.last_mapping.clone().unwrap();
@@ -741,7 +718,6 @@ mod tests {
         assert_eq!(shifted.len(), 1);
         assert_eq!((shifted[0].from, shifted[0].to), (12, 17));
 
-        // Delete across the entire anchored word -> anchor is dropped
         model.replace(11..18, "").unwrap();
         let delete_mapping = model.last_mapping.clone().unwrap();
         let deleted = remap_anchors_through_mapping(&shifted, &delete_mapping);

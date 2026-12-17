@@ -89,7 +89,6 @@ fn is_email_address(value: &str) -> bool {
 }
 
 impl SyncConfig {
-    /// Sync backed only by Supabase; SQLite Cloud is retired.
     pub fn new(
         supabase_url: impl Into<String>,
         supabase_anon_key: impl Into<String>,

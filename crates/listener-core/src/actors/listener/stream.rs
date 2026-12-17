@@ -28,9 +28,6 @@ pub(super) enum StallReason {
     UnfinalizedCap,
 }
 
-/// What tripped the watchdog. A provider that kept answering (`secs_since_response` near zero)
-/// while `secs_since_progress` grew was alive but hearing nothing; a large `secs_since_response`
-/// is a wedged stream.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct StallDiagnostics {
     pub(super) reason: StallReason,
@@ -57,7 +54,6 @@ impl StreamProgress {
         self.no_progress(now) || self.unfinalized_samples >= MAX_UNFINALIZED_AUDIO_SAMPLES
     }
 
-    /// Any provider message, including ones carrying no transcript progress.
     pub(super) fn observe_response(&mut self, now: std::time::Instant) {
         self.last_response_at = now;
     }
@@ -125,7 +121,6 @@ pub(super) fn active_audio_samples(audio: &[u8]) -> usize {
         })
         .sum::<f64>();
 
-    // Quiet meetings must not reconnect just because there is no transcript.
     if energy / samples as f64 >= 0.005_f64.powi(2) {
         samples
     } else {
@@ -159,7 +154,6 @@ where
                 ).await;
             }
             result = async {
-                // Local recognizers emit only speech, so silence is not a connection failure.
                 match response_timeout {
                     Some(timeout) => tokio::time::timeout(timeout, listen_stream.next()).await,
                     None => Ok(listen_stream.next().await),
@@ -572,7 +566,6 @@ mod tests {
         let now = Instant::now();
         let sample_rate = crate::actors::SAMPLE_RATE as usize;
 
-        // Empty provider messages keep the stream alive but are not transcript progress.
         let mut quiet = StreamProgress::new(now);
         quiet.observe_response(now + Duration::from_secs(29));
         assert!(quiet.observe_audio(MIN_ACTIVE_AUDIO_SAMPLES, now + Duration::from_secs(30)));
@@ -582,7 +575,6 @@ mod tests {
         assert_eq!(diagnostics.secs_since_response, 1.0);
         assert_eq!(diagnostics.active_audio_secs, 5.0);
 
-        // Recent partials rule out NoProgress, so the unfinalized cap is what tripped.
         let mut capped = StreamProgress::new(now);
         capped.observe_delta(&transcript_delta(false, 89), now + Duration::from_secs(89));
         assert!(capped.observe_audio(sample_rate * 90, now + Duration::from_secs(90)));

@@ -117,8 +117,6 @@ fn get_device_id(device: &IMMDevice) -> Result<String, Error> {
         .ok_or_else(|| Error::EnumerationFailed("Invalid device ID encoding".into()))
 }
 
-// The endpoint's first connector leads to the adapter device, whose ID is a device path such as
-// `{2}.\\?\bthhfenum#bthhfpaudio#...`. Fails for endpoints with a software connection.
 fn get_adapter_device_id(device: &IMMDevice) -> Option<String> {
     unsafe {
         let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None).ok()?;
@@ -134,9 +132,6 @@ fn adapter_enumerator(device_id: &str) -> Option<&str> {
         .filter(|enumerator| !enumerator.is_empty())
 }
 
-// Windows' in-box Bluetooth driver labels its endpoints "Headset (X Hands-Free AG Audio)" and
-// never says "Bluetooth", so the bus enumerator in the adapter path is the reliable signal. Both
-// HFP (BTHHFENUM) and A2DP/LE (BTHENUM, BTHLEENUM) enumerators start with "bth".
 fn transport_type_from_enumerator(enumerator: &str) -> Option<TransportType> {
     match enumerator.to_ascii_lowercase().as_str() {
         bus if bus.starts_with("bth") => Some(TransportType::Bluetooth),

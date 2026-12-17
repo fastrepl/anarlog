@@ -42,13 +42,6 @@ const privateRouteIdentity = createPrivateRouteIdentity({
   },
 });
 
-/**
- * Read only the anonymous persistence namespace used by the public-page SDK
- * (localStorage, mirrored to a cookie). Telemetry is disabled on auth routes,
- * so posthog-js is never initialized here and cannot hand us the id directly.
- * Reading the persisted value keeps events fired from auth routes attached to
- * the same person as the marketing-site pageviews that preceded them.
- */
 function readPostHogDistinctId() {
   if (!env.VITE_POSTHOG_API_KEY) {
     return null;
@@ -116,14 +109,6 @@ export function capturePrivateRouteEvent(
   } catch {}
 }
 
-/**
- * Drops the analytics identity so the next person on this browser starts fresh.
- *
- * Without the posthog-js reset its anonymous `distinct_id` outlives the session,
- * and every later visitor's pageviews keep landing on the person we just signed
- * out. Runs regardless of Global Privacy Control or dev mode: clearing identity
- * state is never the thing we want to suppress.
- */
 export function resetPrivateRouteAnalyticsIdentity() {
   if (typeof window === "undefined") {
     return;

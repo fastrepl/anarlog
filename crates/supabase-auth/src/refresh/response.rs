@@ -8,9 +8,6 @@ use crate::session::Session;
 
 use super::{Error, Result};
 
-/// Earliest API version whose response bodies expose the structured `code` field.
-///
-/// Mirrors `API_VERSIONS['2024-01-01']` in supabase-js `lib/constants.ts`.
 fn min_api_version_for_code() -> NaiveDate {
     NaiveDate::from_ymd_opt(2024, 1, 1).expect("2024-01-01 is a valid date")
 }
@@ -51,9 +48,6 @@ pub(super) fn error_from_response(
     }
 }
 
-/// Parses the `X-Supabase-Api-Version` response header.
-///
-/// Matches supabase-js' `parseResponseAPIVersion` in `lib/helpers.ts`.
 pub(super) fn parse_api_version(raw: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
 }
@@ -68,11 +62,6 @@ fn extract_error(body: &str, api_version: Option<NaiveDate>) -> (Option<String>,
     (code, message)
 }
 
-/// Resolves the error code using the same precedence as supabase-js' `handleError`.
-///
-/// `data.code` is only trusted when the response advertises api version >= 2024-01-01
-/// because legacy GoTrue servers put the numeric HTTP status in that field. Otherwise
-/// we fall back to `data.error_code`.
 fn resolve_error_code(value: &Value, api_version: Option<NaiveDate>) -> Option<String> {
     let current_api = api_version
         .map(|version| version >= min_api_version_for_code())
@@ -90,8 +79,6 @@ fn resolve_error_code(value: &Value, api_version: Option<NaiveDate>) -> Option<S
         .map(str::to_owned)
 }
 
-/// Resolves the error message using the same precedence as supabase-js' `_getErrorMessage`:
-/// `msg > message > error_description > error`.
 fn resolve_error_message(value: &Value) -> Option<String> {
     for key in ["msg", "message", "error_description", "error"] {
         if let Some(message) = value.get(key).and_then(Value::as_str) {

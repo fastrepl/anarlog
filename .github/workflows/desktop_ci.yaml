@@ -44,6 +44,7 @@ on:
       - crates/**
       - packages/design-system/src/tokens.css
       - packages/utils/**
+      - rust-toolchain.toml
       - scripts/repack-linux-appimage.mjs
       - scripts/repack-linux-appimage.test.mjs
       - tools/camera-watermark/**
@@ -52,23 +53,26 @@ on:
 permissions:
   contents: read
 
+env:
+  ROOT_TEST_EXCLUDES: >-
+    notification-macos tcc notification-linux notification-windows am aec
+    whisper whisper-local whisper-local-model vad vad-masking onnx pyannote-local
+    bundle host intercept frontmatter audio audio-device transcribe-whisper-local
+    device-monitor local-llm-core mobile-bridge db-core
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # Main runs finish so the gpui caches get saved. A run cancelled while it uploads a cache leaves
-  # that key reserved for about a day, and every later save of the key fails.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gpui_macos:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: macos-26
-    # A cold run takes about an hour and a warm one about 40 minutes; macOS runner speed varies.
     timeout-minutes: 120
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
-        # The native app has its own workspace and toolchain; rustup resolves it from this directory.
         working-directory: apps/desktop-gpui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,8 +80,6 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - run: rustup show
-      # rust-cache hashes every installed toolchain into its key, and the runner image's own stable
-      # differs between image versions. Keep only the pinned toolchain so every runner shares a key.
       - run: |
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
           rustup toolchain uninstall stable
@@ -85,7 +87,6 @@ jobs:
         with:
           workspaces: apps/desktop-gpui
           prefix-key: v0-gpui-macos
-          # PRs restore main's cache; saving one per PR is slow and pushed macOS past its limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - working-directory: .
@@ -93,7 +94,6 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.152
-      # The ci profile in .config/nextest.toml sets per-test timeouts and writes JUnit.
       - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -101,18 +101,13 @@ jobs:
           name: gpui-macos-junit
           path: apps/desktop-gpui/target/nextest/ci/junit.xml
           retention-days: 14
-      # The transcription engine contract and its conformance checks live in the root workspace.
       - working-directory: .
         run: |
           rustup show
           cargo test --locked -p transcribe-core
-      # No workspace test run enables detect's mic feature, so its macOS tests run here.
       - working-directory: .
         run: cargo test --locked -p detect --lib --features mic,list
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-      # The nextest run already links the real app binary, which the package's integration tests
-      # need, but with dev-dependency features on (gpui test-support, hyper full). Check the
-      # shipping feature set without compiling the app a second time.
       - run: cargo check --locked
       - working-directory: .
         run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
@@ -139,7 +134,6 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
       - run: rustup show
-      # Same toolchain cleanup as gpui_macos; desktop_e2e_linux repeats it to share this cache key.
       - run: |
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
           rustup toolchain uninstall stable
@@ -154,7 +148,6 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.152
-      # The ci profile in .config/nextest.toml sets per-test timeouts and writes JUnit.
       - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -168,6 +161,77 @@ jobs:
           cargo test --locked -p transcribe-core
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo build --locked
+
+  gpui_windows:
+    if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: rustup show
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+  root_crates_changes:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.affected.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: affected
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          packages=$(git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/affected_root_crates.py)
+          echo "packages=$packages" | tee -a "$GITHUB_OUTPUT"
+
+  root_crates:
+    needs: root_crates_changes
+    if: ${{ needs.root_crates_changes.outputs.packages != '' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: $/.github/actions/install_desktop_deps
+        with:
+          target: macos
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: macos
+      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - env:
+          PACKAGES: ${{ needs.root_crates_changes.outputs.packages }}
+        run: |
+          packages=()
+          for package in $PACKAGES; do packages+=(--package "$package"); done
+          cargo test --locked --no-fail-fast "${packages[@]}"
 
   js_ci:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
@@ -219,34 +283,11 @@ jobs:
       - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
       - run: cargo test --locked -p cloudsync
       - run: "cargo test --locked -p db-core 'cloudsync::' -- --test-threads=1"
-      # The workspace run below excludes audio; its meeting contract tests are pure.
       - run: cargo test --locked -p audio --lib
       - run: |
-          cargo test --locked --workspace \
-            --exclude notification-macos \
-            --exclude tcc \
-            --exclude notification-linux \
-            --exclude notification-windows \
-            --exclude am \
-            --exclude aec \
-            --exclude whisper \
-            --exclude whisper-local \
-            --exclude whisper-local-model \
-            --exclude vad \
-            --exclude vad-masking \
-            --exclude onnx \
-            --exclude pyannote-local \
-            --exclude bundle \
-            --exclude host \
-            --exclude intercept \
-            --exclude frontmatter \
-            --exclude audio \
-            --exclude audio-device \
-            --exclude transcribe-whisper-local \
-            --exclude device-monitor \
-            --exclude local-llm-core \
-            --exclude mobile-bridge \
-            --exclude db-core
+          excludes=()
+          for package in $ROOT_TEST_EXCLUDES; do excludes+=(--exclude "$package"); done
+          cargo test --locked --workspace "${excludes[@]}"
 
   windows_ci:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
@@ -337,7 +378,6 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - run: swift build --package-path tools/meeting-capture
-      # CI=1 skips the AudioEngineGuard tests that start a real audio engine.
       - run: CI=1 swift test --package-path tools/meeting-capture
       - run: swift test --package-path tools/camera-watermark
       - run: swift test --package-path crates/dictation-ui-macos/swift-lib
@@ -348,6 +388,9 @@ jobs:
     needs:
       - gpui_macos
       - gpui_linux
+      - gpui_windows
+      - root_crates_changes
+      - root_crates
       - js_ci
       - macos_ci
       - windows_ci

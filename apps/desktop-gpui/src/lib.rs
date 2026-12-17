@@ -6,6 +6,7 @@ pub mod dictation;
 pub mod editor;
 pub mod i18n;
 pub mod launch;
+mod log_err;
 pub mod meeting;
 pub mod native_events;
 mod note_window;

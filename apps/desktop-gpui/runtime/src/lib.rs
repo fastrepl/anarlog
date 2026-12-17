@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod abandon;
 pub mod deeplink;
 mod library;
 mod metrics;
@@ -27,6 +28,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch as state};
 pub use tokio_util::sync::CancellationToken;
 
+pub use abandon::shielded;
 pub use anlg_db_core::report_cloudsync_initialization_failures;
 pub use anlg_search_core::{
     CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
@@ -49,26 +51,16 @@ pub struct Profile {
     pub database: PathBuf,
 }
 
-/// How startup treats a profile that another app may also open.
 #[derive(Clone, Debug, Default)]
 pub struct Startup {
-    /// How long to wait for another process to release the profile's locks; zero refuses at
-    /// once.
     pub lock_wait: Duration,
-    /// Apply a pending reset the shipping app requested, instead of refusing to open.
     pub apply_reset: bool,
-    /// Notes, recordings and attachments; `vault` beside the database when unset.
     pub vault: Option<PathBuf>,
-    /// The shipping channel whose data this is; its app holds its running lock while it runs.
     pub channel: Option<String>,
-    /// Recorded in the vault, a channel's data folder, once its library opens; kept from the
-    /// first launch that does.
     pub takeover: Option<anlg_desktop_identity::takeover::Takeover>,
 }
 
 impl Startup {
-    /// The shipping app's data in place. Its update relaunch starts this app before the
-    /// replaced one has exited, so its locks are waited for.
     pub fn shipping(vault: PathBuf, identifier: &str) -> Self {
         Self {
             lock_wait: Duration::from_secs(60),
@@ -80,18 +72,11 @@ impl Startup {
     }
 }
 
-/// What a starting runtime is doing, for a long-load notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupStatus {
     Opening,
-    /// Another process holds the profile, such as the app an update is replacing.
     WaitingForLock,
-    /// Migration `current` of `total` is running.
-    Migrating {
-        current: usize,
-        total: usize,
-    },
-    /// Refused: the shipping app has yet to move notes from an older storage folder.
+    Migrating { current: usize, total: usize },
     UnfinishedMove(anlg_desktop_identity::vault::UnfinishedMove),
 }
 
@@ -175,14 +160,8 @@ impl Drop for WatchInterestGuard {
 pub struct Services {
     pub db: Arc<Db>,
     pub executor: DbExecutor,
-    /// Notes, recordings and attachments.
     pub vault: Arc<PathBuf>,
-    /// Cancelled as soon as shutdown starts; background jobs should stop and durable producers
-    /// should not start new work.
     pub shutdown_requested: CancellationToken,
-    /// Cancelled when the shutdown service-grace window elapses; durable producers with in-flight
-    /// I/O should cancel it and persist a terminal outcome through `Services::submit` before the
-    /// final abort deadline.
     pub shutdown_cutoff: CancellationToken,
     database: mpsc::Sender<Command>,
     background_database: mpsc::Sender<Work>,
@@ -203,8 +182,6 @@ enum Command {
 }
 
 impl Services {
-    /// Assigns a strictly increasing observation sequence number scoped to a document and its
-    /// owning session so unrelated document writes do not trigger unchanged-row watch publishes.
     pub fn observe_document(&self, document_id: &DocumentId, session_id: &SessionId) -> u64 {
         let mut tracker = self
             .document_observations
@@ -315,10 +292,6 @@ impl Services {
         seq
     }
 
-    /// Database work for an accepted service job. Unlike `RuntimeHandle::submit`, it is still
-    /// accepted while shutdown drains service jobs, so a job that finishes then can record its
-    /// outcome; the database queue closes once every service job has ended. A database job
-    /// must not await it: the queue runs one job at a time.
     pub fn submit<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
@@ -335,8 +308,6 @@ impl Services {
         Ok(reply)
     }
 
-    /// Low-priority database work for internal background tasks (such as search projection).
-    /// Serialized on the same single-connection database loop without consuming user queue slots.
     pub(crate) fn submit_background<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
@@ -385,8 +356,6 @@ pub struct RuntimeHandle {
     _owner: Arc<Owner>,
 }
 
-/// Requests shutdown once the last handle is dropped. `Services` keeps its own database sender so
-/// draining service jobs can still record, so the channel no longer closes when handles go away.
 struct Owner(CancellationToken);
 
 impl Drop for Owner {
@@ -446,8 +415,6 @@ impl RuntimeHandle {
                 };
                 runtime.block_on(async move {
                     let startup = async {
-                        // Quitting while another process holds the profile ends the wait, and
-                        // nothing is opened or reset; a migration, once started, is never cut.
                         let lease = tokio::select! {
                             biased;
                             () = shutdown_requested.cancelled() => return Ok(None),
@@ -547,7 +514,6 @@ impl RuntimeHandle {
         self.metrics.snapshot()
     }
 
-    /// Accepted work runs even when its reply is dropped. Use cancellation only for reads.
     pub fn submit<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
@@ -559,8 +525,6 @@ impl RuntimeHandle {
         Ok(reply)
     }
 
-    /// Independent bounded jobs; durable producers must observe shutdown and finish persisting
-    /// through `Services::submit`.
     pub fn service<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
@@ -580,6 +544,17 @@ impl RuntimeHandle {
         self.metrics.admit();
         permit.send(work);
         Ok(reply)
+    }
+
+    pub fn abandonable_service<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(Services) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.service(move |services| {
+            abandon::abandon_on_shutdown(services.shutdown_requested.clone(), work(services))
+        })
     }
 
     pub fn read<T, F, Fut>(&self, cancellation: CancellationToken, work: F) -> Result<Reply<T>>
@@ -613,12 +588,10 @@ impl RuntimeHandle {
         self.register_shutdown(ShutdownPhase::ApplicationState, participant)
     }
 
-    /// FIFO barrier for already-admitted database work. Does not cancel late writes.
     pub fn flush(&self) -> Result<Reply<()>> {
         self.submit(|_| async { Ok(()) })
     }
 
-    /// Draining belongs to the runtime, so dropping a waiter cannot interrupt it.
     pub async fn shutdown(&self) -> Result<()> {
         {
             let mut admission = self.admission.lock().map_err(types::failure)?;
@@ -709,6 +682,32 @@ mod shutdown_tests {
     use super::*;
 
     #[tokio::test]
+    async fn an_abandonable_job_that_ignores_shutdown_does_not_hold_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (started_tx, started_rx) = oneshot::channel();
+        let job = runtime
+            .abandonable_service(move |_| async move {
+                let _ = started_tx.send(());
+                futures::future::pending::<Result<()>>().await
+            })
+            .unwrap();
+        started_rx.await.unwrap();
+
+        let started = Instant::now();
+        runtime.shutdown().await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "quit must not grant an abandonable job the shutdown grace"
+        );
+        assert!(matches!(job.receive().await, Err(ServiceError::Cancelled)));
+    }
+
+    #[tokio::test]
     async fn hung_service_job_aborts_after_grace_while_accepted_db_writes_persist() {
         let dir = tempfile::tempdir().unwrap();
         let profile = Profile {
@@ -744,8 +743,8 @@ mod shutdown_tests {
             .await
             .expect("shutdown must not hang on an unresponsive service job");
         assert!(
-            shutdown_result.is_err(),
-            "aborted hung service job must surface a drain timeout error"
+            shutdown_result.is_ok(),
+            "an abandoned service job must not fail the drain: {shutdown_result:?}"
         );
         note_reply
             .receive()
@@ -766,6 +765,52 @@ mod shutdown_tests {
             "Must persist past hung service"
         );
         reopened.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_queued_service_job_dropped_at_the_cutoff_closes_without_failing_the_drain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start_with_limits(
+            Profile {
+                database: dir.path().join("library.sqlite"),
+            },
+            Startup::default(),
+            queue::ShutdownLimits {
+                service_grace: Duration::from_millis(80),
+                service_finalize_grace: Duration::from_millis(40),
+                abort_drain_timeout: Duration::from_millis(50),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let mut stalled = Vec::new();
+        for _ in 0..4 {
+            let (started_tx, started_rx) = oneshot::channel();
+            stalled.push(
+                runtime
+                    .service(move |_| async move {
+                        let _ = started_tx.send(());
+                        futures::future::pending::<Result<()>>().await
+                    })
+                    .unwrap(),
+            );
+            started_rx.await.unwrap();
+        }
+        let queued = runtime.service(|_| async { Ok(()) }).unwrap();
+
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(3), runtime.shutdown())
+            .await
+            .expect("shutdown must not hang on stalled service jobs");
+        assert!(
+            shutdown_result.is_ok(),
+            "dropping a queued service job must not fail the drain: {shutdown_result:?}"
+        );
+        assert!(matches!(queued.receive().await, Err(ServiceError::Closed)));
+        for reply in stalled {
+            assert!(reply.receive().await.is_err());
+        }
     }
 
     #[tokio::test]

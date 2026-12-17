@@ -1,7 +1,5 @@
 use anlg_language::Language;
 
-// Streaming and pre-recorded accept different single-language codes.
-// Cantonese (`yue`) is streaming-only but has no ISO 639-1 code, so it is omitted.
 pub const LIVE_LANGUAGES: &[&str] = &[
     "en", "hi", "de", "es", "ru", "it", "fr", "nl", "pt", "zh", "ja", "ko", "gu", "mr", "or", "bn",
     "ta", "te", "kn", "ml",
@@ -55,9 +53,6 @@ impl Mode {
     }
 }
 
-/// Pulse pins one language per session and handles English code-switching on
-/// its own, so `en` plus one other language collapses to that language. Any
-/// other multi-language set only works when a regional aggregator covers it.
 pub(super) fn query_value(mode: Mode, languages: &[Language]) -> Option<String> {
     let mut codes: Vec<&str> = Vec::new();
     for language in languages {

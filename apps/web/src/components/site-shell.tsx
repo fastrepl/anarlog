@@ -122,7 +122,7 @@ function SideNav() {
       >
         <div className="pt-12 pb-4">
           <Link to="/" aria-label="Anarlog home" className="inline-flex">
-            <AnarlogLogo className="wide:h-8 h-6 w-auto transition-transform duration-75 hover:scale-105" />
+            <AnarlogLogo className="wide:h-8 duration-base h-6 w-auto transition-transform hover:scale-105" />
           </Link>
         </div>
         <nav className="flex flex-col gap-1 pt-4">

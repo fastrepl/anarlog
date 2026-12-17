@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "utoipa")]
 use utoipa::ToSchema;
 
-// === Enums (response-side with forward-compatible Unknown fallback) ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -80,8 +78,6 @@ pub enum Visibility {
     Unknown,
 }
 
-// === Enums (request-side, no Unknown needed) ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -89,8 +85,6 @@ pub enum EventOrderBy {
     StartTime,
     Updated,
 }
-
-// === Typed enums replacing free-form strings ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -215,8 +209,6 @@ pub enum GadgetDisplay {
     Unknown,
 }
 
-// === Conference nested structs ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -302,8 +294,6 @@ pub struct ConferenceProperties {
     pub allowed_conference_solution_types: Option<Vec<ConferenceSolutionType>>,
 }
 
-// === Reminder / notification nested structs ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -338,8 +328,6 @@ pub struct CalendarNotification {
     #[serde(rename = "type")]
     pub type_: NotificationType,
 }
-
-// === Event-type-specific property structs ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -435,8 +423,6 @@ pub struct BirthdayProperties {
     pub custom_type_name: Option<String>,
 }
 
-// === Other nested structs ===
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -470,8 +456,6 @@ pub struct EventAttachment {
     #[serde(default)]
     pub file_id: Option<String>,
 }
-
-// === CalendarListEntry resource ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -519,8 +503,6 @@ pub struct CalendarListEntry {
     #[serde(default)]
     pub auto_accept_invitations: Option<bool>,
 }
-
-// === Event resource ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
@@ -614,8 +596,6 @@ pub struct Event {
     pub event_type: Option<EventType>,
 }
 
-// === Sub-resource structs ===
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -668,8 +648,6 @@ pub struct Attendee {
     #[serde(default)]
     pub additional_guests: Option<i32>,
 }
-
-// === Request / Response types ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]

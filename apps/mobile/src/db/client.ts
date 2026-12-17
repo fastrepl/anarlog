@@ -650,8 +650,6 @@ export async function syncNow(): Promise<void> {
   }
 }
 
-// The sync controller polls this every few seconds and reports a failing
-// streak once, so a failed read is not reported here.
 export async function getSyncStatus(): Promise<MobileSyncStatus> {
   return JSON.parse(getBridge().cloudsyncStatus()) as MobileSyncStatus;
 }

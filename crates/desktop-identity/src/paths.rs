@@ -7,23 +7,17 @@ use crate::channel::{NIGHTLY_IDENTIFIER, STABLE_IDENTIFIER};
 pub const DB_FILENAME: &str = "app.db";
 pub const DB_RESET_MARKER: &str = "app.db.reset-requested";
 pub const STORE_FILENAME: &str = "store.json";
-/// Held in the database directory from process start until startup finishes.
 pub const LAUNCH_LOCK_FILENAME: &str = "launch.lock";
 
-/// Held in the database directory for the process lifetime by channels that share it.
 pub fn channel_lock_filename(identifier: &str) -> String {
     format!("{identifier}.running.lock")
 }
 
-/// Every place one channel of the desktop app keeps its data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Locations {
     pub identifier: String,
-    /// Settings, `store.json`, notes and recordings (the vault), and models.
     pub base: PathBuf,
-    /// `app.db`, its reset marker and the launch locks.
     pub database_dir: PathBuf,
-    /// Tauri's `app_local_data_dir`: the sign-in session.
     pub local_data_dir: PathBuf,
 }
 
@@ -55,18 +49,15 @@ impl Locations {
         self.database_dir.join(DB_FILENAME)
     }
 
-    /// Tauri's `app_data_dir`: `dirs::data_dir()/<identifier>`.
     pub fn app_data_dir(&self) -> Option<PathBuf> {
         app_data_dir(&self.identifier)
     }
 
-    /// Tauri's `app_cache_dir`: `dirs::cache_dir()/<identifier>`.
     pub fn app_cache_dir(&self) -> Option<PathBuf> {
         app_cache_dir(&self.identifier)
     }
 }
 
-/// Canonical OS app data directory (`dirs::data_dir()/<identifier>`), matching Tauri's `app_data_dir`.
 pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
     Some(app_data_dir_in(&dirs::data_dir()?, identifier))
 }
@@ -75,7 +66,6 @@ pub fn app_data_dir_in(data_dir: &Path, identifier: &str) -> PathBuf {
     data_dir.join(identifier)
 }
 
-/// Canonical OS app cache directory (`dirs::cache_dir()/<identifier>`), matching Tauri's `app_cache_dir`.
 pub fn app_cache_dir(identifier: &str) -> Option<PathBuf> {
     Some(app_cache_dir_in(&dirs::cache_dir()?, identifier))
 }
@@ -104,7 +94,6 @@ fn desktop_db_dir_in(data_dir: &Path, identifier: &str, is_debug: bool) -> PathB
     }
 }
 
-/// Moves `app.db` and its WAL files aside once when the reset marker is present.
 pub fn apply_pending_database_reset(dir: &Path) -> Result<Option<PathBuf>, String> {
     let marker = dir.join(DB_RESET_MARKER);
     if !marker.is_file() {
@@ -163,7 +152,6 @@ mod tests {
         path.strip_prefix(root).unwrap().display().to_string()
     }
 
-    /// Each channel as its shipping build resolves it: dev in debug, the others in release.
     #[test]
     fn channel_locations_golden() {
         let data = tempfile::tempdir().unwrap();

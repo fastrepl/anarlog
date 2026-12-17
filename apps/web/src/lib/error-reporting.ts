@@ -85,11 +85,8 @@ type ErrorException = NonNullable<
 >[number];
 type ErrorStacktrace = NonNullable<ErrorException["stacktrace"]>;
 
-// A built bundle served from this page's own origin holds no page or user data, and Sentry needs
-// its URL to match the frame to the source map uploaded under the bundle's debug ID.
 function isBundleAsset(value: unknown): value is string {
   if (typeof value !== "string" || !BUNDLE_ASSET_RE.test(value)) return false;
-  // A throw here makes Sentry send its own report without beforeSend.
   try {
     return new URL(value).origin === globalThis.location?.origin;
   } catch {
@@ -232,8 +229,6 @@ export function captureOperationalError(
   });
 }
 
-// Browser Sentry runs only with analytics consent. The SDK can't be fully torn
-// down once started, so withdrawing consent stops sending and reloads the page.
 export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
   let started = false;
   const startOnce = () => {
@@ -254,8 +249,6 @@ export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
 
 type BrowserTransport = ReturnType<typeof Sentry.makeFetchTransport>;
 
-// Another tab can reject cookies before this tab hears about it, so every
-// envelope (errors and sessions) rechecks the cookie and GPC itself.
 export function sendOnlyWithAnalyticsConsent(
   transport: BrowserTransport,
 ): BrowserTransport {

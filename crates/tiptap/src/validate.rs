@@ -269,7 +269,6 @@ fn validate_marks(node: &Value, path: &str, errors: &mut Vec<ValidationError>) {
         .filter_map(|m| m.get("type").and_then(|t| t.as_str()))
         .collect();
 
-    // The `code` mark has `excludes: "_"` — it excludes all other marks.
     if mark_types.contains(&"code") && mark_types.len() > 1 {
         let other_marks: Vec<&str> = mark_types
             .iter()

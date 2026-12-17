@@ -1,7 +1,3 @@
-//! A recording started for one capture stops only as that capture: a stop delayed past the
-//! session's next recording leaves that recording running, a stop that beat its start leaves
-//! nothing recording, and every lifecycle event names the capture it belongs to.
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,7 +14,6 @@ use ractor::{Actor, ActorRef};
 struct Runtime {
     vault: PathBuf,
     events: Mutex<Vec<(&'static str, Option<String>)>>,
-    /// Captures the meeting runtime already ended.
     ended: Mutex<HashSet<String>>,
 }
 
@@ -52,7 +47,6 @@ impl ListenerRuntime for Runtime {
     fn emit_data(&self, _: SessionDataEvent) {}
 }
 
-/// Audio that never delivers a frame: a recording stays active until it is stopped.
 impl AudioProvider for Runtime {
     fn open_capture(&self, _: CaptureConfig) -> Result<CaptureStream, Error> {
         Ok(CaptureStream::new(futures_util::stream::pending()))
@@ -144,8 +138,6 @@ async fn a_late_stop_of_an_earlier_capture_does_not_end_the_sessions_next_record
     ractor::call!(root, RootMsg::StartCapture, params, capture)
         .unwrap()
         .unwrap();
-    // Sign-out ends the first capture; its stop is delayed while the person stops and records
-    // the same session again.
     let late_stop = root.call(
         |reply| RootMsg::StopCaptureIfActive("first".to_string(), reply),
         None,
@@ -165,7 +157,6 @@ async fn a_late_stop_of_an_earlier_capture_does_not_end_the_sessions_next_record
     assert_eq!(snapshot.active_session_id, Some(session_id.clone()));
     assert!(ractor::call!(root, RootMsg::StopCaptureIfActive, "second".to_string()).unwrap());
     wait_until_inactive(&root).await;
-    // The first capture's late Inactive names it, so it cannot retire the second capture.
     let captured = |kind, capture: &str| (kind, Some(capture.to_string()));
     assert_eq!(
         *runtime.events.lock().unwrap(),
@@ -182,9 +173,6 @@ async fn a_late_stop_of_an_earlier_capture_does_not_end_the_sessions_next_record
     task.await.unwrap();
 }
 
-/// Sign-out, or a browser start being cancelled, stops a capture the record path has begun but
-/// whose start hasn't reached the recorder yet: the recorder isn't recording it, so the stop
-/// ends it in the meeting runtime instead. Its start then arrives and must not record.
 #[tokio::test]
 async fn a_capture_stopped_before_its_start_arrives_never_records() {
     let vault = tempfile::tempdir().unwrap();
@@ -221,7 +209,6 @@ async fn a_capture_stopped_before_its_start_arrives_never_records() {
     assert_eq!(snapshot.state, State::Inactive);
     assert!(runtime.events.lock().unwrap().is_empty());
 
-    // The person's next recording of the note starts as usual.
     ractor::call!(
         root,
         RootMsg::StartCapture,
@@ -259,9 +246,6 @@ async fn dont_save_retry_over_retained_archive_skips_stop_marker_and_post_stop_d
     )
     .await
     .unwrap();
-    // Prepare the retained archive and a stale stop marker after RootActor::pre_start completes:
-    // preserve_existing_archive must clear any stale marker without deleting the archive, avoid
-    // writing a new stop marker, and suppress post_stop deletion even with zero recovery chunks.
     std::fs::create_dir_all(&session_dir).unwrap();
     std::fs::write(&archive, b"retained archive").unwrap();
     std::fs::write(&stop_marker, b"").unwrap();
@@ -278,8 +262,6 @@ async fn dont_save_retry_over_retained_archive_skips_stop_marker_and_post_stop_d
         "a Don't save retry over a retained archive must clear/skip .delete-audio-on-stop"
     );
 
-    // Stopping with zero audio frames written (no recovery chunks) runs SessionActor::post_stop;
-    // it must leave the earlier retained archive intact.
     assert!(ractor::call!(root, RootMsg::StopCaptureIfActive, "retry".to_string()).unwrap());
     wait_until_inactive(&root).await;
     assert_eq!(std::fs::read(&archive).unwrap(), b"retained archive");

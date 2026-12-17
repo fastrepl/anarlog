@@ -1,6 +1,3 @@
-//! The summary states of shipping's `Enhanced` view and its summary tab: Generate summary,
-//! AI setup, streaming, generation errors, and the template picker with Regenerate.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +12,7 @@ use tokio_util::sync::DropGuard;
 
 use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
     editor::holds::{EditorRevisions, NoteHolds},
@@ -23,7 +21,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius},
+        theme::{Theme, inset, radius},
     },
     workspace::{
         resource_list::Glyph,
@@ -31,16 +29,12 @@ use crate::{
     },
 };
 
-/// Shipping's `MIN_WORDS_FOR_SUMMARY` and `MIN_TRANSCRIPT_CHARACTERS_FOR_SUMMARY`.
 const MIN_WORDS: usize = 5;
 const MIN_CHARACTERS: usize = 160;
-/// Cap retained terminal summary failures so failed sessions never accumulate unboundedly.
 const MAX_FAILED_SUMMARIES: usize = 32;
 
-/// An actively streaming summary job for one session.
 pub(super) struct ActiveSummaryJob {
     generation: u64,
-    /// The summary being replaced; `None` while generation creates one.
     pub(super) document: Option<DocumentId>,
     runtime: RuntimeHandle,
     trigger: SummaryTrigger,
@@ -49,8 +43,6 @@ pub(super) struct ActiveSummaryJob {
     pub(super) reasoning: bool,
     cancellation: CancellationToken,
     reservation: InFlightReservation,
-    /// The `if_empty` of automatic claims that landed while it ran, re-checked once it ends. A
-    /// failure keeps its error over a `true` re-check, which could skip and hide it.
     recheck: Option<bool>,
 }
 
@@ -76,25 +68,20 @@ impl Drop for ActiveSummaryJob {
     }
 }
 
-/// A bounded terminal failure record retained only for UI retry after the active job is removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FailedSummary {
     pub(super) document: Option<DocumentId>,
     trigger: SummaryTrigger,
     pub(super) error: String,
-    /// When it failed, so the oldest failure is evicted past `MAX_FAILED_SUMMARIES`.
     order: u64,
 }
 
-/// One session's summary lifecycle; an idle session has no slot.
 pub(super) enum Slot {
-    /// An automatic summary's eligibility check is in flight.
     Claiming {
         generation: u64,
         runtime: RuntimeHandle,
         if_empty: bool,
     },
-    /// An automatic summary waiting for writers to resume.
     Deferred {
         runtime: RuntimeHandle,
         if_empty: bool,
@@ -135,12 +122,9 @@ impl GenerateOutcome {
     }
 }
 
-/// The language model chat and summaries use: whether one is set up, and whether it runs on
-/// this device (shipping's warm-up tip).
 #[derive(Clone, Copy, Default)]
 pub(super) struct ModelState {
     pub(super) configured: bool,
-    /// Anarlog's hosted model, which needs Pro (shipping's `not_pro`).
     pub(super) hosted: bool,
     pub(super) local: bool,
 }
@@ -165,7 +149,6 @@ pub(super) fn load_model(runtime: &RuntimeHandle) -> Result<desktop_runtime::Rep
     })
 }
 
-/// Shipping's `getEligibility`: enough transcript to summarize.
 fn eligible(words: usize, characters: usize) -> std::result::Result<(), &'static str> {
     if words == 0 {
         Err("No transcript recorded")
@@ -176,7 +159,6 @@ fn eligible(words: usize, characters: usize) -> std::result::Result<(), &'static
     }
 }
 
-/// The session's transcripts, their non-empty words and the words' characters.
 async fn transcript_counts(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -212,18 +194,13 @@ async fn check_eligible(runtime: &RuntimeHandle, session: SessionId) -> Result<(
     eligible(words, characters).map_err(failure)
 }
 
-/// What an uploaded or imported transcript leads to.
 #[derive(Debug, PartialEq)]
 pub(super) enum AutoSummary {
     Generate,
     Skip,
-    /// Shipping's "Summary wasn't generated" warning, with its reason.
     TooShort(String),
 }
 
-/// Shipping's enhancer after a transcript lands: `queueAutoEnhanceIfSummaryEmpty` after audio
-/// (`if_empty`) and `enhance` after a subtitle import. Without a usable model, or (`if_empty`)
-/// with a summary that has content, nothing is generated.
 pub(super) async fn auto_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -277,7 +254,6 @@ pub(super) async fn auto_summary(
         }
     }
     let (transcripts, words, characters) = transcript_counts(runtime, session).await?;
-    // Shipping's `getSummaryEligibility` reasons.
     Ok(if transcripts == 0 || words == 0 {
         AutoSummary::Skip
     } else if words < MIN_WORDS {
@@ -293,7 +269,6 @@ pub(super) async fn auto_summary(
     })
 }
 
-/// Shipping's `getEnhancedNoteTitle`: the template's title, else a meaningful stored title.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn tab_title(raw: &str, template: Option<&Template>, template_id: &str) -> SharedString {
     tab_title_for_locale(raw, template, template_id, crate::i18n::SOURCE_LOCALE)
@@ -324,7 +299,6 @@ pub(super) fn tab_title_for_locale(
     }
 }
 
-/// One template picker row: Auto (`None`) or a template.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PickerItem {
     pub(super) id: Option<Arc<str>>,
@@ -333,8 +307,6 @@ pub(super) struct PickerItem {
     pub(super) favorite: bool,
 }
 
-/// Shipping's picker order: Auto, favorites by pin order, then the rest by title; a search
-/// filters templates by title, description, category and tags.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn picker_items(library: &Library, query: &str) -> Vec<PickerItem> {
     picker_items_for_locale(library, query, crate::i18n::SOURCE_LOCALE)
@@ -399,14 +371,11 @@ pub(super) fn picker_items_for_locale(
     .collect()
 }
 
-/// The template picker open under the active summary tab.
 pub(super) struct TemplatePicker {
     pub(super) search: gpui::Entity<TextInput>,
     _subscription: gpui::Subscription,
 }
 
-/// Markdown blocks as the summary streams, set like the note's typography, with the blank
-/// line the saved summary puts before each heading that follows content.
 fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
     let mut blocks: Vec<(u8, usize, String)> = Vec::new();
     for block in text
@@ -436,7 +405,6 @@ fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
     blocks
 }
 
-/// `**bold**` runs, set semibold like the editor's bold mark.
 fn inline_bold(text: &str) -> StyledText {
     let mut plain = String::new();
     let mut highlights = Vec::new();
@@ -456,58 +424,12 @@ fn inline_bold(text: &str) -> StyledText {
     StyledText::new(plain).with_highlights(highlights)
 }
 
-fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
+pub(super) fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
     div().child(element).with_animation(
         id,
         Animation::new(Duration::from_secs(2)).repeat(),
         |view, delta| view.opacity(0.5 + 0.5 * (delta * std::f32::consts::TAU).cos().abs()),
     )
-}
-
-/// A shadcn `Button`.
-fn button(
-    id: &'static str,
-    label: &'static str,
-    primary: bool,
-    small: bool,
-    colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .rounded(radius::FULL)
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .a11y_button(label)
-        .map(|button| {
-            if small {
-                button.h_7().px_3().text_xs().line_height(px(16.))
-            } else {
-                button.h_9().px_4().text_sm().line_height(px(20.))
-            }
-        })
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .shadow_xs()
-                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .text_color(colors.foreground)
-                    .shadow_xs()
-                    .hover(move |style| style.bg(colors.accent))
-            }
-        })
-        .child(label)
 }
 
 struct SummaryJobsGlobal(gpui::Entity<SummaryJobs>);
@@ -520,7 +442,6 @@ pub enum SummaryEvent {
         session: SessionId,
         document: DocumentId,
         title: String,
-        /// The title this job gave the untitled note, if it named it.
         named_title: Option<Arc<str>>,
     },
 }
@@ -528,12 +449,8 @@ pub enum SummaryEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SummaryTrigger {
     Manual,
-    /// Generate pressed on a summary an earlier run left unwritten: skipped unless the summary is
-    /// still unwritten when the queued job reads it, so anything saved meanwhile stands.
     ManualIfUnwritten,
-    Auto {
-        if_empty: bool,
-    },
+    Auto { if_empty: bool },
 }
 
 enum SummaryOutcome {
@@ -604,9 +521,6 @@ impl InFlightReservation {
         Self(Arc::new(Mutex::new(ReservationState::Queued(guard))))
     }
 
-    /// Releases a queued summary's in-flight reservation immediately if cancellation wins before
-    /// the serial AI worker starts executing the job (so a long-running chat ahead in the queue
-    /// cannot stall writer pause or app quit). Returns `true` when the job had not started yet.
     fn cancel_if_queued(&self) -> bool {
         let dropped = {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -624,8 +538,6 @@ impl InFlightReservation {
         was_queued
     }
 
-    /// Claims ownership of the in-flight guard when the serial AI worker begins executing the job.
-    /// Returns `None` if cancellation won while the job was still queued.
     fn start(&self) -> Option<InFlightGuard> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*state, ReservationState::Queued(_)) {
@@ -639,7 +551,6 @@ impl InFlightReservation {
     }
 }
 
-/// A saved summary whose `Completed` event waits until its note is re-validated after a pause.
 struct PendingCompletion {
     document: DocumentId,
     title: String,
@@ -647,17 +558,13 @@ struct PendingCompletion {
     runtime: RuntimeHandle,
 }
 
-/// A generation writer pause interrupted, kept beside its session's slot until delivered.
 enum Retained {
-    /// Started before the pause: an accepted save may still complete, and a cancelled automatic
-    /// summary replays.
     PausedInFlight {
         generation: u64,
         runtime: RuntimeHandle,
         trigger: SummaryTrigger,
     },
     Pending(PendingCompletion),
-    /// Re-validating the note after resume; dropping it cancels the check.
     Delivering {
         generation: u64,
         completion: PendingCompletion,
@@ -672,8 +579,6 @@ enum Mode {
     Paused,
 }
 
-/// What happens to the summary jobs. Async results carry `(session, generation)` from the claim,
-/// job or delivery that produced them.
 enum Event {
     Generate {
         session: SessionId,
@@ -682,11 +587,9 @@ enum Event {
         template: Option<Option<String>>,
         trigger: SummaryTrigger,
     },
-    /// A transcript landed; `true` skips a summary that already has content.
     Claim(SessionId, RuntimeHandle, bool),
     Decided(SessionId, u64, AutoSummary),
     Finished(SessionId, u64, Result<SummaryOutcome>),
-    /// The note's current title, or `None` once the note or summary is gone.
     Delivered(SessionId, u64, Option<String>),
     Retry(SessionId),
     Cancel(Vec<SessionId>),
@@ -695,14 +598,10 @@ enum Event {
     CancelAll,
 }
 
-/// The work a transition starts, run by [`SummaryJobs::run`] against the state it left.
 enum Effect {
     Refused(GenerateOutcome),
-    /// Queue the session's running job with this template.
     Run(SessionId, Option<Option<String>>),
-    /// Check the session's claim for eligibility.
     Claim(SessionId),
-    /// Re-validate the session's delivering completion `generation`.
     Deliver(SessionId, u64, CancellationToken),
     AutoGenerate(SessionId, RuntimeHandle, bool),
     Retry(Option<DocumentId>, SummaryTrigger),
@@ -710,11 +609,6 @@ enum Effect {
     Toast(SessionId, String),
 }
 
-/// Summary generations by session, scoped to the app so closing a standalone note window does
-/// not cancel in-flight generation or drop its completion notification and workflows.
-///
-/// Every change goes through [`Self::apply`]. Terminal failures stay in bounded `Failed` slots
-/// until retry, session removal, hold, or eviction.
 #[derive(Default)]
 pub struct SummaryJobs {
     next_generation: u64,
@@ -781,8 +675,6 @@ impl SummaryJobs {
         self.next_generation
     }
 
-    /// The summary lifecycle's one transition. An async result whose claim, job or delivery has
-    /// moved on is dropped.
     fn apply(&mut self, event: Event, cx: &gpui::App) -> Vec<Effect> {
         match event {
             Event::Generate {
@@ -1067,7 +959,6 @@ impl SummaryJobs {
         }
     }
 
-    /// Removes `session`'s claim or job if `generation` started it.
     fn take(&mut self, session: &SessionId, generation: u64) -> Option<Slot> {
         let current = match self.slots.get(session)? {
             Slot::Claiming {
@@ -1081,7 +972,6 @@ impl SummaryJobs {
             .flatten()
     }
 
-    /// Removes `session`'s paused or delivering completion if `generation` started it.
     fn take_retained(&mut self, session: &SessionId, generation: u64) -> Option<Retained> {
         let index = self.retained.iter().position(|(id, retained)| {
             id == session
@@ -1094,7 +984,6 @@ impl SummaryJobs {
         Some(self.retained.remove(index).1)
     }
 
-    /// Keeps a saved summary's completion while paused, or re-validates its note before emitting.
     fn deliver(&mut self, session: SessionId, completion: PendingCompletion) -> Vec<Effect> {
         let document = completion.document.clone();
         let same = |id: &SessionId, queued: &PendingCompletion| {
@@ -1129,7 +1018,6 @@ impl SummaryJobs {
         self.run(effects, cx)
     }
 
-    /// Starts the work `apply` asked for; returns how a `Generate` went.
     fn run(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) -> GenerateOutcome {
         let mut outcome = GenerateOutcome::Unavailable;
         for effect in effects {
@@ -1195,7 +1083,6 @@ impl SummaryJobs {
         outcome
     }
 
-    /// Re-validates a completion retained across a pause: its note and summary must still exist.
     fn validate(
         &self,
         session: SessionId,
@@ -1273,7 +1160,6 @@ impl SummaryJobs {
         .detach();
     }
 
-    /// Queues the running job `generation` started on the serial AI worker.
     fn start(
         &mut self,
         session: SessionId,
@@ -1355,8 +1241,6 @@ impl SummaryJobs {
                 &result,
             );
             let (saved, llm) = result?;
-            // Named before the completion event, so the summary notification and automations
-            // see the title.
             let named_title = super::auto_title::name_untitled(
                 &runtime,
                 llm.as_ref(),
@@ -1407,7 +1291,6 @@ impl SummaryJobs {
         Ok(())
     }
 
-    /// Copies streamed text into running jobs at about 30 fps while any runs.
     fn sync_poll(&mut self, cx: &mut Context<Self>) {
         if !self.slots.values().any(Slot::running) {
             self.poll = None;
@@ -1438,8 +1321,6 @@ impl SummaryJobs {
         });
     }
 
-    /// Cancels an active summary job or pending/deferred auto-summary claim (if any) and clears
-    /// any retained failure for `session`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
         let cancelled = !matches!(self.slots.get(session), None | Some(Slot::Failed(_)))
@@ -1448,8 +1329,6 @@ impl SummaryJobs {
         cancelled
     }
 
-    /// Cancels active summary jobs and pending/deferred claims and clears retained failures for
-    /// `ids`.
     pub(crate) fn cancel_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
         self.dispatch(Event::Cancel(ids.to_vec()), cx);
     }
@@ -1467,18 +1346,11 @@ impl SummaryJobs {
         }
     }
 
-    /// Cancels every active summary job and in-flight auto-summary claim; while active, also
-    /// drops deferred claims and retained completions.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cancel_all(&mut self, cx: &mut Context<Self>) {
         self.dispatch(Event::CancelAll, cx);
     }
 
-    /// Pauses summary generation (cancelling all active jobs, deferring in-flight and queued
-    /// automatic summary claims until [`Self::resume_all`], retaining already-running generations
-    /// so already-accepted saves still emit completion on resume, blocking new starts, and
-    /// returning a future that resolves once any already-started summary tasks have exited so no
-    /// late save can race writer pause).
     pub(crate) fn pause_all(
         &mut self,
         cx: &mut Context<Self>,
@@ -1554,8 +1426,6 @@ impl SummaryJobs {
 }
 
 impl NoteView {
-    /// Shipping's enhancer `enhance`: generates into `target` (or a new summary) with
-    /// `template` (`Some(None)` is Auto; `None` keeps shipping's template order).
     pub(crate) fn generate_summary(
         &mut self,
         target: Option<DocumentId>,
@@ -1596,7 +1466,6 @@ impl NoteView {
         let outcome = SummaryJobs::global(cx).update(cx, |jobs, cx| {
             jobs.generate(runtime, session, target.clone(), template, trigger, cx)
         });
-        // A clean editor of the summary being replaced reopens on the generated revision.
         if outcome.is_started()
             && let Some(target) = &target
             && self
@@ -1608,7 +1477,6 @@ impl NoteView {
         }
     }
 
-    /// Shipping's summary after an upload, re-transcription or transcript import.
     pub(super) fn transcribed(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         SummaryJobs::global(cx).update(cx, |jobs, cx| {
@@ -1658,7 +1526,6 @@ impl NoteView {
         cx.notify();
     }
 
-    /// The summary document behind the active tab; `None` inside for the not-yet-created one.
     fn active_summary_document(&self) -> Option<NoteTabTarget> {
         let tabs = self.tabs();
         match super::current_tab(
@@ -1677,7 +1544,6 @@ impl NoteView {
         }
     }
 
-    /// Regenerates the active summary with the template it used (shipping's `onRegenerate`).
     pub(super) fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.picker = None;
         if let Some(NoteTabTarget(document)) = self.active_summary_document() {
@@ -1685,7 +1551,6 @@ impl NoteView {
         }
     }
 
-    /// The summary body for a tab without an editor: generating, failed, set-up or empty.
     pub(super) fn summary_state(
         &mut self,
         document: Option<&DocumentId>,
@@ -1710,7 +1575,6 @@ impl NoteView {
                 Slot::Claiming { .. } | Slot::Deferred { .. } => {}
             }
         }
-        // Shipping's `shouldShowEmptySummaryConfigError`.
         let pro = crate::product::account::is_pro(cx);
         let config_error = self
             .model
@@ -1719,8 +1583,6 @@ impl NoteView {
             None if config_error => Some(self.config_error(colors, cx)),
             None => Some(self.generate_screen(None, colors, cx)),
             Some(_) if config_error && !has_content => Some(self.config_error(colors, cx)),
-            // A generation that failed or was cut off in an earlier run leaves an empty summary
-            // behind; offer to generate it again instead of an empty editor.
             Some(document) if unwritten && !self.summary_editors.contains_key(document) => {
                 Some(self.generate_screen(Some(document.clone()), colors, cx))
             }
@@ -1728,7 +1590,6 @@ impl NoteView {
         }
     }
 
-    /// Shipping's `EmptySummary`, generating into `target` when the summary already exists.
     fn generate_screen(
         &self,
         target: Option<DocumentId>,
@@ -1744,7 +1605,9 @@ impl NoteView {
             .gap_4()
             .px_6()
             .child(
-                button("generate-summary", label.text, true, false, colors)
+                Button::new("generate-summary", ButtonVariant::Primary, &colors)
+                    .large()
+                    .label(label.text)
                     .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1771,7 +1634,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// Shipping's `ConfigError`.
     fn config_error(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let heading = crate::i18n::t_resolved("Set up AI summaries", cx);
         let description = crate::i18n::t_resolved(
@@ -1781,7 +1643,6 @@ impl NoteView {
         let get_pro = crate::i18n::t_resolved("Get Pro", cx);
         let add_key = crate::i18n::t_resolved("Add API key", cx);
         centered()
-            // `min-h-[400px]` inside the padded scroll box.
             .min_h(px(504.))
             .flex()
             .flex_col()
@@ -1824,7 +1685,9 @@ impl NoteView {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("summary-get-pro", get_pro.text, true, false, colors)
+                        Button::new("summary-get-pro", ButtonVariant::Primary, &colors)
+                            .large()
+                            .label(get_pro.text)
                             .a11y_language(get_pro.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -1832,7 +1695,10 @@ impl NoteView {
                             })),
                     )
                     .child(
-                        button("summary-api-key", add_key.text, false, false, colors)
+                        Button::new("summary-api-key", ButtonVariant::Outline, &colors)
+                            .text_color(colors.foreground)
+                            .large()
+                            .label(add_key.text)
                             .a11y_language(add_key.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -1843,12 +1709,10 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// Shipping's `EnhanceError`.
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let failed = crate::i18n::t_resolved("Summary generation failed", cx);
         let retry = crate::i18n::t_resolved("Retry", cx);
         centered()
-            // `min-h-[400px]` inside the padded scroll box.
             .min_h(px(504.))
             .flex()
             .flex_col()
@@ -1890,7 +1754,8 @@ impl NoteView {
                     ),
             )
             .child(
-                button("summary-retry", retry.text, true, true, colors)
+                Button::new("summary-retry", ButtonVariant::Primary, &colors)
+                    .label(retry.text)
                     .a11y_language(retry.locale)
                     .child(icon(
                         "editor/RefreshIcon.svg",
@@ -1920,7 +1785,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// Shipping's `StreamingView`.
     fn streaming(
         &self,
         job: &ActiveSummaryJob,
@@ -2041,8 +1905,6 @@ impl NoteView {
                             .child(inline_bold(&text))
                     }),
             );
-        // Shipping streamed into the note's scroll box (`overflow-y-auto pb-24`). Saved summaries
-        // scroll inside their editor, so the preview needs its own box to read past the window.
         div()
             .id("summary-streaming")
             .size_full()
@@ -2051,7 +1913,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// Shipping's `TemplatePickerPopover`, under the active summary tab.
     pub(super) fn template_picker(
         &self,
         used: Option<Arc<str>>,
@@ -2076,7 +1937,7 @@ impl NoteView {
                 .flex_shrink_0()
                 .w_full()
                 .px_3()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(inset::MENU))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -2170,7 +2031,7 @@ impl NoteView {
                     .flex_shrink_0()
                     .w_full()
                     .px_3()
-                    .rounded(radius::FULL)
+                    .rounded(floating::inner_radius(inset::MENU))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -2216,21 +2077,14 @@ impl NoteView {
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let see_all = crate::i18n::t_resolved("See all templates", cx);
         Some(
-            div()
+            floating::ring(colors)
                 .id("summary-template-picker")
                 .a11y_group(gpui::Role::Menu, templates_label.text)
                 .a11y_language(templates_label.locale)
                 .w(px(320.))
                 .occlude()
-                .p(px(2.))
                 .pb_0()
-                .rounded(radius::XL)
                 .overflow_hidden()
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.picker = None;
@@ -2244,14 +2098,10 @@ impl NoteView {
                     }
                 }))
                 .child(
-                    div()
+                    floating::panel(colors)
                         .flex()
                         .flex_col()
-                        .rounded(radius::LG)
                         .overflow_hidden()
-                        .border_1()
-                        .border_color(colors.app_floating_border)
-                        .bg(colors.app_floating_panel)
                         .child(
                             div().border_b_1().border_color(colors.border).py_1().child(
                                 div()
@@ -2303,7 +2153,7 @@ impl NoteView {
                                 .id("summary-template-results")
                                 .max_h(px(320.))
                                 .overflow_y_scroll()
-                                .p_1()
+                                .p(inset::MENU)
                                 .flex()
                                 .flex_col()
                                 .children(rows),
@@ -2321,6 +2171,7 @@ impl NoteView {
                         .gap_1()
                         .px_3()
                         .py(px(6.))
+                        .rounded_b(floating::panel_radius())
                         .text_xs()
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)
@@ -2342,7 +2193,6 @@ impl NoteView {
         )
     }
 
-    /// The summary tab's leading glyph: a spinner while generating, else the template's icon.
     pub(super) fn summary_glyph(
         &self,
         template: Option<&Template>,
@@ -2365,7 +2215,6 @@ impl NoteView {
 
 struct NoteTabTarget(Option<DocumentId>);
 
-/// A screen centered in the note's scroll box, which pads `pt-2 pb-24`.
 fn centered() -> gpui::Div {
     div().size_full().pt_2().pb(px(96.))
 }
@@ -2483,7 +2332,6 @@ mod tests {
         let session = SessionId("s".into());
         let decide =
             |session: SessionId, if_empty: bool| auto_summary(&runtime, session, if_empty, false);
-        // Without a language model nothing is generated.
         assert_eq!(
             decide(session.clone(), true).await.unwrap(),
             AutoSummary::Skip
@@ -2497,13 +2345,11 @@ mod tests {
             decide(SessionId("short".into()), true).await.unwrap(),
             AutoSummary::TooShort("Not enough words recorded (3/5 minimum)".into())
         );
-        // A summary with content stays after audio, while an imported transcript regenerates.
         sql("INSERT INTO session_documents(id,session_id,kind,body) VALUES ('d','s','summary','Shipped')", vec![]).await;
         assert_eq!(
             decide(session.clone(), true).await.unwrap(),
             AutoSummary::Skip
         );
-        // An attachment-only summary (even with a synthesized H1 title) also stays preserved.
         let attachment_only = json!({
             "type": "doc",
             "content": [
@@ -2738,8 +2584,6 @@ mod tests {
             })
         });
 
-        // While the auto-summary job waits behind the gate in the AI queue, the user saves
-        // their own summary content to the previously empty document.
         let user_body = json!({
             "type": "doc",
             "content": [{
@@ -2793,8 +2637,6 @@ mod tests {
             Some(user_saved.updated_at.as_ref())
         );
 
-        // Retrying a failed capture auto-summary preserves its `if_empty` guard so a synced
-        // handwritten summary is still not overwritten.
         let saved_services = cx.update(|cx| cx.remove_global::<AiViewServices>());
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
@@ -2851,8 +2693,6 @@ mod tests {
             .unwrap();
         assert_eq!(after_retry["body"].as_str(), Some(user_saved.body.as_ref()));
 
-        // Generate on a summary a failed run left unwritten skips it once anything was saved there:
-        // content, or a deliberately cleared summary.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -2925,7 +2765,6 @@ mod tests {
         assert_eq!(after_cleared["kind"].as_str(), Some("summary"));
         assert_eq!(after_cleared["template_id"].as_str(), Some(""));
 
-        // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -2978,7 +2817,6 @@ mod tests {
                 .is_some_and(|body| body.contains("Replacement summary"))
         );
 
-        // Generate on an unwritten summary fills it with its own template, keeping its metadata.
         sql(
             "UPDATE session_documents SET kind = 'summary', template_id = '', title = 'Summary', body = ? WHERE id = 'd'",
             vec![json!(empty_body)],
@@ -3185,8 +3023,6 @@ mod tests {
         let s2 = SessionId("s2".into());
         let s3 = SessionId("s3".into());
 
-        // 1. A failed job is removed from `jobs` (never leaked permanently) and terminal failures
-        // stay bounded.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -3218,7 +3054,6 @@ mod tests {
             assert!(jobs.read(cx).failed(&s1).is_some());
         });
 
-        // Bounded failure table evicts oldest entries past MAX_FAILED_SUMMARIES.
         let saved_services = cx.update(|cx| cx.remove_global::<AiViewServices>());
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
@@ -3238,8 +3073,6 @@ mod tests {
             });
         });
 
-        // 2. `claim_auto_summary` must NOT emit `AutoStarted` when `generate()` returns early
-        // (unavailable, paused, held, or already running).
         cx.update(|cx| {
             let uploads = crate::meeting::upload::Uploads::global(cx);
             uploads.update(cx, |uploads, cx| {
@@ -3262,8 +3095,6 @@ mod tests {
             "AutoStarted must not emit when AiViewServices is unavailable"
         );
 
-        // Restore services; start an active job on s1, then claim auto-summary for s1 while
-        // already running -> `generate()` returns AlreadyRunning and does NOT emit AutoStarted.
         cx.update(|cx| {
             cx.set_global(saved_services);
             jobs.update(cx, |jobs, cx| {
@@ -3306,8 +3137,6 @@ mod tests {
             "AutoStarted must not emit when a summary job is already running"
         );
 
-        // 3. `cancel_session` cancels only the targeted active job; `cancel_all` cancels the
-        // remaining active job through the root token; `NoteHolds` cancels held sessions.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -3323,7 +3152,6 @@ mod tests {
                 );
             });
         });
-        // Cancel s1 while s1 is actively streaming; s1's token cancels and s2 advances to run.
         let s1_token = tokens.lock().unwrap().get(&s1).unwrap().clone();
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
@@ -3351,7 +3179,6 @@ mod tests {
         });
         assert!(s2_token.is_cancelled());
 
-        // `NoteHolds` cancels an active summary job and blocks new starts while held.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -3615,10 +3442,6 @@ mod tests {
             .detach();
         });
 
-        // 1. Summaries queued behind a busy serial AI worker (e.g. active chat) release their
-        // reservations immediately on `pause_all` without waiting for the chat task. Queued
-        // automatic requests replay on `resume_all` preserving `if_empty` unless session-cancelled;
-        // queued manual requests are never replayed.
         let (chat_entered_tx, chat_entered_rx) = mpsc::channel::<()>();
         let (chat_release_tx, chat_release_rx) = futures::channel::oneshot::channel::<()>();
         let _chat_reply = ai
@@ -3772,8 +3595,6 @@ mod tests {
             "job cancelled before saving must never emit Completed"
         );
 
-        // 2. Direct `SummaryJobs::pause_all` (with no WAL checkpoint) waits for an already-accepted
-        // summary `save_document` to finish before resolving.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -3837,8 +3658,6 @@ mod tests {
                 .unwrap_or_default()
                 .contains("Accepted summary")
         );
-        // Completion for the summary saved during temporary pause must wait until resume_all,
-        // then deliver exactly once.
         for _ in 0..10 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
@@ -3879,9 +3698,6 @@ mod tests {
             1
         );
 
-        // 3. Auto-summary claims interrupted during eligibility read by `pause_all` resume on
-        // `resume_all`, preserve `if_empty` (skipping handwritten summaries), and never replay
-        // notes cancelled/removed while paused.
         let (elig_entered_tx, elig_entered_rx) = mpsc::channel::<()>();
         let (elig_release_tx, elig_release_rx) = futures::channel::oneshot::channel::<()>();
         let _elig_gate = runtime
@@ -3933,7 +3749,6 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Let any skipped claims finish cleanly, then verify handwritten and deleted notes stayed untouched.
         for _ in 0..20 {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
@@ -4141,8 +3956,6 @@ mod tests {
         assert_eq!(first_doc["template_id"], "tpl-series");
         assert_eq!(first_doc["title"], "Weekly Standup");
 
-        // After the saved series template is deleted, auto-summary falls back seamlessly to the
-        // standard global default without erroring.
         sql("DELETE FROM templates WHERE id = 'tpl-series'", vec![]);
         let second = SessionId("s-deleted-tpl".into());
         run_auto(cx, &second);
@@ -4361,7 +4174,6 @@ mod tests {
             .detach();
         });
 
-        // 1. Mid-stream automatic summary cancelled by pause_all replays on resume_all.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -4411,7 +4223,6 @@ mod tests {
                 .contains("Replayed mid-stream auto")
         );
 
-        // 2. Mid-stream automatic summary for a session deleted while paused skips cleanly on resume.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -4457,7 +4268,6 @@ mod tests {
             "deleted session must not replay a pause-cancelled automatic summary"
         );
 
-        // 3. Mid-stream manual summary cancelled by pause_all never replays on resume_all.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -4501,8 +4311,6 @@ mod tests {
             "manual summary cancelled mid-stream must not replay on resume_all"
         );
 
-        // 4. Resume-time completion validation retries transient ServiceError::Busy without losing
-        // a saved completion.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -4536,7 +4344,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        // Saturate the single DB worker and bounded submit queue so `runtime.read` returns `Busy`.
         let (busy_entered_tx, busy_entered_rx) = mpsc::channel::<()>();
         let (busy_release_tx, busy_release_rx) = futures::channel::oneshot::channel::<()>();
         let _busy_head = runtime
@@ -4576,7 +4383,6 @@ mod tests {
             "completion validation cannot succeed while runtime queue is saturated with Busy"
         );
 
-        // Release the DB blocker; the next retry must succeed and deliver Completed.
         let _ = busy_release_tx.send(());
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -4604,7 +4410,6 @@ mod tests {
         Fail,
         Text(&'static str),
         Hang(std::sync::mpsc::Sender<()>),
-        /// Holds the database worker until `release`, so the summary save stays queued.
         Gated {
             runtime: RuntimeHandle,
             entered: std::sync::mpsc::Sender<()>,
@@ -4665,7 +4470,6 @@ mod tests {
         }
     }
 
-    /// Session `s1` with an eligible transcript and an empty summary `d1`, summarized by `scripts`.
     fn summary_fixture(
         cx: &mut gpui::TestAppContext,
         scripts: impl FnOnce(&RuntimeHandle) -> Vec<Script>,
@@ -4827,8 +4631,6 @@ mod tests {
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         settle(cx, |_| runtime.metrics().queued > 0);
 
-        // Writers pause while the save is queued and resume before it lands; a newer run on the
-        // same note then starts behind it.
         let _drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
         assert!(generate(SummaryTrigger::ManualIfUnwritten, cx).is_started());

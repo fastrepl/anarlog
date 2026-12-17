@@ -2,10 +2,6 @@ import AVFoundation
 import Foundation
 import Speech
 
-// Platform-neutral port of crates/transcribe-speechanalyzer's file transcription
-// and asset handling. It only imports Foundation, AVFoundation and Speech so the
-// same file also compiles for macOS.
-
 enum SpeechTranscriberEngineError: Error {
   case unavailable
   case languageUnsupported(String)
@@ -78,8 +74,6 @@ private func makeTranscriber(locale: Locale) -> SpeechTranscriber {
   )
 }
 
-// An asset download reports byte counts once its Progress is a determinate file
-// operation. Anything smaller than a megabyte is a unit count, not a size.
 private func byteCounts(_ progress: Progress) -> (total: Int64, completed: Int64)? {
   guard progress.kind == .file, !progress.isIndeterminate,
     progress.totalUnitCount >= 1_000_000
@@ -94,8 +88,6 @@ actor SpeechTranscriberEngine {
   private var downloads: [String: AssetInstallationRequest] = [:]
   private var downloadErrors: [String: String] = [:]
 
-  /// `supportedLocale(equivalentTo:)` echoes some unsupported tags back (it answers
-  /// nl-BE for Dutch), so its answer is only trusted when `supportedLocales` has it.
   func resolveLocale(_ language: String) async -> Locale? {
     guard SpeechTranscriber.isAvailable else { return nil }
     let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,8 +125,6 @@ actor SpeechTranscriberEngine {
     case .unsupported:
       return SpeechAssetState(locale: nil, status: "unsupported")
     case .supported:
-      // Asking for the installation request doesn't start the download, and its
-      // Progress may already carry the download size.
       let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber])
       let bytes = request.flatMap { byteCounts($0.progress) }
       return SpeechAssetState(
@@ -165,7 +155,6 @@ actor SpeechTranscriberEngine {
       downloads[tag] = request
       defer { downloads[tag] = nil }
       try await request.downloadAndInstall()
-      // downloadAndInstall() can return after queueing, so wait for the install.
       for _ in 0..<1200 {
         switch await AssetInventory.status(forModules: [transcriber]) {
         case .installed:
@@ -183,8 +172,6 @@ actor SpeechTranscriberEngine {
     }
   }
 
-  /// `maximumReservedLocales` is a hard cap, so release another of this app's
-  /// locales to make room.
   private func reserve(_ locale: Locale) async throws {
     let tag = locale.identifier(.bcp47)
     let reserved = await AssetInventory.reservedLocales
@@ -197,7 +184,6 @@ actor SpeechTranscriberEngine {
     _ = try await AssetInventory.reserve(locale: locale)
   }
 
-  /// Final results only: per-word timings exist on finalized results.
   func transcribe(
     url: URL,
     language: String,

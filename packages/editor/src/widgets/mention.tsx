@@ -37,9 +37,6 @@ export type MentionConfig = {
   handleSearch: (query: string) => Promise<MentionItem[]>;
 };
 
-// ---------------------------------------------------------------------------
-// Derive mention state from EditorState (no plugin needed)
-// ---------------------------------------------------------------------------
 interface MentionState {
   query: string;
   from: number;
@@ -73,11 +70,6 @@ export function findMention(
   return { query, from, to };
 }
 
-// ---------------------------------------------------------------------------
-// Mention search state
-// ---------------------------------------------------------------------------
-// Exported for tests: a slow older search must never overwrite the results of
-// a newer one, repopulate a dismissed popup, or update after unmount.
 export function useMentionSearch(
   active: boolean,
   query: string | undefined,
@@ -112,9 +104,6 @@ export function useMentionSearch(
   return { items, selectedIndex, setSelectedIndex };
 }
 
-// ---------------------------------------------------------------------------
-// Mention popup
-// ---------------------------------------------------------------------------
 export function MentionSuggestion({ config }: { config: MentionConfig }) {
   const [dismissedFrom, setDismissedFrom] = useState<number | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -262,9 +251,6 @@ export function MentionSuggestion({ config }: { config: MentionConfig }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Mention keyboard skip plugin
-// ---------------------------------------------------------------------------
 export function mentionSkipPlugin() {
   const mentionName = "mention-@";
 

@@ -1,5 +1,3 @@
-// Exports the sharing Hugeicons (the same icons shipping's share surfaces use) as SVGs.
-// node apps/desktop-gpui/src/product/sharing/export-icons.mjs
 import {
   AddTeamIcon,
   AlertCircleIcon,

@@ -1,7 +1,3 @@
-//! The signed-in Anarlog account and its plan, as one app-wide value every gated surface
-//! reads. Billing mirrors shipping's `deriveBillingInfo` (`packages/supabase/src/billing.ts`);
-//! plan tiers mirror the Billing page, which counts a paid workspace seat as Pro.
-
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -11,7 +7,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use gpui::{App, Global};
 use serde::Deserialize;
 
-/// The billing fields of the Anarlog access token.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Claims {
     #[serde(default)]
@@ -31,7 +26,6 @@ pub struct Claims {
 }
 
 impl Claims {
-    /// Reads the payload without verifying the signature; the server checks it on every call.
     pub fn decode(token: &str) -> Option<Self> {
         let mut parts = token.split('.');
         let (Some(_), Some(payload), Some(_), None) =
@@ -110,7 +104,6 @@ impl WorkspaceTier {
     }
 }
 
-/// A shared workspace the account belongs to and the seats its plan uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub id: Arc<str>,
@@ -120,7 +113,6 @@ pub struct Workspace {
     pub used_seats: u32,
 }
 
-/// The plan shown on the Billing page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
     Free,
@@ -128,7 +120,6 @@ pub enum Tier {
     Enterprise,
 }
 
-/// `getActionForTier` from `@anlg/pricing`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TierAction {
     Current,
@@ -154,13 +145,10 @@ pub struct User {
     pub created_at: Option<Arc<str>>,
 }
 
-/// Synced devices against the plan's limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Devices {
     pub used: u32,
     pub max: u32,
-    /// This computer's entry, the only device offered as primary recorder (shipping cannot
-    /// tell desktop recorders from phones or watches).
     pub recorder: Option<Recorder>,
 }
 
@@ -170,13 +158,11 @@ pub struct Recorder {
     pub name: Arc<str>,
 }
 
-/// The account as the app last saw it. `None` fields are still loading.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Account {
     pub user: Option<User>,
     pub claims: Option<Claims>,
     pub workspaces: Option<Arc<[Workspace]>>,
-    /// The server allows a personal trial (`/subscription/can-start-trial`).
     pub trial_eligible: bool,
     pub devices: Option<Devices>,
 }
@@ -195,17 +181,18 @@ impl Account {
             .unwrap_or_default()
     }
 
-    /// The best paid plan among the account's workspaces.
     pub fn workspace_tier(&self) -> Option<WorkspaceTier> {
+        self.paid_workspace().map(|workspace| workspace.tier)
+    }
+
+    pub fn paid_workspace(&self) -> Option<&Workspace> {
         self.workspaces
             .iter()
             .flat_map(|workspaces| workspaces.iter())
-            .map(|workspace| workspace.tier)
-            .filter(|tier| *tier != WorkspaceTier::Free)
-            .max()
+            .filter(|workspace| workspace.tier != WorkspaceTier::Free)
+            .max_by_key(|workspace| workspace.tier)
     }
 
-    /// Pro features are available through the account's own plan or a paid workspace seat.
     pub fn is_pro(&self, now: i64) -> bool {
         self.signed_in() && (self.billing(now).is_pro || self.workspace_tier().is_some())
     }
@@ -214,7 +201,6 @@ impl Account {
         self.signed_in() && (self.billing(now).is_paid || self.workspace_tier().is_some())
     }
 
-    /// The Billing page's current plan; `None` until the workspaces have loaded.
     pub fn tier(&self, now: i64) -> Option<Tier> {
         self.workspaces.as_ref()?;
         Some(match self.workspace_tier() {
@@ -225,7 +211,17 @@ impl Account {
         })
     }
 
-    /// Personal trials are offered only to unpaid accounts outside paid workspaces.
+    pub fn can_change_plan(&self, now: i64) -> bool {
+        let billing = self.billing(now);
+        self.workspaces.is_some()
+            && self.workspace_tier().is_none()
+            && (!billing.is_paid || billing.is_trialing || billing.is_paused)
+    }
+
+    pub fn earns_referral_months(&self) -> bool {
+        (!self.signed_in() || self.workspaces.is_some()) && self.workspace_tier().is_none()
+    }
+
     pub fn can_start_trial(&self, now: i64) -> bool {
         self.trial_eligible
             && !self.billing(now).is_paid
@@ -257,8 +253,6 @@ pub fn is_paid(cx: &App) -> bool {
         .is_some_and(|account| account.is_paid(now()))
 }
 
-/// Whether a Pro page shows a lock in the settings sidebar and search; Teams unlocks once
-/// the account belongs to a workspace.
 pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
     requires_pro
         && !account.is_pro(now())
@@ -269,12 +263,10 @@ pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
                 .is_some_and(|workspaces| !workspaces.is_empty()))
 }
 
-/// `useNotifyPlanRequired("pro")`: a warning toast whose Upgrade opens checkout.
 pub fn notify_plan_required(cx: &mut App) {
     plan_required_toast(|_, cx| open_checkout(cx), cx);
 }
 
-/// Opens Pro checkout for a feature gate.
 pub fn open_checkout(cx: &mut App) {
     let Some(cloud) = super::cloud::calls::installed(cx) else {
         return;
@@ -292,7 +284,6 @@ pub fn open_checkout(cx: &mut App) {
     .detach();
 }
 
-/// The plan-required warning toast, with the caller's Upgrade.
 pub fn plan_required_toast(upgrade: impl Fn(&mut gpui::Window, &mut App) + 'static, cx: &mut App) {
     use crate::application::toasts;
     let message = crate::i18n::t_resolved("This requires Anarlog Pro", cx);
@@ -306,7 +297,6 @@ pub fn plan_required_toast(upgrade: impl Fn(&mut gpui::Window, &mut App) + 'stat
     );
 }
 
-/// Replaces the app-wide account; views observing `Account` re-render.
 pub fn set(account: Account, cx: &mut App) {
     if cx.try_global::<Account>() != Some(&account) {
         if let Some(user) = &account.user {
@@ -446,6 +436,34 @@ mod tests {
     }
 
     #[test]
+    fn plan_changes_are_offered_only_without_a_paid_plan_or_workspace_seat() {
+        let trial = claims(&format!(
+            r#"{{"subscription_status":"trialing","trial_end":{}}}"#,
+            NOW + DAY
+        ));
+        let paused = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"paused"}"#);
+        let pro = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"active"}"#);
+        for (claims, offered) in [
+            (Claims::default(), true),
+            (trial, true),
+            (paused, true),
+            (pro, false),
+        ] {
+            assert_eq!(signed_in(claims, vec![]).can_change_plan(NOW), offered);
+        }
+        let seat = signed_in(Claims::default(), vec![workspace(WorkspaceTier::Team)]);
+        assert!(!seat.can_change_plan(NOW));
+        assert!(!seat.earns_referral_months());
+        assert!(signed_in(Claims::default(), vec![]).earns_referral_months());
+        assert!(Account::default().earns_referral_months());
+        assert_eq!(
+            seat.paid_workspace()
+                .map(|workspace| workspace.name.as_ref()),
+            Some("Acme")
+        );
+    }
+
+    #[test]
     fn signed_out_or_loading_accounts_are_never_pro() {
         let mut account = signed_in(claims(r#"{"entitlements":["hyprnote_pro"]}"#), vec![]);
         account.user = None;
@@ -458,6 +476,8 @@ mod tests {
         };
         assert_eq!(loading.tier(NOW), None);
         assert!(!loading.can_start_trial(NOW));
+        assert!(!loading.can_change_plan(NOW));
+        assert!(!loading.earns_referral_months());
     }
 
     #[test]

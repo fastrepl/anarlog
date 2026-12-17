@@ -81,7 +81,6 @@ fn drive<T: Send + 'static>(
     runtime: &tokio::runtime::Runtime,
     operation: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    // GTK must serve accessibility requests while the dictation worker waits for D-Bus.
     let task = runtime.spawn_blocking(operation);
     while !task.is_finished() {
         while gtk::events_pending() {

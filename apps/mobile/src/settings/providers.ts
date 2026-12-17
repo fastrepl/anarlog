@@ -213,7 +213,6 @@ async function persistProviderConfig(
   const updatedAt = new Date().toISOString();
   await executeTransaction([
     {
-      // Preserve settings from builds that stored only the active provider.
       sql: `INSERT INTO app_settings (id, value_json, updated_at)
       SELECT id || '.' || json_extract(value_json, '$.provider'), value_json, updated_at
       FROM app_settings WHERE id = ?

@@ -1,5 +1,3 @@
-//! `settings/imports/index.tsx` and `MeetingImportScreen` (`imports/screen.tsx`).
-
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
@@ -17,7 +15,7 @@ use crate::{
     application::toasts,
     product::{
         account,
-        controls::{self, dropdown, icon, menu_panel},
+        controls::{dropdown, icon, menu_panel},
         integrations::{self, Connection, Integrations},
     },
     ui::theme::{MEDIUM, Theme, radius, theme},
@@ -25,7 +23,6 @@ use crate::{
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// Asks the settings pane to start sign-in.
 pub struct SignInRequested;
 
 enum Detection {
@@ -50,7 +47,6 @@ pub struct ImportsView {
     runtime: RuntimeHandle,
     detection: Detection,
     history: Vec<ImportRun>,
-    /// The account's integrations; `None` while they load.
     connections: Option<std::result::Result<Vec<Connection>, String>>,
     signed_in: bool,
     rows: HashMap<&'static str, Row>,
@@ -178,7 +174,6 @@ impl ImportsView {
         }
     }
 
-    /// `syncNangoMeetings`: the API returns meetings not yet imported, which are imported here.
     fn sync(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
         let (Some(service), Some(connection)) = (
             self.service(cx),
@@ -454,7 +449,6 @@ pub(crate) fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> AnyEl
         .into_any_element()
 }
 
-/// The provider logo slot (`size-8`): a bundled logo or the name's initial on a tile.
 pub(crate) fn provider_icon(name: &str, logo: Option<&'static str>, colors: &Theme) -> Div {
     div()
         .size(px(32.))
@@ -486,8 +480,6 @@ pub(crate) fn provider_icon(name: &str, logo: Option<&'static str>, colors: &The
         })
 }
 
-/// `ConnectButtonGroup`: a fixed `w-40` pair of small buttons, primary-filled or outlined,
-/// with a sliding highlight while `busy`.
 pub(crate) fn connect_group(
     id: impl Into<SharedString>,
     primary: bool,
@@ -561,7 +553,6 @@ fn group_segment(
         })
 }
 
-/// A `size="sm"` button inside a connect group.
 pub(crate) fn group_button(
     id: impl Into<ElementId>,
     primary: bool,
@@ -573,7 +564,6 @@ pub(crate) fn group_button(
         .rounded_l(radius::FULL)
 }
 
-/// The caret half of a connect group, with the divider shipping draws in `before:`.
 pub(crate) fn group_caret(
     id: impl Into<ElementId>,
     primary: bool,
@@ -607,7 +597,6 @@ pub(crate) fn group_caret(
         .child(icon("product/ArrowDown01Icon.svg", 14., color))
 }
 
-/// An app dropdown item with an optional leading icon.
 pub(crate) fn menu_entry(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -636,7 +625,6 @@ pub(crate) fn menu_entry(
         .child(label.into())
 }
 
-/// A label that swaps for another while its group is hovered, keeping the wider width.
 pub(crate) fn hover_label(
     group: SharedString,
     idle: impl Into<SharedString>,
@@ -1084,36 +1072,32 @@ impl ImportsView {
     }
 }
 
+pub(crate) fn documentation_button(colors: &Theme, cx: &App) -> Stateful<Div> {
+    let ghost_hover = colors.accent;
+    let documentation = i18n::t_resolved("Documentation", cx);
+    div()
+        .id("imports-documentation")
+        .a11y_button(documentation.text)
+        .a11y_language(documentation.locale)
+        .h(px(28.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .text_xs()
+        .font_weight(MEDIUM)
+        .cursor_pointer()
+        .hover(move |style| style.bg(ghost_hover))
+        .on_click(|_, _, cx| cx.open_url(imports::DOCUMENTATION_URL))
+        .child(documentation.text)
+        .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground))
+}
+
 impl Render for ImportsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let ghost_hover = colors.accent;
-        let documentation = i18n::t_resolved("Documentation", cx);
-        let title = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(controls::page_title(i18n::t("Imports", cx)))
-            .child(
-                div()
-                    .id("imports-documentation")
-                    .a11y_button(documentation.text)
-                    .a11y_language(documentation.locale)
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::FULL)
-                    .text_xs()
-                    .font_weight(MEDIUM)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(ghost_hover))
-                    .on_click(|_, _, cx| cx.open_url(imports::DOCUMENTATION_URL))
-                    .child(documentation.text)
-                    .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground)),
-            );
         let providers = match &self.detection {
             Detection::Ready(providers) => providers.clone(),
             _ => Vec::new(),
@@ -1124,7 +1108,7 @@ impl Render for ImportsView {
             .as_ref()
             .and_then(|connections| connections.as_ref().err().cloned())
             .filter(|_| self.signed_in);
-        let screen = div()
+        div()
             .flex()
             .flex_col()
             .gap_4()
@@ -1175,8 +1159,7 @@ impl Render for ImportsView {
                             self.provider_row(provider, index == 0, &colors, window, cx)
                         })),
                 )
-            });
-        div().flex().flex_col().gap_8().child(title).child(screen)
+            })
     }
 }
 

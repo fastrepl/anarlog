@@ -9,10 +9,6 @@ struct PasteboardEntry {
     data: Vec<u8>,
 }
 
-/// An owned snapshot of every pasteboard item and representation.
-///
-/// The snapshot contains no AppKit objects, so it can be moved to a worker
-/// thread and restored later on the main thread.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PasteboardSnapshot {
     items: Vec<Vec<PasteboardEntry>>,
@@ -41,7 +37,6 @@ impl PasteboardSnapshot {
         Self { items }
     }
 
-    /// Replace the pasteboard with this snapshot.
     pub fn restore(&self, pasteboard: &NSPasteboard) -> bool {
         pasteboard.clearContents();
         if self.items.is_empty() {
@@ -71,10 +66,6 @@ impl PasteboardSnapshot {
         pasteboard.writeObjects(&NSArray::from_slice(&writers))
     }
 
-    /// Restore only while the temporary pasteboard contents are still current.
-    ///
-    /// Passing an expected string additionally verifies the current public
-    /// string representation. Passing `None` relies only on the change count.
     pub fn restore_if_unchanged(
         &self,
         pasteboard: &NSPasteboard,

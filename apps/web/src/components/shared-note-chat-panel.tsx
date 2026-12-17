@@ -60,8 +60,6 @@ export function SharedNoteChatPanel({
   };
 
   const sendMutation = useMutation({
-    // The controller doubles as the request's identity: every callback of a
-    // superseded request bails out so it can never touch the active stream.
     onMutate: () => {
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -88,9 +86,6 @@ export function SharedNoteChatPanel({
         },
       });
     },
-    // A failed or interrupted stream discards its partial reply: keeping it
-    // would show an error beside a half answer and feed the fragment into
-    // the next request's history.
     onSuccess: (_data, _history, context) => {
       if (abortRef.current !== context.controller) return;
       const reply = streamingRef.current;
@@ -112,9 +107,6 @@ export function SharedNoteChatPanel({
     },
   });
 
-  // isPending only flips after a re-render, so a double submit in the same
-  // tick could start two requests and build the second history without the
-  // first user turn. The ref blocks re-entry synchronously.
   const sendInFlightRef = useRef(false);
   const send = () => {
     const content = draft.trim();
@@ -169,21 +161,19 @@ export function SharedNoteChatPanel({
           <span
             aria-hidden="true"
             className={cn([
-              "pointer-events-none absolute bottom-0 left-1/2 inline-flex h-2 w-[180px] -translate-x-1/2 items-center overflow-hidden rounded-full border border-transparent",
-              "origin-bottom bg-[linear-gradient(180deg,#faf8f6_0%,#e3e1df_100%)] px-0 text-sm shadow-[0_0_0_1px_rgba(0,0,0,0.1),0_4px_12px_rgba(0,0,0,0.16),0_4px_16px_rgba(0,0,0,0.1),inset_0_-1px_0_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.4)] transition-[width,height,padding,background-color,border-color,box-shadow] duration-75",
-              "group-hover/anarlog-chat-cta:border-stone-300 group-hover/anarlog-chat-cta:bg-[#f4f4f5] group-focus-visible/anarlog-chat-cta:border-stone-300 group-focus-visible/anarlog-chat-cta:bg-[#f4f4f5]",
-              "group-hover/anarlog-chat-cta:h-10 group-hover/anarlog-chat-cta:w-[min(640px,calc(100vw-2rem))] group-hover/anarlog-chat-cta:px-4 group-hover/anarlog-chat-cta:shadow-[0_16px_42px_rgba(0,0,0,0.26)]",
-              "group-focus-visible/anarlog-chat-cta:h-10 group-focus-visible/anarlog-chat-cta:w-[min(640px,calc(100vw-2rem))] group-focus-visible/anarlog-chat-cta:px-4 group-focus-visible/anarlog-chat-cta:shadow-[0_16px_42px_rgba(0,0,0,0.26)]",
+              "pointer-events-none absolute bottom-0 left-1/2 h-2 w-[180px] -translate-x-1/2 rounded-full border border-transparent bg-[linear-gradient(180deg,#faf8f6_0%,#e3e1df_100%)] shadow-[0_0_0_1px_rgba(0,0,0,0.1),0_4px_12px_rgba(0,0,0,0.16),0_4px_16px_rgba(0,0,0,0.1),inset_0_-1px_0_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.4)] transition-opacity",
+              "group-hover/anarlog-chat-cta:opacity-0 group-focus-visible/anarlog-chat-cta:opacity-0",
+            ])}
+          />
+          <span
+            aria-hidden="true"
+            className={cn([
+              "pointer-events-none absolute bottom-0 left-1/2 inline-flex h-10 w-[min(640px,calc(100vw-2rem))] origin-bottom -translate-x-1/2 scale-95 items-center overflow-hidden rounded-full border border-stone-300 bg-[#f4f4f5] bg-[linear-gradient(180deg,#faf8f6_0%,#e3e1df_100%)] px-4 text-sm opacity-0 shadow-[0_16px_42px_rgba(0,0,0,0.26)] transition-[opacity,scale]",
+              "group-hover/anarlog-chat-cta:scale-100 group-hover/anarlog-chat-cta:opacity-100 group-focus-visible/anarlog-chat-cta:scale-100 group-focus-visible/anarlog-chat-cta:opacity-100",
               "group-focus-visible/anarlog-chat-cta:ring-2 group-focus-visible/anarlog-chat-cta:ring-stone-500 group-focus-visible/anarlog-chat-cta:ring-offset-2",
             ])}
           >
-            <span
-              className={cn([
-                "text-color-muted min-w-0 flex-1 truncate text-left opacity-0",
-                "transition-opacity duration-75 ease-out",
-                "group-hover/anarlog-chat-cta:opacity-100 group-focus-visible/anarlog-chat-cta:opacity-100",
-              ])}
-            >
+            <span className="text-color-muted min-w-0 flex-1 truncate text-left">
               Ask anything about this note
             </span>
           </span>

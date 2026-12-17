@@ -1,14 +1,11 @@
-//! Shipping's "Meeting info" panel (`outer-header/metadata/**`): the note date editor, or the
-//! calendar event's details with its Join link, and the participants with contact search.
-
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, Hsla, KeyDownEvent, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px, rgb,
+    Context, Entity, EventEmitter, Hsla, KeyDownEvent, Pixels, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
@@ -24,15 +21,19 @@ use super::super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
-    meeting::widgets::spinner,
+    meeting::{
+        speaker::{SelfIdentity, self_display_label},
+        widgets::spinner,
+    },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
-/// The panel content's width: shipping's `w-72` submenu less its chrome, borders and `p-4`.
 const CONTENT_WIDTH: f32 = 248.;
+const PICKER_PADDING: Pixels = px(8.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Clock {
@@ -41,7 +42,6 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// date-fns `MMM d, yyyy` plus shipping's `useTimeFormat`.
     fn format(&self, at: DateTime<Utc>, date: bool) -> String {
         let time = if self.use_24_hour_time {
             "%H:%M"
@@ -73,7 +73,6 @@ fn parse_time(value: &str) -> Option<DateTime<Utc>> {
         .ok()
 }
 
-/// Shipping's `formatEventDateTime`: the end drops its date on the same day.
 fn event_time(start: &str, end: &str, clock: Clock) -> String {
     let Some(start) = parse_time(start) else {
         return String::new();
@@ -88,8 +87,6 @@ fn event_time(start: &str, end: &str, clock: Clock) -> String {
     }
 }
 
-/// Reads the `datetime-local` value the editor shows (`yyyy-MM-ddTHH:mm`, a space also works)
-/// as a local time.
 fn parse_local(value: &str) -> Option<DateTime<Utc>> {
     let value = value.trim();
     let naive = ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"]
@@ -101,7 +98,6 @@ fn parse_local(value: &str) -> Option<DateTime<Utc>> {
         .map(|local| local.with_timezone(&Utc))
 }
 
-/// The meeting link's host without `www.`.
 fn link_domain(link: &str) -> Option<String> {
     url::Url::parse(link)
         .ok()?
@@ -109,7 +105,6 @@ fn link_domain(link: &str) -> Option<String> {
         .map(|host| host.replacen("www.", "", 1))
 }
 
-/// The description split into text and URLs, trailing punctuation kept out of each link.
 fn description_parts(description: &str) -> Vec<(String, bool)> {
     let pattern = regex::Regex::new(r#"(?i)https?://[^\s<>"'`]+"#).expect("constant expression");
     let mut parts = Vec::new();
@@ -171,6 +166,14 @@ struct Participant {
     id: Arc<str>,
     human: Arc<str>,
     name: Arc<str>,
+    own_name: Arc<str>,
+    is_me: bool,
+}
+
+impl Participant {
+    fn shown(&self) -> bool {
+        self.is_me || !self.name.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,8 +185,6 @@ pub(super) struct Candidate {
     job_title: Arc<str>,
 }
 
-/// Shipping's dropdown: contacts not yet added whose name, email or phone contains the input,
-/// led by an `Add "…"` row unless a contact already has exactly that name.
 pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> Vec<Candidate> {
     let search = input.to_lowercase();
     let mut matches: Vec<Candidate> = humans
@@ -219,7 +220,6 @@ pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> 
 pub enum MeetingInfoEvent {
     OpenContact(Arc<str>),
     OpenTemplates,
-    /// The note's date was saved, which also moved its revision.
     DateChanged,
 }
 
@@ -234,7 +234,6 @@ pub struct MeetingInfo {
     session: SessionId,
     clock: Clock,
     created_at: Arc<str>,
-    /// Shown between saving a date and the watch catching up, so the old date never flashes.
     pending_created_at: Option<Arc<str>>,
     event: Option<Event>,
     series_id: Arc<str>,
@@ -245,6 +244,8 @@ pub struct MeetingInfo {
     picking_template: bool,
     saving_template: bool,
     participants: Vec<Participant>,
+    me: SelfIdentity,
+    attended: bool,
     humans: Vec<Candidate>,
     input: Entity<TextInput>,
     dropdown: bool,
@@ -254,7 +255,6 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<String>,
-    /// The participant whose contact is being enhanced from the event.
     enhancing: Option<Arc<str>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
@@ -286,7 +286,9 @@ impl MeetingInfo {
             InputEvent::Submitted => this.add_selected(cx),
             InputEvent::Rejected => {}
         });
-        let template_picker = cx.new(|cx| SeriesTemplatePicker::new(runtime.clone(), cx));
+        let template_picker = cx.new(|cx| {
+            SeriesTemplatePicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+        });
         let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
             this.picked_template(event, cx)
         });
@@ -305,6 +307,8 @@ impl MeetingInfo {
             picking_template: false,
             saving_template: false,
             participants: Vec::new(),
+            me: SelfIdentity::default(),
+            attended: false,
             humans: Vec::new(),
             input,
             dropdown: false,
@@ -335,17 +339,38 @@ impl MeetingInfo {
             "SELECT s.created_at, s.event_json, s.series_id,
                COALESCE(e.recurrence_series_id, '') AS event_series_id,
                (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id,
-                   'source', p.source, 'name', p.name))
+                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email))
                 FROM (SELECT participant.id, participant.human_id, participant.source,
                         COALESCE(NULLIF(human.name, ''), participant.display_name) AS name,
+                        COALESCE(human.name, '') AS own_name,
                         COALESCE(NULLIF(human.email, ''), participant.email) AS email
                       FROM session_participants AS participant
                       LEFT JOIN humans AS human
                         ON human.id = participant.human_id AND human.deleted_at IS NULL
                       WHERE participant.session_id = s.id AND participant.deleted_at IS NULL
-                      ORDER BY name, email, participant.id) p) AS participants
+                      ORDER BY name, email, participant.id) p) AS participants,
+               me.id AS self_human_id, me.name AS self_name, s.owner_user_id AS owner_id,
+               (SELECT json_group_array(human.email) FROM humans AS human
+                 WHERE human.deleted_at IS NULL AND human.email <> ''
+                   AND (human.id = s.owner_user_id OR human.id = me.id)) AS self_emails,
+               COALESCE(
+                 (SELECT COALESCE(event.participants_json, '[]') FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.id = s.event_id),
+                 (SELECT event.participants_json FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.tracking_id_event <> ''
+                     AND event.tracking_id_event = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.tracking_id') ELSE '' END
+                     AND event.calendar_id = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END
+                   ORDER BY event.started_at, event.id
+                   LIMIT 1)) AS attendees
              FROM sessions s
              LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
+             LEFT JOIN (SELECT human.id, human.name FROM app_settings AS setting
+                 JOIN humans AS human ON human.deleted_at IS NULL AND human.id = CASE
+                   WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
+                   ELSE trim(setting.value_json) END
+                 WHERE setting.id = 'self_human_id') AS me ON 1
              WHERE s.id = ? AND s.deleted_at IS NULL"
                 .into(),
             vec![json!(self.session)],
@@ -410,17 +435,49 @@ impl MeetingInfo {
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
+        self.me = SelfIdentity::from_human(
+            row["self_human_id"].as_str().map(str::to_owned),
+            row["self_name"].as_str(),
+        );
+        let ids: Vec<&str> = [self.me.human_id.as_deref(), row["owner_id"].as_str()]
+            .into_iter()
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .collect();
+        let normalized = |email: &str| email.trim().to_lowercase();
+        let emails: Vec<String> = row["self_emails"]
+            .as_str()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|email| normalized(email))
+            .filter(|email| !email.is_empty())
+            .collect();
+        let is_me =
+            |human: &str, email: &str| ids.contains(&human) || emails.contains(&normalized(email));
         self.participants = rows
             .iter()
             .filter(|row| row["source"] != "excluded")
             .filter_map(|row| {
+                let human = row["human_id"].as_str().unwrap_or_default();
                 Some(Participant {
                     id: row["id"].as_str()?.into(),
-                    human: row["human_id"].as_str().unwrap_or_default().into(),
+                    human: human.into(),
                     name: row["name"].as_str().unwrap_or_default().trim().into(),
+                    own_name: row["own_name"].as_str().unwrap_or_default().trim().into(),
+                    is_me: is_me(human, row["email"].as_str().unwrap_or_default()),
                 })
             })
             .collect();
+        let attendees: Vec<Value> = row["attendees"]
+            .as_str()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        self.attended = attendees.iter().any(|attendee| {
+            attendee["is_current_user"] == true
+                || attendee["is_current_user"] == 1
+                || is_me("", attendee["email"].as_str().unwrap_or_default())
+        });
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
             pending
@@ -617,8 +674,6 @@ impl MeetingInfo {
                         this.message = Some(format!("Could not add participant: {error}"));
                     }
                 }
-                // Shipping keeps the pending chip until the watch lists the person, or drops it
-                // after a failure.
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
                 this.pending.retain(|pending| {
@@ -635,7 +690,6 @@ impl MeetingInfo {
         cx.notify();
     }
 
-    /// Shipping's `useEventContactEnhancement` with its result toasts.
     fn enhance(&mut self, human: Arc<str>, cx: &mut Context<Self>) {
         if self.enhancing.is_some() {
             return;
@@ -1094,7 +1148,7 @@ impl MeetingInfo {
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
+            .p(PICKER_PADDING)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.picking_template {
                     this.picking_template = false;
@@ -1131,12 +1185,56 @@ impl MeetingInfo {
             .child(self.template_picker.clone())
     }
 
+    fn self_chip(
+        &self,
+        chip_bg: Hsla,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.attended
+            || self
+                .participants
+                .iter()
+                .any(|participant| participant.is_me)
+        {
+            return None;
+        }
+        let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
+        let open = self.me.human_id.clone();
+        let chip = div()
+            .id("participant-self")
+            .flex()
+            .items_center()
+            .px_2()
+            .py(px(2.))
+            .rounded(radius::FULL)
+            .bg(chip_bg)
+            .text_xs()
+            .line_height(px(16.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(colors.secondary_foreground);
+        Some(match open {
+            Some(human) => chip
+                .a11y_button(label.clone())
+                .hover(move |style| style.bg(colors.foreground.opacity(0.15)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(MeetingInfoEvent::OpenContact(human.as_str().into()))
+                }))
+                .child(label)
+                .into_any_element(),
+            None => chip
+                .a11y_text(label.clone())
+                .child(label)
+                .into_any_element(),
+        })
+    }
+
     fn participants_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let options = self.options(cx);
         let typed = !self.input.read(cx).buffer.text.trim().is_empty();
         let selected = self.selected.min(options.len().saturating_sub(1));
         let chip_bg = colors.foreground.opacity(0.1);
-        // Shipping's `showEnhancementButtons`: the event has a title or description.
         let enhanceable = self.event.as_ref().is_some_and(|event| {
             !event.title.trim().is_empty() || !event.description.trim().is_empty()
         });
@@ -1163,18 +1261,29 @@ impl MeetingInfo {
                                 cx.focus_view(&this.input, window);
                                 this.dropdown = true;
                             }))
-                            .children(self.participants.iter().filter(|p| !p.name.is_empty()).map(
+                            .children(self.self_chip(chip_bg, colors, cx))
+                            .children(self.participants.iter().filter(|p| p.shown()).map(
                                 |participant| {
                                     let open = participant.human.clone();
                                     let removed = participant.clone();
                                     let enhancing =
                                         self.enhancing.as_ref() == Some(&participant.human);
+                                    let name: SharedString = if participant.is_me {
+                                        let own = participant.own_name.as_ref();
+                                        self_display_label(
+                                            self.me.name.as_deref().or(Some(own)),
+                                            cx,
+                                        )
+                                        .into()
+                                    } else {
+                                        participant.name.clone().into()
+                                    };
                                     div()
                                         .id(SharedString::from(format!(
                                             "participant:{}",
                                             participant.id
                                         )))
-                                        .a11y_button(participant.name.clone())
+                                        .a11y_button(name.clone())
                                         .flex()
                                         .items_center()
                                         .gap_1()
@@ -1204,7 +1313,7 @@ impl MeetingInfo {
                                                 cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
                                             }
                                         }))
-                                        .child(SharedString::from(participant.name.clone()))
+                                        .child(name.clone())
                                         .when(
                                             enhanceable && !participant.human.is_empty(),
                                             |chip| {
@@ -1224,7 +1333,7 @@ impl MeetingInfo {
                                                 )))
                                                 .a11y_button(crate::i18n::tf(
                                                     "Remove {0}",
-                                                    &[("0", participant.name.as_ref())],
+                                                    &[("0", name.as_ref())],
                                                     cx,
                                                 ))
                                                 .ml(px(2.))
@@ -1304,7 +1413,6 @@ impl MeetingInfo {
             .into_any_element()
     }
 
-    /// Shipping's `EnhanceContactButton`: a sparkle, or a spinner while it runs.
     fn enhance_button(
         &self,
         participant: &Participant,
@@ -1494,14 +1602,10 @@ impl Render for MeetingInfo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let event = self.event.clone();
-        div()
+        floating::panel(colors)
             .id("meeting-info")
             .max_h(window.viewport_size().height * 0.8)
-            .rounded(radius::LG)
             .overflow_y_scroll()
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_panel)
             .text_color(colors.popover_foreground)
             .map(|panel| {
                 if self.picking_template && !self.series_id.is_empty() {
@@ -1610,7 +1714,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Shipping's `addSessionParticipant`, creating the contact first for an `Add "…"` row.
 fn add_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -1672,8 +1775,6 @@ fn add_participant(
     })
 }
 
-/// Shipping's chip removal: drops the person's speaker assignments in this note's
-/// transcripts, then removes (or, for calendar attendees, excludes) the participant.
 fn remove_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -1721,7 +1822,6 @@ fn remove_participant(
     })
 }
 
-/// The speaker hints without `human`'s assignments, or `None` when nothing changes.
 fn without_assignments(hints: &str, human: &str) -> Option<String> {
     let hints: Vec<Value> = serde_json::from_str(hints).ok()?;
     let assigned = |hint: &Value| {
@@ -1776,7 +1876,6 @@ mod tests {
                 ("maya".into(), "Maya Chen".into())
             ]
         );
-        // An exact name match needs no `Add "…"` row.
         assert_eq!(names("mark", &[]), [("mark".into(), "Mark".into())]);
     }
 
@@ -1853,7 +1952,6 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            // Calendar attendees are excluded rather than deleted, so a sync cannot re-add them.
             let removed =
                 sql("SELECT source, deleted_at FROM session_participants WHERE id = 'p'").await;
             assert_eq!(removed[0]["source"], "excluded");
@@ -1866,8 +1964,175 @@ mod tests {
         });
     }
 
-    /// Changing the note's date once left the header holding the session's old revision, so
-    /// the next rename's conditional update reported a conflict.
+    #[test]
+    fn meeting_info_shows_the_user_first_among_attendees_without_writing_a_participant() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("meeting_info_self.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql("INSERT INTO humans (id,name,email) VALUES
+             ('h-alex','Alex Rivera','alex@lumen.example'),
+             ('h-maya','Maya Chen','maya@northwind.example')");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
+        sql(
+            r#"INSERT INTO events (id,title,participants_json) VALUES ('e','Pricing sync',
+             '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]')"#,
+        );
+        sql(
+            r#"INSERT INTO sessions (id,title,event_id,event_json) VALUES
+             ('s','Pricing sync','e','{"title":"Pricing sync"}')"#,
+        );
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-maya','s','h-maya','Maya Chen','auto')",
+        );
+        let participants = || sql("SELECT id, human_id, source FROM session_participants");
+        let before = participants();
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock {
+                        use_24_hour_time: false,
+                        timezone: Some(chrono_tz::UTC),
+                    },
+                    cx,
+                )
+            },
+        );
+        let settle = |done: &dyn Fn(&MeetingInfo) -> bool| {
+            for _ in 0..400 {
+                window.platform.dispatcher.run_until_parked();
+                if window.update_view(|view, _, _| done(view)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("Meeting info did not settle");
+        };
+        let chips = || {
+            let tree = window.draw_tree();
+            let chips: Vec<String> = tree
+                .all()
+                .iter()
+                .filter(|node| node.role() == Role::Button)
+                .map(|node| node.label().to_owned())
+                .filter(|label| {
+                    ["Maya Chen", "Alex Rivera", "You"].iter().any(|name| {
+                        label.starts_with(name) || label.starts_with(&format!("Remove {name}"))
+                    })
+                })
+                .collect();
+            chips
+        };
+        settle(&|view| view.attended && !view.participants.is_empty());
+        assert_eq!(
+            chips(),
+            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+        );
+        assert_eq!(participants(), before);
+
+        sql(
+            r#"UPDATE sessions SET event_json = '{"title":"Pricing sync","tracking_id":"trk","calendar_id":"cal"}' WHERE id = 's'"#,
+        );
+        sql(
+            r#"UPDATE events SET tracking_id_event = 'trk', calendar_id = 'cal',
+             participants_json = '[{"name":"Maya Chen","email":"maya@northwind.example"}]' WHERE id = 'e'"#,
+        );
+        sql(
+            r#"INSERT INTO events (id,title,tracking_id_event,calendar_id,participants_json)
+             VALUES ('e-copy','Pricing sync','trk','cal',
+             '[{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]')"#,
+        );
+        settle(&|view| !view.attended);
+        assert_eq!(chips(), ["Maya Chen", "Remove Maya Chen"]);
+
+        sql(
+            r#"UPDATE events SET participants_json = '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":" Alex@Lumen.example "}]' WHERE id = 'e'"#,
+        );
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
+        sql("UPDATE sessions SET owner_user_id = 'h-alex' WHERE id = 's'");
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-alex','s','h-alex','Alex Rivera','manual')",
+        );
+        settle(&|view| view.attended && view.me.human_id.is_none() && view.participants.len() == 2);
+        assert_eq!(
+            chips(),
+            [
+                "Alex Rivera (you)",
+                "Remove Alex Rivera (you)",
+                "Maya Chen",
+                "Remove Maya Chen"
+            ]
+        );
+
+        sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
+        sql(
+            "UPDATE session_participants SET human_id = '', email = 'ALEX@lumen.example' WHERE id = 'p-alex'",
+        );
+        settle(&|view| {
+            view.me.human_id.is_some() && view.participants.iter().any(|p| p.human.is_empty())
+        });
+        assert_eq!(
+            chips(),
+            [
+                "Alex Rivera (you)",
+                "Remove Alex Rivera (you)",
+                "Maya Chen",
+                "Remove Maya Chen"
+            ]
+        );
+
+        sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");
+        sql("UPDATE humans SET name = '' WHERE id = 'h-alex'");
+        settle(&|view| {
+            view.me.name.is_none() && view.participants.iter().all(|p| !p.human.is_empty())
+        });
+        assert_eq!(
+            chips(),
+            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
+        );
+        sql("UPDATE session_participants SET display_name = '' WHERE id = 'p-alex'");
+        settle(&|view| view.participants.iter().any(|p| p.name.is_empty()));
+        assert_eq!(
+            chips(),
+            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
+        );
+
+        window.update_view(|view, _, _| {
+            view._watch = None;
+            view.cancel.cancel();
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn a_rename_after_changing_the_date_is_saved(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -1920,8 +2185,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Saving the date once took another window's rename into the note but left the title
-    /// input on the old title, which then blocked navigation and could be saved back over it.
     #[gpui::test]
     fn a_date_change_shows_a_rename_made_in_another_window(cx: &mut gpui::TestAppContext) {
         let (note, runtime, _directory, cx) = change_date_after_a_rename_elsewhere(None, cx);
@@ -1936,8 +2199,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// A title draft keeps the old base through the date change, but discarding it once
-    /// restored the old title instead of the rename the date change brought in.
     #[gpui::test]
     fn discarding_a_title_draft_after_a_date_change_shows_the_rename(
         cx: &mut gpui::TestAppContext,
@@ -1956,8 +2217,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Shows a note that another window renamed to "Renamed elsewhere", types `draft` into its
-    /// title, then saves a new date and runs until the note has read the session back.
     fn change_date_after_a_rename_elsewhere<'a>(
         draft: Option<&str>,
         cx: &'a mut gpui::TestAppContext,
@@ -2011,8 +2270,6 @@ mod tests {
         (note, runtime, directory, cx)
     }
 
-    /// Shuts the runtime down while GPUI's foreground tasks keep running, as blocking this thread
-    /// on the drain can deadlock when it waits on work those tasks finish.
     fn shut_down(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
         let (done, result) = std::sync::mpsc::channel();
         let runtime = runtime.clone();
@@ -2124,7 +2381,6 @@ mod tests {
         let after_clear = window.draw_tree();
         after_clear.find(Role::Button, "Default template: Default (Auto)");
 
-        // Drop the live watch so shutdown does not wait on it.
         window.update_view(|view, _, _| {
             view._watch = None;
             view.cancel.cancel();

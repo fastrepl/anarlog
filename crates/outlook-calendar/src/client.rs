@@ -91,7 +91,6 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
 
         let bytes = self.http.get(&full_path).await.map_err(Error::Http)?;
         let mut response: ListEventsResponse = serde_json::from_slice(&bytes)?;
-        // Explicit limits retain the public API's bounded page and continuation link.
         if req.top.is_some() {
             return Ok(response);
         }
@@ -130,7 +129,6 @@ fn next_page_path(
     target: CollectionTarget<'_>,
     seen: &mut HashSet<String>,
 ) -> Result<String, Error> {
-    // Keep Graph's opaque query intact, but never send the connection to another resource.
     let path = link
         .strip_prefix(GRAPH_V1_PREFIX)
         .filter(|path| !path.contains('#'))
@@ -186,8 +184,6 @@ fn normalize_collection_resource(resource: &str, target: CollectionTarget<'_>) -
             if decode_segment(raw_id, true).as_deref() != Some(calendar_id) {
                 return None;
             }
-            // Percent-encode raw slashes inside the validated OData key so downstream proxy
-            // URL construction never splits or drops adjacent slashes (`//`).
             let safe_id = raw_id.replace('/', "%2F");
             Some(format!(
                 "/{user_prefix}/{open_prefix}{safe_id}{close_suffix}/{ep}"
@@ -263,7 +259,6 @@ fn decode_segment(raw: &str, odata_quoted: bool) -> Option<String> {
         return None;
     }
     if odata_quoted {
-        // OData string literals escape single quotes as `''`; reject unescaped single quotes.
         let mut unescaped = String::with_capacity(raw.len());
         let mut chars = raw.chars().peekable();
         while let Some(ch) = chars.next() {

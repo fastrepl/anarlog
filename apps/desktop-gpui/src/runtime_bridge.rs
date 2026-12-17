@@ -10,7 +10,6 @@ pub fn start(profile: Profile) -> std::io::Result<(RuntimeHandle, Reply<()>)> {
     RuntimeHandle::start(profile)
 }
 
-/// Waits until the runtime accepts work; `false` once it failed to start or began shutting down.
 pub async fn ready(runtime: &RuntimeHandle) -> bool {
     let mut state = runtime.state();
     loop {
@@ -25,7 +24,6 @@ pub async fn ready(runtime: &RuntimeHandle) -> bool {
     }
 }
 
-/// Call before App::quit, while windows and unsaved-draft recovery remain available.
 pub fn drain_before_quit(
     runtime: RuntimeHandle,
     cx: &mut App,

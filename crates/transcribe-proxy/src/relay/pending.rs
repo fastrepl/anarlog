@@ -5,7 +5,7 @@ use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 use super::types::{ShutdownSignal, recv_shutdown};
 
-pub const MAX_PENDING_QUEUE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
+pub const MAX_PENDING_QUEUE_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlushError {

@@ -6,12 +6,10 @@ use crate::actors::ChannelMode;
 use anlg_audio::{AudioProvider, CaptureConfig, CaptureEvent, CaptureStream};
 use anlg_audio_utils::chunk_size_for_stt;
 
-use super::{SourceFrame, SourceMsg, SourceState};
+use super::{SourceFrame, SourceMsg, SourceState, Stream};
 
 const CAPTURE_FRAME_QUEUE_CAPACITY: usize = 32;
 
-/// Returns the settings the streams opened with so the routing watcher can start from the same
-/// verdict instead of sampling its own.
 pub(super) async fn start_source_loop(
     myself: &ActorRef<SourceMsg>,
     st: &mut SourceState,
@@ -29,24 +27,17 @@ pub(super) async fn start_source_loop(
     let mic_swapped = st.mic_device.is_none() && st.active_mic_device.is_some();
     let capture = capture_settings(mic_swapped);
     st.capture_mic_isolated = capture.mic_isolated;
-    let result = start_streams(myself, st, capture).await;
-
-    result.map(|()| capture)
+    st.stream = Some(start_streams(myself, st, capture));
+    Ok(capture)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CaptureSettings {
     pub(super) enable_aec: bool,
-    /// Every playing output is a headphone; the routing watcher starts from this verdict.
     pub(super) headphone_output: bool,
-    /// Headphones keep speaker output out of the mic, so whatever the mic hears is the local
-    /// user. Not claimed when the mic was swapped away from the user's Bluetooth headset: the
-    /// headset mic sat on their head, the replacement is a room mic as far as we know.
     pub(super) mic_isolated: bool,
 }
 
-// Headphones make AEC pure cost: it burns CPU and can degrade near-end speech. The check covers
-// every output that is playing, not just the default, because meeting apps pick their own speaker.
 pub(super) fn capture_settings(mic_swapped: bool) -> CaptureSettings {
     let headphone_output = anlg_audio_device::headphone_only_output();
     if let Some(device) = &headphone_output {
@@ -75,16 +66,8 @@ fn resolve_capture_settings(
     }
 }
 
-// The mic opens by the provider's device name, which only matches the device layer's name on
-// macOS and Windows. On Linux the mic goes through cpal/ALSA, whose names are ALSA PCM hints and
-// never match PulseAudio source names, so a replacement could not be opened; avoiding HFP there
-// needs a PulseAudio/PipeWire mic capture path.
 const SWAPS_BLUETOOTH_DEFAULT_MIC: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
-// Opening a Bluetooth headset's mic on Windows forces HFP: the headset gates the mic to silence
-// between words and the wearer's audio drops to 16 kHz. On macOS a HAL open does not, so capture
-// later sets the headset as the default input to complete A2DP→HFP/SCO. Only the system default
-// is swapped to wired; an explicit selection is respected.
 pub fn active_mic_device(explicit: Option<String>, audio: &dyn AudioProvider) -> Option<String> {
     if explicit.is_some() || !SWAPS_BLUETOOTH_DEFAULT_MIC {
         return explicit;
@@ -105,47 +88,36 @@ pub fn active_mic_device(explicit: Option<String>, audio: &dyn AudioProvider) ->
     active
 }
 
-async fn start_streams(
+fn start_streams(
     myself: &ActorRef<SourceMsg>,
-    st: &mut SourceState,
+    st: &SourceState,
     capture: CaptureSettings,
-) -> Result<(), ActorProcessingErr> {
-    let mode = st.current_mode;
-    let myself2 = myself.clone();
-    let mic_muted = st.mic_muted.clone();
-    let mic_device = st.active_mic_device.clone();
-    let audio = st.audio.clone();
-    let (frame_tx, frame_rx) = tokio::sync::mpsc::channel(CAPTURE_FRAME_QUEUE_CAPACITY);
+) -> Stream {
+    let (frame_tx, frames) = tokio::sync::mpsc::channel(CAPTURE_FRAME_QUEUE_CAPACITY);
     let wake_pending = st.capture_wake_pending.clone();
     wake_pending.store(false, Ordering::Release);
-    st.capture_frames = Some(frame_rx);
-
-    let stream_cancel_token = CancellationToken::new();
-    st.stream_cancel_token = Some(stream_cancel_token.clone());
-
-    let (retry_tx, retry_rx) = tokio::sync::mpsc::unbounded_channel();
-    st.capture_retry = Some(retry_tx);
-    let (output_tx, output_rx) = tokio::sync::mpsc::unbounded_channel();
-    st.capture_output = Some(output_tx);
-    let handle = tokio::spawn(async move {
-        let ctx = StreamContext {
-            actor: myself2,
-            cancel_token: stream_cancel_token,
-            mic_muted,
-            mic_device,
-            enable_aec: capture.enable_aec,
-            audio,
-            frame_tx,
-            wake_pending,
-            retry_rx,
-            output_rx,
-        };
-
-        run_stream_loop(ctx, mode).await;
-    });
-
-    st.run_task = Some(handle);
-    Ok(())
+    let cancel = CancellationToken::new();
+    let (retry, retry_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (output, output_rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = StreamContext {
+        actor: myself.clone(),
+        cancel_token: cancel.clone(),
+        mic_muted: st.mic_muted.clone(),
+        mic_device: st.active_mic_device.clone(),
+        enable_aec: capture.enable_aec,
+        audio: st.audio.clone(),
+        frame_tx,
+        wake_pending,
+        retry_rx,
+        output_rx,
+    };
+    Stream {
+        task: tokio::spawn(run_stream_loop(ctx, st.current_mode)),
+        cancel,
+        frames,
+        retry,
+        output,
+    }
 }
 
 struct StreamContext {
@@ -205,7 +177,7 @@ async fn run_stream_loop(mut ctx: StreamContext, mode: ChannelMode) {
     let mut capture_stream = match capture_result {
         Ok(stream) => stream,
         Err(error) => {
-            ctx.report_failure(error.to_string());
+            let _ = ctx.actor.cast(SourceMsg::OpenFailed(error.to_string()));
             return;
         }
     };
@@ -258,9 +230,6 @@ struct ReadyChannels {
 }
 
 impl ReadyChannels {
-    /// Whether this item shows the capture's clock is alive. Audio always does. Gap padding does
-    /// only while a channel is ready: the native meeting engine pads a pause that way, while the
-    /// legacy engine pads only an outage of both channels, which must still read as unavailable.
     fn observe(&mut self, item: &Option<Result<CaptureEvent, anlg_audio::Error>>) -> bool {
         match item {
             Some(Ok(CaptureEvent::ChannelReady { channel, .. })) => self.set(*channel, true),

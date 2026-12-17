@@ -1,6 +1,5 @@
 use crate::adapter::{LanguageQuality, LanguageSupport};
 
-// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-transcribe
 pub const DOCUMENTED_BCP47_CODES: &[&str] = &[
     "af-ZA",
     "am-ET",

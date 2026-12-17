@@ -1,7 +1,3 @@
-//! Shipping's detect plugin processor (`plugins/detect/src/{policy,handler,mic_usage_tracker}.rs`):
-//! an app counts as a meeting once it has used the microphone for the detection delay, at most
-//! once per app every ten minutes, unless it is excluded or Do Not Disturb pauses alerts.
-
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -12,14 +8,11 @@ use super::apps::MicApp;
 const COOLDOWN: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_THRESHOLD_SECS: u64 = 15;
 
-/// Apps never treated as meetings unless the user includes them (`AppCategory::all()`).
 pub const DEFAULT_IGNORED: &[&str] = &[
-    // Anarlog
     "com.hyprnote.dev",
     "com.hyprnote.stable",
     "com.hyprnote.nightly",
     "com.hyprnote.staging",
-    // Dictation
     "com.electron.wispr-flow",
     "com.seewillow.WillowMac",
     "com.superduper.superwhisper",
@@ -28,12 +21,10 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     "com.descript.beachcube",
     "com.apple.VoiceMemos",
     "com.electron.aqua-voice",
-    // IDE
     "dev.warp.Warp-Stable",
     "com.exafunction.windsurf",
     "com.microsoft.VSCode",
     "com.todesktop.230313mzl4w4u92",
-    // Screen recording
     "so.cap.desktop",
     "so.cap.desktop.dev",
     "com.timpler.screenstudio",
@@ -50,27 +41,22 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     "com.TechSmith.Snagit2024",
     "com.apple.QuickTimePlayerX",
     "com.apple.screenshot.launcher",
-    // Apple Siri and Dictation
     "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd",
     "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd_system",
     "/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Support/assistantd",
     "com.apple.inputmethod.ironwood",
     "com.apple.Siri",
     "com.apple.campo",
-    // AI assistants
     "com.openai.chat",
     "com.openai.codex",
     "com.anthropic.claudefordesktop",
-    // Other
     "com.raycast.macos",
     "com.apple.garageband10",
     "com.apple.Sound-Settings.extension",
 ];
 
-/// The Notifications settings detection reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
-    /// `notification_detect`: whether microphone activity is watched at all.
     pub enabled: bool,
     pub respect_dnd: bool,
     pub ignored: HashSet<String>,
@@ -104,7 +90,6 @@ pub struct Detection {
 }
 
 impl Detection {
-    /// Starts the detection delay for newly active apps that are watched and not cooling down.
     pub fn mic_started(&mut self, apps: &[MicApp], policy: &Policy, now: Instant) {
         if !policy.enabled {
             return;
@@ -132,8 +117,6 @@ impl Detection {
         self.timers.values().map(|(deadline, _)| *deadline).min()
     }
 
-    /// Apps whose delay elapsed. Each starts its cooldown even when the policy then
-    /// suppresses the alert, as shipping's claim does.
     pub fn due(
         &mut self,
         now: Instant,
@@ -160,7 +143,6 @@ impl Detection {
     }
 }
 
-/// A stored JSON list of app ids such as `ignored_platforms`.
 pub fn parse_ids(text: &str) -> Vec<String> {
     serde_json::from_str::<Vec<serde_json::Value>>(text)
         .unwrap_or_default()
@@ -174,8 +156,6 @@ fn excluded(id: &str, ignored: &[String], included: &[String]) -> bool {
         || (DEFAULT_IGNORED.contains(&id) && !included.iter().any(|known| known == id))
 }
 
-/// The settings badges: every user-excluded app, plus default-excluded apps that are installed
-/// and not re-included (`getIgnoredBundleIds`).
 pub fn excluded_ids(installed: &[MicApp], ignored: &[String], included: &[String]) -> Vec<String> {
     let mut ids = Vec::new();
     for id in ignored {
@@ -194,7 +174,6 @@ pub fn excluded_ids(installed: &[MicApp], ignored: &[String], included: &[String
     ids
 }
 
-/// Installed apps that can still be excluded and match the search (`getIgnorableApps`).
 pub fn excludable(
     installed: &[MicApp],
     ignored: &[String],
@@ -211,8 +190,6 @@ pub fn excludable(
         .collect()
 }
 
-/// Shipping's `toggleIgnoredApp`: returns the new `(ignored, included)` lists. Re-including a
-/// default-excluded app records it as included rather than editing the defaults.
 pub fn toggle_excluded(
     id: &str,
     ignored: &[String],
@@ -289,7 +266,6 @@ mod tests {
         detection.mic_started(std::slice::from_ref(&vscode), &policy, start);
         let due = start + policy.threshold;
         assert!(detection.due(due, &policy, || true).is_empty());
-        // The suppressed alert still started the cooldown.
         detection.mic_started(&[vscode], &policy, due);
         assert_eq!(detection.next_deadline(), None);
     }

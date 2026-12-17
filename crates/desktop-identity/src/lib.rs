@@ -1,7 +1,3 @@
-//! Where the desktop app keeps its identity: data locations, keychain names, the device
-//! fingerprint and the sign-in session. The shipping Tauri app and the native app derive them
-//! through this crate, so an update from one to the other finds the same data.
-
 pub mod auth;
 pub mod channel;
 mod chunked;

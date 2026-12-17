@@ -5,8 +5,6 @@ use gpui::{
     UTF16Selection, Window,
 };
 
-/// A text field's IME geometry in real points. The platform places the candidate window and
-/// dictionary lookups from these, outside GPUI's zoomed coordinates (see `zoom::platform`).
 pub struct ZoomedInput<H>(pub H);
 
 fn up(bounds: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {

@@ -1,7 +1,3 @@
-//! Google Antigravity as the summary and chat model: one reply per request from Google's
-//! `antigravity-acp` agent, never a quiet switch to another provider. The agent takes no output
-//! token cap, so a structured request's `max_tokens` isn't sent; replies stop at 1 MB instead.
-
 use desktop_antigravity::{Antigravity, Error, Event, Runtime};
 use desktop_runtime::{Result, ServiceError};
 use futures::{
@@ -19,8 +15,6 @@ use super::{
 };
 
 pub const PROVIDER: &str = "antigravity";
-/// Only an administrator's managed `false` counts, so removing the policy turns the provider back
-/// on. Nothing runs until a person sets it up in Settings either way.
 pub const ENABLED: &str = "antigravity_enabled";
 pub const MANAGED_OFF: &str = "Your IT administrator turned off Google Antigravity.";
 
@@ -58,8 +52,6 @@ pub async fn resolve(
     })
 }
 
-/// The conversation as the agent's system prompt and one prompt. Anarlog's chat tools aren't
-/// offered to the agent, so tool results only carry over as text.
 fn prompt(request: &Request) -> (String, String) {
     let mut instructions = Vec::new();
     let mut turns = Vec::new();
@@ -102,7 +94,6 @@ fn prompt(request: &Request) -> (String, String) {
     (instructions.join("\n\n"), prompt)
 }
 
-/// A structured reply as bare JSON, in case the model fenced it anyway.
 fn unfence(text: &str) -> String {
     let trimmed = text.trim();
     trimmed
@@ -141,7 +132,6 @@ impl ProviderAdapter for AntigravityModel {
                     .await;
                 let _ = done.send(result);
             });
-            // Dropping the stream stops the agent.
             let guard = cancel.drop_guard();
             let state = (received, Some(finished), String::new(), guard);
             Ok(stream::unfold(

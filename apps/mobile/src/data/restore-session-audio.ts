@@ -75,9 +75,7 @@ export async function restoreSessionAudioFromPicker(
   } catch (error) {
     try {
       if (destination.exists) destination.delete();
-    } catch {
-      // The unreferenced copy is harmless and can be replaced on retry.
-    }
+    } catch {}
     throw error;
   }
 }

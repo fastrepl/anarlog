@@ -101,8 +101,6 @@ export function resolveAccountTab(input: {
 
 export type AccountClient = "ios";
 
-// The iOS app sells nothing, so the account page it opens leaves out plan
-// offers and referral perks.
 const IOS_HIDDEN_SECTIONS: readonly AccountSectionId[] = ["plan", "referrals"];
 
 export function sectionsForAccountTab(

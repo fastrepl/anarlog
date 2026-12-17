@@ -42,6 +42,7 @@ pub enum SourceMsg {
     RetryCapture(Option<String>),
     InputChanged,
     OutputChanged,
+    OpenFailed(String),
     StreamFailed(String),
 }
 
@@ -51,6 +52,27 @@ pub struct CaptureHealth {
     pub mic: Option<bool>,
     pub speaker: Option<bool>,
     pub unavailable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChannelHealth {
+    Opening,
+    Ready,
+    Failed,
+}
+
+impl ChannelHealth {
+    fn reported(self) -> Option<bool> {
+        (self != Self::Opening).then_some(self == Self::Ready)
+    }
+}
+
+struct Stream {
+    task: tokio::task::JoinHandle<()>,
+    cancel: CancellationToken,
+    frames: tokio::sync::mpsc::Receiver<SourceFrame>,
+    retry: tokio::sync::mpsc::UnboundedSender<(Option<String>, bool)>,
+    output: tokio::sync::mpsc::UnboundedSender<bool>,
 }
 
 pub struct SourceFrame {
@@ -77,6 +99,7 @@ pub struct SourceArgs {
     pub runtime: Arc<dyn ListenerRuntime>,
     pub audio: Arc<dyn AudioProvider>,
     pub session_id: String,
+    pub capture_id: Option<String>,
     pub listener_routing: ListenerRouting,
     pub recorder: Option<ActorRef<RecMsg>>,
 }
@@ -85,21 +108,17 @@ pub struct SourceState {
     pub(super) runtime: Arc<dyn ListenerRuntime>,
     pub(super) audio: Arc<dyn AudioProvider>,
     pub(super) session_id: String,
-    /// The user's explicit choice; `None` defers to the system default.
+    capture_id: Option<String>,
     pub(super) mic_device: Option<String>,
-    /// The device the current stream actually opened. Differs from `mic_device` when a Bluetooth
-    /// default input was swapped for a wired one.
     pub(super) active_mic_device: Option<String>,
     pub(super) onboarding: bool,
     pub(super) capture_mic_isolated: bool,
     pub(super) mic_muted: Arc<AtomicBool>,
-    pub(super) run_task: Option<tokio::task::JoinHandle<()>>,
-    pub(super) stream_cancel_token: Option<CancellationToken>,
-    pub(super) capture_frames: Option<tokio::sync::mpsc::Receiver<SourceFrame>>,
+    stream: Option<Stream>,
     pub(super) capture_wake_pending: Arc<AtomicBool>,
-    pub(super) capture_retry: Option<tokio::sync::mpsc::UnboundedSender<(Option<String>, bool)>>,
-    pub(super) capture_output: Option<tokio::sync::mpsc::UnboundedSender<bool>>,
-    capture_health: CaptureHealth,
+    mic_health: ChannelHealth,
+    speaker_health: ChannelHealth,
+    capture_unavailable: bool,
     healthy_since: Option<std::time::Instant>,
     last_frame: Option<std::time::Instant>,
     pub(super) current_mode: ChannelMode,
@@ -114,8 +133,6 @@ pub struct SourceActor;
 
 const MAX_CAPTURE_FRAMES_PER_TICK: usize = 4;
 const OUTPUT_ROUTING_POLL_INTERVAL: Duration = Duration::from_secs(2);
-// Only the macOS backend reports which outputs are running; elsewhere the verdict can only move
-// with the default output.
 const POLLS_OUTPUT_ROUTING: bool = cfg!(target_os = "macos");
 
 struct DeviceChangeWatcher {
@@ -196,16 +213,12 @@ fn headphone_only_output() -> bool {
     anlg_audio_device::headphone_only_output().is_some()
 }
 
-// The same mic-isolation verdict `start_source_loop` emits as `MicIsolated`, recomputed
-// for callers that need it without a running source (e.g. listener spawn).
 pub(crate) fn mic_isolated(mic_device: &Option<String>, audio: &dyn AudioProvider) -> bool {
     let mic_swapped =
         mic_device.is_none() && stream::active_mic_device(mic_device.clone(), audio).is_some();
     headphone_only_output() && !mic_swapped
 }
 
-// Holding a Bluetooth headset in HFP/SCO sets the system default input and can also move
-// the default output. Those Core Audio events must not bounce the source we just opened.
 fn device_switch_updates_capture(event: &DeviceSwitch, bluetooth_owns_defaults: bool) -> bool {
     match event {
         DeviceSwitch::DeviceListChanged => false,
@@ -215,9 +228,6 @@ fn device_switch_updates_capture(event: &DeviceSwitch, bluetooth_owns_defaults: 
     }
 }
 
-// A meeting app can start playing through speakers after capture began, flipping the AEC and
-// mic-isolation verdict the streams were opened with. Requiring two consecutive polls keeps a
-// one-off system sound from interrupting capture.
 struct OutputRoutingTracker {
     expected: bool,
     pending: Option<bool>,
@@ -247,13 +257,45 @@ impl OutputRoutingTracker {
 }
 
 fn capturing_mic_device(st: &SourceState) -> Option<String> {
-    if st.current_mode == ChannelMode::SpeakerOnly {
-        return None;
-    }
-    match st.capture_health.mic {
-        Some(false) => None,
-        None if st.capture_health.speaker.is_some() => None,
+    match (st.current_mode, st.mic_health, st.speaker_health) {
+        (ChannelMode::SpeakerOnly, ..) | (_, ChannelHealth::Failed, _) => None,
+        (_, ChannelHealth::Opening, ChannelHealth::Ready | ChannelHealth::Failed) => None,
         _ => st.active_mic_device.clone(),
+    }
+}
+
+fn on_channel(
+    st: &mut SourceState,
+    channel: CaptureChannel,
+    verdict: Result<Option<String>, String>,
+) {
+    let (health, name) = match channel {
+        CaptureChannel::Mic => (&mut st.mic_health, "mic"),
+        CaptureChannel::Speaker => (&mut st.speaker_health, "speaker"),
+    };
+    match verdict {
+        Ok(device) => {
+            *health = ChannelHealth::Ready;
+            if channel == CaptureChannel::Mic {
+                st.active_mic_device = device;
+                let swapped = st.mic_device.as_ref().map_or(
+                    stream::active_mic_device(None, st.audio.as_ref()).is_some(),
+                    |requested| st.active_mic_device.as_ref() != Some(requested),
+                );
+                st.capture_mic_isolated = stream::capture_settings(swapped).mic_isolated;
+                emit_mic_isolation(st);
+                st.runtime.emit_progress(SessionProgressEvent::AudioReady {
+                    session_id: st.session_id.clone(),
+                    device: st.active_mic_device.clone(),
+                });
+            }
+            emit_channel_status(st, format!("audio_{name}_ready"));
+        }
+        Err(reason) => {
+            *health = ChannelHealth::Failed;
+            tracing::warn!(?channel, %reason, "capture_channel_unavailable");
+            emit_channel_status(st, format!("audio_{name}_unavailable: {reason}"));
+        }
     }
 }
 
@@ -315,20 +357,19 @@ impl Actor for SourceActor {
                 runtime: args.runtime,
                 audio: args.audio,
                 session_id: args.session_id,
+                capture_id: args.capture_id,
                 mic_device,
                 active_mic_device: None,
                 onboarding: args.onboarding,
                 capture_mic_isolated: false,
                 mic_muted: Arc::new(AtomicBool::new(false)),
-                run_task: None,
-                stream_cancel_token: None,
-                capture_frames: None,
+                stream: None,
                 capture_wake_pending: Arc::new(AtomicBool::new(false)),
                 _device_watcher: None,
                 _silence_stream_tx: silence_stream_tx,
-                capture_retry: None,
-                capture_output: None,
-                capture_health: CaptureHealth::default(),
+                mic_health: ChannelHealth::Opening,
+                speaker_health: ChannelHealth::Opening,
+                capture_unavailable: false,
                 healthy_since: None,
                 last_frame: None,
                 current_mode: ChannelMode::MicAndSpeaker,
@@ -337,8 +378,6 @@ impl Actor for SourceActor {
                 recorder: args.recorder,
             };
 
-            // The watcher's baseline is the verdict the streams opened with, sampled after the
-            // silence stream started, so it cannot read startup skew as a routing change.
             let capture = start_source_loop(&myself, &mut st).await?;
             st._device_watcher = Some(DeviceChangeWatcher::spawn(
                 myself.clone(),
@@ -376,7 +415,11 @@ impl Actor for SourceActor {
                     let _ = reply.send(st.capture_mic_isolated);
                 }
                 SourceMsg::GetCaptureHealth(reply) => {
-                    let _ = reply.send(st.capture_health);
+                    let _ = reply.send(CaptureHealth {
+                        mic: st.mic_health.reported(),
+                        speaker: st.speaker_health.reported(),
+                        unavailable: st.capture_unavailable,
+                    });
                 }
                 SourceMsg::PrepareListenerRefresh(reply) => {
                     st.listener_routing = ListenerRouting::Buffering;
@@ -403,7 +446,7 @@ impl Actor for SourceActor {
                         );
                         let capture = stream::capture_settings(swapped);
                         st.capture_mic_isolated = capture.mic_isolated;
-                        if let Some(output) = &st.capture_output {
+                        if let Some(Stream { output, .. }) = &st.stream {
                             let _ = output.send(capture.enable_aec);
                         }
                         emit_mic_isolation(st);
@@ -414,7 +457,7 @@ impl Actor for SourceActor {
                         return Ok(());
                     }
                     st.capture_mic_isolated = mic_isolated(&st.mic_device, st.audio.as_ref());
-                    if let Some(retry) = &st.capture_retry {
+                    if let Some(Stream { retry, .. }) = &st.stream {
                         let _ = retry.send((
                             stream::active_mic_device(st.mic_device.clone(), st.audio.as_ref()),
                             true,
@@ -424,13 +467,13 @@ impl Actor for SourceActor {
                 SourceMsg::RetryCapture(device) => {
                     st.mic_device = device.clone();
                     st.capture_mic_isolated = mic_isolated(&st.mic_device, st.audio.as_ref());
-                    if let Some(retry) = &st.capture_retry {
+                    if let Some(Stream { retry, .. }) = &st.stream {
                         let _ = retry
                             .send((stream::active_mic_device(device, st.audio.as_ref()), false));
                     }
                 }
                 SourceMsg::CaptureReady => {
-                    st.capture_health.unavailable = false;
+                    st.capture_unavailable = false;
                     st.runtime.emit_progress(SessionProgressEvent::AudioReady {
                         session_id: st.session_id.clone(),
                         device: capturing_mic_device(st),
@@ -439,63 +482,19 @@ impl Actor for SourceActor {
                 }
                 SourceMsg::CaptureUnavailable => {
                     st.healthy_since = None;
-                    st.capture_health.unavailable = true;
+                    st.capture_unavailable = true;
                     emit_channel_status(st, "audio_capture_unavailable".into());
                 }
-                SourceMsg::ChannelReady(channel, device) => {
-                    match channel {
-                        CaptureChannel::Mic => st.capture_health.mic = Some(true),
-                        CaptureChannel::Speaker => st.capture_health.speaker = Some(true),
-                    }
-                    if channel == CaptureChannel::Mic {
-                        st.active_mic_device = device;
-                        let swapped = st.mic_device.as_ref().map_or(
-                            stream::active_mic_device(None, st.audio.as_ref()).is_some(),
-                            |requested| st.active_mic_device.as_ref() != Some(requested),
-                        );
-                        st.capture_mic_isolated = stream::capture_settings(swapped).mic_isolated;
-                        emit_mic_isolation(st);
-                    }
-                    if channel == CaptureChannel::Mic {
-                        st.runtime.emit_progress(SessionProgressEvent::AudioReady {
-                            session_id: st.session_id.clone(),
-                            device: st.active_mic_device.clone(),
-                        });
-                    }
-                    emit_channel_status(
-                        st,
-                        match channel {
-                            CaptureChannel::Mic => "audio_mic_ready",
-                            CaptureChannel::Speaker => "audio_speaker_ready",
-                        }
-                        .into(),
-                    );
-                }
-                SourceMsg::ChannelFailed(channel, reason) => {
-                    match channel {
-                        CaptureChannel::Mic => st.capture_health.mic = Some(false),
-                        CaptureChannel::Speaker => st.capture_health.speaker = Some(false),
-                    }
-                    tracing::warn!(?channel, %reason, "capture_channel_unavailable");
-                    emit_channel_status(
-                        st,
-                        format!(
-                            "{}: {reason}",
-                            match channel {
-                                CaptureChannel::Mic => "audio_mic_unavailable",
-                                CaptureChannel::Speaker => "audio_speaker_unavailable",
-                            }
-                        ),
-                    );
-                }
+                SourceMsg::ChannelReady(channel, device) => on_channel(st, channel, Ok(device)),
+                SourceMsg::ChannelFailed(channel, reason) => on_channel(st, channel, Err(reason)),
                 SourceMsg::CaptureFramesReady => {
                     st.capture_wake_pending.store(false, Ordering::Release);
 
                     for _ in 0..MAX_CAPTURE_FRAMES_PER_TICK {
                         let frame = st
-                            .capture_frames
+                            .stream
                             .as_mut()
-                            .and_then(|frames| frames.try_recv().ok());
+                            .and_then(|stream| stream.frames.try_recv().ok());
                         let Some(frame) = frame else {
                             break;
                         };
@@ -536,9 +535,9 @@ impl Actor for SourceActor {
                     }
 
                     let has_queued_frames = st
-                        .capture_frames
+                        .stream
                         .as_ref()
-                        .is_some_and(|frames| !frames.is_empty());
+                        .is_some_and(|stream| !stream.frames.is_empty());
                     if has_queued_frames
                         && !st.capture_wake_pending.swap(true, Ordering::AcqRel)
                         && myself.cast(SourceMsg::CaptureFramesReady).is_err()
@@ -549,7 +548,16 @@ impl Actor for SourceActor {
                         .into());
                     }
                 }
-                SourceMsg::StreamFailed(reason) => {
+                SourceMsg::OpenFailed(reason)
+                    if st
+                        .capture_id
+                        .as_deref()
+                        .is_some_and(|capture| !st.runtime.capture_is_current(capture)) =>
+                {
+                    tracing::info!(%reason, "source_open_failed_after_capture_ended");
+                    myself.stop(Some(reason));
+                }
+                SourceMsg::OpenFailed(reason) | SourceMsg::StreamFailed(reason) => {
                     tracing::warn!(%reason, "source_stream_failed_stopping");
                     st.runtime.emit_error(SessionErrorEvent::AudioError {
                         session_id: st.session_id.clone(),
@@ -572,17 +580,13 @@ impl Actor for SourceActor {
         _myself: ActorRef<Self::Msg>,
         st: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        // Drop the watcher before the capture stream so restoring the previous default
-        // input cannot be observed as a device_change restart of this source.
         st._device_watcher.take();
-        if let Some(cancel_token) = st.stream_cancel_token.take() {
-            cancel_token.cancel();
-        }
-        st.capture_frames.take();
-        st.capture_retry.take();
-        st.capture_output.take();
+        let task = st.stream.take().map(|stream| {
+            stream.cancel.cancel();
+            stream.task
+        });
         st.pipeline.flush_recorder().await;
-        if let Some(task) = st.run_task.take() {
+        if let Some(task) = task {
             task.abort();
         }
 
@@ -670,7 +674,6 @@ mod tests {
                         aec_mic: None,
                     })),
                 ]);
-                // A paused native capture: clock padding only, for longer than the watchdog.
                 let paused = stream::unfold(0, move |sent| async move {
                     tokio::time::sleep(Duration::from_millis(120)).await;
                     (sent < 80).then(|| {
@@ -815,6 +818,7 @@ mod tests {
                 }),
                 audio: audio.clone(),
                 session_id: "test-session".to_string(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -870,6 +874,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "no-frames".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -886,6 +891,117 @@ mod tests {
         assert!(progress_rx.try_recv().is_err());
         actor.stop(None);
         handle.await.unwrap();
+    }
+
+    struct EndedCapture(TestRuntime);
+
+    impl anlg_storage::StorageRuntime for EndedCapture {
+        fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            self.0.global_base()
+        }
+
+        fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            self.0.vault_base()
+        }
+    }
+
+    impl ListenerRuntime for EndedCapture {
+        fn capture_is_current(&self, _capture_id: &str) -> bool {
+            false
+        }
+
+        fn emit_lifecycle(&self, _event: SessionLifecycleEvent) {}
+
+        fn emit_progress(&self, event: SessionProgressEvent) {
+            self.0.emit_progress(event);
+        }
+
+        fn emit_error(&self, event: SessionErrorEvent) {
+            self.0.emit_error(event);
+        }
+
+        fn emit_data(&self, _event: SessionDataEvent) {}
+    }
+
+    struct RefusedAudio;
+
+    impl AudioProvider for RefusedAudio {
+        fn open_capture(&self, _config: CaptureConfig) -> Result<CaptureStream, Error> {
+            Err(Error::MeetingCaptureFailed(
+                "this recording is no longer current".into(),
+            ))
+        }
+
+        fn open_speaker_capture(
+            &self,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> Result<CaptureStream, Error> {
+            unreachable!()
+        }
+
+        fn open_mic_capture(
+            &self,
+            _device: Option<String>,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> Result<CaptureStream, Error> {
+            unreachable!()
+        }
+
+        fn default_device_name(&self) -> String {
+            "system-default".to_string()
+        }
+
+        fn list_mic_devices(&self) -> Vec<String> {
+            vec![]
+        }
+
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            std::sync::mpsc::channel().0
+        }
+
+        fn play_bytes(&self, _bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            std::sync::mpsc::channel().0
+        }
+
+        fn probe_mic(&self, _device: Option<String>) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn probe_speaker(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_refused_after_its_capture_ended_reports_no_audio_error() {
+        let (progress_tx, _progress_rx) = mpsc::unbounded_channel();
+        let (error_tx, mut error_rx) = mpsc::unbounded_channel();
+        let (_actor, handle) = Actor::spawn(
+            None,
+            SourceActor,
+            SourceArgs {
+                mic_device: None,
+                onboarding: false,
+                runtime: Arc::new(EndedCapture(TestRuntime {
+                    progress_tx,
+                    error_tx: Some(error_tx),
+                })),
+                audio: Arc::new(RefusedAudio),
+                session_id: "stopped-before-open".into(),
+                capture_id: Some("stopped-capture".into()),
+                listener_routing: ListenerRouting::Dropped,
+                recorder: None,
+            },
+        )
+        .await
+        .unwrap();
+        handle.await.unwrap();
+        assert!(
+            error_rx.try_recv().is_err(),
+            "a stream that Stop ended before it opened lost no audio"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -914,6 +1030,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "paused".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -925,7 +1042,6 @@ mod tests {
                 break;
             }
         }
-        // Nine and a half seconds of Gap padding: never reported as an unavailable capture.
         let deadline = tokio::time::Instant::now() + Duration::from_millis(9_500);
         while let Ok(Some(event)) = tokio::time::timeout_at(deadline, error_rx.recv()).await {
             if let SessionErrorEvent::AudioError { error, .. } = event {
@@ -1011,6 +1127,7 @@ mod tests {
                     output_tx: Some(output_tx),
                 }),
                 session_id: "output-change".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -1072,6 +1189,7 @@ mod tests {
                 }),
                 audio,
                 session_id: "finite-stream".to_string(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -1107,7 +1225,6 @@ mod tests {
             progress_tx,
             error_tx: None,
         });
-        // Recording tests share the production writer limit; wait for a fixture slot.
         let (recorder, recorder_handle) = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 match Actor::spawn(
@@ -1158,6 +1275,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "partial-audio".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Attached(listener.clone()),
                 recorder: Some(recorder.clone()),
             },
@@ -1230,6 +1348,173 @@ mod tests {
             .sum::<f64>();
         assert!(speaker_energy > 100.0);
         assert!(mic_energy < speaker_energy * 0.01);
+    }
+
+    fn health_state(
+        session_id: &str,
+        mode: ChannelMode,
+        mic_health: ChannelHealth,
+        speaker_health: ChannelHealth,
+    ) -> (SourceState, mpsc::UnboundedReceiver<SessionErrorEvent>) {
+        let (progress_tx, _progress_rx) = mpsc::unbounded_channel();
+        let (error_tx, error_rx) = mpsc::unbounded_channel();
+        let (capture_tx, _capture_rx) = mpsc::unbounded_channel();
+        let runtime: Arc<dyn ListenerRuntime> = Arc::new(TestRuntime {
+            progress_tx,
+            error_tx: Some(error_tx),
+        });
+        let state = SourceState {
+            runtime: runtime.clone(),
+            audio: Arc::new(TestAudio {
+                capture_tx,
+                default_device_name_calls: AtomicUsize::new(0),
+                end_immediately: false,
+                emit_frame: false,
+                partial_audio: false,
+                gap_only: false,
+                paused_after_ready: false,
+                output_tx: None,
+            }),
+            session_id: session_id.into(),
+            capture_id: None,
+            mic_device: Some("requested mic".into()),
+            active_mic_device: Some("requested mic".into()),
+            onboarding: false,
+            capture_mic_isolated: false,
+            mic_muted: Arc::new(AtomicBool::new(false)),
+            stream: None,
+            capture_wake_pending: Arc::new(AtomicBool::new(false)),
+            mic_health,
+            speaker_health,
+            capture_unavailable: false,
+            healthy_since: None,
+            last_frame: None,
+            current_mode: mode,
+            pipeline: Pipeline::new(runtime, session_id.into()),
+            listener_routing: ListenerRouting::Dropped,
+            recorder: None,
+            _device_watcher: None,
+            _silence_stream_tx: None,
+        };
+        (state, error_rx)
+    }
+
+    #[tokio::test]
+    async fn channel_health_follows_each_helper_verdict() {
+        use CaptureChannel::{Mic, Speaker};
+        use ChannelHealth::{Failed, Opening, Ready};
+        let ready = || Ok(Some("usb mic".to_string()));
+        let lost = || Err("device lost".to_string());
+        for (channel, from, verdict, to, status) in [
+            (Mic, Opening, ready(), Ready, "audio_mic_ready"),
+            (
+                Mic,
+                Opening,
+                lost(),
+                Failed,
+                "audio_mic_unavailable: device lost",
+            ),
+            (Mic, Ready, ready(), Ready, "audio_mic_ready"),
+            (
+                Mic,
+                Ready,
+                lost(),
+                Failed,
+                "audio_mic_unavailable: device lost",
+            ),
+            (Mic, Failed, ready(), Ready, "audio_mic_ready"),
+            (
+                Mic,
+                Failed,
+                lost(),
+                Failed,
+                "audio_mic_unavailable: device lost",
+            ),
+            (Speaker, Opening, ready(), Ready, "audio_speaker_ready"),
+            (
+                Speaker,
+                Opening,
+                lost(),
+                Failed,
+                "audio_speaker_unavailable: device lost",
+            ),
+            (Speaker, Ready, ready(), Ready, "audio_speaker_ready"),
+            (
+                Speaker,
+                Ready,
+                lost(),
+                Failed,
+                "audio_speaker_unavailable: device lost",
+            ),
+            (Speaker, Failed, ready(), Ready, "audio_speaker_ready"),
+            (
+                Speaker,
+                Failed,
+                lost(),
+                Failed,
+                "audio_speaker_unavailable: device lost",
+            ),
+        ] {
+            let (mic, speaker) = match channel {
+                Mic => (from, Opening),
+                Speaker => (Opening, from),
+            };
+            let (mut st, mut errors) =
+                health_state("channel-health", ChannelMode::MicAndSpeaker, mic, speaker);
+            on_channel(&mut st, channel, verdict);
+            let (moved, other) = match channel {
+                Mic => (st.mic_health, st.speaker_health),
+                Speaker => (st.speaker_health, st.mic_health),
+            };
+            assert_eq!((moved, other), (to, Opening), "{channel:?} from {from:?}");
+            let mut statuses = Vec::new();
+            while let Ok(SessionErrorEvent::AudioError { error, .. }) = errors.try_recv() {
+                statuses.push(error);
+            }
+            assert_eq!(statuses, [status], "{channel:?} from {from:?}");
+            let opened = (channel == Mic && to == Ready).then_some("usb mic");
+            assert_eq!(
+                st.active_mic_device.as_deref(),
+                opened.or(Some("requested mic")),
+                "{channel:?} from {from:?}"
+            );
+        }
+        assert_eq!(
+            [Opening, Ready, Failed].map(ChannelHealth::reported),
+            [None, Some(true), Some(false)]
+        );
+    }
+
+    #[tokio::test]
+    async fn capturing_mic_device_over_all_health_combinations() {
+        use ChannelHealth::{Failed, Opening, Ready};
+        let mic_capturing = [
+            (Opening, Opening, true),
+            (Opening, Ready, false),
+            (Opening, Failed, false),
+            (Ready, Opening, true),
+            (Ready, Ready, true),
+            (Ready, Failed, true),
+            (Failed, Opening, false),
+            (Failed, Ready, false),
+            (Failed, Failed, false),
+        ];
+        for mode in [
+            ChannelMode::MicAndSpeaker,
+            ChannelMode::MicOnly,
+            ChannelMode::SpeakerOnly,
+        ] {
+            for (mic, speaker, capturing) in mic_capturing {
+                let (st, _errors) = health_state("capturing-mic", mode, mic, speaker);
+                let expected = (capturing && mode != ChannelMode::SpeakerOnly)
+                    .then(|| "requested mic".to_string());
+                assert_eq!(
+                    capturing_mic_device(&st),
+                    expected,
+                    "{mode:?} mic {mic:?} speaker {speaker:?}"
+                );
+            }
+        }
     }
 
     struct AudioListenerProbe(mpsc::UnboundedSender<(bytes::Bytes, bytes::Bytes)>);
@@ -1346,6 +1631,7 @@ mod tests {
                             }),
                             audio,
                             session_id: "span-test".to_string(),
+                            capture_id: None,
                             listener_routing: ListenerRouting::Dropped,
                             recorder: Some(recorder.clone()),
                         },

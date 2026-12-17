@@ -1,4 +1,7 @@
+import { Link } from "@tanstack/react-router";
+
 import {
+  ArrowRight,
   Cloud,
   Cpu,
   type Icon as PhosphorIcon,
@@ -60,6 +63,22 @@ export function PrivacySection() {
           })}
         </div>
       </div>
+      <div className="text-brand-dark mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm">
+        <Link
+          to="/security/"
+          className="hover:text-fg inline-flex items-center gap-1 underline decoration-current underline-offset-4 transition-colors"
+        >
+          Security &amp; IT review
+          <ArrowRight aria-hidden="true" />
+        </Link>
+        <Link
+          to="/eu/"
+          className="hover:text-fg inline-flex items-center gap-1 underline decoration-current underline-offset-4 transition-colors"
+        >
+          EU &amp; GDPR guide
+          <ArrowRight aria-hidden="true" />
+        </Link>
+      </div>
     </section>
   );
 }
@@ -76,24 +95,23 @@ function PrivacyVisual({
   if (type === "key") {
     return (
       <div className="flex h-24 items-center justify-center select-none md:h-28 md:w-full">
-        <div
-          className="relative h-20 w-44 md:h-24 md:w-48"
-          role="img"
-          aria-label="AI option cards cycling between cloud, key, and chip"
-        >
+        <div className="relative h-20 w-44 transform-3d md:h-24 md:w-48">
           <AiOptionPlayingCard
             className="ai-option-card-cloud ai-option-card-red"
             rank="C"
+            label="Anarlog Cloud"
             IconComponent={Cloud}
           />
           <AiOptionPlayingCard
             className="ai-option-card-key"
             rank="K"
+            label="Bring your own API keys"
             IconComponent={Key}
           />
           <AiOptionPlayingCard
             className="ai-option-card-chip"
             rank="O"
+            label="On-device models"
             IconComponent={Cpu}
           />
         </div>
@@ -110,7 +128,7 @@ function LocalFilesVisual() {
       <img
         src="/icons/file.webp"
         alt=""
-        className="w-10 rotate-[3deg] object-contain transition-transform duration-75 hover:rotate-[7deg]"
+        className="duration-base w-10 rotate-[3deg] object-contain transition-transform hover:rotate-[7deg]"
         draggable={false}
       />
       <img
@@ -118,7 +136,7 @@ function LocalFilesVisual() {
         alt=""
         width={160}
         height={221}
-        className="w-10 rotate-[-5deg] object-contain transition-transform duration-75 hover:rotate-[-9deg]"
+        className="duration-base w-10 rotate-[-5deg] object-contain transition-transform hover:rotate-[-9deg]"
         draggable={false}
       />
       <img
@@ -126,7 +144,7 @@ function LocalFilesVisual() {
         alt=""
         width={1004}
         height={841}
-        className="w-14 object-contain transition-transform duration-75 hover:rotate-[3deg]"
+        className="duration-base w-14 object-contain transition-transform hover:rotate-[3deg]"
         draggable={false}
       />
       <img
@@ -134,13 +152,13 @@ function LocalFilesVisual() {
         alt=""
         width={160}
         height={221}
-        className="w-10 rotate-[6deg] object-contain transition-transform duration-75 hover:rotate-[10deg]"
+        className="duration-base w-10 rotate-[6deg] object-contain transition-transform hover:rotate-[10deg]"
         draggable={false}
       />
       <img
         src="/icons/file.webp"
         alt=""
-        className="w-10 rotate-[-4deg] object-contain transition-transform duration-75 hover:rotate-[-8deg]"
+        className="duration-base w-10 rotate-[-4deg] object-contain transition-transform hover:rotate-[-8deg]"
         draggable={false}
       />
     </div>
@@ -179,14 +197,20 @@ function MeetingCaptureVisual() {
 function AiOptionPlayingCard({
   className,
   rank,
+  label,
   IconComponent,
 }: {
   className: string;
   rank: string;
+  label: string;
   IconComponent: PhosphorIcon;
 }) {
   return (
-    <div className={cn(["ai-option-card", className])}>
+    <div
+      role="img"
+      aria-label={label}
+      className={cn(["ai-option-card", className])}
+    >
       <span className="ai-option-card-corner ai-option-card-corner-top">
         <span className="ai-option-card-rank">{rank}</span>
       </span>

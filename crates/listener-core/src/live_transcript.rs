@@ -68,17 +68,8 @@ pub struct LiveTranscriptEngine {
     normalizer: TranscriptNormalizer,
     rendered_segments: RenderedSegmentState,
     mic_isolated: bool,
-    /// Session-relative ms ranges where the mic verdict was isolated. The
-    /// verdict can flip mid-capture in both directions: words captured before
-    /// an era begins must not inherit the local speaker, and words captured
-    /// during a closed era keep it even after headphones disconnect. An open
-    /// era runs to `i64::MAX`.
     isolated_ranges: Vec<(i64, i64)>,
-    /// Added to the provider's speaker indices. A replacement stream is a new provider session
-    /// that numbers its voices from zero again, so its speakers start after every index an
-    /// earlier stream used; the first stream's indices stay as the provider sent them.
     speaker_offset: i32,
-    /// One past the highest speaker index this engine has used.
     next_speaker_offset: i32,
 }
 
@@ -98,12 +89,6 @@ impl LiveTranscriptEngine {
         )
     }
 
-    /// `speaker_assignments` are the persisted identity hints of the transcript
-    /// being captured (user picks and automatic matches), so segments the
-    /// engine emits carry the same names the settled render will.
-    /// `session_elapsed_ms` is the session clock position of this call; it
-    /// bounds the isolated range so words captured before a mid-capture verdict
-    /// flip keep their earlier identity.
     pub fn with_speaker_assignments(
         provider_name: &str,
         _participant_human_ids: &[String],
@@ -189,9 +174,6 @@ impl LiveTranscriptEngine {
         })
     }
 
-    /// Returns the segments whose labels changed so they can be pushed to
-    /// listeners right away; a user naming a speaker mid-meeting should not
-    /// wait for the next stream response to see it.
     pub fn update_identities(
         &mut self,
         _participant_human_ids: &[String],
@@ -222,9 +204,6 @@ impl LiveTranscriptEngine {
         &self.provider_name
     }
 
-    /// Finalize pending words for a stream that is about to be replaced. Unlike `flush`, the
-    /// delivery position survives, so the replacement stream's replayed audio is not emitted twice,
-    /// and the replacement's speakers are numbered after this stream's.
     pub fn checkpoint(&mut self) -> Option<LiveTranscriptUpdate> {
         let delta = self.processor.checkpoint();
         self.speaker_offset = self.next_speaker_offset;
@@ -252,13 +231,6 @@ impl LiveTranscriptEngine {
     }
 }
 
-// The desktop stops synthesizing channel defaults once the session records a
-// speaker context, but the engine never sees that context, so index-less mic
-// words would stay anonymous until the settled render. An isolated mic only
-// carries the local voice — the same premise `resolve_speaker` uses for
-// isolated intervals — so the engine names it as the range-gated fallback.
-// Words keep their own scope precedence, and the ranges only cover audio from
-// isolated eras themselves.
 fn isolated_mic_human(self_human_id: Option<&str>, has_isolated_ranges: bool) -> Option<String> {
     self_human_id
         .filter(|id| has_isolated_ranges && !id.is_empty())

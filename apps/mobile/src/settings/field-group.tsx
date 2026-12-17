@@ -13,9 +13,6 @@ function SettingsFieldGroup(props: ComponentProps<typeof NativeFieldGroup>) {
   return <NativeFieldGroup {...props} />;
 }
 
-// SwiftUI can't stroke an inset-grouped section, and `surface` is the canvas
-// colour in light mode, so rows take the muted fill that desktop uses for dark
-// groups; in dark mode it's the same colour as `surface`.
 function Section({
   title,
   children,

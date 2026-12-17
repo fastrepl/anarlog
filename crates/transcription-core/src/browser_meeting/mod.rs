@@ -1,12 +1,3 @@
-//! Google Meet recording from the browser extension, shell-independent.
-//!
-//! The extension (`browser-meeting-extension/`) holds one native-messaging port per recorded tab.
-//! Chrome runs the native host (`crates/chrome-native-host`), which proxies that port to the app's
-//! socket after presenting this launch's secret and the extension's origin. In the app, one
-//! [`Relay`] per connection drives the [`BrowserMeetingRoute`], which acts only through the
-//! [`BrowserMeetingPort`]: the one meeting runtime and the one recorder path. A closed connection
-//! lets go as the tab leaving does: a recording the tab started stops, one it joined keeps going.
-//!
 //! Ported from Char's Meet attachment (`apps/desktop/src/main/online/browser-meeting.ts` and
 //! `apps/cli/src/next/browser-meeting.ts`); see `PROVENANCE.md`.
 

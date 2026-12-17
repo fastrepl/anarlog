@@ -1,6 +1,3 @@
-/* Note typography (headings, blockquote, links, code, marks) is token-driven
- * in note-typography.css and needs no dark overrides; the rules here cover
- * the remaining shared editor chrome. */
 .dark .prosemirror-editor {
   caret-color: #d6d3d1;
 }

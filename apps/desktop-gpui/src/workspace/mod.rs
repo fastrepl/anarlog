@@ -33,6 +33,7 @@ mod shell;
 mod sidebar;
 mod star_prompt;
 pub mod task;
+mod template_text;
 pub mod templates;
 pub mod templates_view;
 mod timeline;
@@ -45,4 +46,8 @@ pub use open_note::meeting_records::MeetingRecords;
 pub(crate) use open_note::{
     NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content, summary_unwritten,
 };
+pub(crate) use shell::{
+    GoBack, GoForward, KEY_CONTEXT, OpenPicker, StartMeeting, ToggleChat, ToggleSidebar,
+};
 pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};
+pub(crate) use sidebar::nav_item;

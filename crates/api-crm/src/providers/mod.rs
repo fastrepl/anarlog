@@ -30,10 +30,6 @@ pub type ContextFn = fn(
 pub type LogNoteFn =
     fn(OwnedNangoHttpClient, CrmNoteInput) -> BoxFuture<'static, Result<CrmLoggedNote>>;
 
-/// A CRM reachable through a Nango integration. `nango_integration_id` must
-/// match the integration configured in the Nango dashboard; `search` and
-/// `context` query the CRM via the Nango proxy, and `log_note` attaches a
-/// meeting note/activity to a matched contact.
 pub struct CrmProvider {
     pub id: &'static str,
     pub name: &'static str,
@@ -765,7 +761,6 @@ mod tests {
 
     #[tokio::test]
     async fn writeback_name_search_matches_spacing_variants_in_both_directions() {
-        // Attio: "Ada   Lovelace" queries via token $and and matches stored "Ada Lovelace".
         let attio_ok = MockServer::start().await;
         let expected_attio_filter = json!({
             "filter": {
@@ -813,7 +808,6 @@ mod tests {
         .unwrap();
         assert_eq!(logged.contact_id, "rec-1");
 
-        // Attio reverse direction: "Ada Lovelace" catches ambiguity with stored "Ada   Lovelace".
         let attio_amb = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/proxy/v2/objects/people/records/query"))
@@ -849,7 +843,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // Salesforce: "Ada   Lovelace" uses LIKE '%Ada%Lovelace%' and matches stored "Ada Lovelace".
         let sf_soql = "SELECT Id, Name, Email, Phone, Title, AccountId, Account.Name FROM Contact WHERE Name LIKE '%Ada%Lovelace%'";
         let sf_ok = MockServer::start().await;
         Mock::given(method("GET"))
@@ -893,7 +886,6 @@ mod tests {
         .unwrap();
         assert_eq!(logged.contact_id, "0031");
 
-        // Salesforce reverse direction: "Ada Lovelace" catches ambiguity with stored "Ada   Lovelace".
         let sf_amb = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/services/data/v65.0/query"))
@@ -930,7 +922,6 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // HubSpot, Close, and Pipedrive normalize whitespace in writeback search terms.
         let hs = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/proxy/crm/v3/objects/contacts/search"))
@@ -980,7 +971,6 @@ mod tests {
             occurred_at: None,
         };
 
-        // 1. HubSpot: duplicate on page 2 + truncated total without cursor both reject without writing.
         let hs_paged = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/proxy/crm/v3/objects/contacts/search"))
@@ -1032,7 +1022,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // 2. Close: duplicate on page 2 + truncated has_more past safety cap both reject without writing.
         let close_paged = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/api/v1/contact"))
@@ -1085,7 +1074,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // 3. Pipedrive: duplicate on page 2 rejects without writing.
         let pd = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/v1/persons/search"))
@@ -1117,7 +1105,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // 4. Salesforce: duplicate via nextRecordsUrl + truncated done=false reject without writing.
         let sf = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/services/data/v65.0/query/page-2"))
@@ -1167,8 +1154,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
 
-        // 5. Attio: full page of 100 triggers offset=100 fetch and catches duplicate; 5 full pages
-        // without exhaustion rejects as unverified uniqueness without writing.
         let attio_paged = MockServer::start().await;
         let mut full_page: Vec<Value> = (0..WRITEBACK_PAGE_SIZE - 1)
             .map(|i| {
@@ -1253,8 +1238,6 @@ mod tests {
             "values": {"name": [{"full_name": "Ann Lee"}]}
         }));
 
-        // 1. Attio: malformed `200 {}` on page 2 fails with Provider error and never posts a note,
-        // while a valid empty `{"data": []}` page 2 cleanly terminates and logs the note.
         let attio_bad = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/proxy/v2/objects/people/records/query"))
@@ -1311,7 +1294,6 @@ mod tests {
             .unwrap();
         assert_eq!(logged.contact_id, "rec-1");
 
-        // 2. HubSpot: malformed `200 {}` on page 2 fails with Provider error and never posts.
         let hs_bad = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/proxy/crm/v3/objects/contacts/search"))
@@ -1341,7 +1323,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
 
-        // 3. Close: malformed `200 {}` on page 2 fails with Provider error and never posts.
         let close_bad = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/api/v1/contact"))
@@ -1370,7 +1351,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
 
-        // 4. Pipedrive: malformed `200 {}` on page 2 fails with Provider error and never posts.
         let pd_bad = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/v1/persons/search"))
@@ -1399,7 +1379,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
 
-        // 5. Salesforce: malformed `200 {}` on page 2 fails with Provider error and never posts.
         let sf_bad = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/proxy/services/data/v65.0/query/page-2"))

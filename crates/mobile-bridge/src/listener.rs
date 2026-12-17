@@ -42,10 +42,6 @@ impl ListenerState {
     }
 }
 
-/// Foreign listeners block their caller until the JS thread runs them, so
-/// events raised off the subscribing thread are handed to a dedicated thread
-/// instead of holding runtime workers and live-query state hostage to JS.
-/// Only the latest undelivered event per listener is kept.
 pub(crate) struct ListenerDelivery {
     sender: mpsc::Sender<Arc<ListenerState>>,
 }

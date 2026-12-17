@@ -184,7 +184,6 @@ async fn anchored_and_unanchored_comments_create_list_and_delete() {
         to_hint: Some(14),
     };
 
-    // Anchored create sends all 5 p_anchor_* fields non-null.
     let anchored_row = json!({
         "comment_id": COMMENT_1,
         "is_author": true,
@@ -226,7 +225,6 @@ async fn anchored_and_unanchored_comments_create_list_and_delete() {
     assert!(created_anchored.is_author);
     drop(create_anchored);
 
-    // Unanchored create sends all 5 p_anchor_* fields explicitly null.
     let unanchored_row = json!({
         "comment_id": COMMENT_2,
         "is_author": false,
@@ -263,7 +261,6 @@ async fn anchored_and_unanchored_comments_create_list_and_delete() {
     assert!(created_unanchored.anchor.is_none());
     drop(create_unanchored);
 
-    // Invalid partial hint (only from_hint without to_hint) is rejected before network.
     let invalid = cloud
         .create_comment(
             SHARE.into(),
@@ -279,7 +276,6 @@ async fn anchored_and_unanchored_comments_create_list_and_delete() {
         .await;
     assert!(invalid.is_err());
 
-    // List reverses newest-first server pages into chronological order.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_comments"))
         .respond_with(
@@ -295,7 +291,6 @@ async fn anchored_and_unanchored_comments_create_list_and_delete() {
     assert_eq!(listed[1].comment_id.as_ref(), COMMENT_2);
     assert!(listed[1].anchor.is_none());
 
-    // Delete comment calls delete_session_share_comment RPC.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/delete_session_share_comment"))
         .and(body_json(json!({"p_comment_id": COMMENT_1})))
@@ -330,7 +325,6 @@ async fn web_edit_cas_saves_and_handles_409_conflict() {
         "sha256": "a".repeat(64)
     }]);
 
-    // Seed shared_session_cache row at revision 2.
     let initial_body_str = initial_body.to_string();
     let attachments_str = attachments.to_string();
     runtime
@@ -394,7 +388,6 @@ async fn web_edit_cas_saves_and_handles_409_conflict() {
     }
     drop(save_mock);
 
-    // Verify local cache updated to revision 3.
     let cached_rev: i64 = runtime
         .service(|services| async move {
             Ok(sqlx::query_scalar(
@@ -412,7 +405,6 @@ async fn web_edit_cas_saves_and_handles_409_conflict() {
         .unwrap();
     assert_eq!(cached_rev, 3);
 
-    // Now simulate a 409 Conflict with a newer revision 4 snapshot.
     let remote_body = doc("Remote concurrent edit");
     let conflict_snap =
         published_snapshot_json(4, "Remote title", remote_body.clone(), attachments);
@@ -654,7 +646,6 @@ async fn reconcile_managed_share_snapshot_imports_clean_web_edits_and_acknowledg
 
     assert_eq!(imported_title, "Web Edited Title");
     assert!(imported_body.contains("Collaborator web edit"));
-    // Local attachmentId and desktop display attrs restored, sharedAttachmentId stripped.
     let imported_json: Value = serde_json::from_str(&imported_body).unwrap();
     assert_eq!(
         imported_json["content"][1]["attrs"],
@@ -748,7 +739,6 @@ async fn reconcile_managed_share_snapshot_flags_conflict_without_clobbering_loca
         .unwrap();
     assert_eq!(outcome, ReconciliationOutcome::Conflict);
 
-    // Local edits must remain untouched and session_share_sync_state must record 'conflict'.
     let sid = session_id.0.to_string();
     let (title, body, sync_status): (String, String, String) = runtime
         .service(move |services| async move {
@@ -780,7 +770,6 @@ async fn reconcile_managed_share_snapshot_flags_conflict_without_clobbering_loca
     assert!(body.contains("Local diverged summary edit"));
     assert_eq!(sync_status, "conflict");
 
-    // Owner auto-publish refuses to overwrite while status == 'conflict' and conflict journal is open.
     let auto = cloud
         .publish_managed_share_if_changed(session_id)
         .await
@@ -893,7 +882,6 @@ async fn owner_auto_publish_publishes_clean_changes_and_skips_when_unchanged() {
         .unwrap();
     assert_eq!(first, AutoPublishOutcome::Published);
 
-    // Calling again with no content change skips publishing (mock expects exactly 1 PUT).
     let second = cloud
         .publish_managed_share_if_changed(session_id)
         .await
@@ -993,7 +981,6 @@ async fn owner_auto_publish_blocks_unacknowledged_web_revisions_without_journal(
     let collab_body = doc("Collaborator saved rev 8");
     let session_id = seed_owner_summary(&runtime, "Plan", &local_body, "sum-guard").await;
 
-    // Mock server expects 0 PUTs across all unacknowledged-revision cases.
     Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -1001,7 +988,6 @@ async fn owner_auto_publish_blocks_unacknowledged_web_revisions_without_journal(
         .mount(&server)
         .await;
 
-    // Case 1: second device has no local journal and no sync state, cached rev 8 is web_editable.
     let sid = session_id.0.to_string();
     let collab_str = collab_body.to_string();
     runtime
@@ -1035,7 +1021,6 @@ async fn owner_auto_publish_blocks_unacknowledged_web_revisions_without_journal(
         AutoPublishOutcome::Skipped
     );
 
-    // Case 2: sync state only acknowledged rev 7 while cache is at rev 8.
     let sid = session_id.0.to_string();
     let old_hash = hash_share_projection("Plan", &doc("Rev 7"));
     runtime
@@ -1067,7 +1052,6 @@ async fn owner_auto_publish_blocks_unacknowledged_web_revisions_without_journal(
         AutoPublishOutcome::Skipped
     );
 
-    // Case 3: cache carries pending web_edit_base_content_revision = 7.
     let base_str = doc("Rev 7").to_string();
     runtime
         .service(move |services| async move {
@@ -1239,7 +1223,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
     let body_v1 = doc("Owner edit v1");
     let session_id = seed_owner_summary(&runtime, "Owner Title", &body_v1, "sum-resume").await;
 
-    // Seed clean baseline at rev 3 (both journal and cache).
     let sid = session_id.0.to_string();
     let rev3_body = doc("Rev 3 shared");
     let rev3_str = rev3_body.to_string();
@@ -1295,7 +1278,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
         .await
         .unwrap();
 
-    // 1. Auto-publish hits 409 because collaborator moved server to rev 4.
     let remote_rev4 = published_snapshot_json(4, "Collab Rev 4", doc("Collab v4"), json!([]));
     let conflict_4 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
@@ -1315,7 +1297,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
     );
     drop(conflict_4);
 
-    // Unresolved conflict remains blocked with 0 network calls.
     assert_eq!(
         cloud
             .publish_managed_share_if_changed(session_id.clone())
@@ -1324,7 +1305,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
         AutoPublishOutcome::Conflict
     );
 
-    // 2. Owner resolves via KeepDesktop (PublishLocal) -> rev 5 succeeds.
     let scope = Scope {
         account_id: Some(ACCOUNT.into()),
         session_id: Some(session_id.clone()),
@@ -1349,7 +1329,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
         .unwrap();
     drop(keep_desktop_mock);
 
-    // Next owner edit auto-publishes cleanly -> rev 6.
     let body_v2 = doc("Owner edit v2 after KeepDesktop");
     let body_v2_str = body_v2.to_string();
     runtime
@@ -1388,7 +1367,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
     );
     drop(after_desktop_mock);
 
-    // 3. Another edit hits 409 (remote rev 7); owner resolves via KeepWebCopy (KeepRemote).
     let body_v3 = doc("Owner edit v3 conflicting");
     let body_v3_str = body_v3.to_string();
     runtime
@@ -1445,7 +1423,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
         .unwrap();
     drop(ack_7);
 
-    // Without further edits, KeepRemote counts current local content as baseline -> Unchanged.
     assert_eq!(
         cloud
             .publish_managed_share_if_changed(session_id.clone())
@@ -1454,7 +1431,6 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
         AutoPublishOutcome::Unchanged
     );
 
-    // Subsequent edit after KeepWebCopy resumes auto-publishing -> rev 8.
     let body_v4 = doc("Owner edit v4 after KeepWebCopy");
     let body_v4_str = body_v4.to_string();
     runtime
@@ -1558,8 +1534,6 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
     let save_a_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen_mutations = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
 
-    // First save is delayed so Edit B arrives while A is in flight; B must rebase onto rev 5
-    // with a fresh mutationId even after the view drops.
     let save_a = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/web-edit")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -1614,15 +1588,10 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
             generation: 1,
         },
     );
-    let started_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while !save_a_started.load(std::sync::atomic::Ordering::SeqCst) {
-        assert!(
-            tokio::time::Instant::now() < started_deadline,
-            "first save A did not enter flight"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    // Simulate typing B while A is in flight and immediately closing the tab (view dropped).
+    crate::test_support::poll_until("save A to enter flight", async || {
+        save_a_started.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
     cloud.enqueue_shared_note_save(
         ACCOUNT.into(),
         SHARE.into(),
@@ -1636,18 +1605,11 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
         },
     );
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("queued edit B to finish saving against rev 5", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(6) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "queued edit B did not finish saving against rev 5"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(6)
+    })
+    .await;
     let mutations = seen_mutations.lock().unwrap().clone();
     assert_eq!(mutations.len(), 2);
     assert_ne!(
@@ -1657,7 +1619,6 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
     drop(save_a);
     drop(save_b);
 
-    // Genuine close-time 409 conflict preserves the unsaved draft and remote snapshot for recovery.
     let body_c = doc("Unsaved close edit C");
     let remote_rev7 = published_snapshot_json(7, "Remote Rev 7", doc("Remote edit"), json!([]));
     let conflict_c = Mock::given(method("PUT"))
@@ -1687,18 +1648,17 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
         },
     );
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let recovery = loop {
-        let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if let Some(conflict) = snap.conflict {
-            break conflict;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "close-time conflict was not preserved"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    crate::test_support::poll_until("the close-time conflict to be preserved", async || {
+        cloud
+            .shared_note_save_snapshot(ACCOUNT, SHARE)
+            .conflict
+            .is_some()
+    })
+    .await;
+    let recovery = cloud
+        .shared_note_save_snapshot(ACCOUNT, SHARE)
+        .conflict
+        .unwrap();
     assert_eq!(recovery.draft.title, "Unsaved Title C");
     assert_eq!(recovery.draft.body, body_c);
     assert_eq!(recovery.remote.content_revision, 7);
@@ -1782,8 +1742,7 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     cloud.schedule_managed_share_auto_publish(session_id, Duration::from_millis(60));
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the debounced auto-publish to fire", async || {
         let rev: i64 = runtime
             .service(|services| async move {
                 Ok(sqlx::query_scalar(
@@ -1799,15 +1758,9 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
             .receive()
             .await
             .unwrap();
-        if rev == 2 {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "debounced auto-publish did not fire"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        rev == 2
+    })
+    .await;
     drop(publish_mock);
 
     runtime.shutdown().await.unwrap();
@@ -1815,8 +1768,6 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
 
 #[tokio::test]
 async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_reload() {
-    use std::time::Duration;
-
     use crate::product::sharing::comments::SharedNoteDraft;
 
     const ATT_SHARED_2: &str = "77777777-7777-4777-8777-777777777777";
@@ -1853,7 +1804,6 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
         .await
         .unwrap();
 
-    // 1. Save revision 4 -> 5 with NO attachments (populates receipt cache for rev 5).
     let save_rev5 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/web-edit")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -1884,19 +1834,13 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 1,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 5 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(5) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(5)
+    })
+    .await;
     drop(save_rev5);
 
-    // 2. Owner publishes revision 6 with a PDF attachment (`ATT_SHARED`) and sync loads it.
-    //    Next edit against rev 6 MUST send `[ATT_SHARED]` instead of reusing rev 5's `[]`.
     let att6 = json!([{
         "id": ATT_SHARED,
         "filename": "deck.pdf",
@@ -1934,19 +1878,13 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 2,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 7 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(7) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(7)
+    })
+    .await;
     drop(save_rev7);
 
-    // 3. Conflict returns revision 8 with a new attachment (`ATT_SHARED_2`); after conflict
-    //    reload (`clear_shared_note_conflict`), next edit against rev 8 preserves `[ATT_SHARED_2]`.
     let att8 = json!([{
         "id": ATT_SHARED_2,
         "filename": "diagram.png",
@@ -1976,15 +1914,13 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 3,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while cloud
-        .shared_note_save_snapshot(ACCOUNT, SHARE)
-        .conflict
-        .is_none()
-    {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+    crate::test_support::poll_until("the stale edit to hit the rev 8 conflict", async || {
+        cloud
+            .shared_note_save_snapshot(ACCOUNT, SHARE)
+            .conflict
+            .is_some()
+    })
+    .await;
     drop(conflict_rev8);
 
     cloud.clear_shared_note_conflict(ACCOUNT, SHARE);
@@ -2018,15 +1954,11 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 4,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 9 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(9) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(9)
+    })
+    .await;
     drop(save_rev9);
 
     runtime.shutdown().await.unwrap();
@@ -2162,7 +2094,6 @@ async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
         .await
         .unwrap();
 
-    // No snapshot PUT may happen when KeepRemote fails or when unchanged desktop runs auto-publish.
     Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -2176,8 +2107,6 @@ async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
         ..Scope::default()
     };
 
-    // KeepRemote while flush fails MUST fail closed before acknowledging remotely and preserve
-    // conflict across journal, cache, and sync state so auto-publish cannot overwrite the web copy.
     let no_ack = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(200))
@@ -2235,8 +2164,6 @@ async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
         AutoPublishOutcome::Conflict
     );
 
-    // Once flush recovers, retrying KeepRemote captures the desktop baseline for both sync-state
-    // and publication fingerprint and marks the desktop copy clean without a spurious publish.
     fail_flush.store(false, Ordering::SeqCst);
     let ack_4 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
@@ -2346,8 +2273,6 @@ async fn keep_desktop_remains_retryable_until_put_succeeds_and_updates_on_newer_
         ..Scope::default()
     };
 
-    // 1. First KeepDesktop PUT fails with 500 -> conflict review MUST remain retryable at rev 4
-    //    and auto-publish MUST stay blocked.
     let fail_rev4 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -2375,7 +2300,6 @@ async fn keep_desktop_remains_retryable_until_put_succeeds_and_updates_on_newer_
         AutoPublishOutcome::Conflict
     );
 
-    // 2. Retry hits 409 with a NEWER remote conflict (rev 5) -> reviewed snapshot updates to rev 5.
     let remote_rev5 = published_snapshot_json(5, "Web Rev 5", doc("Web 5"), json!([]));
     let conflict_rev5 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
@@ -2406,8 +2330,6 @@ async fn keep_desktop_remains_retryable_until_put_succeeds_and_updates_on_newer_
         Err(ServiceError::Conflict)
     ));
 
-    // 3. KeepDesktop for rev 5 fails once with 500, then succeeds on retry reusing the EXACT
-    //    same idempotent `mutationId`, clearing conflict review and restoring clean sync state.
     let mutations = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let fail_rev5 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
@@ -2546,7 +2468,6 @@ async fn publication_receipt_commits_cache_journal_and_sync_state_atomically() {
             .execute(services.db.pool())
             .await
             .unwrap();
-            // Inject a simulated failure on the sync-state write to verify full rollback.
             sqlx::query(
                 "CREATE TRIGGER fail_sync_state_write
                  BEFORE UPDATE ON session_share_sync_state
@@ -2578,8 +2499,6 @@ async fn publication_receipt_commits_cache_journal_and_sync_state_atomically() {
         .mount_as_scoped(&server)
         .await;
 
-    // 1. Sync-state write fails -> entire transaction rolls back so cache, journal, and sync state
-    //    all remain at rev 4 with `pending` intact.
     assert!(
         cloud
             .publish_managed_share_if_changed(session_id.clone())
@@ -2629,7 +2548,6 @@ async fn publication_receipt_commits_cache_journal_and_sync_state_atomically() {
     assert!(has_pending);
     assert_eq!(ack_rev, 4);
 
-    // 2. Remove simulated failure; retry replays the SAME mutationId and commits all three at rev 5.
     runtime
         .service(|services| async move {
             sqlx::query("DROP TRIGGER fail_sync_state_write")
@@ -2792,7 +2710,6 @@ async fn outbound_desktop_publish_translates_local_attachment_ids_to_shared_ids(
         .mount_as_scoped(&server)
         .await;
 
-    // 1. Import web edit -> local SQLite stores `attachmentId = ATT_LOCAL`.
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -2816,7 +2733,6 @@ async fn outbound_desktop_publish_translates_local_attachment_ids_to_shared_ids(
     );
     drop(ack_mock);
 
-    // 2. Owner makes a text edit locally while keeping the imported image as `attachmentId`.
     let owner_local_edited = json!({
         "type": "doc",
         "content": [
@@ -2846,7 +2762,6 @@ async fn outbound_desktop_publish_translates_local_attachment_ids_to_shared_ids(
         .await
         .unwrap();
 
-    // 3. Outbound desktop-publish PUT MUST carry `sharedAttachmentId: ATT_SHARED` (NOT local ID).
     let put_mock = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -2875,7 +2790,6 @@ async fn outbound_desktop_publish_translates_local_attachment_ids_to_shared_ids(
     );
     drop(put_mock);
 
-    // Local SQLite storage keeps the local `attachmentId` intact.
     let stored_local: String = runtime
         .service(|services| async move {
             Ok(
@@ -2951,7 +2865,6 @@ async fn stale_reconciliation_snapshot_older_than_acknowledged_revision_does_not
         .mount_as_scoped(&server)
         .await;
 
-    // 1. Newer rev 3 imports cleanly -> sync_state becomes clean at ack rev 3.
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -2975,8 +2888,6 @@ async fn stale_reconciliation_snapshot_older_than_acknowledged_revision_does_not
     );
     drop(ack_rev3);
 
-    // 2. Out-of-order older snapshot rev 2 (also based on rev 1) arrives afterward -> MUST return
-    //    UpToDate without writing status='conflict' or a stale conflict payload.
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -3049,7 +2960,6 @@ async fn reconcile_aborts_when_active_account_differs_from_snapshot_account() {
     .unwrap();
     ready.receive().await.unwrap();
 
-    // Sign CloudServices into ACCOUNT_B while passing a snapshot captured under ACCOUNT (A).
     let store = Arc::new(MemoryStore::default());
     let mut session_b = session_json(now() + 3600, "token-b");
     session_b["user"]["id"] = json!(ACCOUNT_B);
@@ -3100,7 +3010,6 @@ async fn reconcile_aborts_when_active_account_differs_from_snapshot_account() {
         .unwrap();
     assert_eq!(outcome, ReconciliationOutcome::Skipped);
 
-    // Local document untouched and NO sync state written under ACCOUNT_B or ACCOUNT.
     let (local_body, sync_rows): (String, i64) = runtime
         .service(|services| async move {
             let body: String =
@@ -3218,7 +3127,6 @@ async fn auto_publish_retries_deferred_reconciliation_once_editor_flush_recovers
         .await
         .unwrap();
 
-    // While flush fails, auto-publish defers without acknowledging.
     assert_eq!(
         cloud
             .publish_managed_share_if_changed(session_id.clone())
@@ -3227,8 +3135,6 @@ async fn auto_publish_retries_deferred_reconciliation_once_editor_flush_recovers
         AutoPublishOutcome::Skipped
     );
 
-    // Once flush recovers, auto-publish retries reconciliation against the pending web_edit_base,
-    // importing and acknowledging the web revision instead of staying stuck at Conflict.
     fail_flush.store(false, Ordering::SeqCst);
     let ack_mock = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
@@ -3344,7 +3250,6 @@ async fn reconcile_attachment_only_revision_updates_journal_manifest_for_next_au
         .await
         .unwrap();
 
-    // Another device shares a recording at rev 5 without changing note text.
     let recording_att = json!({
         "id": REC_ATT,
         "filename": "recording.m4a",
@@ -3370,7 +3275,6 @@ async fn reconcile_attachment_only_revision_updates_journal_manifest_for_next_au
         ReconciliationOutcome::UpToDate
     );
 
-    // Sync state and publication journal must advance atomically with the new attachment manifest.
     let sid = session_id.0.to_string();
     let (ack_rev, journal_rev, journal_atts): (i64, u64, Vec<Value>) = runtime
         .service(move |services| async move {
@@ -3405,7 +3309,6 @@ async fn reconcile_attachment_only_revision_updates_journal_manifest_for_next_au
     assert_eq!(journal_atts.len(), 1);
     assert_eq!(journal_atts[0]["id"], REC_ATT);
 
-    // Edit text locally and reflect rev 5 in cache: next auto-publish MUST send [REC_ATT] on baseRevision 5.
     let body_v2 = doc("Edited text on Device A");
     let body_v2_str = body_v2.to_string();
     let att_json_str = Value::Array(vec![recording_att.clone()]).to_string();
@@ -3461,7 +3364,6 @@ async fn reconcile_attachment_only_revision_updates_journal_manifest_for_next_au
     );
     drop(put_with_rec);
 
-    // Unsharing elsewhere at rev 7 (same text, empty attachments) updates journal to [] so next publish drops REC_ATT.
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -3663,8 +3565,6 @@ async fn keep_web_copy_keeps_conflict_open_when_attachment_metadata_read_fails()
         ..Scope::default()
     };
 
-    // Metadata read failure must keep the conflict open (and not acknowledge remotely) instead of
-    // recording untranslated markers.
     let no_ack = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(200))
@@ -3722,8 +3622,6 @@ async fn keep_web_copy_keeps_conflict_open_when_attachment_metadata_read_fails()
         AutoPublishOutcome::Conflict
     );
 
-    // Restoring metadata lets KeepRemote translate L -> S and record matching markers so
-    // auto-publish does not overwrite the web copy.
     runtime
         .service(|services| async move {
             sqlx::query(
@@ -3833,9 +3731,6 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
     let local_diverged_doc = doc("Desktop diverged edit from rev 1");
     let rev2_doc = doc("Stale rev 2 edit");
     let rev3_doc = doc("Fresh rev 3 edit");
-    // Seed the local desktop copy with content that ALREADY diverged from `rev1_doc` so stale
-    // rev 2 fails `local_matches_base || sync_matches_base` and actually enters
-    // `record_reconciliation_conflict_if_current` (not the import transaction).
     let session_id =
         seed_owner_summary(&runtime, "Base Title", &local_diverged_doc, "sum-race").await;
     let sid = session_id.0.to_string();
@@ -3878,9 +3773,6 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
         .await
         .unwrap();
 
-    // Hold a WAL write lock on a separate connection with rev 3's uncommitted updates so rev 2's
-    // pre-transaction reads see clean rev 1 + Base rev 1, then pause on BEGIN IMMEDIATE until
-    // rev 3 commits first.
     let mut writer =
         sqlx::SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db_path))
             .await
@@ -3956,14 +3848,12 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
     });
 
     flush_wait.await;
-    // Let rev 2 finish its WAL reads of clean rev 1 and park on BEGIN IMMEDIATE.
     tokio::time::sleep(Duration::from_millis(80)).await;
     assert!(
         !rev2_task.is_finished(),
         "rev 2 reconciliation should be waiting on the write lock after reading clean rev 1"
     );
 
-    // Commit rev 3 first, then let rev 2 proceed.
     sqlx::query("COMMIT").execute(&mut writer).await.unwrap();
     writer.close().await.unwrap();
 
@@ -4005,7 +3895,6 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
     assert!(local_body.contains("Fresh rev 3 edit"));
     assert!(!has_conflict);
 
-    // Auto-publish must still work after the discarded stale rev 2 attempt.
     let edited = doc("Owner edit on top of rev 3");
     let edited_str = edited.to_string();
     runtime
@@ -4086,7 +3975,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
                 .execute(services.db.pool())
                 .await
                 .unwrap();
-            // Fallback summary B sorts earlier and holds identical base text.
             sqlx::query(
                 "INSERT INTO session_documents
                    (id, session_id, workspace_id, kind, body_format, body, sort_order)
@@ -4134,7 +4022,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
         .mount_as_scoped(&server)
         .await;
 
-    // 1. When recorded summary A is present, import targets A even though B sorts earlier.
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -4179,7 +4066,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     assert!(body_a.contains("Web edit rev 2"));
     assert!(body_b.contains("Identical summary base"));
 
-    // 2. Saving a local edit in A while B still sorts earlier MUST auto-publish A's body (not B).
     let rev3_str = rev3_doc.to_string();
     runtime
         .service(move |services| async move {
@@ -4221,7 +4107,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     );
     drop(put_rev3);
 
-    // 3. Renaming only the note title while B sorts earlier MUST still publish A's body (not B).
     let sid = session_id.0.to_string();
     runtime
         .service(move |services| async move {
@@ -4263,9 +4148,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     );
     drop(put_rev4);
 
-    // 4. Delete recorded summary A while fallback B matches rev 4's text: auto-publish MUST NOT
-    //    silently publish B, and reconciliation MUST NOT overwrite B and MUST retain rev 5 as a
-    //    conflict for review.
     let rev3_str = rev3_doc.to_string();
     runtime
         .service(move |services| async move {
@@ -4372,9 +4254,6 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     assert_eq!(summary_id_after.as_deref(), Some("sum-a"));
     assert_eq!(conflict_rev, Some(5));
 
-    // 5. Conflict review MUST still return the retained web copy with the deleted desktop summary
-    //    marked unavailable, PublishLocal MUST still fail, and KeepRemote MUST clear the conflict
-    //    while preserving summary_id == "sum-a" so auto-publish never falls back to summary B.
     let scope = crate::product::services::Scope {
         account_id: Some(ACCOUNT.into()),
         session_id: Some(session_id.clone()),
@@ -4536,8 +4415,6 @@ async fn second_device_reconcile_conflict_without_journal_is_reviewable_and_reso
     let local_doc = doc("Second device offline edit");
     let web_doc = doc("Collaborator web edit rev 2");
 
-    // Case A: Second device has NO publication journal and NO sync state, reconciles conflict,
-    // reviews it, and resolves via KeepRemote (Keep Web Copy).
     let session_a =
         seed_owner_summary(&runtime, "Second Device Note A", &local_doc, "sum-dev2-a").await;
     let sid_a = session_a.0.to_string();
@@ -4679,7 +4556,6 @@ async fn second_device_reconcile_conflict_without_journal_is_reviewable_and_reso
         AutoPublishOutcome::Unchanged
     );
 
-    // Case B: Second device with no journal resolves the conflict via PublishLocal (Keep Desktop).
     let session_b =
         seed_owner_summary(&runtime, "Second Device Note B", &local_doc, "sum-dev2-b").await;
     let sid_b = session_b.0.to_string();
@@ -4852,7 +4728,6 @@ async fn auto_publish_continues_after_acknowledgement_retry_clears_pending_base(
         .await
         .unwrap();
 
-    // 1. While the acknowledgement retry fails, auto-publish MUST stay blocked with no PUT.
     let failing_ack = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(500))
@@ -4875,7 +4750,6 @@ async fn auto_publish_continues_after_acknowledgement_retry_clears_pending_base(
     drop(failing_ack);
     drop(no_put);
 
-    // 2. When acknowledgement succeeds and local body still matches baseline, skip PUT.
     let rev2_str = rev2_doc.to_string();
     runtime
         .service(move |services| async move {
@@ -4916,8 +4790,6 @@ async fn auto_publish_continues_after_acknowledgement_retry_clears_pending_base(
     drop(ok_ack_unchanged);
     drop(no_put_unchanged);
 
-    // 3. When acknowledgement clears the pending base and local body diverged from baseline,
-    //    auto-publish MUST continue in the same call and publish rev 3.
     let rev3_str = rev3_doc.to_string();
     let rev1_str = rev1_doc.to_string();
     runtime
@@ -5139,7 +5011,6 @@ async fn legacy_journal_initializes_baseline_from_matched_source_and_publishes_e
         .await
         .unwrap();
 
-    // 1. Unchanged legacy note initializes sync_state baseline to hash(B) without issuing a PUT.
     let cloud = fixture_cloud(&runtime, &server).await;
     let no_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
@@ -5174,8 +5045,6 @@ async fn legacy_journal_initializes_baseline_from_matched_source_and_publishes_e
         .unwrap();
     assert_eq!(baseline_b, hash_share_projection("Legacy Title", &body_b));
 
-    // 2. Remove sync_state, start with local body A while a concurrent restore to B could occur
-    //    between reads: baseline must NEVER be recorded as hash(A) while remote still holds B.
     let body_a_str = body_a.to_string();
     runtime
         .service(move |services| async move {
@@ -5238,7 +5107,6 @@ async fn legacy_journal_initializes_baseline_from_matched_source_and_publishes_e
         .unwrap();
     armed.store(false, Ordering::SeqCst);
 
-    // Ensure local holds A and auto-publish again: remote MUST have received body A.
     let body_a_str = body_a.to_string();
     runtime
         .service(move |services| async move {
@@ -5395,7 +5263,6 @@ async fn publish_then_reconcile_editor_created_attachment_with_distinct_source_i
         .await
         .unwrap();
 
-    // 1. Publish desktop note: outbound PUT strips display attrs and rewrites source_id -> sharedAttachmentId.
     let put_rev2 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .and(body_partial_json(json!({
@@ -5424,8 +5291,6 @@ async fn publish_then_reconcile_editor_created_attachment_with_distinct_source_i
     );
     drop(put_rev2);
 
-    // 2. Collaborator edits one sentence on web while keeping the published attachments intact:
-    //    reconciliation MUST import cleanly (no false conflict) and restore source_id + display attrs.
     let ack_rev3 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -5489,8 +5354,6 @@ async fn publish_then_reconcile_editor_created_attachment_with_distinct_source_i
         })
     );
 
-    // 3. A web edit referencing an unmapped sharedAttachmentId unavailable locally MUST NOT corrupt
-    //    the local summary and MUST record a conflict instead.
     let unmapped_web_doc = json!({
         "type": "doc",
         "content": [
@@ -5593,7 +5456,6 @@ async fn second_device_clean_import_without_journal_records_summary_id_for_auto_
         .await
         .unwrap();
 
-    // 1. Second device has NO journal; clean import into sum-a must persist sum-a in the journal.
     let ack_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -5650,8 +5512,6 @@ async fn second_device_clean_import_without_journal_records_summary_id_for_auto_
     assert_eq!(journal["revision"].as_u64(), Some(2));
     assert_eq!(journal["summary_id"].as_str(), Some("sum-a"));
 
-    // 2. Insert summary B sorting before A, then edit ONLY the title: auto-publish MUST send A's
-    //    imported body (NOT B's body).
     let sid = session_id.0.to_string();
     let b_str = summary_b_doc.to_string();
     runtime
@@ -5706,7 +5566,6 @@ async fn second_device_clean_import_without_journal_records_summary_id_for_auto_
     );
     drop(put_rev3);
 
-    // 3. Deleting sum-a must refuse fallback to sum-b on auto-publish.
     runtime
         .service(|services| async move {
             sqlx::query(
@@ -5789,9 +5648,6 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
         .await
         .unwrap();
 
-    // Run owner reconciliation concurrently with a stale same-revision `reconcile_shared` list
-    // response carrying the pre-acknowledgement `web_edit_base_content_revision = 1` and stale
-    // title. Per-share serialization + `<` content/base monotonicity must prevent resurrection.
     let ack_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -5891,7 +5747,6 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
         "same-revision cache refresh must not resurrect cleared web_edit_base"
     );
 
-    // Owner edits locally and auto-publishes: must succeed without stalling on resurrected base.
     let sid = session_id.0.to_string();
     let owner_str = owner_rev3_doc.to_string();
     runtime
@@ -5935,7 +5790,6 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
     );
     drop(put_rev3);
 
-    // Guarded Publication writes reject stale journal_version / revision overwrites.
     let scope = crate::product::services::Scope {
         account_id: Some(ACCOUNT.into()),
         session_id: Some(session_id.clone()),
@@ -5957,7 +5811,6 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
                 .await
                 .unwrap();
 
-            // Writing the stale copy must fail with Conflict instead of clobbering rev 4.
             stale.revision = 3;
             assert!(matches!(
                 core.save_share_state(&services, &lease, &sid_for_cas, &mut stale)
@@ -6067,11 +5920,6 @@ async fn web_edit_receipt_repairs_web_edit_base_on_refresh_without_resurrecting_
         .await
         .unwrap();
 
-    // 1. Desktop shared-note save advances cache to rev 2 using a receipt without `web_edit_base_*`.
-    //    Use deterministic channels across separate API and Supabase mock servers so
-    //    `refresh_shared` is guaranteed to contend on the per-share `ShareReconciliationCoordinator`
-    //    lock while `edit_shared_note_cas` holds it in flight, and cannot send its read RPC until
-    //    the save commits rev 2 and releases the lock.
     let (save_entered_tx, save_entered_rx) = tokio::sync::oneshot::channel::<()>();
     let (release_save_tx, release_save_rx) = std::sync::mpsc::channel::<()>();
     let refresh_hit = Arc::new(AtomicBool::new(false));
@@ -6217,7 +6065,6 @@ async fn web_edit_receipt_repairs_web_edit_base_on_refresh_without_resurrecting_
         "authoritative refresh must populate web_edit_base omitted by the save receipt"
     );
 
-    // 2. Owner reconciliation imports rev 2 into the owned note and acknowledges rev 2.
     let ack_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -6273,7 +6120,6 @@ async fn web_edit_receipt_repairs_web_edit_base_on_refresh_without_resurrecting_
     assert!(local_body.contains("Desktop shared-view edit rev 2"));
     assert_eq!(cleared_base, None);
 
-    // 3. A stale refresh at rev 2 after acknowledgement must NOT resurrect `web_edit_base_*`.
     let stale_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
         .and(body_json(json!({"p_share_id": SHARE})))
@@ -6325,8 +6171,6 @@ async fn web_edit_receipt_repairs_web_edit_base_on_refresh_without_resurrecting_
         "stale same-revision refresh after acknowledgement must not resurrect web_edit_base"
     );
 
-    // 4. Direct `acknowledge_web_edits` after a provisional receipt also prevents resurrection even
-    //    when `session_share_sync_state` has not advanced to rev 3 yet.
     let save_rev3 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/web-edit")))
         .respond_with(
@@ -6449,8 +6293,6 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
     let rev2_str = rev2_doc.to_string();
     let base_hash = hash_share_projection("Shared Title", &base_doc);
 
-    // 1. Seed a cache row mimicking a pre-upgrade desktop build: rev 2 receipt with NULL
-    //    `web_edit_base_*`, sync state still at rev 1, and NO provisional/cleared marker row.
     runtime
         .service(move |services| async move {
             sqlx::query(
@@ -6488,8 +6330,6 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
         .await
         .unwrap();
 
-    // `reconcile_shared` receives a list row with base 1, must verify via a fresh by-ID read under
-    // the share lock, and restore `web_edit_base_*` when that locked read confirms it is pending.
     let list_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
@@ -6571,7 +6411,6 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
         "locked by-ID verification must restore pending web_edit_base on unmarked legacy rows"
     );
 
-    // Owner auto-publish now imports rev 2 instead of skipping forever.
     let ack_rev2 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .and(body_json(json!({
@@ -6610,9 +6449,6 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
         .unwrap();
     assert!(local_body.contains("Pre-upgrade web edit rev 2"));
 
-    // 2. Post-acknowledgement race protection: for an unmarked legacy rev-3 row whose earlier list
-    //    response still carries base 2, the locked by-ID read returning NULL base must keep the
-    //    cache base NULL and mark rev 3 cleared so later stale list responses never resurrect it.
     let rev3_str = rev3_doc.to_string();
     runtime
         .service(move |services| async move {
@@ -6719,7 +6555,6 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
         "stale list response must not restore web_edit_base when locked by-ID read confirms cleared"
     );
 
-    // A subsequent stale list response at rev 3 neither re-probes nor resurrects the cleared base.
     let second_stale_list = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{

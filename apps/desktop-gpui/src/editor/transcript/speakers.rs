@@ -1,6 +1,3 @@
-//! Shipping's `SpeakerAssignPopover` and `SpeakerParticipantPicker`: choose or add the person
-//! who spoke a segment, for that segment or (Apply to all) every segment of that speaker.
-
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -20,13 +17,13 @@ use crate::{
         store::{SpeakerAssignment, SpeakerScope, SpeakerSplit, TranscriptStore},
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, radius},
     },
     workspace::facehash,
 };
 
-/// The segment a speaker is chosen for.
 #[derive(Clone)]
 pub(super) struct Target {
     transcript: Arc<str>,
@@ -36,8 +33,6 @@ pub(super) struct Target {
 }
 
 impl Target {
-    /// One target per transcript represented by `row`'s words; stored words resolve through
-    /// `words` and journaled live words fall back to `live_transcript`.
     pub(super) fn for_row(
         row: &Row,
         words: &HashMap<String, Arc<str>>,
@@ -64,8 +59,6 @@ impl Target {
         targets
     }
 
-    /// Shipping's `mergeTranscriptSelections`: the selected segments' stored words, one target
-    /// per transcript, keyed by the first segment in it.
     pub(super) fn selection(rows: &[&Row], words: &HashMap<String, Arc<str>>) -> Vec<Self> {
         let mut targets: Vec<Self> = Vec::new();
         for row in rows {
@@ -124,14 +117,13 @@ pub(super) struct SplitTarget {
 }
 
 pub(super) enum PickerKind {
-    /// Opened from a segment's speaker label header.
     Segment {
         segment_id: String,
         targets: Vec<Target>,
     },
-    /// Opened from the multi-segment selection bar's "Change speaker".
-    Selection { targets: Vec<Target> },
-    /// Opened by pressing Enter inside a segment editor in write mode.
+    Selection {
+        targets: Vec<Target>,
+    },
     Split(Box<SplitTarget>),
 }
 
@@ -184,9 +176,6 @@ impl SpeakerPicker {
     }
 }
 
-/// Shipping's `buildSpeakerParticipantGroups` and `buildCreateSpeakerParticipantOption`:
-/// participants first, then other people, both filtered by name or email; a new name can be
-/// added when nobody matches it exactly.
 fn groups(
     participants: &[Person],
     contacts: &[Person],
@@ -265,7 +254,6 @@ impl TranscriptView {
         }
     }
 
-    /// The selection bar's Change speaker: the chosen person speaks every selected word.
     pub(super) fn open_selection_picker(
         &mut self,
         targets: Vec<Target>,
@@ -277,7 +265,6 @@ impl TranscriptView {
         }
     }
 
-    /// Write mode's Enter split: opens the speaker picker anchored to the split block.
     pub(super) fn open_split_picker(
         &mut self,
         target: SplitTarget,
@@ -289,10 +276,6 @@ impl TranscriptView {
         }
     }
 
-    /// Dismisses the active speaker picker. When cancelling an unconfirmed write-mode split with
-    /// Escape, focus returns to the segment editor without saving; clicking outside commits
-    /// pending text. Once a split has been confirmed, its in-flight RPC keeps ownership of the
-    /// draft until its reply arrives.
     pub(super) fn dismiss_picker(
         &mut self,
         refocus_split: bool,
@@ -351,8 +334,6 @@ impl TranscriptView {
             }
             InputEvent::Rejected => {}
         });
-        // Set `self.picker` before focusing `search` so blurring the segment editor knows a split
-        // preview owns that segment and skips a premature `commit`.
         let apply_all = matches!(kind, PickerKind::Segment { .. });
         self.next_picker_id += 1;
         let picker_id = self.next_picker_id;
@@ -559,7 +540,6 @@ impl TranscriptView {
                 let Some(first) = targets.first().cloned() else {
                     return;
                 };
-                // Apply to all reaches the speaker's other segments; the selection bar never does.
                 let all = !selection && picker.apply_all;
                 let assignments: Vec<SpeakerAssignment> = targets
                     .iter()
@@ -645,7 +625,6 @@ impl TranscriptView {
         }
     }
 
-    /// The picker panel, shown to the right of the segment's speaker label.
     pub(super) fn speaker_picker(
         &self,
         colors: Theme,
@@ -832,18 +811,11 @@ impl TranscriptView {
         let scope = matches!(picker.kind, PickerKind::Segment { .. });
         let can_confirm = picker.selected.is_some() && !picker.assigning;
         Some(
-            div()
+            floating::ring(colors)
                 .id("speaker-picker")
                 .when(scope, |view| view.ml_2())
                 .w(px(320.))
                 .occlude()
-                .p(px(2.))
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
                 .font_weight(FontWeight::NORMAL)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -866,14 +838,10 @@ impl TranscriptView {
                         .flex_col()
                         .gap_1()
                         .child(
-                            div()
+                            floating::panel(colors)
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
-                                .rounded(radius::LG)
-                                .border_1()
-                                .border_color(colors.app_floating_border)
-                                .bg(colors.app_floating_panel)
                                 .child(
                                     div().border_b_1().border_color(colors.border).py_1().child(
                                         div()
@@ -1005,7 +973,6 @@ impl TranscriptView {
     }
 }
 
-/// 1.x's `participant_assigned` and, when the assignment created the speaker, `contact_created`.
 pub(super) fn track_assignment(scope: &'static str, word_count: usize, created_speaker: bool) {
     crate::telemetry::track(
         "participant_assigned",
@@ -1157,7 +1124,6 @@ mod tests {
             &runtime,
             "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
         );
-        // Baseline words_json has only turn 0; later finalized live turns live in transcript_live_deltas.
         sql(
             &runtime,
             r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
@@ -1195,8 +1161,6 @@ mod tests {
         .unwrap();
 
         let live = cx.update(LiveState::install);
-        // Simulate a capped live preview that only carries the newest turns (w3, w4),
-        // dropping the older finalized live turn w2.
         let mut meeting =
             LiveMeeting::new(desktop_runtime::SessionId("s".into()), SessionMode::Active);
         meeting.segments = Arc::from([
@@ -1249,7 +1213,6 @@ mod tests {
             view.read_with(cx, |view, _| !view.segments.is_empty())
         });
 
-        // Click the recent unnumbered live segment (w4) and confirm with Apply to all (default true).
         let (segment_id, targets) = view.read_with(cx, |view, cx| {
             let rows = view.rows(cx);
             let live_row = rows
@@ -1288,8 +1251,6 @@ mod tests {
             })
         });
 
-        // While capture is still active, merged rows must immediately reflect Alice on
-        // baseline w0, aged-out live turn w2, and the still-live turn w4.
         view.read_with(cx, |view, cx| {
             let live_rows = view.rows(cx);
             let live_label_for = |word_id: &str| {
@@ -1310,8 +1271,6 @@ mod tests {
             assert_ne!(live_label_for("w3").0, "Alice");
         });
 
-        // Stop recording and verify all DirectMic turns — baseline w0, aged-out live turn w2,
-        // and recent live turn w4 — are named Alice while RemoteParty turns stay unnamed.
         live.update(cx, |state, cx| state.set(None, cx));
         let loaded = futures::executor::block_on(
             store
@@ -1346,7 +1305,6 @@ mod tests {
         assert_ne!(label_for("w1"), "Alice");
         assert_ne!(label_for("w3"), "Alice");
 
-        // Reassigning just segment w4 with Apply to all unchecked keeps w0 and w2 as Alice.
         let (single_segment, single_targets) = view.read_with(cx, |view, cx| {
             let rows = view.rows(cx);
             let row = rows
@@ -1493,8 +1451,6 @@ mod tests {
             })
         });
 
-        // Verify a multi-transcript row splits cleanly into one Target per transcript without
-        // dropping resumed words, and that live merge preserves transcript boundaries.
         let (first_segment, first_targets) = view.read_with(cx, |view, cx| {
             let rows = view.rows(cx);
             let row1 = rows
@@ -1541,8 +1497,6 @@ mod tests {
             )
         });
 
-        // Name the original unnumbered turn with Apply to all; both t1 (w1) and resumed t2 (w2)
-        // must be assigned to Alice immediately and in SQLite.
         view.update_in(cx, |view, window, cx| {
             view.open_picker(first_segment, first_targets, window, cx);
             let picker = view.picker.as_mut().unwrap();
@@ -1573,7 +1527,6 @@ mod tests {
             assert_ne!(label("w_remote"), "Alice");
         });
 
-        // Narrowing just the resumed segment (w2) to Bob keeps w1 as Alice.
         let (resumed_segment, resumed_targets) = view.read_with(cx, |view, cx| {
             let rows = view.rows(cx);
             let row2 = rows

@@ -2,11 +2,9 @@
   "use strict";
 
   const MENU = { stop: "anarlog-meeting-stop" };
-  /** A host that never says it reached Anarlog is an old one, or Anarlog without the bridge. */
   const CONNECT_TIMEOUT_MS = 10_000;
   const SETUP = "Open Anarlog and turn on the browser extension in Settings.";
 
-  /** The call's own address, `https://meet.google.com/abc-defg-hij`, or null for any other page. */
   function meetingUrl(value) {
     try {
       const url = new URL(value);
@@ -21,14 +19,6 @@
     }
   }
 
-  // Only a toolbar click starts, pauses, or resumes, and activeTab comes only from that click, so
-  // the extension never reaches a Meet tab the person didn't click. Anarlog records in the app,
-  // through its own record button's path. The native port stays open for the length of the hold,
-  // which also keeps this service worker alive to watch the tab. When Anarlog's own window is
-  // already recording this call, the click links the tab to that recording instead. A tab that
-  // closes, navigates, can't be read, or shows the call ended lets go (`meeting_detach`): a
-  // recording it started stops, and one it joined keeps going in the app. Only the person's own
-  // Stop stops a recording the tab joined.
   function createController(api, host) {
     let port = null;
     let tabId = null;
@@ -84,8 +74,6 @@
       void api.action.setTitle({ title: title || titles[next] || "Anarlog" });
     }
 
-    // A notice still waiting for the person to join, or for Meet's chat, must not post once the
-    // recording has stopped; the camera switch stops with it.
     function cancelNotice(id) {
       if (!api.scripting || !Number.isInteger(id)) return;
       void api.scripting
@@ -99,7 +87,6 @@
         .catch(() => {});
     }
 
-    // The link is over: the tab's page scripts stop reading too. A later click starts them again.
     function quietTab(id) {
       if (!api.scripting || !Number.isInteger(id)) return;
       void api.scripting
@@ -134,7 +121,6 @@
       port.postMessage({ type: "meeting_stop" });
     }
 
-    // The tab is gone or unreadable; Anarlog decides whether that ends the recording.
     function leave() {
       if (!port || state === "stopping" || state === "leaving") return;
       cancelNotice(tabId);
@@ -142,9 +128,6 @@
       port.postMessage({ type: "meeting_detach" });
     }
 
-    // "Message the meeting chat" in Anarlog: post the notice in this call's chat once. The page
-    // script waits for the person to be in the call, and Anarlog hears how it went, so another tab
-    // isn't handed a notice that may have gone out.
     function postNotice(id, notice, connection) {
       if (!api.scripting) return;
       void api.scripting
@@ -164,8 +147,6 @@
         .catch(() => {});
     }
 
-    // Automatic camera switching in Anarlog: pick Anarlog's camera in Meet's own settings, then
-    // tell Anarlog how it went, so it can ask the person when it didn't.
     function switchCamera(id, camera, connection) {
       if (!api.scripting) return Promise.resolve();
       return api.scripting
@@ -225,7 +206,6 @@
           return;
         clearTimeout(connectTimer);
         if (message.event === "connected") return;
-        // Anarlog said no to a pause, resume or stop: the recording stays as it was.
         if (message.event === "refused") {
           const settled = {
             pausing: "recording",
@@ -249,8 +229,6 @@
           message.notice
             ? message.notice
             : null;
-        // The camera switch works in Meet's own Settings dialog; the notice waits until it is
-        // done, so the two never drive the same tab at once.
         if (
           wanted === "started" &&
           typeof message.camera === "string" &&
@@ -279,8 +257,6 @@
           );
       });
       connection.onDisconnect.addListener(() => {
-        // Reading lastError consumes Chrome's native-host diagnostic without exposing native paths
-        // or command output to a web page.
         const error = api.runtime.lastError;
         if (port !== connection) return;
         release();
@@ -335,13 +311,10 @@
           port.postMessage({ type: "meeting_resume" });
         }
       },
-      // The call ended in the tab: Anarlog stops a recording the tab started and keeps one its own
-      // window started, which only the person stops.
       ended: (sender) => {
         if (sender?.tab?.id === tabId && meetingUrl(sender.url) === url)
           leave();
       },
-      // What Meet shows about who is speaking, from the tab being recorded only.
       speakers: (sender, events) => {
         if (!port || state === "stopping" || !Array.isArray(events)) return;
         if (sender?.tab?.id === tabId && meetingUrl(sender.url) === url)

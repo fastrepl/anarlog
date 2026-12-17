@@ -1,5 +1,3 @@
-//! Cloud attachment backup and hydration runner built on `anlg-attachment-sync-core`.
-
 use std::{
     collections::HashMap,
     io::Read,
@@ -49,22 +47,16 @@ const STALE_ACTIVE_MINUTES: i64 = 15;
 const MAX_RETRY_DELAY_MS: u64 = 15 * 60 * 1000;
 const DELETE_GUARD_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-/// Generation counter bumped whenever one or more cloud attachments finish syncing or change
-/// private backup state so open editors and audio players can re-resolve their attachments.
 #[derive(Default)]
 pub struct AttachmentsSynced(pub u64);
 
 impl Global for AttachmentsSynced {}
 
-/// Wakes the background attachment sync watcher immediately after a user-driven change such as
-/// toggling per-file cloud backup.
 #[derive(Clone)]
 pub struct AttachmentSyncTrigger(pub futures::channel::mpsc::UnboundedSender<()>);
 
 impl Global for AttachmentSyncTrigger {}
 
-/// Cached device-wide `cloud_sync_enabled` preference (defaults to `true` to match
-/// `Sync::enabled`). Updated whenever cloud sync loads, refreshes, or is toggled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CloudSyncPreference(pub bool);
 
@@ -87,8 +79,6 @@ pub fn set_cloud_sync_enabled(enabled: bool, cx: &mut gpui::App) {
     }
 }
 
-/// Bumps `AttachmentsSynced` and updates `AttachmentService`'s process-wide generation so open
-/// editors and audio players refresh their attachment state.
 pub fn bump_attachments_synced(cx: &mut gpui::App) -> u64 {
     let current = cx
         .try_global::<AttachmentsSynced>()
@@ -98,8 +88,6 @@ pub fn bump_attachments_synced(cx: &mut gpui::App) -> u64 {
     next
 }
 
-/// Bumps `AttachmentsSynced` and wakes the background attachment sync runner after a user-driven
-/// attachment backup change.
 pub fn notify_attachment_sync_changed(cx: &mut gpui::App) -> u64 {
     let next = bump_attachments_synced(cx);
     if let Some(trigger) = cx.try_global::<AttachmentSyncTrigger>() {
@@ -108,7 +96,6 @@ pub fn notify_attachment_sync_changed(cx: &mut gpui::App) -> u64 {
     next
 }
 
-/// Visual state of a catalogued note attachment's private cloud backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentBackupStatus {
     LocalOnly,
@@ -118,10 +105,8 @@ pub enum AttachmentBackupStatus {
     Failed,
 }
 
-/// Private cloud backup state for a local owner `session_attachments` record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentCloudBackup {
-    /// Primary key (`session_attachments.id`) used by `set_attachment_cloud_sync_enabled`.
     pub catalog_id: String,
     pub enabled: bool,
     pub backed_up: bool,
@@ -152,24 +137,17 @@ impl AttachmentCloudBackup {
         }
     }
 
-    /// True when an opt-out cloud backup removal (or its required preservation download)
-    /// reached a terminal failure while the remote backup is still present.
     pub fn removal_failed(&self) -> bool {
         !self.enabled && self.backed_up && self.delete_failed && !self.removing
     }
 }
 
-/// Execution mode for `AttachmentSyncRunner::run_pass_with_mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentSyncPassMode {
-    /// Full upload, hydration download, and delete-guarded removal pass.
     Full,
-    /// Processes only pending remote delete / opt-out cleanup jobs (e.g. after downgrading from Pro
-    /// or while device-wide cloud sync is disabled).
     DeleteOnly,
 }
 
-/// Cloud hydration status of a catalogued session attachment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentHydrationState {
     Ready,
@@ -178,8 +156,6 @@ pub enum AttachmentHydrationState {
     Missing,
 }
 
-/// Resolution outcome for a session attachment, distinguishing cloud hydration states from
-/// permanently missing files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentResolution {
     pub id: String,
@@ -191,7 +167,6 @@ pub struct AttachmentResolution {
     pub backup: Option<AttachmentCloudBackup>,
 }
 
-/// Summary of one `AttachmentSyncRunner::run_pass` execution.
 #[derive(Clone, Debug, Default)]
 pub struct AttachmentSyncPassReport {
     pub processed: usize,
@@ -202,8 +177,6 @@ pub struct AttachmentSyncPassReport {
     pub restored: Vec<RestoredAttachment>,
 }
 
-/// Resolves channel-scoped OS cache and data directories for packaged builds, or isolated
-/// directories alongside the vault for sandbox and test profiles.
 pub fn default_transfer_paths(vault: &Path) -> TransferPaths {
     if let Some(channel) = crate::platform::package::channel() {
         let identifier = channel.identifier();
@@ -222,8 +195,6 @@ pub fn default_transfer_paths(vault: &Path) -> TransferPaths {
     TransferPaths::new(vault.join(".cache"), vault.join(".data"))
 }
 
-/// Resolves a local session attachment inside `vault`, validating that it stays within the
-/// session directory and creating parent directories when restoring (`!must_exist`).
 pub fn resolve_local_attachment_path(
     vault: &Path,
     attachment: &LocalAttachment,
@@ -294,9 +265,6 @@ fn file_matches_sha256(
     Ok(digest == expected_sha256)
 }
 
-/// Resolves a restore destination inside `vault` only when the path is vacant or already holds the
-/// exact verified bytes for `attachment`, preventing background restores from overwriting another
-/// attachment's file.
 pub(crate) fn resolve_restore_destination_path(
     vault: &Path,
     attachment: &LocalAttachment,
@@ -321,8 +289,6 @@ pub(crate) fn resolve_restore_destination_path(
     }
 }
 
-/// Toggles `cloud_sync_enabled` on a session attachment and updates its transfer queue using
-/// `anlg_db_app::attachment_ops`.
 pub async fn set_attachment_cloud_sync_enabled(
     runtime: &RuntimeHandle,
     session_id: SessionId,
@@ -344,8 +310,6 @@ pub async fn set_attachment_cloud_sync_enabled(
         .await
 }
 
-/// Starts the backup of an attachment just added to a note, when it qualifies for automatic
-/// backup. Returns whether a backup was queued.
 pub async fn start_note_attachment_backup(
     runtime: &RuntimeHandle,
     attachment_id: String,
@@ -361,11 +325,6 @@ pub async fn start_note_attachment_backup(
         .await
 }
 
-/// Note attachments that back up without a click while Cloud Sync is on. Only files this device
-/// never queued for backup qualify, so one someone removed from backup stays local; meeting
-/// screen captures and notes in the Device home never leave the computer on their own.
-/// `referenced` also requires an image or file node in a live note, summary, or template output
-/// to show the local attachment rather than a shared copy.
 fn automatic_backup_sql(referenced: bool) -> String {
     let referenced = if referenced {
         "AND EXISTS (
@@ -418,8 +377,6 @@ fn automatic_backup_sql(referenced: bool) -> String {
     )
 }
 
-/// Enables and queues the given attachments that still qualify, in one write so a note deleted
-/// or an attachment opted out since they were found keeps them local.
 async fn enable_automatic_backups(
     pool: &SqlitePool,
     ids: &[String],
@@ -450,8 +407,6 @@ async fn enable_automatic_backups(
     Ok(enabled.len())
 }
 
-/// Backs up attachments already in notes. The search reads without the write lock; the write
-/// checks every condition again.
 async fn enable_note_attachment_backups(pool: &SqlitePool) -> Result<usize> {
     let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT attachment.id FROM session_attachments AS attachment WHERE {}",
@@ -468,8 +423,6 @@ async fn enable_note_attachment_backups(pool: &SqlitePool) -> Result<usize> {
         .map_err(|error| failure(&error.to_string()))
 }
 
-/// Runs private E2EE attachment upload, download, and delete-guarded removal passes against
-/// `CloudServices`.
 #[derive(Clone)]
 pub struct AttachmentSyncRunner {
     cloud: CloudServices,
@@ -586,8 +539,6 @@ impl AttachmentSyncRunner {
                         .await
                         .map_err(map_core_error)?;
                     if queued > 0 {
-                        // Report new backups before any transfer so open notes show them syncing
-                        // right away; the next pass starts their uploads.
                         return Ok(AttachmentSyncPassReport {
                             queued,
                             ..Default::default()
@@ -625,7 +576,6 @@ impl AttachmentSyncRunner {
 
                 let mut report = AttachmentSyncPassReport::default();
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
-                    // Turning Cloud Sync off ends the batch; only the transfer in flight finishes.
                     if !delete_only && !runner.cloud.core.sync.enabled(&services).await? {
                         break;
                     }
@@ -646,8 +596,6 @@ impl AttachmentSyncRunner {
                         Ok(JobOutcome::Restored(restored)) => {
                             report.restored.push(restored);
                             if delete_only {
-                                // A preservation download restored the local copy; immediately
-                                // reconcile so its deferred remote delete can finish cleanly.
                                 reconcile_delete_transfer_jobs(pool)
                                     .await
                                     .map_err(map_core_error)?;
@@ -1164,10 +1112,7 @@ impl AttachmentSyncRunner {
                 }
                 return Ok(false);
             }
-            Err(error) if is_dependency_appeared(&error) => {
-                // Another device or restored reference depends on this backup; commit_delete_guard
-                // reconciles local preservation and clears the delete job safely.
-            }
+            Err(error) if is_dependency_appeared(&error) => {}
             Err(error) => return Err(error.into()),
         }
 
@@ -1181,10 +1126,6 @@ impl AttachmentSyncRunner {
         match outcome {
             CommitDeleteGuardOutcome::Committed => Ok(true),
             CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel => {
-                // Local audio was retention-evicted while remote deletion was in flight. Keep
-                // cloud_object_key, retention absence markers, sealed guard, and retryable job
-                // state intact until cancelling the exact server delete request succeeds; if the
-                // server delete lease already expired, recover from the linked guard instead.
                 match client.cancel_delete(&request, cancel).await {
                     Ok(_) => {
                         complete_cancelled_delete_transfer(pool, job).await?;
@@ -1247,7 +1188,6 @@ impl AttachmentSyncRunner {
                 let audio_locks = session_audio_locks.clone();
                 let audio_session_id = audio_session_id.clone();
                 async move {
-                    // Lock order matches retention: session audio lock -> synced write guard -> SQLite.
                     let audio_guard = match audio_session_id {
                         Some(id) => Some(audio_locks.lock(&id).await),
                         None => None,
@@ -1289,7 +1229,6 @@ impl AttachmentSyncRunner {
                 let audio_locks = session_audio_locks.clone();
                 let audio_session_id = audio_session_id.clone();
                 async move {
-                    // Lock order matches retention: session audio lock -> synced write guard -> SQLite.
                     let audio_guard = match audio_session_id {
                         Some(id) => Some(audio_locks.lock(&id).await),
                         None => None,
@@ -1326,8 +1265,6 @@ async fn confirm_current_backup(
     version_ref: &str,
     cancel: &CancellationToken,
 ) -> std::result::Result<String, TransferError> {
-    // Confirm an already-`current` object through `PUT /head` so any scheduled server delete
-    // fence on that object is invalidated before this device adopts it locally.
     let promoted = client
         .promote(
             &PromoteAttachmentBackupRequest {
@@ -1499,8 +1436,6 @@ impl Drop for CancelBridge {
     }
 }
 
-/// Derives a cancellation token that cancels immediately when either `parent` (such as runtime
-/// `shutdown_requested`) or `other` (such as a caller/lifecycle token) cancels.
 pub(super) fn link_cancel_tokens(
     parent: &CancellationToken,
     other: &CancellationToken,

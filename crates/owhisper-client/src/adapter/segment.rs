@@ -41,8 +41,6 @@ pub(super) fn response(
     is_final: bool,
     speaker: Option<i32>,
 ) -> StreamResponse {
-    // These protocols expose segment timing, so preserve one timed segment
-    // instead of fabricating word alignment.
     let words = if text.is_empty() {
         vec![]
     } else {

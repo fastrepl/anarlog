@@ -57,7 +57,6 @@ pub async fn list_connection_ids(
 
     #[cfg(target_os = "macos")]
     {
-        // empty vec = provider is available but has no connections (vs absent = unavailable)
         map.entry(CalendarProviderType::Apple).or_default();
         if apple_authorized {
             map.insert(CalendarProviderType::Apple, vec!["apple".to_string()]);
@@ -71,7 +70,6 @@ pub async fn list_connection_ids(
         match fetch::list_all_connection_ids(api_base_url, token).await {
             Ok(all) => {
                 for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
-                    // empty vec = provider is available but has no connections (vs absent = unavailable)
                     map.entry(provider).or_default();
                 }
                 for (integration_id, connection_ids) in all {
@@ -209,18 +207,11 @@ pub fn parse_meeting_link(text: &str) -> Option<String> {
 
     use regex::Regex;
 
-    // A trailing run of URL characters stops at whitespace and at the
-    // delimiters (`< > " '`) that surround a link in an HTML invitation body,
-    // so markup after the URL is not swallowed into the link. An optional
-    // `subdomain.` prefix keeps bare-domain links (e.g. a Whereby personal room
-    // at `whereby.com/room`, or `zoom.us/j/...`) matching too.
     enum Matcher {
         Simple(Regex),
         XCalls(Regex),
     }
 
-    // X call ids are a single path segment; `new` is the landing route and
-    // `g<digits>` / `<digits>-<digits>` are DM conversation ids, not calls.
     static X_CALL_ID_REGEX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(g\d+|\d+-\d+)$").unwrap());
 
@@ -257,13 +248,6 @@ pub fn parse_meeting_link(text: &str) -> Option<String> {
             ),
         ]
     });
-    // Only links from known conferencing providers count as meeting links. A
-    // generic-URL fallback would treat any link in the location or description
-    // (an agenda doc, a maps link, a calendar tool's footer such as Notion
-    // Calendar's `notion.com/product/calendar?source=blockedEvent` on a "Busy"
-    // hold) as a meeting link and trigger auto-record / auto-join for events
-    // that are not real meetings. A real provider link still wins when one is
-    // present alongside such a footer.
     MEETING_MATCHERS.iter().find_map(|matcher| match matcher {
         Matcher::Simple(regex) => regex.find(text).map(|m| m.as_str().to_string()),
         Matcher::XCalls(regex) => regex.captures_iter(text).find_map(|captures| {
@@ -273,8 +257,6 @@ pub fn parse_meeting_link(text: &str) -> Option<String> {
         }),
     })
 }
-
-// --- Apple helpers ---
 
 #[cfg(target_os = "macos")]
 fn open_apple_calendar() -> Result<(), Error> {
@@ -485,23 +467,18 @@ mod tests {
 
     #[test]
     fn parse_meeting_link_ignores_non_meeting_urls() {
-        // Notion Calendar stamps this URL into every "Busy" hold it mirrors
-        // across calendars. It is not a conferencing provider, so it resolves
-        // to no meeting link without any vendor-specific handling.
         assert_eq!(
             parse_meeting_link("Busy\nhttps://www.notion.com/product/calendar?source=blockedEvent"),
             None,
             "notion calendar hold must not resolve to a meeting link"
         );
 
-        // A stray, non-conferencing link in the body is not a meeting link.
         assert_eq!(
             parse_meeting_link("Agenda: https://docs.google.com/document/d/abc123/edit"),
             None,
             "a generic document link must not be treated as a meeting link"
         );
 
-        // No link at all.
         assert_eq!(parse_meeting_link("Conference room 4"), None);
         for link in [
             "https://ktalk.ru/",
@@ -523,8 +500,6 @@ mod tests {
 
     #[test]
     fn parse_meeting_link_prefers_real_link_over_footer() {
-        // An event may carry both a real conferencing link and a calendar
-        // tool's footer URL. The real meeting link must still win.
         assert_eq!(
             parse_meeting_link(
                 "https://meet.google.com/abc-defg-hij\nhttps://www.notion.com/product/calendar?source=blockedEvent"

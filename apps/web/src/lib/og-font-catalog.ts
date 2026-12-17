@@ -1,4 +1,3 @@
-// Declared subsets, languages, licenses, and pinned sources live in public/fonts/catalog/manifest.json.
 export const OG_FONT_CATALOG = [
   { script: "Latin", serif: "Noto Serif", sans: "Noto Sans" },
   { script: "Greek", serif: "Noto Serif", sans: "Noto Sans" },

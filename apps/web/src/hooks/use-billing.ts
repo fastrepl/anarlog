@@ -55,8 +55,6 @@ export function useBilling() {
       return deriveBillingFromAccessToken(accessToken);
     },
     enabled: accessToken !== undefined,
-    // Keep isReady stable across token refreshes so consumers gating on it
-    // (e.g. the integration connect flow) do not unmount mid-flow.
     placeholderData: keepPreviousData,
     retry: false,
   });

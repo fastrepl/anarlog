@@ -1,6 +1,3 @@
-//! Shared chrome of the templates and folders routes: shipping's `CustomSidebarHeader`, the
-//! sidebar search field, list rows, `TemplateIconGlyph` and the app floating menus.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle};
@@ -17,11 +14,11 @@ use serde_json::Value;
 use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
+    components::floating,
     input::TextInput,
     theme::{Theme, is_dark, radius},
 };
 
-/// Follows a live query until `cancel`, handing each snapshot (or error) to `apply`.
 pub fn watch<T: 'static>(
     runtime: &RuntimeHandle,
     sql: &'static str,
@@ -70,7 +67,6 @@ pub fn watch<T: 'static>(
     .detach();
 }
 
-/// A stored template or folder icon (`TemplateIcon` in shipping).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Glyph {
     Icon { key: Arc<str>, color: u32 },
@@ -92,7 +88,6 @@ impl Glyph {
         }
     }
 
-    /// `normalizeTemplateIcon`: unknown keys, bad colors and malformed JSON fall back.
     pub fn template(raw: &str) -> Self {
         serde_json::from_str::<Value>(raw)
             .ok()
@@ -100,8 +95,6 @@ impl Glyph {
             .unwrap_or_else(Self::template_default)
     }
 
-    /// `normalizeFolderIcon`: unwraps up to three JSON string layers; anything that is not an
-    /// explicit icon or emoji is the folder icon.
     pub fn folder(raw: &str) -> Self {
         let mut value = Value::String(raw.into());
         for _ in 0..3 {
@@ -155,7 +148,6 @@ impl Glyph {
         .to_string()
     }
 
-    /// `TemplateIconGlyph` at `size` (an icon's box, or an emoji's font size).
     pub fn render(&self, size: f32) -> AnyElement {
         match self {
             Self::Icon { key, color } => {
@@ -170,7 +162,6 @@ impl Glyph {
                     .text_color(rgb(*color))
                     .into_any_element()
             }
-            // Shipping sets emoji in `text-sm` inside the icon's `size-4` box.
             Self::Emoji(value) => div()
                 .size(px(size))
                 .flex_shrink_0()
@@ -193,7 +184,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Shipping's `CustomSidebarHeader`: the back arrow in the chrome row, actions on the right.
 pub fn sidebar_header(
     id: &'static str,
     colors: Theme,
@@ -202,14 +192,18 @@ pub fn sidebar_header(
     cx: &gpui::App,
 ) -> gpui::Div {
     let go_home = crate::i18n::t_resolved("Go home", cx);
+    let height = if cfg!(target_os = "macos") {
+        crate::zoom::title_bar_height(cx)
+    } else {
+        px(46.)
+    };
     div()
-        .h(px(48.))
+        .h(height)
         .flex_shrink_0()
         .flex()
-        .items_start()
-        .pr_1()
-        .pl(crate::zoom::window_controls_gutter(cx))
-        .pt(crate::zoom::window_controls_top(cx))
+        .items_center()
+        .pr_2()
+        .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
         .child(
             div().flex_shrink_0().flex().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
@@ -229,7 +223,6 @@ pub fn sidebar_header(
         )
 }
 
-/// `Button size="icon" variant="ghost"` with muted text that brightens on hover.
 pub fn ghost_icon_button(
     id: impl Into<SharedString>,
     icon_name: &'static str,
@@ -253,7 +246,10 @@ pub fn ghost_icon_button(
         )
 }
 
-/// The sidebar search field: a 32px field with a magnifier, the input and a clear button.
+pub fn sidebar_input(placeholder: impl Into<String>, cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(placeholder, cx).inline().text_size(px(13.))
+}
+
 pub fn search_field(
     input: &gpui::Entity<TextInput>,
     focused: bool,
@@ -263,15 +259,15 @@ pub fn search_field(
     cx: &gpui::App,
 ) -> gpui::Div {
     let clear = crate::i18n::t_resolved("Clear search", cx);
-    div().pb_2().child(
+    div().px_2().child(
         div()
-            .h(px(32.))
+            .h(px(28.))
             .w_full()
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
+            .px_2()
             .rounded(radius::FULL)
             .border_1()
             .border_color(colors.border)
@@ -281,7 +277,7 @@ pub fn search_field(
                 colors.accent.opacity(0.5)
             })
             .child(svg_search(colors))
-            .child(div().flex_1().min_w_0().text_sm().child(input.clone()))
+            .child(div().flex_1().min_w_0().child(input.clone()))
             .when(has_text, |view| {
                 view.child(
                     div()
@@ -303,42 +299,55 @@ fn svg_search(colors: Theme) -> gpui::Svg {
     icon("Search01Icon", 16., colors.muted_foreground)
 }
 
-/// A sidebar list row (`rounded-lg px-3 py-2 text-sm`), selected rows on the accent. Folder
-/// rows mute their text until selected or hovered.
+pub fn list_rows() -> gpui::Div {
+    div().px_2().py_2().flex().flex_col().gap(px(2.))
+}
+
 pub fn list_row(
     id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
     selected: bool,
-    muted: bool,
+    two_lines: bool,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
-    // Callers name the row with `aria_label`.
+    super::nav_item(id, selected, colors)
+        .a11y_row(label, selected)
+        .when(two_lines, |row| row.h_auto().py_1().rounded(radius::MD))
+}
+
+pub fn row_label(
+    title: impl Into<SharedString>,
+    detail: Option<SharedString>,
+    colors: Theme,
+) -> gpui::Div {
     div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_selected(selected)
-        .w_full()
-        .px_3()
-        .py_2()
-        .rounded(radius::LG)
-        .text_sm()
-        .line_height(px(20.))
-        .cursor_pointer()
-        .map(|row| {
-            if selected {
-                row.bg(colors.accent)
-            } else if muted {
-                row.text_color(colors.muted_foreground).hover(|style| {
-                    style
-                        .bg(colors.accent.opacity(0.5))
-                        .text_color(colors.foreground)
-                })
-            } else {
-                row.hover(|style| style.bg(colors.accent.opacity(0.5)))
-            }
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title.into()))
+        .when_some(detail, |label, detail| {
+            label.child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .text_color(colors.muted_foreground)
+                    .child(detail),
+            )
         })
 }
 
-/// The empty state of a sidebar list: a 32px muted icon over a short message.
+pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div {
+    div()
+        .px_2()
+        .pt_1()
+        .pb_1()
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
+        .child(title.into())
+}
+
 pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme) -> gpui::Div {
     div()
         .px_3()
@@ -358,31 +367,6 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
         )
 }
 
-/// Shipping's `AppFloatingPanel` inside its chrome ring.
-pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .shadow_lg()
-}
-
-pub fn floating_menu_body(colors: Theme) -> gpui::Div {
-    div()
-        .p(px(6.))
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_panel)
-        .text_color(colors.popover_foreground)
-        .flex()
-        .flex_col()
-}
-
-/// A `DropdownMenuItem`; destructive items are red, disabled ones dimmed and inert.
 pub fn menu_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -402,7 +386,7 @@ pub fn menu_item(
         .a11y_disabled(disabled)
         .h(px(32.))
         .px_3()
-        .rounded(radius::FULL)
+        .rounded(floating::inner_radius(floating::MENU_PADDING))
         .flex()
         .items_center()
         .text_sm()
@@ -416,7 +400,6 @@ pub fn menu_item(
         .child(label)
 }
 
-/// The right-click menu, in the style of the timeline's note menu.
 pub fn context_menu(colors: Theme) -> gpui::Div {
     div()
         .w(px(224.))
@@ -447,12 +430,95 @@ pub fn context_item(
         .child(label)
 }
 
-/// Closes whichever dropdown the view has open.
+pub use crate::platform::context_menu::MenuItem;
+
+pub fn native_context_menu<T: 'static>(
+    position: gpui::Point<gpui::Pixels>,
+    items: &[MenuItem],
+    window: &Window,
+    cx: &mut Context<T>,
+    on_select: impl FnOnce(&mut T, usize, &mut Window, &mut Context<T>) + 'static,
+) -> bool {
+    let factor = crate::zoom::factor(cx);
+    let Some(chosen) =
+        crate::platform::context_menu::show(window, position.map(|value| value * factor), items)
+    else {
+        return false;
+    };
+    cx.spawn_in(window, async move |this, cx| {
+        if let Ok(Some(row)) = chosen.await {
+            let _ = this.update_in(cx, |this, window, cx| on_select(this, row, window, cx));
+        }
+    })
+    .detach();
+    true
+}
+
+pub fn drawn_context_menu(
+    id: &'static str,
+    position: gpui::Point<gpui::Pixels>,
+    items: impl IntoIterator<Item = MenuItem>,
+    colors: Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
+    on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let on_select = std::rc::Rc::new(on_select);
+    gpui::deferred(
+        gpui::anchored().position(position).snap_to_window().child(
+            div()
+                .id(id)
+                .role(gpui::Role::Menu)
+                .w(px(224.))
+                .p_1()
+                .rounded(radius::LG)
+                .bg(colors.card)
+                .border_1()
+                .border_color(colors.border)
+                .shadow_lg()
+                .text_color(colors.popover_foreground)
+                .occlude()
+                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
+                .children(items.into_iter().enumerate().map(|(index, item)| {
+                    let on_select = on_select.clone();
+                    div()
+                        .when(item.separator, |row| {
+                            row.child(div().my_1().h(px(1.)).bg(colors.border))
+                        })
+                        .child(
+                            div()
+                                .id(index)
+                                .a11y_menu_item(item.label.clone())
+                                .a11y_disabled(item.disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .map(|row| {
+                                    if item.disabled {
+                                        row.opacity(0.5)
+                                    } else {
+                                        row.cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                on_select(&index, window, cx)
+                                            })
+                                    }
+                                })
+                                .child(item.label),
+                        )
+                })),
+        ),
+    )
+    .with_priority(1)
+}
+
 pub trait MenuOwner {
     fn close_menu(&mut self);
 }
 
-/// A dropdown aligned under its trigger's right edge (`align="end"`).
 pub fn dropdown<T: MenuOwner + 'static>(
     corner: gpui::Anchor,
     menu: gpui::Div,
@@ -477,7 +543,6 @@ pub fn dropdown<T: MenuOwner + 'static>(
         .into_any_element()
 }
 
-/// A popover opening under its 28px trigger's left edge (`align="start" sideOffset={6}`).
 pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>) -> AnyElement {
     div()
         .absolute()
@@ -487,7 +552,6 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
             gpui::anchored().snap_to_window().child(
                 div()
                     .id("popover")
-                    // Radix popovers are `role="dialog"`; the content names itself.
                     .role(gpui::Role::Dialog)
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -501,7 +565,6 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
         .into_any_element()
 }
 
-/// A window-wide dimmed backdrop centering `content`.
 pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     gpui::deferred(
         gpui::anchored()
@@ -523,8 +586,6 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
-/// Shipping's `GlassDialogContent`; native views cannot blur what is behind them. Callers
-/// name it with its title (`a11y_dialog`).
 pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
     div()
         .id("glass-dialog")
@@ -548,7 +609,6 @@ pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
         .occlude()
 }
 
-/// The glass dialog's footer buttons: cancel, or a filled (destructive) confirm.
 pub fn dialog_button(
     id: &'static str,
     label: &'static str,
@@ -588,7 +648,6 @@ pub fn dialog_button(
     }
 }
 
-/// `ResourceShareButton`'s trigger.
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
     let share = crate::i18n::t_resolved("Share", cx);
     div()
@@ -648,7 +707,6 @@ mod tests {
             Glyph::folder(r#"{"type":"other"}"#),
             Glyph::folder_default()
         );
-        // An explicit but invalid icon falls back like `normalizeTemplateIcon`.
         assert_eq!(
             Glyph::folder(r##"{"type":"icon","value":"nope","color":"#000000"}"##),
             Glyph::template_default()

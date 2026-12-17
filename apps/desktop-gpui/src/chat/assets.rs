@@ -1,5 +1,3 @@
-//! Hugeicons used by chat, generated like `scripts/export-icons.mjs` and checked in.
-
 pub const ICONS: &[(&str, &[u8])] = &[
     (
         "AlertCircleIcon",
@@ -44,6 +42,7 @@ pub const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/MessageCircleIcon.svg"),
     ),
     ("Mic01Icon", include_bytes!("icons/Mic01Icon.svg")),
+    ("MicLevelIcon", include_bytes!("icons/MicLevelIcon.svg")),
     (
         "PictureInPictureIcon",
         include_bytes!("icons/PictureInPictureIcon.svg"),

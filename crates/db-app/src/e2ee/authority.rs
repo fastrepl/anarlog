@@ -75,7 +75,6 @@ pub async fn configure_e2ee_cloud_authority(
     .execute(&mut *tx)
     .await?;
     if previous.is_none() {
-        // Freeze unsent legacy snapshots before any cloud history can retire them.
         sqlx::query("INSERT INTO e2ee_cloud_outbox
                     SELECT local.workspace_id, local.record_id, local.table_name, local.row_id, local.payload_hash, local.payload, witness.payload_hash, witness.payload
                     FROM e2ee_witness_pending AS pending JOIN e2ee_local_state_resolved AS local
@@ -280,7 +279,6 @@ pub async fn pending_e2ee_cloud_batch(
         else {
             break;
         };
-        // Pack whole rows up to the tighter multi-row cap so we preserve dependency order without inflating CAS batches.
         if selected_ids.len() + group.len() > MAX_CLOUD_BATCH_PACKED_EVENTS
             || total_bytes.saturating_add(group_bytes) > MAX_CLOUD_BATCH_PACKED_BYTES
         {
@@ -314,7 +312,6 @@ pub async fn pending_e2ee_cloud_batch(
     Ok(Some(batch))
 }
 
-/// Only a confirmed CAS rejection may abandon an in-flight identity without a receipt.
 pub async fn reject_e2ee_cloud_batch(
     pool: &SqlitePool,
     workspace_id: &str,
@@ -335,7 +332,6 @@ pub async fn acknowledge_e2ee_cloud_batch(
 ) -> E2eeReplicaResult<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     for event in &batch.events {
-        // A newer edit may already have replaced the acknowledged snapshot.
         sqlx::query("DELETE FROM e2ee_cloud_outbox WHERE workspace_id = ? AND record_id = ? AND payload_hash = ?")
             .bind(workspace_id).bind(&event.record_id).bind(&event.payload_hash).execute(&mut *tx).await?;
     }

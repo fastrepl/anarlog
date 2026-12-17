@@ -332,8 +332,6 @@ pub async fn export_markdown(
     }
     let existing = proxy.get(format!("/drive/v3/files/{}?supportsAllDrives=true&fields=id,parents,appProperties,mimeType,trashed", req.file_id))?.timeout(std::time::Duration::from_secs(30)).send().await?;
     if existing.status() == StatusCode::NOT_FOUND && req.format == DriveExportFormat::Markdown {
-        // The client persists this generated ID before creating the file. A lost
-        // response can therefore be retried without creating a second file.
         let created = proxy.post("/drive/v3/files?supportsAllDrives=true", serde_json::to_vec(&json!({
             "id": req.file_id, "name": req.filename, "mimeType": "text/markdown", "parents": [req.folder_id],
             "appProperties": { "anarlog_meeting_id": req.meeting_id }
@@ -588,7 +586,6 @@ mod tests {
             .and(body_json(json!({"name":"회의", "mimeType":"application/vnd.google-apps.document", "parents":["folder"], "appProperties":{"anarlog_meeting_id":"meeting-1"}})))
             .respond_with(move |_: &wiremock::Request| {
                 created.store(true, Ordering::SeqCst);
-                // Simulate creation succeeding but the response being lost.
                 ResponseTemplate::new(502)
             }).expect(1).mount(&server).await;
         Mock::given(method("GET")).and(path("/proxy/drive/v3/files/doc"))

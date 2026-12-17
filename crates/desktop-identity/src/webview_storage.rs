@@ -1,9 +1,3 @@
-//! The shipping app keeps some state only in its web view's localStorage, which the native app
-//! cannot read. The bridge release mirrors those entries, verbatim, to `<base>/webview-storage.json`
-//! whenever they change and at startup; the native app imports them when it launches in their
-//! place. Each write is a new snapshot `id`, so the importer can tell a newer mirror (written after
-//! a rollback to the shipping app) from one it already merged.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,22 +9,15 @@ use crate::Locations;
 
 pub const FILENAME: &str = "webview-storage.json";
 
-/// `cloud-api/client.ts`: pending snapshot uploads and deletes, `{"upserts":[],"deletes":[]}`.
 pub const CLOUD_API_PENDING: &str = "anarlog.cloud-api-pending.v1.";
-/// `cloud-api/client.ts`: `"complete"` once the first upload of every meeting finished.
 pub const CLOUD_API_BACKFILL: &str = "anarlog.cloud-api-backfill.v1.";
-/// `cloud-api/lifecycle.tsx`: the last seen revision of each session, `[[id, revision], ...]`.
 pub const CLOUD_API_REVISIONS: &str = "anarlog.cloud-api-revisions.v1.";
-/// `auth/billing.tsx`: each trial dialog shown once per account, `"1"`.
 pub const TRIAL_STARTED_SEEN: &str = "anarlog:trial_started_seen:";
 pub const TRIAL_ENDED_SEEN: &str = "anarlog:trial_ended_seen:";
 pub const TRIAL_PAYMENT_REMINDER_SEEN: &str = "anarlog:trial_payment_reminder_seen:";
-/// `auth/cloudsync-progress.ts`: the initial sync's completion notice was shown, `"1"`.
 pub const CLOUDSYNC_INITIAL_SYNC_COMPLETED: &str = "anarlog:cloudsync_initial_sync_completed:";
-/// `shared/zoom.ts`: the UI zoom factor.
 pub const ZOOM_FACTOR: &str = "anarlog-zoom-factor";
 
-/// Every key mirrored, by prefix: only state the native app has a place for.
 const MIRRORED: &[&str] = &[
     CLOUD_API_PENDING,
     CLOUD_API_BACKFILL,
@@ -49,7 +36,6 @@ pub struct WebviewStorage {
     path: PathBuf,
 }
 
-/// One mirror of the web view's entries.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub id: String,
@@ -61,7 +47,6 @@ impl Snapshot {
         self.entries.get(key).map(String::as_str)
     }
 
-    /// The entries under `prefix`, keyed by the rest of the key (an account id, for most).
     pub fn with_prefix<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
         self.entries
             .iter()
@@ -82,8 +67,6 @@ impl WebviewStorage {
         &self.path
     }
 
-    /// Replaces the mirror with the mirrored keys among `entries` (the web view's whole
-    /// localStorage) under a new snapshot id.
     pub fn write(
         &self,
         entries: impl IntoIterator<Item = (String, String)>,
@@ -98,7 +81,6 @@ impl WebviewStorage {
         anlg_storage::fs::atomic_write(&self.path, &content.to_string())
     }
 
-    /// The last mirror; `None` when the shipping app never wrote one.
     pub fn read(&self) -> std::io::Result<Option<Snapshot>> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -126,7 +108,6 @@ fn is_mirrored(key: &str) -> bool {
     MIRRORED.iter().any(|prefix| key.starts_with(prefix))
 }
 
-/// Unique across writes and launches; only ever compared for equality.
 fn next_id() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -21,6 +21,7 @@ use diarize::apply_local_diarization;
 use progressive::run_progressive_batch_session;
 pub use simple::{AppleSpeechEngine, SoniqoEngine};
 use simple::{run_apple_speech_batch, run_direct_batch_for_adapter_kind, run_soniqo_batch};
+pub use upload::remove_derived_recovery_audio;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, strum::Display, strum::EnumString)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -577,7 +578,7 @@ mod tests {
             }
         });
 
-        let app = axum::Router::new().fallback(move || {
+        let app = axum::Router::new().fallback(move |_audio: axum::body::Bytes| {
             let body = deepgram_body.clone();
             async move { axum::Json(body) }
         });

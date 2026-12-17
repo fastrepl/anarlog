@@ -1,5 +1,3 @@
-//! `OrganizationDetailsColumn` from shipping's `contacts/organization-details.tsx`.
-
 use gpui::{
     AnyElement, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px, svg,
 };
@@ -266,7 +264,6 @@ impl Contacts {
                                                                 .gap_2()
                                                                 .when(!email.is_empty(), |view| {
                                                                     view.child(
-                                                                        // A plain ghost button keeps the foreground icon colour.
                                                                         div()
                                                                             .id(SharedString::from(format!("email-{}", human.id)))
                                                                             .a11y_link(format!("Email {}", human.name))

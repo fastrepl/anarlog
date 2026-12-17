@@ -1,17 +1,11 @@
-//! Device-owner authentication for the app lock, like the `local-auth` plugin: Touch ID or
-//! the account password through LocalAuthentication on macOS. The host installs
-//! [`NativeDeviceAuth`]; without it authentication is unavailable.
-
 use std::sync::Arc;
 
 use futures::channel::oneshot;
 
-/// `DEVICE_AUTH_REASON` in `lock/auth.ts`.
 pub const CHANGE_LOCK_SETTINGS: &str = "change lock settings";
 
 pub trait DeviceAuth: Send + Sync {
     fn available(&self) -> bool;
-    /// Resolves `true` only when the device owner authenticated.
     fn authenticate(&self, reason: &str) -> oneshot::Receiver<bool>;
 }
 
@@ -50,7 +44,6 @@ mod macos {
         runtime::{AnyObject, Bool},
     };
 
-    /// `LAPolicyDeviceOwnerAuthentication`: biometrics, a watch, or the account password.
     const DEVICE_OWNER: isize = 2;
 
     pub fn context() -> Option<Retained<AnyObject>> {
@@ -105,7 +98,6 @@ impl DeviceAuth for NativeDeviceAuth {
             };
             match macos::context() {
                 Some(context) if macos::can_evaluate(&context) => {
-                    // The context must outlive the evaluation; the reply block keeps it.
                     let keep = context.clone();
                     macos::evaluate(&context, reason.trim(), move |success| {
                         let _ = &keep;

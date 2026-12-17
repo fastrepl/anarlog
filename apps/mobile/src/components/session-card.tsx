@@ -101,7 +101,6 @@ export function SessionCard({
     <View
       onLayout={({ nativeEvent }) => {
         const nextWidth = nativeEvent.layout.width;
-        // Native MenuView measures its trigger on mount, so wait for this width.
         setWidth((current) => (current === nextWidth ? current : nextWidth));
       }}
       style={styles.row}

@@ -1228,9 +1228,6 @@ async fn shutdown_state_machine_preserves_sigterm_across_sigusr1_handover() {
     let permit = gate.try_acquire().unwrap();
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 
-    // Queue SIGUSR1 (plus a duplicate SIGUSR1) immediately followed by SIGTERM
-    // before the shutdown loop starts so any drop/re-register handover window
-    // would lose the ForceStop and hang indefinitely.
     tx.send(ShutdownSignal::Drain).unwrap();
     tx.send(ShutdownSignal::Drain).unwrap();
     tx.send(ShutdownSignal::ForceStop).unwrap();
@@ -1249,7 +1246,6 @@ async fn shutdown_state_machine_preserves_sigterm_across_sigusr1_handover() {
     assert!(gate.is_draining());
     drop(permit);
 
-    // Verify ForceStop exits early as soon as active sessions drain before timeout.
     let gate = anlg_transcribe_proxy::SessionGate::new();
     let permit = gate.try_acquire().unwrap();
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1308,8 +1304,6 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     let token = token_with_entitlements(&[]);
     gate.begin_drain();
 
-    // New SSE completion requests are rejected with 503 + fly-replay during drain,
-    // whether signaled by Accept: text/event-stream or JSON `"stream": true`.
     let sse_rejected = app
         .clone()
         .oneshot(
@@ -1352,8 +1346,6 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     assert_eq!(stream_flag_rejected.headers()[header::RETRY_AFTER], "2");
     assert_eq!(gate.active(), 0);
 
-    // Residual plain non-streaming HTTP requests are not rejected by the SSE
-    // drain guard so plain HTTP continuity during drain still passes.
     let plain_response = app
         .oneshot(
             Request::post("/llm/chat/completions")
@@ -1367,9 +1359,6 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     assert_eq!(plain_response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(gate.active(), 0);
 
-    // An active streaming completion opened with JSON `"stream": true` (without
-    // an SSE Accept header) before drain holds its SessionGate permit until
-    // the final chunk is consumed and forwards the full request body intact.
     let active_gate = anlg_transcribe_proxy::SessionGate::new();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<&'static str, std::io::Error>>(2);
     let rx = Arc::new(std::sync::Mutex::new(Some(rx)));
@@ -1432,13 +1421,6 @@ async fn sync_live_session_gate_adapter_shares_api_session_gate() {
         .unwrap();
 }
 
-// tracing-core caches each callsite's interest process-wide, and while only one
-// dispatcher is registered it takes that interest from whichever thread registers
-// the callsite first. A parallel test without a subscriber can then switch off the
-// shared request span and events this capture needs (tokio-rs/tracing#3611).
-// Keeping a second dispatcher registered makes tracing-core combine every
-// registered dispatcher instead; the rebuild covers a callsite registered while
-// the second one was arriving.
 fn with_sentry_tracing<R>(f: impl FnOnce() -> R) -> R {
     use tracing_subscriber::prelude::*;
 

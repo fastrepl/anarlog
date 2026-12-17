@@ -1,9 +1,3 @@
-//! Agglomerative clustering of speaker embeddings, following the
-//! centroid-linkage recipe used by pyannote.audio 3.1: embeddings are
-//! unit-normalised so euclidean distance is a monotone function of cosine
-//! distance, the dendrogram is cut at a fixed threshold, and clusters smaller
-//! than `min_cluster_size` are absorbed by the nearest large cluster.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SpeakerBounds {
     pub num_speakers: Option<usize>,
@@ -64,8 +58,6 @@ pub fn cosine_distance(left: &[f32], right: &[f32]) -> f32 {
     (1.0 - dot / norm).clamp(0.0, 2.0)
 }
 
-/// Centroid-linkage dendrogram over unit-normalised embeddings. Returns the
-/// `n - 1` merges in the order they happened.
 pub fn linkage(embeddings: &[Vec<f32>]) -> Vec<Merge> {
     let n = embeddings.len();
     if n < 2 {
@@ -152,8 +144,6 @@ pub fn linkage(embeddings: &[Vec<f32>]) -> Vec<Merge> {
     merges
 }
 
-/// Labels after applying the first `merge_count` merges, compacted to
-/// `0..k` in order of first appearance.
 pub fn cut(item_count: usize, merges: &[Merge], merge_count: usize) -> Vec<usize> {
     let mut parent: Vec<usize> = (0..item_count).collect();
     fn find(parent: &mut [usize], mut index: usize) -> usize {
@@ -235,9 +225,6 @@ fn large_cluster_count(labels: &[usize], min_cluster_size: usize) -> usize {
         .count()
 }
 
-/// Clusters `embeddings` and returns one label per embedding. Small clusters
-/// are absorbed by the nearest large one so the label count reflects the
-/// number of speakers actually supported by evidence.
 pub fn cluster(
     embeddings: &[Vec<f32>],
     threshold: f32,
@@ -261,9 +248,6 @@ pub fn cluster(
     let mut chosen = threshold_cut;
     let mut count = count_at(chosen);
     if count < min_clusters || count > max_clusters {
-        // The threshold cut violates the speaker bounds: take the cut whose
-        // large-cluster count is closest to the bounds, preferring the one
-        // nearest the threshold when several tie.
         let target = count.clamp(min_clusters, max_clusters);
         chosen = (0..=merges.len())
             .min_by_key(|merge_count| {

@@ -1,5 +1,3 @@
-//! Secure-store keys of an account's E2EE secrets, all in the [`SECRET_SCOPE`] scope.
-
 pub const SECRET_SCOPE: &str = "e2ee";
 
 pub fn canonical_account_user_id(account_user_id: &str) -> Result<String, String> {
@@ -8,18 +6,15 @@ pub fn canonical_account_user_id(account_user_id: &str) -> Result<String, String
         .map_err(|_| "E2EE account ID is invalid".to_string())
 }
 
-/// The recovery key this device uses for the account.
 pub fn recovery_key_name(account_user_id: &str) -> Result<String, String> {
     let account_user_id = canonical_account_user_id(account_user_id)?;
     Ok(format!("account:{account_user_id}:recovery-v1"))
 }
 
-/// A recovery key created but not yet claimed on the server.
 pub fn pending_recovery_key_name(account_user_id: &str) -> Result<String, String> {
     Ok(format!("{}:pending", recovery_key_name(account_user_id)?))
 }
 
-/// This device's key for receiving the recovery key from another device.
 pub fn device_key_name(account_user_id: &str) -> Result<String, String> {
     let account_user_id = canonical_account_user_id(account_user_id)?;
     Ok(format!("account:{account_user_id}:device-enrollment-v1"))

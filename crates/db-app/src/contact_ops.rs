@@ -47,8 +47,6 @@ pub fn human_additional_emails_from_metadata(metadata_json: &str) -> Vec<String>
         .unwrap_or_default()
 }
 
-/// Trimmed, no empties, deduped case-insensitively (first spelling wins),
-/// never equal to the primary (case-insensitive), order preserved.
 pub fn normalize_additional_emails(
     primary_email: &str,
     emails: impl IntoIterator<Item = String>,
@@ -455,8 +453,6 @@ pub async fn update_merged_human(
     Ok(result.rows_affected())
 }
 
-/// `additional_emails_json`: `Some` sets `$.additionalEmails` to that JSON
-/// array, `None` removes the key. Other metadata keys are preserved.
 pub async fn update_human_additional_emails(
     conn: &mut SqliteConnection,
     additional_emails_json: Option<&str>,

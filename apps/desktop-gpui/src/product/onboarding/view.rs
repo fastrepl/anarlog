@@ -1,10 +1,7 @@
-//! `OnboardingScreenContent` (`onboarding/index.tsx`): the step flow and what each step does.
-//! `sections` renders the screen.
-
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
-use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Window};
+use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::{
     Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
@@ -15,7 +12,6 @@ use crate::{
     contracts::ProductEvent,
     product::{
         cloud::{AutoTrialHold, CloudServices, hold_auto_trial},
-        local::{PERMISSION_ALLOWED, PERMISSION_NOT_REQUIRED},
         services::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
@@ -24,12 +20,13 @@ use crate::{
 };
 
 mod sections;
+#[cfg(test)]
+mod tests;
 
 const SCROLL_DELAY: Duration = Duration::from_millis(70);
+const PERMISSION_POLL: Duration = Duration::from_secs(1);
 const SPEECH_POLL: Duration = Duration::from_secs(1);
 
-/// Everything the sections render. Live onboarding fills it from the product services; a
-/// [`OnboardingPreview`] supplies it directly.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub microphone: Access,
@@ -43,10 +40,8 @@ pub struct State {
     pub switching_account: bool,
     pub switch_failed: bool,
     pub trial: Option<TrialPhase>,
-    /// `None` where Apple Speech or Apple Intelligence can't run, or managed settings choose.
     pub on_device: Option<OnDevice>,
     pub enabled_calendars: usize,
-    /// The calendars connected accounts discovered, which start out disabled.
     pub calendars: Vec<CalendarRow>,
     pub google_connected: bool,
     pub outlook_connected: bool,
@@ -59,8 +54,6 @@ pub struct State {
     pub muted: bool,
 }
 
-/// Seeded onboarding for headless captures and tests. While this global is set, onboarding
-/// renders it and never touches permissions, accounts, storage or audio.
 #[derive(Clone, Default)]
 pub struct OnboardingPreview {
     pub step: Option<Step>,
@@ -75,7 +68,8 @@ pub struct OnboardingView {
     runtime: RuntimeHandle,
     steps: &'static [Step],
     current: Step,
-    permissions_continued: bool,
+    permission_refresh: Option<Task<()>>,
+    permission_request: Option<Task<()>>,
     state: State,
     live: bool,
     account_id: Option<Arc<str>>,
@@ -83,8 +77,6 @@ pub struct OnboardingView {
     kept_personal: bool,
     trial_generation: u64,
     trial_hold: Option<AutoTrialHold>,
-    /// Grants asked for this session. The native check cannot tell "never asked" from
-    /// "denied", so a refused request is what marks a grant denied.
     requested: HashSet<Permission>,
     imports_open: bool,
     import_menu: bool,
@@ -112,7 +104,8 @@ impl OnboardingView {
             runtime,
             steps,
             current: steps[0],
-            permissions_continued: false,
+            permission_refresh: None,
+            permission_request: None,
             state: State::default(),
             live,
             account_id: None,
@@ -133,9 +126,6 @@ impl OnboardingView {
             this.bgm = Some(Bgm::play());
             this._subscriptions
                 .push(cx.observe_window_activation(window, |this, window, cx| {
-                    // Grants are made in System Settings while the app is in the background.
-                    // The native check opens capture devices, so only the steps showing grants
-                    // re-check instead of polling like shipping.
                     if window.is_window_active()
                         && matches!(this.current, Step::Permissions | Step::Calendar)
                     {
@@ -253,6 +243,11 @@ impl OnboardingView {
     fn go_to(&mut self, step: Step, cx: &mut Context<Self>) {
         if self.current != step {
             self.trial_generation += 1;
+            if self.current == Step::Permissions {
+                self.permission_refresh = None;
+                self.permission_request = None;
+                self.state.pending = None;
+            }
         }
         self.current = step;
         self.sync_trial_hold(cx);
@@ -260,7 +255,6 @@ impl OnboardingView {
             Self::track_step_event("onboarding_step_viewed", step);
         }
         self.after_change(cx);
-        // Bring the new section to the top once its content has laid out.
         let index = self
             .steps
             .iter()
@@ -278,20 +272,17 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// Steps that move on by themselves: granted permissions and a signed-in account.
     fn after_change(&mut self, cx: &mut Context<Self>) {
         if !self.live {
             return;
         }
         if self.current == Step::Permissions
-            && !self.permissions_continued
             && permissions_complete(
                 self.state.microphone,
                 self.state.system_audio,
                 self.state.accessibility,
             )
         {
-            self.permissions_continued = true;
             self.advance(cx);
             return;
         }
@@ -330,9 +321,6 @@ impl OnboardingView {
         .detach();
     }
 
-    /// Waits for Apple Speech's language model, then saves the on-device choice and moves on
-    /// like Skip, since no account is involved. Signing in meanwhile cancels it, so the
-    /// account's hosted models aren't overwritten.
     pub(super) fn use_on_device(&mut self, cx: &mut Context<Self>) {
         if !self.live
             || !matches!(
@@ -345,7 +333,6 @@ impl OnboardingView {
         self.state.on_device = Some(OnDevice::Preparing(None));
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            // Auth publishes a sign-in before the view's identity watcher catches up.
             let signed_in = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 let signed_in = this.update(cx, |this, cx| {
                     let signed_in = this.state.signed_in || this.account().is_some();
@@ -374,7 +361,6 @@ impl OnboardingView {
                         };
                         match super::use_on_device(&runtime, account).await {
                             Ok(true) => break Ok(()),
-                            // Signing in while this waited wins: the account's models apply.
                             Ok(false) => {
                                 signed_in(&this, cx);
                                 return;
@@ -427,14 +413,15 @@ impl OnboardingView {
     }
 
     fn refresh_permissions(&mut self, cx: &mut Context<Self>) {
-        if !self.live || !cfg!(target_os = "macos") {
+        if !self.live || !self.steps.contains(&Step::Permissions) {
             return;
         }
         let load = self.services.load(Surface::Permissions, self.request());
-        cx.spawn(async move |this, cx| {
+        self.permission_refresh = Some(cx.spawn(async move |this, cx| {
             let result = load.await;
-            let _ = this.update(cx, |this, cx| match result {
+            let poll = this.update(cx, |this, cx| match result {
                 Ok(panel) => {
+                    let mut changed = false;
                     for row in panel.rows.iter() {
                         let Some(permission) = [
                             Permission::Microphone,
@@ -446,18 +433,18 @@ impl OnboardingView {
                         .find(|permission| permission.id() == &*row.id) else {
                             continue;
                         };
-                        let access = if [PERMISSION_ALLOWED, PERMISSION_NOT_REQUIRED]
-                            .contains(&&*row.detail)
-                        {
-                            Access::Authorized
-                        } else if this.requested.contains(&permission) {
-                            Access::Denied
-                        } else {
-                            Access::NeverRequested
-                        };
-                        let prev = *this.access_mut(permission);
-                        *this.access_mut(permission) = access;
-                        if prev != access && this.requested.contains(&permission) {
+                        let requested = this.requested.contains(&permission);
+                        let access = permission.access(&row.detail, requested);
+                        if this.state.pending == Some(permission) && access != Access::Authorized {
+                            continue;
+                        }
+                        let current = this.access_mut(permission);
+                        if *current == access {
+                            continue;
+                        }
+                        *current = access;
+                        changed = true;
+                        if requested {
                             crate::telemetry::track(
                                 "permission_resolved",
                                 &[
@@ -468,13 +455,23 @@ impl OnboardingView {
                             );
                         }
                     }
-                    this.after_change(cx);
-                    cx.notify();
+                    if changed {
+                        this.after_change(cx);
+                        cx.notify();
+                    }
+                    this.current == Step::Permissions
                 }
-                Err(error) => this.fail(error, cx),
+                Err(ServiceError::Busy) if this.current == Step::Permissions => true,
+                Err(error) => {
+                    this.fail(error, cx);
+                    false
+                }
             });
-        })
-        .detach();
+            if poll.unwrap_or(false) {
+                cx.background_executor().timer(PERMISSION_POLL).await;
+                let _ = this.update(cx, |this, cx| this.refresh_permissions(cx));
+            }
+        }));
     }
 
     fn access_mut(&mut self, permission: Permission) -> &mut Access {
@@ -488,10 +485,14 @@ impl OnboardingView {
 
     fn act_on_permission(&mut self, permission: Permission, cx: &mut Context<Self>) {
         let access = *self.access_mut(permission);
-        if !self.live || self.state.pending.is_some() || access == Access::Authorized {
+        if !self.live
+            || self.current != Step::Permissions
+            || self.state.pending.is_some()
+            || access == Access::Authorized
+        {
             return;
         }
-        let action = match permission_action(permission, access, cfg!(target_os = "macos")) {
+        let action = match permission_action(access, self.steps.contains(&Step::Permissions)) {
             PermissionAction::Request => Action::RequestPermission,
             PermissionAction::OpenSettings => Action::OpenPermissionSettings,
         };
@@ -513,29 +514,45 @@ impl OnboardingView {
         );
         self.requested.insert(permission);
         self.state.pending = Some(permission);
+        self.run_permission_action(permission, action, cx);
+        cx.notify();
+    }
+
+    fn run_permission_action(
+        &mut self,
+        permission: Permission,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
         let job = self.perform(
             Surface::Permissions,
             action.clone(),
             Some(permission.id()),
             &[],
         );
-        cx.spawn(async move |this, cx| {
+        self.permission_request = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
-                this.state.pending = None;
-                // A refused request is reported as an error; only a failure to open
-                // System Settings is unexpected.
-                if let Err(error) = result
-                    && action == Action::OpenPermissionSettings
-                {
+                if let Err(error) = result {
+                    if action == Action::RequestPermission {
+                        if !matches!(error, ServiceError::Failed(_)) {
+                            this.requested.remove(&permission);
+                        } else if permission == Permission::Accessibility {
+                            this.run_permission_action(
+                                permission,
+                                Action::OpenPermissionSettings,
+                                cx,
+                            );
+                            return;
+                        }
+                    }
                     this.fail(error, cx);
                 }
+                this.state.pending = None;
                 this.refresh_permissions(cx);
                 cx.notify();
             });
-        })
-        .detach();
-        cx.notify();
+        }));
     }
 
     fn watch_identity(&mut self, cx: &mut Context<Self>) {
@@ -611,8 +628,6 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// `useTrialFlow`: report the account's plan, offer work-email switching for new
-    /// personal-email accounts, or start its trial, then continue.
     fn start_trial(&mut self, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.clone() else {
             return;
@@ -849,7 +864,6 @@ impl OnboardingView {
         .detach();
     }
 
-    /// `CalendarSelection`'s toggle, as in the calendar sidebar.
     pub(super) fn toggle_calendar(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         if !self.live {
             return;
@@ -1026,7 +1040,6 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// `finishOnboarding`: stop the music, mark onboarding done with the welcome note, open it.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if !self.live || self.state.finishing {
             return;

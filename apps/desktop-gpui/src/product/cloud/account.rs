@@ -20,8 +20,6 @@ use crate::product::{
     },
 };
 
-/// Holds automatic background trial starts while onboarding's Login step is active so a new
-/// personal-email account can choose whether to switch to a work email first.
 pub struct AutoTrialHold {
     _private: (),
 }
@@ -53,7 +51,6 @@ pub struct TrialCheck {
 }
 
 impl CloudServices {
-    /// The signed-in account with its plan, workspace seats, trial offer and synced devices.
     pub fn account(&self) -> BoxFuture<'static, Result<Account>> {
         let this = self.clone();
         Box::pin(async move {
@@ -79,7 +76,6 @@ impl Core {
         };
         let lease = self.auth.lease(&id, false).await?;
         let claims = Claims::decode(lease.access_token()?).unwrap_or_default();
-        // Workspaces only add access, so an unreadable directory fails closed to none.
         let workspaces = self.workspace_seats(&lease).await.unwrap_or_default();
         let billing = claims.billing(now());
         let personal = workspaces.iter().all(|w| w.tier == WorkspaceTier::Free);
@@ -144,7 +140,6 @@ impl Core {
     }
 }
 
-/// `get_referral_summary`, as `settings/referrals.tsx` validates it.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct Referrals {
     pub enabled: bool,
@@ -154,7 +149,6 @@ pub struct Referrals {
     pub remaining: u32,
     pub months_earned: u32,
     pub invites: Vec<ReferralInvite>,
-    /// The invite link built from `code` and the web app URL.
     #[serde(skip)]
     pub link: Option<String>,
 }
@@ -175,7 +169,7 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.referrals().await })?
+                .abandonable_service(move |_| async move { this.core.referrals().await })?
                 .receive()
                 .await
         })
@@ -215,8 +209,6 @@ impl Core {
     }
 }
 
-/// Records an automatic trial attempt for `account` (`claim`) or releases it after a failure
-/// so a later refresh retries, like shipping's `startTrialOnce`.
 fn claim_trial_start(account: &str, claim: bool) -> bool {
     static ATTEMPTED: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -229,19 +221,16 @@ fn claim_trial_start(account: &str, claim: bool) -> bool {
 }
 
 impl CloudServices {
-    /// Checks the signed-in account's billing state and personal vs work-email trial offer.
     pub fn trial_check(&self) -> BoxFuture<'static, Result<TrialCheck>> {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.trial_check().await })?
+                .abandonable_service(move |_| async move { this.core.trial_check().await })?
                 .receive()
                 .await
         })
     }
 
-    /// Starts the monthly Pro trial during onboarding for the checked account and returns the
-    /// granted offer and duration.
     pub fn start_onboarding_trial(
         &self,
         expected_account_id: Arc<str>,
@@ -257,7 +246,6 @@ impl CloudServices {
         })
     }
 
-    /// Signs out of the personal-email account and opens a fresh browser sign-in (`account=switch`).
     pub fn switch_to_work_email(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
@@ -279,11 +267,13 @@ impl CloudServices {
                     }
                     this.core.sync.stop().await;
                     let paths = super::attachments::default_transfer_paths(&this.core.vault);
-                    let _ = super::shared_attachments::clear_preview_attachment_scopes(
-                        &this.core.download_control,
-                        &paths,
-                    )
-                    .await;
+                    crate::log_err!(
+                        super::shared_attachments::clear_preview_attachment_scopes(
+                            &this.core.download_control,
+                            &paths,
+                        )
+                        .await
+                    );
                     this.core.auth.sign_out().await?;
                     this.core.auth.begin_sign_in_with(true).await
                 })?
@@ -356,7 +346,6 @@ impl Core {
                 desktop_runtime::ServiceError::Failed("Invalid trial response".into())
             })?;
             if matches!(outcome, TrialStartOutcome::Started { .. }) {
-                // The trial is in the next token's claims.
                 self.auth.lease(&id, true).await?;
             }
             Ok(outcome)
@@ -386,14 +375,12 @@ impl Core {
             .await?;
         let started = response["started"] == true;
         if started {
-            // The trial is in the next token's claims.
             self.auth.lease(&id, true).await?;
         }
         Ok(started)
     }
 }
 
-/// Synced devices for the current account.
 fn devices(value: &Value, fingerprint: &str) -> Option<Devices> {
     let max = value["maxDevices"].as_u64().unwrap_or(0) as u32;
     let recorder = value["devices"]
@@ -425,8 +412,6 @@ fn devices(value: &Value, fingerprint: &str) -> Option<Devices> {
 }
 
 impl CloudServices {
-    /// Opens an Anarlog web page in the browser, like shipping's `buildWebAppUrl`: later
-    /// parameters replace earlier ones of the same name.
     pub fn open_web(
         &self,
         path: &'static str,
@@ -446,7 +431,6 @@ impl CloudServices {
             }
             url.query_pairs_mut().clear().extend_pairs(pairs);
             url.set_fragment(fragment);
-            // Shipping opens every checkout and billing-portal page with the hand-off card.
             if matches!(path, "/app/checkout" | "/app/portal" | "/app/team-checkout") {
                 core.host.hand_off(url, super::host::Handoff::Billing).await
             } else {
@@ -474,7 +458,6 @@ impl CloudServices {
         if !start {
             return;
         }
-        // Shipping's `startEligibleTrial`: one automatic monthly trial per account.
         let started = self
             .runtime
             .service({
@@ -502,7 +485,6 @@ impl CloudServices {
         }
     }
 
-    /// Loads the account and publishes it app-wide, unless the signed-in user changed meanwhile.
     pub fn publish_account(&self, cx: &mut gpui::App) {
         let this = self.clone();
         cx.spawn(async move |cx| {

@@ -475,8 +475,6 @@ pub async fn get_recurring_meeting_history(
     .await
 }
 
-/// Local-only capture metadata. Cloud/API/MCP meeting contracts do not expose
-/// filesystem paths or imported calendar bodies.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LocalMeetingExport {
     #[serde(flatten)]
@@ -487,7 +485,6 @@ pub struct LocalMeetingExport {
     pub external_provider: String,
     pub event_json: String,
     pub attachments: Vec<RecordingAttachment>,
-    /// Pending capture/recovery excludes even an older, fully final transcript.
     pub capture_pending: bool,
 }
 
@@ -778,8 +775,6 @@ fn stored_folder_path(path: String) -> Option<String> {
     (!path.trim().is_empty()).then_some(path)
 }
 
-/// Mirrors the desktop folder-path rules: returns `Some("")` for blank input
-/// and `None` for absolute paths or empty, `.`, or `..` segments.
 fn normalize_folder_path(path: &str) -> Option<String> {
     let path = path.replace('\\', "/");
     let path = path.trim();

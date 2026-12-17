@@ -3,9 +3,7 @@ import SwiftRs
 
 private final class DictationPasteProvider: NSObject, NSPasteboardItemDataProvider {
   let text: String
-  /// Called once, when an app first asks for the text.
   var didRead: (() -> Void)?
-  /// Set the moment any reader received the text.
   var provided = false
   init(text: String) { self.text = text }
   func pasteboard(
@@ -20,12 +18,9 @@ private final class DictationPasteProvider: NSObject, NSPasteboardItemDataProvid
   }
 }
 
-/// What a direct write over the selection did. Raw values cross the Rust bridge.
 private enum DirectWrite: Int {
-  /// Provably not written: nothing was sent, or the app answered with a refusal.
   case refused = 0
   case done = 1
-  /// Sent, but the app never answered; it may still land.
   case unconfirmed = 2
 }
 
@@ -44,19 +39,16 @@ private enum PasteFailure: Error {
 
 private final class DictationTarget {
   static let shared = DictationTarget()
-  /// How long a read paste may hold the clipboard when nobody reports it finished.
   static let readHold: TimeInterval = 1
   var element: AXUIElement?
   var token = ""
   var clipboardSnapshot: ClipboardSnapshot?
   var clipboardChangeCount: Int?
   var clipboardProvider: DictationPasteProvider?
-  /// Recently captured fields, newest first, so a later edit can name the one it was for.
   var recent: [(token: String, element: AXUIElement)] = []
   var pastes: [Int: PasteRecord] = [:]
   var nextPaste = 1
 
-  /// The focused element under `root`, or the Accessibility error when there is none.
   private func focused(in root: AXUIElement, timeout: Float = 1) -> (AXUIElement?, AXError) {
     AXUIElementSetMessagingTimeout(root, timeout)
     var value: CFTypeRef?
@@ -81,9 +73,6 @@ private final class DictationTarget {
     return pid
   }
 
-  /// The focused element: the system-wide answer, or the frontmost app's own when the
-  /// system-wide one isn't a text field. Capture and every later focus check use this resolver,
-  /// so a field found through its app still counts as focused afterwards.
   private func currentFocus() -> AXUIElement? {
     let system = focusedElement()
     if let system, acceptsText(system) || isSecure(system) { return system }
@@ -91,10 +80,6 @@ private final class DictationTarget {
     return focused(in: AXUIElementCreateApplication(pid), timeout: 0.5).0 ?? system
   }
 
-  /// Chromium and Electron build their tree only once an assistive app asks, and a web view can
-  /// answer before its focused field exists. `AXManualAccessibility` asks without the window
-  /// animation and placement side effects of `AXEnhancedUserInterface`. `.apiDisabled` when
-  /// Anarlog may not control this app, as with a macOS 27.3 grant limited to chosen apps.
   private func focusedWakingTree(_ pid: pid_t) -> (AXUIElement?, AXError) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.25)
@@ -131,11 +116,9 @@ private final class DictationTarget {
       && [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role as? String ?? "")
   }
 
-  /// "ok:" and the field's token, or why there is none: "access", "secure" or "none".
   func capture() -> String {
     element = nil
     let (systemFocus, error) = focused(in: AXUIElementCreateSystemWide())
-    // The API's own refusal decides, not AXIsProcessTrusted(), which macOS 27 can answer wrongly.
     if error == .apiDisabled { return "access" }
     var field = systemFocus
     if field.map({ !acceptsText($0) && !isSecure($0) }) ?? true, let pid = frontmostOtherApp() {
@@ -164,7 +147,6 @@ private final class DictationTarget {
     if token == self.token { element = nil }
   }
 
-  /// The captured field itself is still the focused text field: never whatever is focused now.
   func isFocused(_ token: String) -> Bool {
     guard let target = target(token), let focused = currentFocus() else { return false }
     return CFEqual(target, focused) && acceptsText(target)
@@ -188,7 +170,6 @@ private final class DictationTarget {
     return range
   }
 
-  /// The field around its selection, `window` UTF-16 units each side, as JSON; "" if unreadable.
   func read(_ token: String, window: Int) -> String {
     guard let element = target(token), let range = selectedRange(element) else { return "" }
     var units: [UInt16]?
@@ -210,7 +191,6 @@ private final class DictationTarget {
     var from = max(0, range.location - window)
     var to = min(length, end + window)
     if let units {
-      // Never split a surrogate pair at the window's edges.
       if from > 0, from < range.location, UTF16.isTrailSurrogate(units[from]) { from += 1 }
       if to < units.count, to > end, UTF16.isLeadSurrogate(units[to - 1]) { to -= 1 }
     }
@@ -248,7 +228,6 @@ private final class DictationTarget {
     return setSelectedText(element, text)
   }
 
-  /// Web editors can acknowledge a selected-text write without changing their document.
   private func isWebEditor(_ element: AXUIElement) -> Bool {
     var node = element
     for _ in 0..<128 {
@@ -267,9 +246,6 @@ private final class DictationTarget {
     return false
   }
 
-  /// Replaces the selection, or inserts at the caret, without touching the clipboard. Never
-  /// sent where the selected text isn't settable: macOS 27 AppKit answers success there and
-  /// changes nothing. Web editors get the paste instead.
   private func setSelectedText(_ element: AXUIElement, _ text: String) -> DirectWrite {
     guard !isWebEditor(element) else { return .refused }
     var settable = DarwinBoolean(false)
@@ -284,13 +260,10 @@ private final class DictationTarget {
     case .attributeUnsupported, .illegalArgument, .invalidUIElement, .notImplemented,
       .apiDisabled:
       return .refused
-    // A timeout or failed messaging after the request went out: a busy app still applies it.
     default: return .unconfirmed
     }
   }
 
-  /// Pastes into the captured field while it has focus; the paste's id, or -1 when no
-  /// keystroke was sent.
   func paste(_ token: String, text: String) -> Int {
     guard isFocused(token), case .success(let id) = startPaste(text, into: token) else {
       return -1
@@ -298,14 +271,11 @@ private final class DictationTarget {
     return id
   }
 
-  /// 0 while nobody read the text, 1 once something did, 2 once it can no longer be read.
   func pasteState(_ id: Int) -> Int {
     guard let record = pastes[id] else { return 2 }
     return record.provider.provided ? 1 : 0
   }
 
-  /// Withdraws a paste nobody read yet: its text can no longer reach any app. A paste read
-  /// meanwhile stays on the clipboard until it is finished.
   func revokePaste(_ id: Int) -> Int {
     guard let record = pastes[id] else { return 2 }
     if record.provider.provided { return 1 }
@@ -313,21 +283,17 @@ private final class DictationTarget {
     restoreClipboard(record.saved, expectedChangeCount: record.changeCount, retries: 2)
     let pasteboard = NSPasteboard.general
     if pasteboard.changeCount == record.changeCount {
-      // The restore could not run; withdraw the promise itself.
       pasteboard.clearContents()
     }
     return 2
   }
 
-  /// The app is done with a paste it read: the person's clipboard goes back, unless they
-  /// changed it since.
   func finishPaste(_ id: Int) {
     guard let record = pastes[id], record.provider.provided else { return }
     pastes[id] = nil
     restoreClipboard(record.saved, expectedChangeCount: record.changeCount, retries: 2)
   }
 
-  /// The app and window the captured field is in, as JSON; "" once it is gone.
   func facts(_ token: String) -> String {
     guard let element = target(token) else { return "" }
     var pid: pid_t = 0
@@ -349,8 +315,6 @@ private final class DictationTarget {
     return json(facts)
   }
 
-  /// Static text of the captured field's window in reading order, the newest `max` characters,
-  /// within a small time and node budget. Secure fields and the field itself are skipped.
   func windowText(_ token: String, max: Int) -> String {
     guard let element = target(token) else { return "" }
     var window: CFTypeRef?
@@ -398,7 +362,6 @@ private final class DictationTarget {
 
     switch setSelectedText(target, text) {
     case .done: return ""
-    // Pasting too could type the text twice.
     case .unconfirmed:
       return
         "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
@@ -408,8 +371,6 @@ private final class DictationTarget {
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     }
     switch startPaste(text, into: token) {
-    // Posted, but a macOS 27.3 grant limited to chosen apps may drop it: say so rather than
-    // claim it landed.
     case .success where keystrokesMayBeDropped:
       return
         "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
@@ -425,17 +386,12 @@ private final class DictationTarget {
     }
   }
 
-  /// From macOS 27.3 a grant can cover chosen apps without letting Anarlog post keystrokes
-  /// system-wide.
   private var keystrokesMayBeDropped: Bool {
     ProcessInfo.processInfo.isOperatingSystemAtLeast(
       OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
       && !CGPreflightPostEventAccess()
   }
 
-  /// Puts `text` on this Mac's clipboard as a promise, sends Command-V while the captured field
-  /// still has focus, and restores the person's clipboard once the read paste is finished (or
-  /// after 30 s unread), unless they changed it meanwhile.
   private func startPaste(_ text: String, into token: String) -> Result<Int, PasteFailure> {
     guard let source = CGEventSource(stateID: .combinedSessionState),
       let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
@@ -454,7 +410,6 @@ private final class DictationTarget {
     item.setDataProvider(provider, forTypes: [.string])
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-    // Never offered to the person's other devices through Universal Clipboard.
     let clearedCount = pasteboard.prepareForNewContents(with: .currentHostOnly)
     guard pasteboard.writeObjects([item]) else {
       clipboardSnapshot = saved
@@ -466,12 +421,10 @@ private final class DictationTarget {
     clipboardSnapshot = saved
     clipboardChangeCount = changeCount
     clipboardProvider = provider
-    // Reading the clipboard can take a while; the person may have moved to another field.
     guard isFocused(token) else {
       restoreClipboard(saved, expectedChangeCount: changeCount, retries: 2)
       return .failure(.focus)
     }
-    // Something was copied meanwhile: Command-V would paste that, so leave it and send nothing.
     guard pasteboard.changeCount == changeCount else {
       clipboardSnapshot = nil
       clipboardChangeCount = nil
@@ -482,12 +435,9 @@ private final class DictationTarget {
     nextPaste += 1
     pastes[id] = PasteRecord(provider: provider, saved: saved, changeCount: changeCount)
     pastes = pastes.filter { $0.key > id - 4 }
-    // An app keeps reading after its first request; restoring then moves the changeCount
-    // under it and it pastes nothing. The text stays until finishPaste, at most `readHold`.
     provider.didRead = {
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.readHold) { self.finishPaste(id) }
     }
-    // A destination may ignore Command-V and never request the promised text.
     DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
       self.restoreClipboard(saved, expectedChangeCount: changeCount, retries: 2)
     }
@@ -503,7 +453,6 @@ private final class DictationTarget {
     guard clipboardChangeCount == expectedChangeCount else { return }
     let pasteboard = NSPasteboard.general
     if pasteboard.changeCount == expectedChangeCount {
-      // The snapshot can't tell whether the original was local-only, so keep it off other devices.
       let count = pasteboard.prepareForNewContents(with: .currentHostOnly)
       if !saved.write(to: pasteboard) {
         guard pasteboard.changeCount == count else {

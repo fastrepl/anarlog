@@ -36,8 +36,6 @@ public class AnarlogSpeechTranscriberModule: Module {
       }
     }
 
-    // The job keeps its background runtime after transcribeFile returns, until
-    // the app has saved the transcript and calls finishTranscription.
     AsyncFunction("transcribeFile") {
       (uri: String, language: String, job: String) async throws -> String in
       guard #available(iOS 26.0, *) else {
@@ -86,11 +84,6 @@ final class SpeechTranscriberException: Exception {
   }
 }
 
-// Keeps on-device transcription running when the person leaves the app, under a
-// BGContinuedProcessingTask whose Live Activity shows progress and can be
-// cancelled. A cancelled or expired task stops the work; the recording stays
-// pending and transcribes again the next time the app is active.
-// All state is confined to the main queue.
 private final class ContinuedTranscription {
   static let shared = ContinuedTranscription()
 
@@ -109,8 +102,6 @@ private final class ContinuedTranscription {
         object: nil,
         queue: .main
       ) { [weak self] _ in
-        // Continued processing requests must be submitted while the app is
-        // still in the foreground.
         guard let self, !self.jobs.isEmpty else { return }
         if #available(iOS 26.0, *) { self.submit() }
       }
@@ -120,8 +111,6 @@ private final class ContinuedTranscription {
   func begin(_ job: String, cancel: @escaping () -> Void) {
     jobs[job] = (0, cancel)
     reportProgress()
-    // Submit while the app is still in the foreground. The resign-active
-    // observer can run before this job begins, and it retries a failed submit.
     if #available(iOS 26.0, *), UIApplication.shared.applicationState != .background {
       submit()
     }
@@ -187,7 +176,6 @@ private final class ContinuedTranscription {
     continuedTask = task
     task.expirationHandler = { [weak self, weak task] in
       DispatchQueue.main.async {
-        // Skip if this task already finished; later jobs belong to a newer task.
         guard let self, let task, self.continuedTask === task else { return }
         self.jobs.values.forEach { $0.cancel() }
         self.finish(success: false)

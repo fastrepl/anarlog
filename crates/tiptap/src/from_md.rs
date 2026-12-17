@@ -250,8 +250,6 @@ fn convert_marked_text(children: &[mdast::Node], mark_type: &str) -> Value {
     })
 }
 
-/// The `code` mark has `excludes: "_"` in TipTap, meaning it excludes all other marks.
-/// When `code` is present, strip all other marks to match ProseMirror's schema rules.
 fn sanitize_marks(marks: Vec<Value>) -> Vec<Value> {
     let has_code = marks
         .iter()

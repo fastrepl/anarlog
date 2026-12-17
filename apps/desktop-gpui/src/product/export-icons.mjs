@@ -1,5 +1,3 @@
-// Exports the settings and onboarding Hugeicons (the same icons shipping uses) as SVGs.
-// node apps/desktop-gpui/src/product/export-icons.mjs
 import {
   AlertCircleIcon,
   ArrowDown01Icon,
@@ -23,6 +21,7 @@ import {
   ElectricPlugsIcon,
   ExternalLinkIcon,
   Key01Icon,
+  KeyboardIcon,
   GitMergeIcon,
   GitPullRequestIcon,
   LoaderCircleIcon,
@@ -31,7 +30,6 @@ import {
   Mic01Icon,
   MoreHorizontalIcon,
   PencilEdit01Icon,
-  Plug01Icon,
   PlusIcon,
   RadioButtonIcon,
   RefreshIcon,
@@ -80,6 +78,7 @@ for (const [name, data] of Object.entries({
   ElectricPlugsIcon,
   ExternalLinkIcon,
   Key01Icon,
+  KeyboardIcon,
   GitMergeIcon,
   GitPullRequestIcon,
   LoaderCircleIcon,
@@ -88,7 +87,6 @@ for (const [name, data] of Object.entries({
   Mic01Icon,
   MoreHorizontalIcon,
   PencilEdit01Icon,
-  Plug01Icon,
   PlusIcon,
   RadioButtonIcon,
   RefreshIcon,
@@ -118,7 +116,6 @@ for (const [name, data] of Object.entries({
           .join(" ")} />`,
     )
     .join("");
-  // `weight="bold"` icons use a 2px stroke instead of the regular 1.5px.
   for (const [suffix, width] of BOLD.has(name)
     ? [
         ["", 1.5],

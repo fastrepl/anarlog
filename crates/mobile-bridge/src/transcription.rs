@@ -46,8 +46,6 @@ struct Reply {
     body: String,
 }
 
-// UniFFI owns this future, so an AbortSignal from JS drops uploads and polling
-// immediately. It does not use the database runtime or outlive a DB close.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn transcribe_provider_audio(
     request_json: String,
@@ -95,8 +93,6 @@ pub async fn transcribe_provider_audio(
         },
         Err(error) => Reply {
             status: error_status(&error),
-            // Provider errors can contain credentials, filenames, or audio
-            // content. Only the status crosses into JS and error reporting.
             body: String::new(),
         },
     };

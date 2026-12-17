@@ -1,14 +1,11 @@
-//! Settings › Integrations, below Connected apps (shipping's `settings/developers`): Cloud API &
-//! Connectors, then CLI & MCP, agent skills and webhooks under a collapsed Advanced group.
-
 use std::{sync::Arc, time::Duration};
 
-use desktop_runtime::{Result, RuntimeHandle};
+use desktop_runtime::{Result, RuntimeHandle, ServiceError};
 use futures::future::BoxFuture;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, Div, ElementId, Entity,
-    EventEmitter, Global, Render, SharedString, Stateful, Subscription, Transformation, Window,
-    div, img, percentage, prelude::*, px, rgb, svg,
+    EventEmitter, Global, Render, SharedString, Subscription, Transformation, Window, div, img,
+    percentage, prelude::*, px, rgb, svg,
 };
 use sqlx::SqlitePool;
 
@@ -19,6 +16,7 @@ use super::{
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
     application::toasts,
     product::{
@@ -26,6 +24,7 @@ use crate::{
         account_view::plan_gate,
         cloud::cloud_api::{CloudApi, CloudApiKey},
         controls,
+        sharing::SharingCloud,
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -35,7 +34,6 @@ use crate::{
 
 const GUIDE_URL: &str = "https://docs.anarlog.so/agents/overview";
 
-/// The page's local services, installed once the native services start.
 #[derive(Clone)]
 pub struct Developers {
     pub runtime: RuntimeHandle,
@@ -87,17 +85,12 @@ enum Load<T> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Variant {
-    Primary,
-    Outline,
-    Ghost,
-}
-
-#[derive(Clone, Copy, PartialEq)]
 enum Tone {
     Success,
     Error,
 }
+
+const SIGN_IN_FAILED: &str = "cloud-api-sign-in-failed";
 
 pub struct DevelopersView {
     cli: Load<CliStatus>,
@@ -105,11 +98,11 @@ pub struct DevelopersView {
     agents: Vec<SkillAgentStatus>,
     skill_menu: bool,
     adding_skill: bool,
-    /// The account the Cloud API state below belongs to.
     cloud_user: Option<Arc<str>>,
     settings: Load<bool>,
     settings_requested: bool,
     toggling: bool,
+    signing_in: bool,
     keys: Vec<CloudApiKey>,
     created_key: Option<String>,
     creating_key: bool,
@@ -161,6 +154,7 @@ impl DevelopersView {
             settings: Load::Pending,
             settings_requested: false,
             toggling: false,
+            signing_in: false,
             keys: Vec::new(),
             created_key: None,
             creating_key: false,
@@ -179,7 +173,6 @@ impl DevelopersView {
         view
     }
 
-    /// Expands the Advanced group, as a settings search naming a row in it does.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
         if !self.advanced {
             self.advanced = true;
@@ -221,7 +214,6 @@ impl DevelopersView {
         cx.notify();
     }
 
-    /// Shipping's `toast.success` / `toast.error`.
     fn toast(&mut self, tone: Tone, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         match tone {
             Tone::Success => toasts::success(message, cx),
@@ -419,7 +411,6 @@ impl DevelopersView {
         );
     }
 
-    /// Resets the Cloud API state for a new account and loads it once the account is Pro.
     fn sync_cloud(&mut self, cx: &mut Context<Self>) {
         let current = account::current(cx);
         let user = current.user.as_ref().map(|user| user.id.clone());
@@ -450,6 +441,48 @@ impl DevelopersView {
                 }
                 Err(error) => this.settings = Load::Failed(error.to_string()),
             },
+            cx,
+        );
+    }
+
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            tracing::warn!("sign-in from Cloud API found no cloud service");
+            self.sign_in_failed(cx);
+            return;
+        };
+        self.await_sign_in(cloud.sign_in(), cx);
+    }
+
+    fn await_sign_in(&mut self, started: BoxFuture<'static, Result<()>>, cx: &mut Context<Self>) {
+        self.signing_in = true;
+        let work = Box::pin(async move {
+            let result = started.await;
+            if !matches!(result, Err(ServiceError::Cancelled | ServiceError::Closed)) {
+                crate::log_err!(&result);
+            }
+            result
+        });
+        self.run(
+            work,
+            |this, result, cx| {
+                this.signing_in = false;
+                if let Err(error) = result
+                    && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
+                {
+                    this.sign_in_failed(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn sign_in_failed(&mut self, cx: &mut Context<Self>) {
+        let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+        toasts::show(
+            toasts::Toast::error(failed.text)
+                .id(SIGN_IN_FAILED)
+                .locale(failed.locale),
             cx,
         );
     }
@@ -663,51 +696,6 @@ enum WebhookAction {
     Test,
 }
 
-fn button(
-    id: impl Into<ElementId>,
-    variant: Variant,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let (primary, accent) = (colors.primary, colors.accent);
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(MEDIUM)
-        .whitespace_nowrap()
-        .map(|button| match variant {
-            Variant::Primary => button
-                .bg(primary)
-                .text_color(colors.primary_foreground)
-                .shadow_xs()
-                .when(enabled, |button| {
-                    button.hover(move |style| style.bg(primary.opacity(0.9)))
-                }),
-            Variant::Outline => button
-                .border_1()
-                .border_color(colors.input)
-                .bg(colors.background)
-                .shadow_xs()
-                .when(enabled, |button| {
-                    button.hover(move |style| style.bg(accent))
-                }),
-            Variant::Ghost => button.when(enabled, |button| {
-                button.hover(move |style| style.bg(accent))
-            }),
-        })
-        .when(!enabled, |button| button.opacity(0.5))
-        .when(enabled, |button| button.cursor_pointer())
-}
-
 fn spinner(id: &'static str, size: f32, color: gpui::Hsla) -> AnyElement {
     controls::icon("product/LoaderCircleIcon.svg", size, color)
         .with_animation(
@@ -748,7 +736,6 @@ fn code(text: impl Into<SharedString>, colors: &Theme, cx: &gpui::App) -> Div {
         .child(text.into())
 }
 
-/// A row with a title (and detail) on the left and its control on the right.
 fn row(left: impl IntoElement, right: impl IntoElement) -> Div {
     div()
         .flex()
@@ -901,32 +888,28 @@ impl DevelopersView {
                         }),
                 )
                 .children(detail),
-            button(
-                "install-cli",
-                Variant::Primary,
-                can_install && !self.installing,
-                colors,
-            )
-            .map(|button| {
-                if self.installing {
-                    button.child(spinner("cli-installing", 14., colors.primary_foreground))
-                } else if replace_with_backup {
-                    button.child(i18n::t("Replace (keep backup)", cx))
-                } else if mcp_ready {
-                    button.child(i18n::t("Reinstall", cx))
-                } else {
-                    button.child(i18n::t("Install", cx))
-                }
-            })
-            .when(can_install && !self.installing, |button| {
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    if replace_with_backup {
-                        this.replace_cli_keeping_backup(cx);
+            Button::new("install-cli", ButtonVariant::Primary, colors)
+                .disabled(!(can_install && !self.installing))
+                .map(|button| {
+                    if self.installing {
+                        button.child(spinner("cli-installing", 14., colors.primary_foreground))
+                    } else if replace_with_backup {
+                        button.child(i18n::t("Replace (keep backup)", cx))
+                    } else if mcp_ready {
+                        button.child(i18n::t("Reinstall", cx))
                     } else {
-                        this.install_cli(cx);
+                        button.child(i18n::t("Install", cx))
                     }
-                }))
-            }),
+                })
+                .when(can_install && !self.installing, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        if replace_with_backup {
+                            this.replace_cli_keeping_backup(cx);
+                        } else {
+                            this.install_cli(cx);
+                        }
+                    }))
+                }),
         );
         let configuration = super::developers::mcp_configuration(
             status
@@ -943,7 +926,8 @@ impl DevelopersView {
         let copy_config = i18n::t_resolved("Copy config", cx);
         let mcp = row(
             label(i18n::t("MCP server", cx)),
-            button("copy-mcp", Variant::Outline, mcp_ready, colors)
+            Button::new("copy-mcp", ButtonVariant::Outline, colors)
+                .disabled(!mcp_ready)
                 .a11y_button(copy_config.text)
                 .a11y_language(copy_config.locale)
                 .child(controls::icon(
@@ -971,7 +955,7 @@ impl DevelopersView {
                     .gap_4()
                     .child(controls::section_title(i18n::t("CLI & MCP", cx)))
                     .child(
-                        button("developers-guide", Variant::Outline, true, colors)
+                        Button::new("developers-guide", ButtonVariant::Outline, colors)
                             .a11y_button(guide.text)
                             .a11y_language(guide.locale)
                             .child(guide.text)
@@ -997,7 +981,8 @@ impl DevelopersView {
     fn skills_row(&mut self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let enabled = !self.agents.is_empty() && !self.adding_skill;
         let add_skill_to = i18n::t_resolved("Add skill to…", cx);
-        let trigger = button("add-skill", Variant::Outline, enabled, colors)
+        let trigger = Button::new("add-skill", ButtonVariant::Outline, colors)
+            .disabled(!enabled)
             .a11y_button(add_skill_to.text)
             .a11y_language(add_skill_to.locale)
             .map(|button| {
@@ -1052,65 +1037,47 @@ impl DevelopersView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .text_sm()
                 .line_height(px(20.))
                 .when(!enabled, |item| item.opacity(0.5))
                 .when(enabled, |item| item.hover(move |style| style.bg(accent)))
         };
         let all_enabled = !detected.is_empty();
-        div()
-            .mt_1()
-            .w(px(208.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .text_color(colors.popover_foreground)
-            .shadow_lg()
-            .occlude()
-            .child(
-                div()
-                    .p(px(6.))
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .flex()
-                    .flex_col()
-                    .child(
-                        item("skill-all".into(), all_enabled)
-                            .child(i18n::t("Install to all agents", cx))
-                            .when(all_enabled, |item| {
-                                item.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.add_skill(detected.clone(), cx)
-                                }))
-                            }),
+        floating::ring(*colors).mt_1().w(px(208.)).occlude().child(
+            floating::menu(*colors)
+                .child(
+                    item("skill-all".into(), all_enabled)
+                        .child(i18n::t("Install to all agents", cx))
+                        .when(all_enabled, |item| {
+                            item.on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_skill(detected.clone(), cx)
+                            }))
+                        }),
+                )
+                .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.muted))
+                .children(self.agents.iter().map(|status| {
+                    let agent = status.agent;
+                    item(
+                        SharedString::from(format!("skill-{agent:?}")).into(),
+                        status.detected,
                     )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.muted))
-                    .children(self.agents.iter().map(|status| {
-                        let agent = status.agent;
-                        item(
-                            SharedString::from(format!("skill-{agent:?}")).into(),
-                            status.detected,
+                    .child(agent_icon(agent, dark, colors))
+                    .child(div().flex_1().child(agent.display_name()))
+                    .when(status.installed, |item| {
+                        item.child(controls::icon(
+                            "product/CheckIcon.svg",
+                            14.,
+                            colors.popover_foreground,
+                        ))
+                    })
+                    .when(status.detected, |item| {
+                        item.on_click(
+                            cx.listener(move |this, _, _, cx| this.add_skill(vec![agent], cx)),
                         )
-                        .child(agent_icon(agent, dark, colors))
-                        .child(div().flex_1().child(agent.display_name()))
-                        .when(status.installed, |item| {
-                            item.child(controls::icon(
-                                "product/CheckIcon.svg",
-                                14.,
-                                colors.popover_foreground,
-                            ))
-                        })
-                        .when(status.detected, |item| {
-                            item.on_click(
-                                cx.listener(move |this, _, _, cx| this.add_skill(vec![agent], cx)),
-                            )
-                        })
-                    })),
-            )
+                    })
+                })),
+        )
     }
 
     fn cloud_heading(error: Option<String>, colors: &Theme, cx: &gpui::App) -> Div {
@@ -1167,7 +1134,7 @@ impl DevelopersView {
                             .gap_1()
                             .child(code(value.clone(), colors, cx))
                             .child(
-                                button(id, Variant::Ghost, true, colors)
+                                Button::new(id, ButtonVariant::Ghost, colors)
                                     .size(px(28.))
                                     .p_0()
                                     .child(controls::icon(
@@ -1200,6 +1167,36 @@ impl DevelopersView {
 
     fn cloud_section(&mut self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let current = account::current(cx);
+        let signed_out = cx
+            .try_global::<account::Account>()
+            .is_some_and(|account| !account.signed_in());
+        if signed_out {
+            let action = i18n::t_resolved(
+                if self.signing_in {
+                    "Opening…"
+                } else {
+                    "Sign in"
+                },
+                cx,
+            );
+            return div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_4()
+                .child(Self::cloud_heading(None, colors, cx))
+                .child(
+                    Button::new("cloud-api-sign-in", ButtonVariant::Outline, colors)
+                        .disabled(self.signing_in)
+                        .a11y_button(action.text)
+                        .a11y_language(action.locale)
+                        .when(!self.signing_in, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.sign_in(cx)))
+                        })
+                        .child(action.text),
+                )
+                .into_any_element();
+        }
         if current.claims.is_none() {
             return div()
                 .flex()
@@ -1304,7 +1301,7 @@ impl DevelopersView {
                     .gap_2()
                     .child(code(value.clone(), colors, cx))
                     .child(
-                        button(id, Variant::Ghost, true, colors)
+                        Button::new(id, ButtonVariant::Ghost, colors)
                             .a11y_button(copy.text)
                             .a11y_language(copy.locale)
                             .child(controls::icon(
@@ -1349,7 +1346,8 @@ impl DevelopersView {
                     .gap_2()
                     .child(input_box(self.key_name.clone(), 256., colors))
                     .child(
-                        button("create-key", Variant::Outline, !self.creating_key, colors)
+                        Button::new("create-key", ButtonVariant::Outline, colors)
+                            .disabled(self.creating_key)
                             .a11y_button(create_key.text)
                             .a11y_language(create_key.locale)
                             .child(create_key.text)
@@ -1404,10 +1402,9 @@ impl DevelopersView {
                                     .gap_2()
                                     .child(small(colors).child(when))
                                     .child(
-                                        button(
+                                        Button::new(
                                             SharedString::from(format!("revoke-{}", key.id)),
-                                            Variant::Ghost,
-                                            true,
+                                            ButtonVariant::Ghost,
                                             colors,
                                         )
                                         .text_color(colors.destructive)
@@ -1438,21 +1435,14 @@ impl DevelopersView {
                             .gap_2()
                             .child(input_box(self.webhook_url.clone(), 448., colors))
                             .child(
-                                button(
-                                    "add-webhook",
-                                    Variant::Outline,
-                                    !self.creating_webhook,
-                                    colors,
-                                )
-                                .child(i18n::t("Add webhook", cx))
-                                .when(
-                                    !self.creating_webhook,
-                                    |button| {
+                                Button::new("add-webhook", ButtonVariant::Outline, colors)
+                                    .disabled(self.creating_webhook)
+                                    .child(i18n::t("Add webhook", cx))
+                                    .when(!self.creating_webhook, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.create_webhook(cx)),
                                         )
-                                    },
-                                ),
+                                    }),
                             ),
                     )
                     .when_some(self.created_secret.clone(), |view, secret| {
@@ -1534,7 +1524,7 @@ impl DevelopersView {
                     .items_center()
                     .gap_1()
                     .child(
-                        button(key("toggle"), Variant::Ghost, true, colors)
+                        Button::new(key("toggle"), ButtonVariant::Ghost, colors)
                             .a11y_button(toggle_label.text)
                             .a11y_language(toggle_label.locale)
                             .child(toggle_label.text)
@@ -1550,7 +1540,8 @@ impl DevelopersView {
                             })),
                     )
                     .child(
-                        button(key("test"), Variant::Ghost, !self.testing, colors)
+                        Button::new(key("test"), ButtonVariant::Ghost, colors)
+                            .disabled(self.testing)
                             .a11y_button(test_label.text)
                             .a11y_language(test_label.locale)
                             .child(test_label.text)
@@ -1562,7 +1553,7 @@ impl DevelopersView {
                             }),
                     )
                     .child(
-                        button(key("delete"), Variant::Ghost, true, colors)
+                        Button::new(key("delete"), ButtonVariant::Ghost, colors)
                             .child(controls::icon(
                                 "sharing/TrashIcon.svg",
                                 14.,
@@ -1576,7 +1567,6 @@ impl DevelopersView {
     }
 }
 
-/// The `YYYY-MM-DD` prefix shipping shows for key timestamps.
 fn date(timestamp: &str) -> &str {
     timestamp.get(..10).unwrap_or(timestamp)
 }
@@ -1606,5 +1596,51 @@ impl Render for DevelopersView {
                     .child(self.advanced_toggle(&colors, cx))
                     .children(advanced),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn sign_in_without_a_cloud_service_says_it_could_not_start(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        view.update(cx, |view, cx| view.sign_in(cx));
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
+    }
+
+    #[gpui::test]
+    fn a_sign_in_that_fails_to_start_says_so_and_can_be_retried(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        let (fail, failed) = futures::channel::oneshot::channel::<()>();
+        view.update(cx, |view, cx| {
+            view.await_sign_in(
+                Box::pin(async move {
+                    let _ = failed.await;
+                    Err(ServiceError::Failed("no browser".into()))
+                }),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).signing_in);
+            assert!(!toasts::is_showing(SIGN_IN_FAILED, cx));
+        });
+        fail.send(()).unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
     }
 }

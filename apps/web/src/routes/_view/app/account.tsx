@@ -174,8 +174,6 @@ function Component() {
     const syncBillingAnalytics = async () => {
       const supabase = getSupabaseBrowserClient();
       await supabase.auth.refreshSession();
-      // The refreshed JWT carries the post-checkout billing claims; cached
-      // account-session data is stale until it re-reads the session.
       void queryClient.invalidateQueries({ queryKey: accountSessionQueryKey });
       void queryClient.invalidateQueries({
         queryKey: accountWorkspacePlanQueryKey,
@@ -218,7 +216,6 @@ function Component() {
         tab: tabId === "account" ? undefined : tabId,
         section: undefined,
       }),
-      // Empty string is treated as omitted and would keep the current hash.
       hash: () => "",
       replace: true,
     }).finally(() => {

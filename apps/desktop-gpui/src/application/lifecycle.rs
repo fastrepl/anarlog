@@ -1,7 +1,3 @@
-//! Shipping's app lifecycle (`plugins/windows` close→hide, `plugins/tray`):
-//! closing the main window hides it and the app keeps running; Quit (shortcut,
-//! app menu, or tray) quits immediately through [`ApplicationView::request_quit`].
-
 use std::{
     path::PathBuf,
     sync::{
@@ -38,9 +34,7 @@ use crate::{
 };
 
 const SCHEDULE_HORIZON_DAYS: i64 = 7;
-/// Shipping's `UPDATE_CHECK_INTERVAL_MS`.
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
-/// How long an install waits for the feed to confirm it still offers the downloaded release.
 const INSTALL_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const UNTITLED: [&str; 4] = [
     "untitled",
@@ -49,8 +43,6 @@ const UNTITLED: [&str; 4] = [
     "untitled note",
 ];
 
-/// A native alert like shipping's `tauri-plugin-dialog` message (also rfd's NSAlert).
-/// Returns whether the first button was chosen.
 async fn alert(title: &str, message: &str, buttons: Option<(&str, &str)>) -> bool {
     if crate::platform::os::headless() {
         return false;
@@ -85,24 +77,27 @@ fn notify(title: &'static str, message: String, cx: &mut App) {
         .detach();
 }
 
-/// Shipping's feed for this build's channel and package (`platform/updater.rs`), in a channel
-/// run.
 fn updater(cx: &App) -> desktop_runtime::Result<Arc<NativeUpdater>> {
     let channel_run = crate::shipping_store::ShippingStore::get(cx).is_some();
     NativeUpdater::new(crate::platform::updater::config(channel_run)?).map(Arc::new)
 }
 
-/// Who asked to install: the tray's dialogs, the update toast or Settings, or a quit with
-/// automatic updates on.
+#[cfg(debug_assertions)]
+fn mark_quit_requested() {
+    if std::env::var_os("ANARLOG_QUIT_TIMING").is_some() {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
+        eprintln!("QUIT_TIMING {ms:.1} quit requested");
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Tray,
     Toast,
-    Quit,
 }
 
-/// "Automatically install updates" once preferences have loaded, which happens right after
-/// startup; preferences that never load leave the feed to manual updates.
 async fn automatic_updates(this: &WeakEntity<ApplicationView>, cx: &mut AsyncApp) -> Option<bool> {
     for _ in 0..30 {
         let automatic = this
@@ -116,11 +111,6 @@ async fn automatic_updates(this: &WeakEntity<ApplicationView>, cx: &mut AsyncApp
     Some(false)
 }
 
-/// One pass of shipping's `plugins/updater2` loop; `None` once the app is gone. Every pass
-/// checks the feed, which also withdraws a downloaded update the feed no longer offers. With
-/// automatic updates on, a pass outside a meeting also downloads in the background, quietly: the
-/// update installs as the app quits, or at the next launch before its window opens, and never
-/// restarts the app while it's in use.
 async fn update_pass(
     this: &WeakEntity<ApplicationView>,
     updater: &Arc<NativeUpdater>,
@@ -144,7 +134,6 @@ async fn update_pass(
             }
         }
     }
-    // Never download while a meeting is captured.
     let download = this
         .update(cx, |this, cx| {
             (this.notifications.automatic_updates() == Some(true) && !this.meeting_live())
@@ -158,8 +147,6 @@ async fn update_pass(
     Some(())
 }
 
-/// Timed calendar events for the tray, like shipping's `TrayScheduleSync` (all-day and ignored
-/// events excluded).
 const SCHEDULE_QUERY: &str = "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link,
         e.started_at, e.ended_at, e.is_all_day
     FROM events e WHERE e.deleted_at IS NULL
@@ -257,8 +244,6 @@ pub fn build_schedule(
     events.into()
 }
 
-/// Where "Show events in menu bar" persists: shipping's tray scope of `store.json` in a
-/// channel run, this profile's `tray.json` in a sandbox.
 #[derive(Clone)]
 pub(crate) enum TraySettings {
     File(PathBuf),
@@ -266,7 +251,6 @@ pub(crate) enum TraySettings {
 }
 
 impl TraySettings {
-    /// Blocks on the file system.
     pub(crate) fn show_events(&self) -> bool {
         use crate::shipping_store::{SHOW_EVENTS_IN_MENU_BAR, TRAY};
         let stored = match self {
@@ -285,7 +269,6 @@ impl TraySettings {
         stored.unwrap_or(true)
     }
 
-    /// Blocks on the file system.
     pub(crate) fn set_show_events(&self, show: bool) -> std::io::Result<()> {
         use crate::shipping_store::{SHOW_EVENTS_IN_MENU_BAR, TRAY};
         match self {
@@ -297,7 +280,6 @@ impl TraySettings {
     }
 }
 
-/// Lifecycle state owned by the application view.
 pub(super) struct Lifecycle {
     tray_settings: TraySettings,
     show_events: bool,
@@ -309,18 +291,11 @@ pub(super) struct Lifecycle {
     update: UpdateMenu,
     checking: bool,
     installing: bool,
-    /// The release the last check found, which Download and Retry fetch.
     release: Option<(Arc<NativeUpdater>, ResolvedRelease)>,
     ready: Option<VerifiedUpdate>,
-    /// Where the downloaded update waits for the next launch (`updater::pending`).
     pending_dir: PathBuf,
-    /// The last save or removal of the pending update; each waits for the one before it.
-    pending_task: Option<Task<()>>,
-    /// A quit installing the downloaded update before it drains.
-    quit_install: Option<Task<()>>,
-    /// The "Stop recording and quit?" alert while it is open.
+    pending_task: Option<futures::future::Shared<Task<()>>>,
     quit_confirm: Option<Task<()>>,
-    /// Quit hid every window while a recording finalizes.
     pub(super) quit_hidden: bool,
 }
 
@@ -341,7 +316,6 @@ impl Lifecycle {
             ready: None,
             pending_dir,
             pending_task: None,
-            quit_install: None,
             quit_confirm: None,
             quit_hidden: false,
         }
@@ -358,19 +332,16 @@ impl ApplicationView {
         self.lifecycle.update.clone()
     }
 
-    /// Restart was chosen and the install is running.
     pub(super) fn update_installing(&self) -> bool {
         self.lifecycle.installing
     }
 
-    /// Tests and the screens harness: an update downloaded and ready to install, without a feed.
     #[cfg(any(test, debug_assertions))]
     pub fn show_ready_update(&mut self, version: &str, cx: &mut Context<Self>) {
         self.lifecycle.update = UpdateMenu::RestartToApply(version.into());
         cx.notify();
     }
 
-    /// Publishes the update a restart would install, for Settings.
     pub(super) fn publish_ready_update(&mut self, cx: &mut Context<Self>) {
         let ready = match &self.lifecycle.update {
             UpdateMenu::RestartToApply(version) if !self.lifecycle.installing => {
@@ -383,26 +354,22 @@ impl ApplicationView {
         }
     }
 
-    /// Capture is starting or live.
     pub(super) fn recording_in_progress(&self) -> bool {
         self.capture_phase()
             .is_some_and(|(phase, ..)| matches!(phase, Phase::Loading | Phase::Listening))
     }
 
-    /// Capture is starting, live or finalizing.
     pub(super) fn meeting_live(&self) -> bool {
         self.capture_phase().is_some_and(|(phase, ..)| {
             matches!(phase, Phase::Loading | Phase::Listening | Phase::Finalizing)
         })
     }
 
-    /// The capture phase the Dock's recording badge follows.
     pub fn dock_phase(&self) -> Phase {
         self.capture_phase()
             .map_or(Phase::Idle, |(phase, ..)| phase)
     }
 
-    /// The menu-bar tray, which a locked app keeps free of the recording note's title.
     pub fn tray_model(&self, cx: &App) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
@@ -426,10 +393,6 @@ impl ApplicationView {
         )
     }
 
-    /// Shipping's main-window close: hide and keep running. A platform that cannot hide one
-    /// window quits through the drain instead, as does a window whose startup refused the
-    /// library; a hide that fails leaves the window open with the error rather than ending
-    /// capture.
     pub fn close_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             if self.drain_timed_out {
@@ -464,8 +427,6 @@ impl ApplicationView {
         super::lock::main_shown(cx);
     }
 
-    /// Quitting stops an active recording, so it asks first, unless no dialog can be seen to
-    /// answer it.
     pub(super) fn confirm_quit_while_recording(&mut self, cx: &mut Context<Self>) {
         if self.lifecycle.quit_confirm.is_some() {
             return;
@@ -485,11 +446,11 @@ impl ApplicationView {
                 if confirmed {
                     this.request_quit_inner(false, cx);
                 }
+                this.answer_stopped_quit();
             });
         }));
     }
 
-    /// While a recording finalizes, quit shows no windows rather than a frozen one.
     pub(super) fn hide_windows_for_quit(&mut self, cx: &mut Context<Self>) {
         self.lifecycle.quit_hidden = true;
         cx.defer(|cx| {
@@ -501,7 +462,6 @@ impl ApplicationView {
         });
     }
 
-    /// Brings back the windows a quit hid when that quit stops, so its reason shows.
     pub(super) fn show_windows_after_quit_stopped(&mut self, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.lifecycle.quit_hidden) {
             return;
@@ -524,11 +484,19 @@ impl ApplicationView {
         });
     }
 
-    /// A real quit. When a draft or pending save holds it back, the main window shows why.
     pub(super) fn quit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        mark_quit_requested();
         self.request_quit(cx);
-        if !self.closing && !self.drained && self.lifecycle.quit_install.is_none() {
+        self.answer_stopped_quit();
+        if !self.closing && !self.drained {
             self.show_main(window, cx);
+        }
+    }
+
+    fn answer_stopped_quit(&self) {
+        if !self.closing && self.lifecycle.quit_confirm.is_none() {
+            crate::native_events::answer_quit_events(false);
         }
     }
 
@@ -599,7 +567,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Shipping's agenda item: a note for the event that starts recording, plus its link.
     fn open_agenda_event(&mut self, id: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self
             .lifecycle
@@ -645,7 +612,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Follows the recording note's title for the menu-bar title (`tray-recording.tsx`).
     pub(super) fn sync_recording_title(&mut self, cx: &mut Context<Self>) {
         let session = self
             .capture_phase()
@@ -694,7 +660,6 @@ impl ApplicationView {
         }));
     }
 
-    /// Publishes the calendar schedule and "Show events in menu bar" to the tray.
     pub(super) fn start_lifecycle(&mut self, cx: &mut Context<Self>) {
         let settings = self.lifecycle.tray_settings.clone();
         cx.spawn(async move |this, cx| {
@@ -732,7 +697,6 @@ impl ApplicationView {
                 {
                     break;
                 }
-                // The query is bounded by "now", so it is also re-read every few minutes.
                 let stale = loaded.is_none_or(|at| at.elapsed() >= Duration::from_secs(300));
                 if stale || changed.is_ok_and(|c| c) || preferences_changed.is_ok_and(|c| c) {
                     events.snapshots.mark_unchanged();
@@ -775,9 +739,6 @@ impl ApplicationView {
         }));
     }
 
-    /// One feed check, from startup, the 30-minute timer or the tray. A found release becomes
-    /// `Available` unless a download, ready update or same-version failure owns the state, like
-    /// shipping's update events.
     fn check_feed(
         &mut self,
         updater: Arc<NativeUpdater>,
@@ -809,8 +770,6 @@ impl ApplicationView {
         })
     }
 
-    /// Like shipping's updater, a build with a feed runs [`update_pass`] at startup and every
-    /// 30 minutes. Starts once, whether or not native services start.
     pub(super) fn watch_updates(&mut self, cx: &mut Context<Self>) {
         if self.lifecycle.update_task.is_some() {
             return;
@@ -829,7 +788,6 @@ impl ApplicationView {
         }));
     }
 
-    /// Shipping's "Check for Updates" item (`tray_check_update.rs`) and its dialogs.
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         match self.lifecycle.update {
             UpdateMenu::Downloading(..) => return,
@@ -885,15 +843,12 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Downloads the release the last check found: the tray dialog's Download and the toast's
-    /// Download and Retry.
     pub(super) fn download_update(&mut self, from_tray: bool, cx: &mut Context<Self>) {
         if let Some(download) = self.start_download(from_tray, cx) {
             download.detach();
         }
     }
 
-    /// The download, which resolves to whether it verified; `None` when nothing starts.
     fn start_download(&mut self, from_tray: bool, cx: &mut Context<Self>) -> Option<Task<bool>> {
         let busy = matches!(
             self.lifecycle.update,
@@ -922,7 +877,6 @@ impl ApplicationView {
         Some(cx.spawn(async move |this, cx| {
             let download = async { reply?.receive().await };
             futures::pin_mut!(download);
-            // Chunks arrive on the runtime; the percentage is published every 250 ms.
             let result = loop {
                 let tick = cx.background_executor().timer(Duration::from_millis(250));
                 futures::pin_mut!(tick);
@@ -961,7 +915,6 @@ impl ApplicationView {
                             "update_failed",
                             &crate::telemetry::failure_properties(&error, "download"),
                         );
-                        // Shipping's toast shows the download error; its tray, a dialog.
                         let message = if from_tray {
                             "Failed to download update.".into()
                         } else {
@@ -984,7 +937,6 @@ impl ApplicationView {
         }))
     }
 
-    /// Shipping's Restart (toast) and "Restart to Apply Update" (tray).
     pub(super) fn apply_update(&mut self, from_tray: bool, cx: &mut Context<Self>) {
         let source = if from_tray {
             Source::Tray
@@ -996,20 +948,8 @@ impl ApplicationView {
         }
     }
 
-    /// Installs the downloaded update, then quits through the drain into it: the new package
-    /// relaunches, or on Windows the NSIS installer runs and relaunches it. A quit's install
-    /// relaunches nothing, and on Windows the installer runs once the app has quit. The install
-    /// resolves to whether it succeeded; `None` when it doesn't start. Nothing installs while
-    /// a meeting is captured.
     fn install_update(&mut self, source: Source, cx: &mut Context<Self>) -> Option<Task<bool>> {
-        let quit = source == Source::Quit;
-        let ready = matches!(self.lifecycle.update, UpdateMenu::RestartToApply(_));
-        if self.lifecycle.installing
-            || self.closing
-            || self.drained
-            || self.shutdown_begun()
-            || (quit && !ready)
-        {
+        if self.lifecycle.installing || self.closing || self.drained || self.shutdown_begun() {
             return None;
         }
         let installer = NativeUpdater::permit_install(InstallConditions {
@@ -1024,7 +964,6 @@ impl ApplicationView {
                 match source {
                     Source::Tray => notify("Update Failed", message, cx),
                     Source::Toast => super::toasts::error(message, cx),
-                    Source::Quit => tracing::info!(%error, "update not installed at quit"),
                 }
                 return None;
             }
@@ -1052,7 +991,6 @@ impl ApplicationView {
         let runtime_for_check = runtime.clone();
         let executor = cx.background_executor().clone();
         Some(cx.spawn(async move |this, cx| {
-            // `Withdrawn` when the feed no longer offers the downloaded release.
             let expected = update.release.version.clone();
             let outcome = install_if_still_offered(
                 &expected,
@@ -1061,7 +999,6 @@ impl ApplicationView {
                 || {
                     let updater = updater_for_check.clone();
                     let runtime = runtime_for_check.clone();
-                    // A quit waits on this check, so a feed that doesn't answer fails it.
                     let timeout = executor.timer(INSTALL_CHECK_TIMEOUT);
                     async move {
                         let check = async {
@@ -1082,13 +1019,12 @@ impl ApplicationView {
                 },
                 |cx| {
                     this.update(cx, |this, cx| {
-                        this.can_install_now(quit, cx)
-                            .then(|| this.pause_writers(cx))
+                        this.can_install_now(cx).then(|| this.pause_writers(cx))
                     })
                     .map_err(|_| ServiceError::Closed)
                 },
                 |cx| {
-                    this.update(cx, |this, cx| this.can_install_now(quit, cx))
+                    this.update(cx, |this, cx| this.can_install_now(cx))
                         .map_err(|_| ServiceError::Closed)
                 },
                 |update| async move {
@@ -1104,16 +1040,7 @@ impl ApplicationView {
                 cx.notify();
                 match outcome {
                     Ok(InstallOutcome::Installed(restart)) => {
-                        let restart = match restart {
-                            Restart::Installer(installer) if quit => {
-                                Some(Restart::Install(installer))
-                            }
-                            _ if quit => None,
-                            restart => Some(restart),
-                        };
-                        if let Some(restart) = restart {
-                            crate::platform::windows::request_restart(restart);
-                        }
+                        crate::platform::windows::request_restart(restart);
                         this.request_quit_after_update(cx);
                         (true, None)
                     }
@@ -1143,7 +1070,6 @@ impl ApplicationView {
                             "update_failed",
                             &crate::telemetry::failure_properties(&error, "install"),
                         );
-                        // The verified bytes were consumed; Retry downloads the release again.
                         this.lifecycle.update =
                             UpdateMenu::Failed(version, error.to_string().into());
                         if this.writers_paused {
@@ -1163,7 +1089,6 @@ impl ApplicationView {
                 )
                 .await;
             }
-            // Automatic updates hide the update toast that would otherwise report this.
             if source == Source::Toast
                 && let Ok((_, Some(error))) = &outcome
             {
@@ -1178,57 +1103,21 @@ impl ApplicationView {
         }))
     }
 
-    /// The guards every install re-checks before pausing writers and again right before it
-    /// installs. A quit's install also needs automatic updates to still be on.
-    fn can_install_now(&mut self, quit: bool, cx: &mut Context<Self>) -> bool {
+    fn can_install_now(&mut self, cx: &mut Context<Self>) -> bool {
         !(self.closing
             || self.drained
             || self.shutdown_begun()
             || self.meeting_live()
-            || (quit && self.notifications.automatic_updates() != Some(true))
             || self
                 .product
                 .as_ref()
                 .is_some_and(|view| !view.update(cx, |view, cx| view.can_close(cx))))
     }
 
-    /// A quit with automatic updates on installs the downloaded update first, through the same
-    /// guards as Restart, and never relaunches. A live meeting, an install that can't start or
-    /// one that fails leaves it to the next launch, and the quit goes on as usual. A deb update
-    /// never installs here (`installs_automatically`).
-    pub(super) fn install_at_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.lifecycle.quit_install.is_some() {
-            return true;
+    pub(super) fn save_pending_update(&mut self, cx: &mut Context<Self>) {
+        if self.closing || self.drained {
+            return;
         }
-        // A relaunch the app asked for (Retry after a failed startup) quits as it always did.
-        if self.notifications.automatic_updates() != Some(true)
-            || !crate::platform::updater::installs_automatically()
-            || crate::platform::windows::restart_requested()
-        {
-            return false;
-        }
-        let Some(install) = self.install_update(Source::Quit, cx) else {
-            return false;
-        };
-        self.hide_windows_for_quit(cx);
-        self.lifecycle.quit_install = Some(cx.spawn(async move |this, cx| {
-            let installed = install.await;
-            let _ = this.update(cx, |this, cx| {
-                this.lifecycle.quit_install = None;
-                if !installed {
-                    this.request_quit_with(false, cx);
-                }
-                if !this.closing && !this.drained {
-                    this.show_windows_after_quit_stopped(cx);
-                }
-            });
-        }));
-        true
-    }
-
-    /// Keeps the downloaded update on disk, so the next launch installs it before its window
-    /// opens if this run doesn't install it as it quits.
-    fn save_pending_update(&mut self, cx: &mut Context<Self>) {
         let Some(update) = self.lifecycle.ready.clone() else {
             return;
         };
@@ -1246,22 +1135,43 @@ impl ApplicationView {
         });
     }
 
-    /// Drops the update the next launch would install: withdrawn, replaced, or automatic
-    /// updates turned off.
     pub(super) fn clear_pending_update(&mut self, cx: &mut Context<Self>) {
         let dir = self.lifecycle.pending_dir.clone();
         self.pending_update_task(cx, move || pending::clear(&dir));
     }
 
-    /// Saves and removals run in the order they were asked for, so the last one wins.
+    pub(super) fn settle_pending_update(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let previous = self.lifecycle.pending_task.clone();
+        let dir = self.lifecycle.pending_dir.clone();
+        let runtime = self.runtime.clone();
+        let executor = cx.background_executor().clone();
+        cx.background_executor().spawn(async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            if pending::find(&dir).is_none() {
+                return;
+            }
+            let timeout = executor.timer(Duration::from_secs(2));
+            let read = std::pin::pin!(crate::meeting::config::preferences(&runtime));
+            if let futures::future::Either::Left((Ok(settings), _)) =
+                futures::future::select(read, std::pin::pin!(timeout)).await
+                && settings.value("automatic_updates") == &Value::Bool(false)
+            {
+                pending::clear(&dir);
+            }
+        })
+    }
+
     fn pending_update_task(&mut self, cx: &mut Context<Self>, run: impl FnOnce() + Send + 'static) {
         let previous = self.lifecycle.pending_task.take();
-        self.lifecycle.pending_task = Some(cx.background_executor().spawn(async move {
+        let task = cx.background_executor().spawn(async move {
             if let Some(previous) = previous {
                 previous.await;
             }
             run();
-        }));
+        });
+        self.lifecycle.pending_task = Some(futures::FutureExt::shared(task));
     }
 }
 
@@ -1272,9 +1182,6 @@ enum InstallOutcome<U> {
     Deferred(U),
 }
 
-/// Re-checks the feed and install eligibility before pausing writers and again right before
-/// installing, dropping downloaded bytes if the release was withdrawn or replaced (a rollback) or
-/// restoring them if a UI/meeting guard defers installation.
 async fn install_if_still_offered<
     C,
     V,
@@ -1323,10 +1230,6 @@ where
     install(update).await.map(InstallOutcome::Installed)
 }
 
-/// Whether a check's result replaces the update state, like shipping's update events: a found
-/// release becomes `Available` unless a download, a ready update or a same-version failure owns
-/// the state. A ready update the feed no longer offers, withdrawn or replaced (a rollback), is
-/// dropped rather than installed.
 fn replaces_on_check(current: &UpdateMenu, found: Option<&Arc<str>>) -> bool {
     match current {
         UpdateMenu::CheckForUpdate | UpdateMenu::Available(_) => true,
@@ -1340,7 +1243,6 @@ fn release_version(release: &ResolvedRelease) -> Arc<str> {
     release.version.to_string().into()
 }
 
-/// Shipping's `Math.round(progress * 100)`, or `None` until the content length is known.
 fn download_percent(downloaded: u64, total: u64) -> Option<u8> {
     (total > 0).then(|| ((downloaded as f64 / total as f64).clamp(0., 1.) * 100.).round() as u8)
 }
@@ -1544,7 +1446,6 @@ mod tests {
             schedule[1].meeting_link.as_deref(),
             Some("https://meet.example/x")
         );
-        // 2026-11-18T01:00Z is 10:00 on the 18th in Seoul: "Tomorrow" from 17:00 local time.
         let sections =
             crate::platform::tray::agenda_sections(&schedule, now.timestamp_millis() as f64, true);
         assert_eq!(
@@ -1897,7 +1798,6 @@ mod tests {
 
         use futures::channel::oneshot;
 
-        // Case 1: update deferral during an active quit drain keeps both windows locked.
         {
             let fixture = open_app_with_detached_note(cx);
             let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
@@ -1977,14 +1877,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("update install must defer while quit drains") },
@@ -2080,11 +1979,9 @@ mod tests {
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
 
-        // Case 2: pre-shutdown quit failure restores editing in both orderings.
         {
             let fixture = open_app_with_detached_note(cx);
 
-            // Ordering A: updater resumes writers while quit is closing, then quit fails pre-shutdown.
             let pause = cx.update(|cx| {
                 fixture
                     .app_entity
@@ -2137,7 +2034,6 @@ mod tests {
             cx.read(|cx| assert!(!fixture.app_entity.read(cx).shutdown_begun()));
             verify_editable_and_flush(&fixture, "recovered", cx);
 
-            // Ordering B: quit fails pre-shutdown while updater still holds pause, then updater resumes.
             let pause = cx.update(|cx| {
                 fixture.app_entity.update(cx, |app, cx| {
                     app.workspace.update(cx, |ws, cx| {
@@ -2218,7 +2114,6 @@ mod tests {
 
         use crate::{contracts::EditorEvent, platform::windows::Restart};
 
-        // Case A: an in-flight summary rename holds installation until it persists, then quits cleanly.
         {
             let fixture = open_app_with_detached_note(cx);
             assert!(try_edit(
@@ -2273,14 +2168,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| {
@@ -2339,7 +2233,6 @@ mod tests {
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
 
-        // Case B: a failed summary rename aborts installation and resumes editing.
         {
             let fixture = open_app_with_detached_note(cx);
             assert!(try_edit(
@@ -2388,14 +2281,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("update install must abort on rename failure") },
@@ -2435,7 +2327,6 @@ mod tests {
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
 
-        // Case C: an in-flight detached summary rename holds installation until it persists, then quits cleanly.
         {
             let fixture = open_app_with_detached_note(cx);
             let (main_note, detached_note) = cx.read(|cx| {
@@ -2504,14 +2395,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| {
@@ -2563,7 +2453,6 @@ mod tests {
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
 
-        // Case D: unlocked flush_drafts finishes without hanging on a later failing edit, and pause_writers surfaces the error.
         {
             let fixture = open_app_with_detached_note(cx);
             let detached_note = cx.read(|cx| {
@@ -2781,7 +2670,6 @@ mod tests {
 
         use futures::channel::oneshot;
 
-        // Subcase 1: capture requests are ignored/blocked while writers are paused, closing, or drained.
         {
             let fixture = open_app_with_detached_note(cx);
             let mut gated = install_gated_capture(&fixture, cx);
@@ -2975,7 +2863,6 @@ mod tests {
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
 
-        // Subcase 2: manual install defers and preserves update bytes if capture starts during feed recheck.
         {
             let fixture = open_app_with_detached_note(cx);
             let mut gated = install_gated_capture(&fixture, cx);
@@ -3017,14 +2904,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("manual install must defer when capture goes live") },
@@ -3048,7 +2934,7 @@ mod tests {
             cx.update(|cx| {
                 fixture
                     .app_entity
-                    .update(cx, |app, cx| assert!(app.can_install_now(false, cx)));
+                    .update(cx, |app, cx| assert!(app.can_install_now(cx)));
             });
 
             let mut start_rx = gated.capture.start(fixture.session_id.clone()).unwrap();
@@ -3063,11 +2949,7 @@ mod tests {
             });
             cx.update(|cx| {
                 fixture.app_entity.update(cx, |app, cx| {
-                    assert!(!app.can_install_now(false, cx));
-                    assert!(
-                        !app.can_install_now(true, cx),
-                        "a quit never installs mid-meeting"
-                    );
+                    assert!(!app.can_install_now(cx));
                 });
             });
 
@@ -3213,8 +3095,6 @@ mod tests {
             );
         });
 
-        // A downloaded update is offered in Settings, whose Restart takes the manual install
-        // path; this test build has no package to replace, so it reports why.
         cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
         cx.run_until_parked();
         cx.read(|cx| {
@@ -3317,7 +3197,6 @@ mod tests {
             )
         });
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
-        // With no transcription set up, the registry's next notice asks for a provider.
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| is_showing("missing-stt", cx))
@@ -3336,7 +3215,6 @@ mod tests {
             "one at a time"
         );
 
-        // It times out like other toasts; that counts as shown for 9.9.9 and frees its slot.
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.read(|cx| {
@@ -3362,12 +3240,31 @@ mod tests {
             })
         });
 
-        // The lock screen draws no toasts, so the toast waits past its timeout for the unlock.
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let restart = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                cx.update_window(main_window, |_, window, cx| {
+                    crate::application::toasts::trigger_action(
+                        "desktop-update:9.10.0:ready",
+                        window,
+                        cx,
+                    )
+                })
+                .unwrap()
+            })
+        };
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+        assert!(restart(cx));
+
         let approve = cx.update(crate::application::lock::lock_for_test);
         for _ in 0..60 {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();
             assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+            assert!(cx.read(|cx| !is_showing(&failed, cx)));
             std::thread::sleep(Duration::from_millis(100));
         }
         approve.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3376,7 +3273,15 @@ mod tests {
             cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
         });
 
-        let main_window: gpui::AnyWindowHandle = window.into();
+        assert!(restart(cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !is_showing(&failed, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing(&failed, cx))
+        });
+        assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
         let _ = futures::executor::block_on(runtime.shutdown());
@@ -3449,7 +3354,6 @@ mod tests {
             (profile, runtime, window, app)
         };
 
-        // Case 1: requested Settings section opens once native startup finishes.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3483,7 +3387,7 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
                     crate::workspace::navigation::Route::settings("ai")
@@ -3494,7 +3398,6 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 2: dismissing loading Settings with Escape cancels pending_product so it stays closed.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3554,7 +3457,6 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 3: tray-origin Settings requested from Route::Home cancels if the user navigates away.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3597,7 +3499,6 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 4: startup release notes do not cancel or overwrite a queued Settings section.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3642,14 +3543,13 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 5: the update notice's What's new cancels a queued Settings section.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3700,7 +3600,6 @@ mod tests {
             visual.debug_bounds("native-startup-retry").is_some()
         };
 
-        // Case 5: a failed native startup shows its error and Retry instead of loading forever.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3712,7 +3611,6 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
-            // The window stays blank until the lock setting is read.
             wait_until(cx, |cx| {
                 cx.read(|cx| !crate::application::lock::is_gated(cx))
             });
@@ -3751,7 +3649,6 @@ mod tests {
                 })
                 .unwrap();
             assert!(retry_focused, "keyboard users land on Retry");
-            // Automatic updates still apply, so a build that can't start can update itself.
             wait_until(cx, |cx| {
                 cx.executor().advance_clock(Duration::from_millis(5));
                 cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
@@ -3766,8 +3663,6 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 6: a stalled native startup turns into an error with Retry once it times out, and
-        // still opens the requested Settings section if it finishes later.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3779,7 +3674,6 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
-            // The window stays blank until the lock setting is read.
             wait_until(cx, |cx| {
                 cx.read(|cx| !crate::application::lock::is_gated(cx))
             });
@@ -3819,8 +3713,185 @@ mod tests {
                     cx
                 ));
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
             });
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", provider.local_addr().unwrap());
+            let (requested, request) = std::sync::mpsc::channel();
+            let (answer, unanswered) = std::sync::mpsc::channel::<()>();
+            let provider = std::thread::spawn(move || {
+                let held = provider.accept();
+                let _ = requested.send(());
+                let _ = unanswered.recv();
+                drop(held);
+            });
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            let session = futures::executor::block_on(
+                runtime.create_note("Interrupted".into()).unwrap().receive(),
+            )
+            .unwrap()
+            .summary
+            .id;
+            let transcript = uuid::Uuid::new_v4().to_string();
+            let marker = format!("capture_lifecycle_pending:{}", session.0);
+            let settings = [
+                ("current_stt_provider".to_owned(), json!("custom")),
+                ("current_stt_model".to_owned(), json!("nova-3")),
+                ("spoken_languages".to_owned(), json!("[\"en\"]")),
+                (
+                    "ai_provider:stt:custom".to_owned(),
+                    json!({ "base_url": url }),
+                ),
+                (
+                    marker.clone(),
+                    json!({
+                        "version": 1,
+                        "sessionId": session,
+                        "transcriptId": transcript,
+                        "retainAudio": true,
+                        "startedAt": 1000,
+                    }),
+                ),
+            ];
+            let note = session.0.to_string();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        let failed = |error: sqlx::Error| ServiceError::Failed(error.to_string().into());
+                        for (id, value) in settings {
+                            sqlx::query(
+                                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                            )
+                            .bind(id)
+                            .bind(value.to_string())
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failed)?;
+                        }
+                        sqlx::query(
+                            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, 1000)",
+                        )
+                        .bind(transcript)
+                        .bind(note)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(failed)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            let chunks = profile
+                .path()
+                .join("vault/sessions")
+                .join(session.0.as_ref())
+                .join("audio-recovery");
+            std::fs::create_dir_all(&chunks).unwrap();
+            let chunk = chunks.join("1000-0-1000-0.mp3");
+            let mut writer = hound::WavWriter::create(
+                &chunk,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for sample in 0..32_000 {
+                writer
+                    .write_sample((sample % 64 - 32) as i16 * 256)
+                    .unwrap();
+            }
+            writer.finalize().unwrap();
+
+            release.send(Ok(())).unwrap();
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app.read(cx);
+                    app.native_ready() && app.services.is_some()
+                })
+            });
+            request
+                .recv_timeout(Duration::from_secs(30))
+                .expect("recovery sends the chunk to its provider");
+            wait_until(cx, |cx| cx.read(crate::application::lock::note_lock_known));
+            for _ in 0..5 {
+                cx.update(|cx| {
+                    crate::application::lock::resume_deferred_recovery(session.clone(), cx)
+                });
+                cx.run_until_parked();
+            }
+            use crate::product::services::{ProductServices, RequestGate, Surface};
+            let mut gate = RequestGate::default();
+            let mut panel = cx.read(|cx| {
+                app.read(cx)
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .local
+                    .load(Surface::Storage, gate.next(Default::default()))
+            });
+            wait_until(cx, |_| {
+                futures::FutureExt::now_or_never(panel.as_mut()).is_some_and(|panel| {
+                    panel.expect("Settings loads while the provider is held");
+                    true
+                })
+            });
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("general"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).product.is_some())
+            });
+            cx.read(|cx| assert!(app.read(cx).startup_error.is_none()));
+            assert!(chunk.exists());
+            let pending = futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT id FROM app_settings WHERE id = ?".into(),
+                                vec![json!(marker)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            assert_eq!(pending.len(), 1);
+            drop(answer);
+            provider.join().unwrap();
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
@@ -3853,6 +3924,21 @@ mod tests {
             });
         });
         cx.run_until_parked();
+        cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
+
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|cx| {
+            let closed = closed.clone();
+            cx.on_window_closed(move |_, _| closed.set(true))
+        });
+        cx.update(|cx| {
+            for window in [fixture.detached_window, fixture.main_window] {
+                cx.update_window(window, |_, window, _| window.activate_window())
+                    .unwrap();
+            }
+        });
+        cx.run_until_parked();
+        assert!(!closed.get(), "a stale blur must not flash a floating bar");
         cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
 
         activate(fixture.detached_window, cx);
@@ -4025,6 +4111,7 @@ mod tests {
 
         let audio_received = Arc::new(AtomicBool::new(false));
         let audio_received_ws = audio_received.clone();
+        let (heard, heard_audio) = std::sync::mpsc::channel();
         let finalized_sent = Arc::new(AtomicBool::new(false));
         let finalized_sent_ws = finalized_sent.clone();
         let closing_sid = closing_session.clone();
@@ -4040,6 +4127,7 @@ mod tests {
                     let stt_task = tokio::spawn(async move {
                         while let Ok((stream, _)) = listener.accept().await {
                             let audio_received = audio_received_ws.clone();
+                            let heard = heard.clone();
                             let finalized_sent = finalized_sent_ws.clone();
                             tokio::spawn(async move {
                                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
@@ -4051,9 +4139,6 @@ mod tests {
                                     if message.is_binary() && !sent_initial {
                                         sent_initial = true;
                                         audio_received.store(true, Ordering::SeqCst);
-                                        // Emit only 2 words during live listening (below summary
-                                        // thresholds); the eligible transcript only arrives on
-                                        // Finalize during capture stop.
                                         let initial = json!({
                                             "type": "Results",
                                             "start": 0.0,
@@ -4083,6 +4168,7 @@ mod tests {
                                                 initial.to_string().into(),
                                             ))
                                             .await;
+                                        let _ = heard.send(());
                                     }
                                     if message
                                         .to_text()
@@ -4375,13 +4461,15 @@ mod tests {
             })
         });
 
-        // Closing skips enqueueing an automatic summary even for an eligible session; observe the
-        // Transcribed event stream, SummaryJobs, and provider calls directly rather than relying on
-        // `claim_summary` after normal subscribers could have already drained the slot.
+        let ended = crate::meeting::capture::CaptureEvent::Ended {
+            session: closing_session.clone(),
+            setup: None,
+            background: false,
+            outcome: Ok(None),
+        };
         fixture.app_entity.update(cx, |app, cx| {
             app.closing = true;
-            app.capture_session = Some(closing_session.clone());
-            app.native_tick(cx);
+            app.capture_event(&ended, cx);
             app.closing = false;
         });
         for _ in 0..20 {
@@ -4398,14 +4486,17 @@ mod tests {
         }));
         assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
 
-        // Start a real live capture where only 2 words arrive while listening and the full
-        // eligible transcript arrives on Finalize during stop.
         let mut start_rx = capture.start(fixture.session_id.clone()).unwrap();
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
             matches!(start_rx.try_recv(), Ok(Ok(())))
         });
         let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
+        let live_mode =
+            |cx: &gpui::App| crate::meeting::live::LiveState::mode(cx, &fixture.session_id);
+        heard_audio
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the mock STT never heard the capture's audio");
         let mut live_ready = false;
         for _ in 0..1000 {
             cx.run_until_parked();
@@ -4419,10 +4510,7 @@ mod tests {
             );
             if audio_received.load(Ordering::SeqCst)
                 && update.phase == crate::meeting::capture::Phase::Listening
-                && cx.read(|cx| {
-                    fixture.app_entity.read(cx).capture_session.as_ref()
-                        == Some(&fixture.session_id)
-                })
+                && cx.read(|cx| live_mode(cx) == crate::meeting::live::SessionMode::Active)
                 && futures::executor::block_on(
                     store
                         .load(fixture.session_id.clone(), CancellationToken::new())
@@ -4445,11 +4533,11 @@ mod tests {
         }
         assert!(
             live_ready,
-            "capture did not reach live listening with journaled initial words: audio_received={}, phase={:?}, error={:?}, capture_session={:?}, loaded={:?}",
+            "capture did not reach live listening with journaled initial words: audio_received={}, phase={:?}, error={:?}, live_mode={:?}, loaded={:?}",
             audio_received.load(Ordering::SeqCst),
             capture.take_update(u64::MAX).phase,
             capture.take_update(u64::MAX).error,
-            cx.read(|cx| fixture.app_entity.read(cx).capture_session.clone()),
+            cx.read(live_mode),
             futures::executor::block_on(
                 store
                     .load(fixture.session_id.clone(), CancellationToken::new())
@@ -4466,8 +4554,6 @@ mod tests {
         assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
         assert!(!finalized_sent.load(Ordering::SeqCst));
 
-        // Stop the real capture: finalization persists the Finalize transcript before transitioning
-        // to Idle, then native_tick triggers auto-summary which reads that finalized transcript.
         let mut stop_rx = capture.stop().unwrap();
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -4584,21 +4670,127 @@ mod tests {
     fn a_failed_recording_without_transcription_drops_its_audio_saved_notice(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::meeting::config::Setup;
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
 
         let fixture = open_app_with_detached_note(cx);
-        fixture.app_entity.update(cx, |app, cx| {
-            app.capture_setup = Some(Setup::Provider);
-            app.recording_without_transcript(Setup::Provider, cx);
-        });
+        let session = fixture.session_id.clone();
+        let started = CaptureEvent::Started {
+            session: session.clone(),
+            provider: "deepgram".into(),
+            setup: Some(Setup::Provider),
+            substituted: None,
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&started, cx));
         cx.run_until_parked();
         assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
 
+        let failed = CaptureEvent::Ended {
+            session,
+            setup: Some(Setup::Provider),
+            background: false,
+            outcome: Err(("recording", ServiceError::Failed("recording failed".into()))),
+        };
         fixture
             .app_entity
-            .update(cx, |app, cx| app.capture_phase_failed(None, cx));
+            .update(cx, |app, cx| app.capture_event(&failed, cx));
         cx.run_until_parked();
         assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_start_cleaned_up_before_it_records_drops_its_no_transcript_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let started = CaptureEvent::Started {
+            session: session.clone(),
+            provider: "deepgram".into(),
+            setup: Some(Setup::Provider),
+            substituted: None,
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&started, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Capture ended before starting.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&failed, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_retry_that_fails_to_start_keeps_the_last_recordings_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let saved = [
+            CaptureEvent::Started {
+                session: session.clone(),
+                provider: "deepgram".into(),
+                setup: Some(Setup::Provider),
+                substituted: None,
+            },
+            CaptureEvent::Ended {
+                session: session.clone(),
+                setup: Some(Setup::Provider),
+                background: false,
+                outcome: Ok(None),
+            },
+        ];
+        for event in &saved {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.capture_event(event, cx));
+            cx.run_until_parked();
+        }
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let retry_failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Recording could not start.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&retry_failed, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
 
         let _ = cx.update(|cx| {
             let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
@@ -4657,7 +4849,6 @@ mod tests {
             cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
         });
 
-        // With no transcription provider, Record still records and says how to get a transcript.
         let mut start_rx = capture.start(session.clone()).unwrap();
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -4673,7 +4864,6 @@ mod tests {
                 live.read(cx).session(&session).map(|live| live.capture),
                 Some(CaptureMode::SetupRequired(Setup::Provider))
             );
-            // Settings can't open mid-recording, so the toast offers nothing to click yet.
             assert!(
                 !fixture
                     .app_entity
@@ -4698,7 +4888,6 @@ mod tests {
             futures::executor::block_on(capture.audio_path(session.clone()).unwrap()).unwrap();
         assert!(audio.unwrap().is_file(), "the recording keeps its audio");
 
-        // Once it ends, the toast's action opens the transcription settings.
         wait_until(cx, |cx| {
             cx.read(|cx| {
                 fixture
@@ -4723,11 +4912,10 @@ mod tests {
                     .read(cx)
                     .product
                     .as_ref()
-                    .is_some_and(|product| product.read(cx).active_section() == "ai")
+                    .is_some_and(|product| product.read(cx).active_section() == "transcription")
             })
         });
 
-        // Once transcription is set up, "Transcribe now" transcribes the kept audio.
         let transcriber: crate::meeting::upload::Transcriber = Arc::new(|_, _, _, _, _| {
             let words = ["Kept", "audio."]
                 .iter()
@@ -4793,7 +4981,6 @@ mod tests {
                 })
             })
         });
-        // The summary request follows, as after any recording.
         wait_until(cx, |_| transcribed.lock().unwrap().contains(&session));
 
         let _ = cx.update(|cx| {
@@ -4829,7 +5016,6 @@ mod tests {
             "baseline detached note window should render summary editor"
         );
 
-        // Pausing writers must keep both windows rendered (never blank white) while blocking edits.
         let pause = cx.update(|cx| {
             fixture
                 .app_entity
@@ -4924,7 +5110,6 @@ mod tests {
             "quit shortcut must propagate on focused detached window while writers_paused"
         );
 
-        // Blocking shutdown drain must also keep the workspace rendered while `closing` is true.
         let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
         let (release_flush, held_flush) = oneshot::channel::<()>();
         let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
@@ -4963,8 +5148,6 @@ mod tests {
             "detached note window must stay rendered while closing"
         );
 
-        // Real GPUI key-down dispatch on focused windows must swallow non-quit input while
-        // letting quit shortcuts propagate (on both main and detached windows).
         let letter_main = dispatch_key(
             fixture.main_window,
             main_focus.clone(),
@@ -5116,7 +5299,6 @@ mod tests {
             });
             wait_until(cx, |_| flush_started_rx.try_recv().ok().flatten().is_some());
 
-            // Before the 12s deadline, a second quit does not prematurely bypass the drain.
             cx.update(|cx| {
                 fixture
                     .app_entity
@@ -5130,7 +5312,6 @@ mod tests {
             #[cfg(target_os = "macos")]
             assert!(!marker.exists());
 
-            // Once the 12s drain deadline elapses, finish_drain exposes the escape hatch.
             cx.executor().advance_clock(Duration::from_secs(13));
             wait_until(cx, |cx| {
                 cx.read(|cx| {
@@ -5205,9 +5386,6 @@ mod tests {
                             .unwrap()
                         })
                     };
-                    // Held auto-repeat key-downs (e.g. holding Ctrl+Q across the deadline on
-                    // Wayland) must be ignored and swallowed without force-quitting, both when a
-                    // child is focused and when the window falls back to root focus.
                     for focus in [Some(child_focus), None] {
                         let held = dispatch_quit(target_window, focus, true, cx);
                         assert!(
@@ -5229,8 +5407,6 @@ mod tests {
                         #[cfg(target_os = "macos")]
                         assert!(!marker.exists());
                     }
-                    // A fresh press (`is_held: false`) must force-quit even when window focus was
-                    // cleared and falls back to the window root.
                     let fresh = dispatch_quit(target_window, None, false, cx);
                     assert!(
                         !fresh.propagate,
@@ -5348,7 +5524,6 @@ mod tests {
 
         wait_a11y(&mut || window.update_view(|app, _, _| app.native_ready()));
 
-        // 1. Open Contacts so the contact's `a11y_press` Pin button is in the AccessKit tree.
         window.update_view(|app, _, cx| {
             app.workspace.update(cx, |workspace, cx| {
                 workspace.open_route(crate::workspace::navigation::Route::Contacts, false, cx);
@@ -5366,8 +5541,6 @@ mod tests {
         });
         let pin_node_id = pin_node_id.expect("Pin contact a11y button should exist");
 
-        // Pause writers and verify both stale (pre-redraw) and post-redraw a11y presses cannot
-        // mutate the contact in SQLite.
         let pause_rx = {
             let pause = window.update_view(|app, _, cx| app.pause_writers(cx));
             let (tx, rx) = oneshot::channel();
@@ -5390,7 +5563,6 @@ mod tests {
                 .is_some()
         });
 
-        // Pre-redraw stale AccessKit action: must be blocked immediately.
         window.press(pin_node_id);
         let paused_tree = window.draw_tree();
         assert!(
@@ -5402,7 +5574,6 @@ mod tests {
                     && node.raw().is_disabled()),
             "paused content scope must be hidden and disabled in AccessKit"
         );
-        // Post-redraw AccessKit action: still blocked.
         window.press(pin_node_id);
         futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
         let pinned_after_pause: i64 = futures::executor::block_on(
@@ -5427,8 +5598,6 @@ mod tests {
             "a11y press must not toggle contact pin while writers are paused"
         );
 
-        // 2. Resume writers, open the note, capture its title TextInput node, pause again, and
-        // verify AccessKit SetValue + Blur cannot write a title rename while paused.
         let sid = session_id.clone();
         window.update_view(move |app, _, cx| {
             app.resume_writers(cx);
@@ -5513,8 +5682,6 @@ mod tests {
             "a11y SetValue + Blur must not rename note while writers are paused"
         );
 
-        // 3. During a timed-out quit drain, the quit toast's action button stays outside the
-        // hidden content scope and remains operable via AccessKit Click.
         let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
         let (release_flush, held_flush) = oneshot::channel::<()>();
         let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
@@ -5574,7 +5741,6 @@ mod tests {
 
         let fixture = open_app_with_detached_note(cx);
 
-        // Case 1: async pre-shutdown abort (`workspace.can_close` fails) after update pause.
         let pause = cx.update(|cx| {
             fixture
                 .app_entity
@@ -5622,7 +5788,6 @@ mod tests {
         });
         verify_editable_and_flush(&fixture, "update-async-abort", cx);
 
-        // Case 2: synchronous pre-shutdown bail (`pins_saving`) after update pause.
         let pause = cx.update(|cx| {
             fixture
                 .app_entity
@@ -5673,7 +5838,6 @@ mod tests {
                 cx.notify();
             });
         });
-        // Linux draws the title row's drag area only where the desktop draws no title bar.
         cx.simulate_window_decorations_change(
             fixture.main_window,
             gpui::Decorations::Client {
@@ -5769,8 +5933,6 @@ mod tests {
             });
         };
 
-        // Active state: clicking the title-bar drag area must preserve editor focus so F11 and
-        // File menu shortcuts keep working.
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, cx| {
                 main_summary_focus.focus(window, cx);
@@ -5855,8 +6017,6 @@ mod tests {
             );
         }
 
-        // While paused (input-blocked), chrome shortcuts stay blocked even after clicking the drag
-        // area; resuming writers must restore prior content focus so shortcuts work immediately.
         pause_and_wait(cx);
         draw_window(fixture.main_window, cx);
         draw_window(fixture.detached_window, cx);
@@ -5884,8 +6044,6 @@ mod tests {
                 .app_entity
                 .update(cx, |app, cx| app.resume_writers(cx));
         });
-        // Dispatch immediately after resuming (before any extra draw) to prove unblocking restores
-        // content focus on the synchronous pre-dispatch render.
         if crate::application::chrome::DRAWS_MENUS {
             assert!(
                 !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
@@ -5921,8 +6079,6 @@ mod tests {
             .unwrap();
         });
 
-        // If no content was focused when blocking began, unblocking falls back to workspace focus
-        // so both workspace and title-bar chrome shortcuts work again.
         let pause = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, cx| {
                 window.blur(cx);
@@ -6072,6 +6228,190 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_quit_apple_event_gets_the_quit_outcome(cx: &mut gpui::TestAppContext) {
+        use crate::native_events::{
+            NativeEvent, NativeEvents, answer_quit_events, quit_event_tests,
+        };
+
+        let fixture = open_app_with_detached_note(cx);
+        let _handler = quit_event_tests::QUIT_EVENT_HANDLER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let events = NativeEvents::default();
+        quit_event_tests::install(&events);
+        let (window, app) = (fixture.main_window, fixture.app_entity.clone());
+        cx.update(|cx| {
+            events.route_quits(cx, move |cx| {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.native_event(NativeEvent::Quit, window, cx)
+                    })
+                });
+            })
+        });
+        let dispatch = || objc2::rc::autoreleasepool(|_| quit_event_tests::dispatch_quit());
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, _| app.pins_saving = true)
+        });
+        let stopped = dispatch();
+        cx.run_until_parked();
+        assert_eq!(quit_event_tests::error_number(&stopped), Some(-128));
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.closing && !app.drained, "a pin save stops the quit");
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, _| app.pins_saving = false)
+        });
+        let quitting = dispatch();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        answer_quit_events(false);
+        assert_eq!(quit_event_tests::error_number(&quitting), None);
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_a_download_still_being_kept_for_the_next_launch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
+        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                let dir = dir.clone();
+                let save = cx.background_executor().spawn(async move {
+                    let _ = release_rx.await;
+                    pending::save(&dir, "9.9.9", b"package").unwrap();
+                });
+                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
+                app.request_quit(cx);
+            });
+        });
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !cx.read(|cx| fixture.app_entity.read(cx).drained),
+            "quit must not exit while the download is still being saved"
+        );
+
+        release_tx.send(()).unwrap();
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        assert!(cx.read(|cx| fixture.app_entity.read(cx).drained));
+        assert_eq!(
+            pending::find(&dir).map(|(version, _)| version).as_deref(),
+            Some("9.9.9")
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
+    #[gpui::test]
+    fn a_retried_quit_still_waits_for_a_download_save_that_outlived_the_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
+        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                let dir = dir.clone();
+                let save = cx.background_executor().spawn(async move {
+                    let _ = release_rx.await;
+                    pending::save(&dir, "9.9.9", b"package").unwrap();
+                });
+                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
+                app.request_quit(cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|cx| fixture.app_entity.read(cx).closing),
+            "a save past the drain cap refuses the first quit"
+        );
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !cx.read(|cx| fixture.app_entity.read(cx).drained),
+            "the retry must still wait for the save"
+        );
+        release_tx.send(()).unwrap();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        assert_eq!(
+            pending::find(&dir).map(|(version, _)| version).as_deref(),
+            Some("9.9.9")
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
+    #[gpui::test]
+    fn quit_drops_a_kept_download_once_automatic_updates_are_stored_off(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
+        pending::save(&dir, "9.9.9", b"package").unwrap();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('automatic_updates', 'false')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        assert!(
+            pending::find(&dir).is_none(),
+            "a download kept with automatic updates off must not install at the next launch"
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     #[ignore = "opens a real dialog, so it needs a Windows desktop session (FAS-478)"]
@@ -6153,7 +6493,6 @@ mod tests {
             cx.read(|cx| fixture.app_entity.read(cx).recording_in_progress())
         });
 
-        // Headless, the confirmation answers "Keep Recording".
         cx.update(|cx| {
             fixture
                 .app_entity
@@ -6174,7 +6513,6 @@ mod tests {
             );
         });
 
-        // "Stop and Quit" stops the recording, then quits.
         cx.update(|cx| {
             fixture
                 .app_entity
@@ -6238,7 +6576,6 @@ mod tests {
             cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
         });
 
-        // The native loop's tick marks the note as recording.
         let mut start_rx = capture.start(session.clone()).unwrap();
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -6255,13 +6592,11 @@ mod tests {
             })
         });
 
-        // "Stop and Quit", with no tick between the capture stopping and the quit's checks.
         cx.update(|cx| {
             fixture
                 .app_entity
                 .update(cx, |app, cx| app.request_quit_inner(false, cx));
         });
-        // Short steps keep the fake clock under the quit's 30 s capture cap.
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(10));
             cx.read(|cx| {
@@ -6283,8 +6618,6 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
-    /// Filing a note moves its folder on disk. A recording still saving after a newer one
-    /// started is no longer marked as recording, so filing it moved the folder under its save.
     #[gpui::test]
     fn moving_a_note_that_still_saves_in_the_background_is_refused(cx: &mut gpui::TestAppContext) {
         let _capture_lock =
@@ -6357,7 +6690,6 @@ mod tests {
             });
         };
 
-        // Record, Stop with the save held, then Record the next meeting.
         record(&saving, cx);
         let release = capture.hold_finish();
         let mut stopped = capture.stop().unwrap();
@@ -6407,7 +6739,6 @@ mod tests {
         };
         assert_eq!(folder(&saving), "", "a note still saving was filed");
 
-        // The held save then completes where it started.
         drop(release);
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -6589,8 +6920,6 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
-    /// Renaming a folder moves its directory on disk and deleting one moves its notes to the
-    /// library root, so either moved a recording, live or still saving, out from under its save.
     #[gpui::test]
     fn renaming_or_deleting_a_folder_never_moves_a_note_still_recording_or_saving(
         cx: &mut gpui::TestAppContext,
@@ -6674,7 +7003,6 @@ mod tests {
             });
         };
 
-        // Record, Stop with the save held, then Record the note in the other folder.
         record(&saving, cx);
         let release = capture.hold_finish();
         let mut stopped = capture.stop().unwrap();
@@ -6736,7 +7064,6 @@ mod tests {
         );
         assert!(renamed.is_err() && deleted.is_err());
 
-        // The held save then completes where it started.
         drop(release);
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -6782,7 +7109,6 @@ mod tests {
             });
         });
 
-        // The capture never finishes stopping, so quit reaches its cap.
         cx.update(|cx| {
             fixture
                 .app_entity
@@ -7101,14 +7427,13 @@ mod tests {
                 == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
         });
 
-        // Open Settings -> Meetings and start capturing a new recording shortcut.
         let _ = cx.update(|cx| {
             cx.update_window(main_window, |_, window, cx| {
                 app.update(cx, |app, cx| {
                     app.open_product(crate::contracts::ProductRoute::Settings, window, cx);
                     if let Some(product) = &app.product {
                         product.update(cx, |product, cx| {
-                            product.navigate_section("meetings", cx);
+                            product.navigate_section("shortcuts", cx);
                             product.start_recording_shortcut_capture(cx);
                         });
                     }
@@ -7120,12 +7445,10 @@ mod tests {
             assert!(recording_status.read(cx).capturing_shortcut);
             assert!(dictation_status.read(cx).capturing_shortcut);
             let product = app.read(cx).product.as_ref().unwrap().read(cx);
-            assert_eq!(product.active_section(), "meetings");
+            assert_eq!(product.active_section(), "shortcuts");
             assert!(product.is_capturing_shortcut(cx));
         });
 
-        // Hiding the main window (tray Hide / close-to-hide) must exit shortcut capture,
-        // resume global shortcuts, and preserve the open Settings section.
         let _ = cx.update(|cx| {
             cx.update_window(main_window, |_, window, cx| {
                 app.update(cx, |app, cx| {
@@ -7141,7 +7464,7 @@ mod tests {
             assert!(!recording_status.read(cx).capturing_shortcut);
             assert!(!dictation_status.read(cx).capturing_shortcut);
             let product = app.read(cx).product.as_ref().unwrap().read(cx);
-            assert_eq!(product.active_section(), "meetings");
+            assert_eq!(product.active_section(), "shortcuts");
             assert!(!product.is_capturing_shortcut(cx));
         });
 

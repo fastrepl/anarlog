@@ -57,6 +57,8 @@ fn main() {
         light.keys().collect::<Vec<_>>(),
         night.keys().collect::<Vec<_>>()
     );
+    night.insert("primary".into(), night["foreground"].clone());
+    night.insert("primary_foreground".into(), night["background"].clone());
     let mut output = String::from("#[derive(Clone, Copy)]\npub struct Theme {\n");
     for key in light.keys() {
         output.push_str(&format!("pub {key}: gpui::Hsla,\n"));
@@ -80,7 +82,6 @@ fn main() {
     emit_git_sha();
 }
 
-/// About's SHA: `ANARLOG_GIT_SHA` when set, else the checkout's short commit, else "unknown".
 #[expect(
     clippy::disallowed_methods,
     reason = "runs on the build machine, not in the app"
@@ -103,7 +104,6 @@ fn emit_git_sha() {
         .or_else(|| git(&["rev-parse", "--short", "HEAD"]))
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=ANARLOG_GIT_SHA={sha}");
-    // Re-run when the checkout moves. Missing paths are skipped: cargo would re-run every build.
     let mut paths = vec![
         git(&["rev-parse", "--git-path", "HEAD"]),
         git(&["rev-parse", "--git-path", "packed-refs"]),
@@ -118,7 +118,6 @@ fn emit_git_sha() {
     }
 }
 
-/// Shipping's changelog Vite plugin: the newest stable release notes ship with the app.
 fn bundle_changelog() {
     let directory = "../../packages/changelog/content/desktop";
     println!("cargo:rerun-if-changed={directory}");
@@ -327,8 +326,6 @@ fn parse_po(contents: &str) -> BTreeMap<String, String> {
     entries
 }
 
-/// Compiles all `.po` catalogs in `LOCALES_DIR` into a deduplicated, gzip-compressed binary
-/// table (`$OUT_DIR/i18n_catalogs.bin.gz`).
 fn bundle_i18n_catalogs() {
     println!("cargo:rerun-if-changed={LOCALES_DIR}");
     let mut po_paths = BTreeMap::new();
@@ -364,7 +361,6 @@ fn bundle_i18n_catalogs() {
         catalogs.insert(locale.clone(), entries);
     }
 
-    // Merge GPUI-owned native menu/tray translations for entries missing or empty in `.po` files.
     for &(locale, entries) in i18n_native_overlay::NATIVE_MENU_OVERLAY {
         let catalog = catalogs
             .get_mut(locale)
@@ -424,8 +420,6 @@ fn bundle_i18n_catalogs() {
             let keep = if locale == "en" {
                 msgstr != msgid
             } else {
-                // Keep explicit non-empty translations even when identical to English (e.g. French
-                // "Notifications") so resolved-language metadata reports the catalog locale.
                 true
             };
             if keep {

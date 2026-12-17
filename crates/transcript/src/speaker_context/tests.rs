@@ -77,8 +77,6 @@ fn unknown_title_leaves_remote_numbered_from_one() {
     assert_eq!(segments[1].speaker_label, "Speaker 1");
 }
 
-// Diarization indices restart with every stream refresh, so one invitee routinely shows up as
-// several remote voices over a long call.
 #[test]
 fn every_remote_voice_on_a_call_is_the_sole_other_invitee() {
     let mut context = context();
@@ -99,9 +97,6 @@ fn every_remote_voice_on_a_call_is_the_sole_other_invitee() {
     }));
 }
 
-// call-evidence changes split context intervals even while mic_isolated stays true on both
-// sides; the ranges must coalesce so a word straddling that seam still inherits the mic's
-// only named human.
 #[test]
 fn word_spanning_adjacent_isolated_intervals_keeps_the_mic_human() {
     let mut context = context();
@@ -135,9 +130,6 @@ fn word_spanning_adjacent_isolated_intervals_keeps_the_mic_human() {
     assert_eq!(segments[0].key.speaker_human_id.as_deref(), Some("self"));
 }
 
-// Without an explicit assignment the seam check relies on the context
-// intervals alone: an index-less word straddling adjacent isolated intervals
-// still resolves to the owner rather than a number.
 #[test]
 fn word_spanning_adjacent_isolated_intervals_is_named_via_context() {
     let mut context = context();
@@ -164,9 +156,6 @@ fn word_spanning_adjacent_isolated_intervals_is_named_via_context() {
     assert_eq!(segments[0].key.speaker_human_id.as_deref(), Some("self"));
 }
 
-// A guest's speaker-scoped mic assignment must not stick to index-less words
-// recorded inside a verified isolated interval — the owner is the only voice
-// there, matching what the live engine emits.
 #[test]
 fn isolated_indexless_word_beats_scoped_guest_assignment() {
     let mut req = request(context(), &[(0, 0)]);
@@ -184,9 +173,6 @@ fn isolated_indexless_word_beats_scoped_guest_assignment() {
     assert_eq!(segments[0].key.speaker_human_id.as_deref(), Some("self"));
 }
 
-// A shared microphone stays anonymous even inside an isolated interval:
-// `resolve_speaker` refuses self-labeling there, so the range fallback must
-// honor the same guard.
 #[test]
 fn shared_microphone_interval_never_inherits_the_owner() {
     let mut context = context();
@@ -459,8 +445,6 @@ fn channel_defaults_do_not_override_specific_corrections() {
     assert!(segments.iter().all(|s| s.provisional_speaker.is_none()));
 }
 
-// A live segment carrying the self identity must not surface a raw UUID when
-// the human row is unnamed (signed-out or local profiles keep `humans` empty).
 #[test]
 fn preview_names_unnamed_self_as_you() {
     let mut req = request(context(), &[]);

@@ -49,7 +49,6 @@ async fn local_edits_keep_one_version_per_editing_session() {
         vec![("first".to_string(), "local".to_string())]
     );
 
-    // An editing session that started more than ten minutes ago gets a new snapshot.
     sqlx::query(
         "UPDATE session_document_versions
          SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-11 minutes')",
@@ -78,8 +77,6 @@ async fn synced_edits_always_snapshot_the_replaced_body() {
 
     let target = test_db().await;
     insert_note(&target, "on phone").await;
-    // Take the phone's own note out of the "just edited" window so the replaced
-    // body is attributed to sync, not coalesced into a local session.
     sqlx::query("DELETE FROM e2ee_dirty_rows")
         .execute(target.pool())
         .await

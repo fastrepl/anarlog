@@ -75,7 +75,6 @@ test("matches explicit tags and operation context", () => {
 });
 
 test("handles cyclic error metadata", () => {
-  /** @type {Record<string, unknown>} */
   const value = { message: "connection failed" };
   value.context = value;
   assert.equal(isUserError(value), false);

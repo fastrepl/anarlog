@@ -1,5 +1,3 @@
-// Supabase authentication utilities.
-
 pub mod claims;
 pub use claims::{Claims, SubscriptionStatus};
 

@@ -1,6 +1,3 @@
-//! The automations route: `AutomationsNav` in the left panel and `AutomationsContent`
-//! (the overview, a starter's details, or a workflow's builder) in the main surface.
-
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
@@ -28,6 +25,7 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -43,7 +41,6 @@ const STARTER_MENU: &str = "starter";
 
 pub enum AutomationsEvent {
     Back,
-    /// Sign in, upgrade, or manage integrations.
     Product(ProductRoute),
     Navigate(Route),
 }
@@ -94,7 +91,6 @@ pub struct AutomationsView {
     client: Option<AutomationClient>,
     signed_in: bool,
     connections: Option<Load<Vec<Connection>>>,
-    /// An integration page is being opened; shipping disables the connect buttons meanwhile.
     opening: bool,
     targets: HashMap<TargetList, Load<Vec<Choice>>>,
     notion_queries: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
@@ -109,7 +105,7 @@ pub struct AutomationsView {
 impl AutomationsView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search automations...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search automations...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -164,7 +160,6 @@ impl AutomationsView {
         }
     }
 
-    /// Shipping's `ResourceShareButton` dialog for the selected workflow.
     fn share(&mut self, id: Arc<str>, title: Arc<str>, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let dialog =
@@ -225,7 +220,6 @@ impl AutomationsView {
         cx.notify();
     }
 
-    /// `useEffectiveAutomationSelection`: the stored starter draft when nothing is selected.
     fn current(&self) -> Option<Selection> {
         self.selection
             .clone()
@@ -239,7 +233,6 @@ impl AutomationsView {
         self.selection = Some(selection.clone());
         self.menu = None;
         if let Selection::Chat(group) = &selection {
-            // `useEnsuredWorkflow`: a chat automation gets its workflow on first view.
             let title = self
                 .chats
                 .iter()
@@ -263,7 +256,6 @@ impl AutomationsView {
         cx.notify();
     }
 
-    /// Clears the selection when it points at `removed` (`clearSelection`).
     fn clear(&mut self, removed: &Selection) {
         if self.current().as_ref() == Some(removed) {
             self.selection = None;
@@ -276,7 +268,6 @@ impl AutomationsView {
         account.signed_in() && account.claims.is_some()
     }
 
-    /// Runs a write; errors become an error toast.
     fn write<T: 'static>(
         &mut self,
         reply: desktop_runtime::Result<Reply<T>>,
@@ -303,8 +294,6 @@ impl AutomationsView {
         cx.notify();
     }
 
-    /// Opens `menu`, or closes it when it is already open. Presses elsewhere close menus
-    /// in the root's mouse-down handler, which this press must not reach.
     fn toggle(&mut self, menu: Menu, cx: &mut Context<Self>) {
         cx.stop_propagation();
         self.menu = (self.menu.as_ref() != Some(&menu)).then_some(menu);
@@ -322,7 +311,6 @@ impl AutomationsView {
         );
     }
 
-    /// `useSaveWorkflow`: the change shows at once and persists in the background.
     fn persist(&mut self, workflow: Workflow, cx: &mut Context<Self>) {
         let settings = Arc::make_mut(&mut self.settings);
         match settings
@@ -386,8 +374,6 @@ impl AutomationsView {
         );
     }
 
-    /// The workflow a workflow or chat selection shows (`useEnsuredWorkflow`'s fallback until
-    /// the stored one arrives).
     fn workflow_for(&self, id: &Arc<str>) -> Option<Workflow> {
         self.settings.workflow(id).cloned()
     }
@@ -459,8 +445,6 @@ impl AutomationsView {
             | StarterCommand::SetBriefCrm(_) => "Could not save the automation setting",
             _ => "Could not update the automation",
         };
-        // Optimistically update local settings so rapid edits to sibling fields
-        // (e.g. brief lead time + CRM source) reflect immediately without waiting for the watch.
         match &command {
             StarterCommand::SetBriefLead(lead_minutes) => {
                 let (_, current_crm) = self.settings.brief_starter_config();
@@ -543,7 +527,6 @@ impl AutomationsView {
         .detach();
     }
 
-    /// Shipping's `openIntegration`: the integration page opens with the browser hand-off.
     fn connect(
         &mut self,
         integration: &'static str,
@@ -599,7 +582,6 @@ impl AutomationsView {
         .detach();
     }
 
-    /// The integration callback may have connected or disconnected an account.
     pub fn refresh_connections(&mut self, cx: &mut Context<Self>) {
         self.connections = None;
         cx.notify();
@@ -664,7 +646,6 @@ impl AutomationsView {
         }
     }
 
-    /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         crate::product::account::plan_required_toast(
@@ -733,7 +714,6 @@ impl AutomationsView {
         input
     }
 
-    /// Submits every visible Notion search (one per selection at most).
     fn search_notion(&mut self, cx: &mut Context<Self>) {
         let Some(Load::Ready(connections)) = &self.connections else {
             return;
@@ -760,7 +740,6 @@ impl AutomationsView {
         }
     }
 
-    /// The sidebar's rows in order: starters, then workflows, then chat automations.
     fn visible_items(&self, search: &str, cx: &gpui::App) -> Vec<Selection> {
         let query = search.trim().to_lowercase();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
@@ -816,14 +795,10 @@ impl AutomationsView {
         let focused = self.search.focus_handle(cx).is_focused(window);
         let section = |title: &'static str| {
             div()
-                .px_3()
-                .pt_1()
-                .pb_1()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(title)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(list::section_label(title, colors))
         };
         div()
             .id("automations-nav")
@@ -870,8 +845,7 @@ impl AutomationsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pt_1()
-                    .map(|view| {
+                    .child(list::list_rows().map(|view| {
                         if items.is_empty() {
                             view.child(list::empty_list(
                                 "ZapIcon",
@@ -885,39 +859,48 @@ impl AutomationsView {
                         } else {
                             view.when(!starters.is_empty(), |view| {
                                 view.child(
-                                    div()
-                                        .pb_2()
-                                        .child(section(crate::i18n::t("Get started", cx)))
-                                        .children(starters.iter().map(|item| {
+                                    section(crate::i18n::t("Get started", cx)).pb_2().children(
+                                        starters.iter().map(|item| {
                                             self.list_item(
                                                 item,
                                                 current.as_ref() == Some(item),
                                                 colors,
                                                 cx,
                                             )
-                                        })),
+                                        }),
+                                    ),
                                 )
                             })
                             .when(!mine.is_empty(), |view| {
-                                view.child(
-                                    div()
-                                        .child(section(crate::i18n::t("My automations", cx)))
-                                        .children(mine.iter().map(|item| {
-                                            self.list_item(
-                                                item,
-                                                current.as_ref() == Some(item),
-                                                colors,
-                                                cx,
-                                            )
-                                        })),
-                                )
+                                view.child(section(crate::i18n::t("My automations", cx)).children(
+                                    mine.iter().map(|item| {
+                                        self.list_item(
+                                            item,
+                                            current.as_ref() == Some(item),
+                                            colors,
+                                            cx,
+                                        )
+                                    }),
+                                ))
                             })
                             .child(self.shared_library.clone())
                         }
-                    }),
+                    })),
             )
             .when_some(self.context.clone(), |view, (position, item)| {
-                view.child(self.context_menu(position, item, colors, cx))
+                view.child(list::drawn_context_menu(
+                    "automation-context-menu",
+                    position,
+                    Self::context_items(&item, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_context(item.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.context = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .into_any_element()
     }
@@ -969,105 +952,67 @@ impl AutomationsView {
             }
         };
         let (click, menu) = (item.clone(), item.clone());
-        list::list_row(key, selected, false, colors)
-            .aria_label(match &subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(click.clone(), cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.select(menu.clone(), cx);
-                    this.context = Some((event.position, menu.clone()));
+                    let items = Self::context_items(&menu, cx);
+                    let chosen = menu.clone();
+                    if !list::native_context_menu(
+                        event.position,
+                        &items,
+                        window,
+                        cx,
+                        move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                    ) {
+                        this.context = Some((event.position, menu.clone()));
+                    }
                     cx.notify();
                 }),
             )
             .child(
                 div()
+                    .size(px(16.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(glyph),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(title),
-                            )
-                            .when_some(subtitle, |view, subtitle| {
-                                view.child(
-                                    div()
-                                        .mt(px(2.))
-                                        .truncate()
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(subtitle),
-                                )
-                            }),
-                    ),
+                    .justify_center()
+                    .child(glyph),
             )
+            .child(list::row_label(title, subtitle, colors))
             .into_any_element()
     }
 
-    fn context_menu(
-        &self,
-        position: Point<Pixels>,
-        item: Selection,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let edit = item.clone();
-        let remove_label = crate::i18n::t(
-            if matches!(item, Selection::Starter(_)) {
-                "Remove"
-            } else {
-                "Delete"
-            },
-            cx,
-        );
-        deferred(
-            anchored().position(position).snap_to_window().child(
-                list::context_menu(colors)
-                    .id("automation-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        list::context_item("edit", crate::i18n::t("Edit", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.context = None;
-                                this.select(edit.clone(), cx);
-                            }),
-                        ),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(list::context_item("remove", remove_label, colors).on_click(
-                        cx.listener(move |this, _, _, cx| this.delete(item.clone(), cx)),
-                    )),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn context_items(item: &Selection, cx: &gpui::App) -> Vec<list::MenuItem> {
+        let remove = if matches!(item, Selection::Starter(_)) {
+            "Remove"
+        } else {
+            "Delete"
+        };
+        vec![
+            list::MenuItem::new(crate::i18n::t("Edit", cx)),
+            list::MenuItem::new(crate::i18n::t(remove, cx)).after_separator(),
+        ]
+    }
+
+    fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
+        self.context = None;
+        if index == 0 {
+            self.select(item, cx);
+        } else {
+            self.delete(item, cx);
+        }
+        cx.notify();
     }
 
     fn render_overview(&self, colors: Theme, cx: &gpui::App) -> AnyElement {
@@ -1098,6 +1043,7 @@ impl AutomationsView {
                     .rounded(radius::XL)
                     .border_1()
                     .border_dashed()
+                    .corner_smoothing(0.)
                     .border_color(colors.border)
                     .bg(colors.muted.opacity(0.2))
                     .child(
@@ -1137,7 +1083,6 @@ impl AutomationsView {
         scroll_area("automations-overview", column).into_any_element()
     }
 
-    /// `AutomationDetailsLayout`: the 48px header, then the scrolling body.
     fn details(
         &self,
         icon: AnyElement,
@@ -1228,8 +1173,7 @@ impl AutomationsView {
                                 .anchor(gpui::Anchor::TopRight)
                                 .snap_to_window()
                                 .child(
-                                    list::floating_menu(128., colors)
-                                        .w_auto()
+                                    floating::ring(colors)
                                         .min_w(px(128.))
                                         .id("automation-actions-menu")
                                         .occlude()
@@ -1237,7 +1181,7 @@ impl AutomationsView {
                                             cx.stop_propagation()
                                         })
                                         .child(
-                                            list::floating_menu_body(colors).child(
+                                            floating::menu(colors).child(
                                                 list::menu_item(
                                                     "automation-delete",
                                                     label,
@@ -1359,7 +1303,6 @@ impl AutomationsView {
         )
     }
 
-    /// `WorkflowBuilder`.
     fn render_builder(
         &mut self,
         workflow: &Workflow,
@@ -1556,6 +1499,7 @@ impl AutomationsView {
             .rounded(radius::LG)
             .border_1()
             .border_dashed()
+            .corner_smoothing(0.)
             .border_color(colors.border)
             .bg(colors.muted.opacity(0.2))
             .child(
@@ -1714,7 +1658,6 @@ impl AutomationsView {
             .into_any_element()
     }
 
-    /// `WorkflowStepConfig`, or a starter's config when `workflow` is `None`.
     fn render_step_config(
         &mut self,
         workflow: Option<&Workflow>,
@@ -1812,7 +1755,6 @@ impl AutomationsView {
         )
     }
 
-    /// `MarkdownExportOptionsConfig`.
     fn markdown_options(
         &self,
         workflow: &Arc<str>,
@@ -1868,7 +1810,6 @@ impl AutomationsView {
             .flex_col()
             .gap_4()
             .child(
-                // A fieldset's legend sits outside its flex gap.
                 div()
                     .child(label(crate::i18n::t("Include", cx)).mb_2())
                     .child(
@@ -1933,7 +1874,6 @@ impl AutomationsView {
                             .border_1()
                             .border_color(colors.input)
                             .shadow_xs()
-                            // `Input`'s `md:text-sm` outlasts the `text-xs` it is given.
                             .text_sm()
                             .child(filename),
                     )
@@ -1988,7 +1928,6 @@ impl AutomationsView {
             .into_any_element()
     }
 
-    /// `IntegrationGate`: the connect button until the integration is connected.
     fn gate(
         &mut self,
         integration: &'static str,
@@ -2391,7 +2330,6 @@ impl AutomationsView {
             .into_any_element()
     }
 
-    /// `SlackRecapConfig`, `LinearIssuesConfig` and `NotionUpdateConfig`.
     fn target_config(
         &mut self,
         kind: StepType,
@@ -2461,7 +2399,6 @@ impl AutomationsView {
             }
         };
         let control = match gate {
-            // Notion's gate sits under its row and stretches across the column.
             Err(element) if kind == StepType::Notion => {
                 return div()
                     .flex()
@@ -2679,7 +2616,6 @@ impl AutomationsView {
             .into_any_element()
     }
 
-    /// `GoogleDriveConfig` and `DriveExportResult`.
     fn drive_config(
         &mut self,
         workflow: &Workflow,
@@ -2924,7 +2860,6 @@ impl AutomationsView {
             .into_any_element()
     }
 
-    /// `StarterAutomationDetails`.
     fn render_starter(
         &mut self,
         id: StarterId,
@@ -3310,7 +3245,6 @@ impl Render for AutomationsView {
                 }),
             )
             .child(content)
-            // The overview starts in the macOS title bar with no header and nothing to press.
             .when(current.is_none(), |view| {
                 view.children(crate::platform::windows::title_bar_strip(cx))
             })
@@ -3320,8 +3254,6 @@ impl Render for AutomationsView {
     }
 }
 
-/// `scroll-fade-y scrollbar-hide overflow-y-auto px-6 pt-3 pb-8` around a centered
-/// `max-w-5xl` column with `gap-6`.
 fn scroll_area(id: &'static str, column: Div) -> Div {
     div().flex_1().min_h_0().w_full().child(
         div()
@@ -3358,7 +3290,6 @@ fn description_text(text: SharedString, colors: Theme) -> Div {
         .child(text)
 }
 
-/// A starter's brand mark. The Markdown mark is wide; the 16px sidebar box squeezes it.
 fn starter_icon(id: StarterId, size: f32, header: bool, colors: Theme) -> AnyElement {
     let name = match id {
         StarterId::PreMeetingBrief => {
@@ -3405,7 +3336,6 @@ enum Variant {
     Link,
 }
 
-/// `Button size="sm"` (`h-7 px-2 text-xs`), with an optional 14px leading icon.
 fn button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
@@ -3436,8 +3366,6 @@ fn button(
         .text_color(foreground)
         .map(|button| match variant {
             Variant::Primary => button.bg(colors.primary).shadow_xs(),
-            // Enabled buttons draw their smooth-corner border inside the padding; disabled
-            // ones fall back to the CSS border.
             Variant::Outline => button
                 .when(enabled, |button| button.px(px(11.)))
                 .border_1()
@@ -3489,8 +3417,6 @@ fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {
         )
 }
 
-/// `Badge variant="outline"`; `small` is `size="sm"`. Shipping's smooth corners draw the
-/// border inside the padding box.
 fn badge(label: &'static str, small: bool, colors: Theme) -> Div {
     div()
         .flex_shrink_0()
@@ -3515,7 +3441,6 @@ fn caret(colors: Theme) -> gpui::Svg {
         .text_color(colors.foreground.opacity(0.5))
 }
 
-/// `SelectTrigger className="h-8 text-xs"`.
 fn select_trigger(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -3523,7 +3448,6 @@ fn select_trigger(
     enabled: bool,
     colors: Theme,
 ) -> Stateful<Div> {
-    // Callers name it after the field it sits under.
     div()
         .id(id)
         .role(gpui::Role::ComboBox)
@@ -3569,7 +3493,6 @@ struct SelectOption {
     on_select: Handler,
 }
 
-/// `SelectContent` under its trigger: at least the trigger's width.
 fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) -> AnyElement {
     dropdown(
         div()
@@ -3599,7 +3522,6 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
                     .text_sm()
                     .line_height(px(20.))
                     .whitespace_nowrap()
-                    // Radix focuses the selected item when the menu opens.
                     .when(option.selected, |item| item.bg(colors.accent))
                     .map(|item| {
                         if option.enabled {
@@ -3628,7 +3550,6 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
     .into_any_element()
 }
 
-/// Places `menu` directly under the element it is attached to, above all other content.
 fn dropdown(menu: impl IntoElement) -> Div {
     div()
         .absolute()
@@ -3637,7 +3558,6 @@ fn dropdown(menu: impl IntoElement) -> Div {
         .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1))
 }
 
-/// Matches `SettingsPageTitle`'s 28px semibold sans hierarchy.
 fn page_title(title: &'static str) -> Div {
     div()
         .text_size(px(28.))
@@ -3646,7 +3566,6 @@ fn page_title(title: &'static str) -> Div {
         .child(title)
 }
 
-/// The native checkbox in shipping's `accent-primary`.
 fn checkbox(checked: bool, colors: Theme) -> Div {
     div()
         .size(px(13.))
@@ -3743,7 +3662,6 @@ fn step_colors(kind: WorkflowCardKind, window: &Window) -> (Hsla, Hsla) {
     }
 }
 
-/// `WorkflowCard`: the trigger ("1") or an action ("+") with its badges and content.
 #[allow(clippy::too_many_arguments)]
 fn workflow_card(
     kind: WorkflowCardKind,
@@ -3815,7 +3733,6 @@ fn workflow_card(
         .into_any_element()
 }
 
-/// `AutomationLastRunLine`.
 fn last_run_line(
     run: Option<&super::RunRecord>,
     colors: Theme,
@@ -3851,7 +3768,6 @@ fn last_run_line(
     )
 }
 
-/// `formatDistanceToNow(…, { addSuffix: true })`.
 fn relative(at: &str) -> Option<String> {
     let at = DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc);
     Some(crate::chat::state::distance_to_now(at, Utc::now()))

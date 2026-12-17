@@ -1,7 +1,3 @@
-//! The helper's stdout: `kind: u8`, `length: u32 LE`, `payload`. `E` is one event line
-//! (`event=<name> key=value ...`, percent-encoded values); `P` is 48 kHz mono PCM for one track,
-//! `track: u8`, `frame: u64 LE`, then f32 LE samples. See `tools/meeting-capture/README.md`.
-
 use std::io::{self, Read};
 
 pub(crate) const MAX_PAYLOAD: usize = 1 << 20;
@@ -24,7 +20,6 @@ pub(crate) enum Message {
     },
 }
 
-/// `Ok(None)` at a clean end of stream between messages.
 pub(crate) fn read_message(reader: &mut impl Read) -> io::Result<Option<Message>> {
     let mut header = [0u8; 5];
     match reader.read(&mut header[..1])? {
@@ -193,7 +188,6 @@ fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    // The exact bytes the Swift helper writes for these values (WireTests in tools/meeting-capture).
     #[test]
     fn reads_the_helpers_event_lines_and_pcm() {
         let mut bytes = encode_event(
@@ -250,7 +244,6 @@ mod tests {
         ] {
             assert!(read_message(&mut bytes.as_slice()).is_err(), "{bytes:?}");
         }
-        // A message cut off by a crash is an error, never a short buffer.
         let cut = encode_pcm(Track::Microphone, 0, &[0.1, 0.2]);
         assert!(read_message(&mut &cut[..cut.len() - 2]).is_err());
     }

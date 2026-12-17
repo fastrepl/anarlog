@@ -11,7 +11,6 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # https://docs.warpbuild.com/tools/action-debugger
     - uses: Warpbuilds/action-debugger@693037c3baa8b9600d4612fba7be0a482596d492 # v1.3
       if: inputs.enabled
       with:

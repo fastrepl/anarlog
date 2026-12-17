@@ -209,8 +209,6 @@ async function resolveTokensForFlow({
     return tokenSuccess(session);
   }
 
-  // Desktop normally mints a magic-link session. That is not an SSO method, so
-  // hand the current tokens through when this sign-in already satisfied SSO.
   if (sessionUsesSso(session)) {
     return tokenSuccess(session);
   }
@@ -615,8 +613,6 @@ export const exchangeOtpToken = createServerFn({ method: "POST" })
       type: data.type,
     });
 
-    // Secure email change: the first of the two confirmations is accepted
-    // without a session; only the second one completes the change.
     if (!error && !authData.session && data.type === "email_change") {
       return {
         success: false,

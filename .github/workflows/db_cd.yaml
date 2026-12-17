@@ -1,5 +1,3 @@
-# https://supabase.com/docs/guides/deployment/ci/testing
-
 on:
   workflow_dispatch:
     inputs:

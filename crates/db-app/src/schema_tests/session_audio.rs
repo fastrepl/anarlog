@@ -149,7 +149,6 @@ async fn mark_session_audio_absent_skips_unrecorded_notes_records_version_and_in
     .await
     .unwrap();
 
-    // Notes with no cataloged recording must not receive an `absent` marker.
     mark_session_audio_absent(pool, "text-only", &sha)
         .await
         .unwrap();
@@ -161,7 +160,6 @@ async fn mark_session_audio_absent_skips_unrecorded_notes_records_version_and_in
     .unwrap();
     assert_eq!(text_only_rows, 0);
 
-    // Recorded note records the evicted sha256 and invalidates the in-flight transferring download.
     mark_session_audio_absent(pool, "recorded", &sha)
         .await
         .unwrap();
@@ -226,8 +224,6 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
     .await
     .unwrap();
 
-    // Pre-unlink fence marks absent + pending_unlink = 1 and invalidates in-flight download A,
-    // while keeping the session selectable for retry until unlink succeeds.
     assert!(
         begin_session_audio_unlink(pool, "s1", &sha_a)
             .await
@@ -251,7 +247,6 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
     assert_eq!(phase_a, "completed");
     assert_eq!(attempt_a, 2);
 
-    // Completing unlink clears pending_unlink and removes it from future tombstone sweeps.
     assert!(
         finish_session_audio_unlink(pool, "s1", &sha_a)
             .await
@@ -269,7 +264,6 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
             .unwrap()
     );
 
-    // Newer version B syncs under the same attachment id with a queued download.
     sqlx::query(
         "UPDATE session_attachments
          SET sha256 = ?, cloud_object_key = 'ws1/b.anb1', deleted_at = NULL
@@ -293,8 +287,6 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
     .await
     .unwrap();
 
-    // Evicting version A (or an empty sweep with empty expected_sha256) must NEVER overwrite
-    // version A's absence marker with version B's hash or cancel version B's download.
     mark_session_audio_absent(pool, "s1", &sha_a).await.unwrap();
     mark_session_audio_absent(pool, "s1", "").await.unwrap();
     let (absent_sha, pending_unlink): (String, i64) = sqlx::query_as(
@@ -410,7 +402,6 @@ async fn session_audio_absence_fences_inflight_uploads_without_enqueuing_orphan_
         "fencing in-flight uploads on audio absence must not enqueue orphan deletes, got {orphan_deletes:?}"
     );
 
-    // Newer version B's upload job must remain untouched.
     let phase_b: String =
         sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-up-b'")
             .fetch_one(pool)
@@ -450,7 +441,6 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
     .await
     .unwrap();
 
-    // Setting the exemption scopes it to (s1, sha_a) and excludes s1 from retention candidates.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     assert_eq!(
         set_session_audio_retention_exempt(&mut tx, "s1", &sha_a)
@@ -472,8 +462,6 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
         None
     );
 
-    // Re-cataloging the same sha256 keeps the exemption intact; note_upload backups or an empty
-    // cloud_object_key on session_audio must not clear it.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     assert_eq!(
         update_session_audio_attachment(
@@ -514,8 +502,6 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
         Some(sha_a.clone())
     );
 
-    // A backup key with cloud_sync_enabled = 0, or with a non-completed delete targeting it,
-    // must keep the exemption intact until sync is enabled and no pending delete targets the key.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     sqlx::query(
         "UPDATE session_attachments
@@ -593,7 +579,6 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
         None
     );
 
-    // Replacing audio with a different sha256 clears the exemption.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     set_session_audio_retention_exempt(&mut tx, "s1", &sha_a)
         .await
@@ -620,7 +605,6 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
         None
     );
 
-    // Explicitly tombstoning audio clears the exemption.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     set_session_audio_retention_exempt(&mut tx, "s1", &sha_b)
         .await

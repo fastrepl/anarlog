@@ -36,9 +36,6 @@ export function buildDesktopAuthCodeDeeplink(
   return `${scheme}://auth/callback?${params.toString()}`;
 }
 
-// Legacy handoff for app builds that predate the code exchange (desktop 2.0.7 and mobile
-// 0.1.11 are the latest such releases). Remove it, and require code_challenge for
-// flow=desktop, on 2027-03-15 (FAS-161).
 export function buildDesktopAuthDeeplink(
   scheme: DesktopScheme,
   accessToken: string | undefined,

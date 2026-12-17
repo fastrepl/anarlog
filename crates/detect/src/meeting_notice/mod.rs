@@ -1,10 +1,3 @@
-//! The rules of the meeting chat notice, apart from Tauri and Accessibility so they are tested with
-//! a fake app and a real database. This is the only sender for app-owned recordings, whatever engine
-//! opened them; the browser extension posts for the Meet calls it attaches to through the same
-//! claim. One notice per account and session: the claim is written before the notice can be sent,
-//! kept for seven days once it was or may have been sent, and given back only when it definitely was
-//! not. Nothing is posted again after a send may have happened.
-
 use std::{
     collections::HashMap,
     future::Future,
@@ -19,34 +12,26 @@ use crate::{
     meeting_chat::{NativeMeetingApp, Outcome},
 };
 
-/// The disclosure Anarlog posts in the meeting chat. Chat capture ignores it as a consent reply.
 pub const MEETING_DISCLOSURE_MESSAGE: &str =
     "I'm using Anarlog to record and transcribe this meeting. https://anarlog.so";
 
 pub const MEETING_DISCLOSURE_MESSAGE_VERSION: &str = "anarlog-disclosure-v1";
 
-/// Attempts at a recording with no confirmed call, a retry interval apart, while each one
-/// definitely sent nothing: the call's chat may not be up yet when the recording starts.
 pub const DISCOVERY_ATTEMPTS: usize = 30;
 
-/// The confirmed call's app and process, where a notice may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoticeTarget {
     pub app: NativeMeetingApp,
     pub pid: i32,
 }
 
-/// What a poster answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PostResult {
     Posted(Outcome),
-    /// Refused before Return could be pressed (permission, platform, Accessibility failure).
     Refused(&'static str),
-    /// No answer came back (the Accessibility thread stopped): Return may have been pressed.
     Lost,
 }
 
-/// One attempt of the sender that finds the call itself, with the platform it acted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiscoveredPost {
     pub result: PostResult,
@@ -54,8 +39,6 @@ pub struct DiscoveredPost {
 }
 
 impl DiscoveredPost {
-    /// The Accessibility sender's answer. A failed press of the send control may still have sent
-    /// the message, so it is unconfirmed rather than unsent.
     pub fn of(sent: &MeetingChatSendResult) -> Self {
         let outcome = if sent.sent {
             Outcome::Sent
@@ -87,7 +70,6 @@ impl DiscoveredPost {
         }
     }
 
-    /// Definitely sent nothing, and another attempt may find the chat.
     fn retryable(&self) -> bool {
         matches!(
             self.result,
@@ -96,8 +78,6 @@ impl DiscoveredPost {
     }
 }
 
-/// Asked on the Accessibility thread right before an attempt starts: the recording is still current
-/// and nobody cancelled its notice.
 pub type StillWanted = Box<dyn Fn() -> bool + Send + 'static>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +86,6 @@ pub enum Settlement {
     Unconfirmed,
 }
 
-/// The local evidence of one outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
     pub platform: &'static str,
@@ -116,7 +95,6 @@ pub struct Delivery {
     pub at_ms: i64,
 }
 
-/// How a notice ended, for the person: shown when it went wrong or may have gone out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeReport {
     pub capture: CaptureIdentity,
@@ -124,35 +102,25 @@ pub struct NoticeReport {
     pub reason: &'static str,
 }
 
-/// The app around the rules: settings, the call settling, the posters.
 pub trait NoticeHost: Send + Sync + 'static {
-    /// The "post a disclosure in the meeting chat" setting.
     fn enabled(&self) -> bool;
     fn message(&self) -> String;
     fn now_ms(&self) -> i64;
-    /// Time for the call's window to settle after the recording starts.
     fn settle(&self) -> impl Future<Output = ()> + Send;
-    /// Posts once in the confirmed call. `cancel` reaches the native poster, which stops before
-    /// Return.
     fn post(
         &self,
         target: NoticeTarget,
         message: String,
         cancel: CancellationToken,
     ) -> impl Future<Output = PostResult> + Send;
-    /// One attempt of the Accessibility sender that finds the call among the apps using the
-    /// microphone, for a recording with no confirmed call. It runs only if `wanted` still holds
-    /// right before it starts; it can't be stopped once it has.
     fn post_discovered(
         &self,
         message: String,
         wanted: StillWanted,
     ) -> impl Future<Output = DiscoveredPost> + Send;
-    /// The wait before another attempt of the discovering sender.
     fn retry_wait(&self) -> impl Future<Output = ()> + Send;
 }
 
-/// Durable claims and evidence; an error is a failure, never a claim.
 pub trait NoticeStore: Send + Sync + 'static {
     fn claim(
         &self,
@@ -242,17 +210,14 @@ impl NoticeStore for sqlx::SqlitePool {
     }
 }
 
-/// Where a notice goes: the confirmed call, or wherever the discovering sender finds one.
 enum Target {
     Call(NoticeTarget),
     Discovered,
 }
 
-/// The single owner of notice dispatch for app-owned recordings.
 pub struct NoticeDispatcher<H, S> {
     host: H,
     store: S,
-    /// The notice under way for each capture, so its end can cancel it.
     runs: Mutex<HashMap<String, CancellationToken>>,
 }
 
@@ -265,8 +230,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
         }
     }
 
-    /// An app-owned recording started. Returns its notice work to spawn, once per capture. The
-    /// durable claim, not this run, decides whether the session's notice may still be posted.
     pub fn start(
         self: &Arc<Self>,
         capture: CaptureIdentity,
@@ -288,8 +251,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
         })
     }
 
-    /// Stops the capture's notice before the send is pressed. Once it may have been pressed it is
-    /// too late and the notice ends as it went.
     pub fn cancel(&self, capture: &CaptureIdentity) {
         if let Some(cancel) = lock(&self.runs).get(&capture.capture_id) {
             cancel.cancel();
@@ -310,14 +271,10 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
             _ = self.host.settle() => {}
         }
         let live = || !cancel.is_cancelled() && authority.is_current(capture);
-        // Stopped, or someone else signed in, while the call settled: nothing was claimed. The
-        // extension acts in its own Meet call; the setting may have been turned off meanwhile.
         if !live() || authority.extension_handles_actions(capture) || !self.host.enabled() {
             return None;
         }
         let message = self.host.message();
-        // A confirmed call is the only place automated; without one, the discovering sender looks
-        // for a call it can post in by itself, and refuses anything ambiguous.
         let target = match authority.confirmed_call(capture) {
             Some(call) => match NativeMeetingApp::from_bundle_id(&call.bundle_id) {
                 Some(app) => Target::Call(NoticeTarget { app, pid: call.pid }),
@@ -337,11 +294,9 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
                 return Some(report(capture, NoticeOutcome::NotSent, "claim_unavailable"));
             }
         };
-        // An earlier recording of the session, or the extension, holds the notice.
         if !claimed {
             return None;
         }
-        // The claim write was asynchronous: the capture may have ended or changed hands meanwhile.
         if !live() || authority.extension_handles_actions(capture) {
             self.release(capture).await;
             let platform = match &target {
@@ -373,7 +328,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
             } else {
                 Settlement::Unconfirmed
             };
-            // A failed write leaves the claim dispatching, which holds as firmly.
             if let Err(error) = self
                 .store
                 .settle(capture, settlement, self.host.now_ms())
@@ -389,8 +343,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
         Some(report(capture, outcome, reason))
     }
 
-    /// Attempts the discovering sender until one may have sent the notice, nothing more can be
-    /// tried, or the recording no longer wants it.
     async fn post_discovered(
         &self,
         capture: &CaptureIdentity,
@@ -414,7 +366,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
             if !post.retryable() || attempts >= DISCOVERY_ATTEMPTS {
                 return post;
             }
-            // A stop or sign-out meanwhile reaches the next attempt through `wanted`.
             tokio::select! {
                 _ = cancel.cancelled() => return DiscoveredPost::cancelled(post.platform),
                 _ = self.host.retry_wait() => {}
@@ -422,10 +373,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
         }
     }
 
-    /// The extension's claim on the notice of the capture it was handed, in the same durable store,
-    /// so the extension and this dispatcher never both post a session's notice: the disclosure to
-    /// post, or `None` when the setting is off, the capture is no longer current, an earlier notice
-    /// holds the claim, or the claim could not be written.
     pub async fn claim_for_extension(
         &self,
         capture: &CaptureIdentity,
@@ -452,8 +399,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
         Some(self.host.message())
     }
 
-    /// Settles the extension's claim with how its notice went: kept once it was or may have been
-    /// sent, given back only when it definitely was not.
     pub async fn settle_for_extension(
         &self,
         capture: &CaptureIdentity,
@@ -491,7 +436,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
     }
 
     async fn release(&self, capture: &CaptureIdentity) {
-        // A claim that can't be given back stays: a later recording then posts nothing.
         if let Err(error) = self.store.release(capture).await {
             tracing::warn!(%error, "meeting_notice_release_failed");
         }
@@ -518,7 +462,6 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
     }
 }
 
-/// The shared outcome, the evidence's delivery value, and the reason.
 fn classify(result: PostResult) -> (NoticeOutcome, &'static str, &'static str) {
     match result {
         PostResult::Posted(Outcome::Sent) => (NoticeOutcome::Sent, "sent", ""),

@@ -18,7 +18,6 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
     process.env.SENTRY_BUILD_SOURCEMAPS === "1" && process.env.VITE_APP_VERSION,
   );
 
-  // Cold serverless instances cannot see the prerenderer's in-memory cache.
   const buildStars =
     command === "build"
       ? await fetchGitHubStars(process.env.GITHUB_TOKEN)
@@ -68,7 +67,6 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
             runtime: "nodejs22.x",
             regions: ["sfo1"],
             maxDuration: 300,
-            // Only web_cd's production deploy sets VITE_APP_VERSION; any other build is a preview.
             environment: {
               APP_VERSION: process.env.VITE_APP_VERSION ?? "dev",
               SENTRY_ENVIRONMENT: process.env.VITE_APP_VERSION

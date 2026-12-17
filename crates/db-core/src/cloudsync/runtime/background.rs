@@ -20,8 +20,6 @@ struct SyncActivity {
     error: Option<String>,
 }
 
-/// Server strings are untrusted even when short; only known classifications
-/// and a typed retry flag may leave the process through logging.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(super) struct LoggedFailure {
     pub(super) code: Option<&'static str>,
@@ -393,9 +391,6 @@ pub(super) fn cloudsync_wake_deadline(
     })
 }
 
-/// Completes when a commit touches a CloudSync-relevant table. Irrelevant
-/// tables are skipped without completing so a pending interval timer keeps
-/// its deadline; a lagged subscription wakes conservatively.
 pub(super) async fn next_synced_change(
     change_rx: &mut tokio::sync::broadcast::Receiver<anlg_db_change::TableChange>,
     synced_tables: &std::collections::HashSet<String>,
@@ -420,14 +415,6 @@ pub(super) async fn next_synced_change(
     }
 }
 
-/// Change events that arrive while a sync is in flight mix echoes of that
-/// sync (applied remote rows, hook reconciliation) with real concurrent
-/// local commits, and the two are indistinguishable. Drain the queue so
-/// echoes cannot immediately schedule another round, but report whether a
-/// synced-table event was dropped so the caller can debounce one follow-up
-/// round; when the events were only echoes that round finds nothing,
-/// writes nothing, and the loop settles. A lagged subscription reports
-/// conservatively.
 pub(super) fn drain_pending_changes(
     change_rx: &mut tokio::sync::broadcast::Receiver<anlg_db_change::TableChange>,
     synced_tables: &std::collections::HashSet<String>,

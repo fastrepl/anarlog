@@ -7,7 +7,6 @@ function databaseDirectory(): Directory {
   return new Directory(Paths.document, "SQLite");
 }
 
-// Runs before the bridge opens. Returns the backup name when a reset happened.
 export function applyPendingLocalDatabaseReset(): string | null {
   const directory = databaseDirectory();
   const marker = new File(directory, RESET_MARKER_FILENAME);

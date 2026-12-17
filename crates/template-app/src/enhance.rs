@@ -7,7 +7,6 @@ common_derives! {
     pub struct EnhanceSystem {
         pub language: Option<String>,
         pub format_override: String,
-        /// The user's dictionary terms, so names the transcript mishears are spelled as the user spells them.
         #[serde(default)]
         pub dictionary_terms: Vec<String>,
     }
@@ -59,8 +58,6 @@ pub fn render_enhance_system(input: &EnhanceSystem) -> Result<String, Error> {
     Ok(append_preferred_names(system, &input.dictionary_terms))
 }
 
-/// Appends the user's dictionary as a "Preferred Names" section, as the previous desktop
-/// app did (`appendPreferredNamesGuidance`), so mishearings in the transcript are corrected.
 fn append_preferred_names(system: String, terms: &[String]) -> String {
     if terms.is_empty() {
         return system;

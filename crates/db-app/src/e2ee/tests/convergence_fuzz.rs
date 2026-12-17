@@ -1,9 +1,3 @@
-//! Randomised multi-device sync. Devices edit a shared note while apart,
-//! publish through a model of the witness (newest revision per record wins),
-//! and pull each other's records. After everyone syncs until quiet, every
-//! device must hold the same note, the title must be the latest edit by edit
-//! time, and no device may still have work to do.
-
 use super::*;
 use std::collections::BTreeMap;
 
@@ -16,7 +10,6 @@ struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
-        // xorshift64*: enough randomness for a schedule, fully deterministic.
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -124,7 +117,6 @@ async fn note(db: &anlg_db_core::Db) -> (String, String) {
     .unwrap()
 }
 
-// The note and its session share the row id, so stamp only the table edited.
 async fn stamp(db: &anlg_db_core::Db, table: &str, edited_at_ms: i64) {
     sqlx::query(
         "UPDATE e2ee_dirty_rows SET dirtied_at_ms = ?

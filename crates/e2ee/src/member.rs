@@ -14,11 +14,6 @@ const MEMBER_IDENTITY_INFO: &[u8] = b"x25519";
 const GRANT_KDF_SALT: &[u8] = b"anarlog-e2ee-workspace-key-grant-kdf-v1";
 const GRANT_AAD_DOMAIN: &[u8] = b"anarlog-e2ee-workspace-key-grant-v1";
 
-/// Account-level X25519 keypair derived from the recovery key.
-///
-/// Every device holding the recovery key re-derives the same secret, so a grant
-/// sealed once reaches all of that member's devices without the issuer ever
-/// learning the recipient's recovery key.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct MemberIdentityKey([u8; 32]);
 
@@ -69,9 +64,6 @@ impl MemberIdentityKey {
             .map_err(|_| Error::InvalidWorkspaceKeyGrant)?;
         let key = WorkspaceKey::from_bytes(bytes);
         bytes.zeroize();
-        // A grant whose label disagrees with its contents is never usable: the
-        // keyring indexes by key_id, so accepting it would silently shadow the
-        // real key for that id.
         if key.key_id() != grant.key_id {
             return Err(Error::InvalidWorkspaceKeyGrant);
         }
@@ -79,7 +71,6 @@ impl MemberIdentityKey {
     }
 }
 
-/// A shared workspace key sealed to one member's identity key.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceKeyGrant {
@@ -126,10 +117,6 @@ pub fn seal_workspace_key_for_member(
     })
 }
 
-/// Every workspace key generation a member can still read.
-///
-/// Rotation mints a new key and leaves earlier ones in place, so history stays
-/// readable while writes move to the newest generation.
 #[derive(Clone)]
 pub struct WorkspaceKeyring {
     active: WorkspaceKey,
@@ -144,8 +131,6 @@ impl WorkspaceKeyring {
         }
     }
 
-    /// Adds an older generation. Re-adding the active key or a duplicate is a
-    /// no-op so callers can replay grant lists without bookkeeping.
     pub fn insert_retired(&mut self, key: WorkspaceKey) {
         if self.get(key.key_id()).is_some() {
             return;
@@ -322,7 +307,6 @@ mod tests {
 
         assert_eq!(opened.key_id(), key.key_id());
 
-        // Bob can now read what an existing member wrote.
         let sealed = seal(&key, "Roadmap");
         let field = opened
             .open_field(WORKSPACE, &sealed.record_id, &sealed.payload)
@@ -404,7 +388,6 @@ mod tests {
 
         let before = seal(&first, "Before removal");
 
-        // Bob is removed: the workspace rotates and he receives no new grant.
         let second = WorkspaceKey::generate().unwrap();
         let after = seal(&second, "After removal");
 
@@ -480,8 +463,6 @@ mod tests {
             );
         }
 
-        // The removed member has no grant for the rotated generation, and a
-        // grant minted for someone else does not help them.
         let mallory = removed.1.member_identity_key().unwrap();
         let alice_identity = members[0].1.member_identity_key().unwrap();
         let alice_grant =

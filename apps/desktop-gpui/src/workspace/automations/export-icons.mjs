@@ -1,5 +1,3 @@
-// Writes the automations Hugeicons that the catalog icons do not embed.
-// Run with Node from a checkout whose `node_modules` has `@hugeicons/core-free-icons`.
 // The brand logos are Iconify's `logos:*` set as shipping renders them; `MarkdownMark` is
 // `apps/desktop/public/assets/markdown-mark.svg`.
 import {

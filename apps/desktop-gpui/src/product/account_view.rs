@@ -1,13 +1,10 @@
-//! The account-backed settings pages: `settings/general/account.tsx`, `billing.tsx`, and the
-//! signed-out and plan-gated states of `settings/team` and `settings/sync`. Signed in, those
-//! two are `cloud::teams_view` and `cloud::sync_view`.
-
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone};
 use desktop_runtime::CancellationToken;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*,
+    px, rgb,
 };
 
 use super::{
@@ -24,7 +21,6 @@ const UNCONFIGURED: &str =
 const PRO_MONTHLY: u32 = 14;
 const PRO_YEARLY: u32 = 140;
 
-/// Page-local state, reset when the settings pane is rebuilt.
 #[derive(Default)]
 pub struct AccountUi {
     pub signing_in: bool,
@@ -46,7 +42,6 @@ struct PlanTier {
     features: &'static [&'static str],
 }
 
-/// `PLAN_TIERS` from `@anlg/pricing`, with only the included features.
 const PLAN_TIERS: [PlanTier; 3] = [
     PlanTier {
         id: Tier::Free,
@@ -149,7 +144,6 @@ fn heading(text: crate::i18n::LocalizedText) -> Stateful<Div> {
         .child(text.text)
 }
 
-/// `rounded-pill px-3 py-1.5 text-xs` (or the `px-2 py-0.5 text-[10px]` chip).
 fn pill(
     id: impl Into<SharedString>,
     label: crate::i18n::LocalizedText,
@@ -214,7 +208,6 @@ fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme
         .child(label.text)
 }
 
-/// `Button` with the destructive variant (`h-9 px-4`).
 fn destructive_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
@@ -245,7 +238,6 @@ fn destructive_button(
         })
 }
 
-/// The small outline `Button` (`size="sm"`: `h-7 px-2 text-xs`).
 fn small_outline(
     id: &'static str,
     icon: Option<&'static str>,
@@ -278,7 +270,6 @@ fn small_outline(
         .child(label.text)
 }
 
-/// `Container` from `account.tsx`: title and description with the action on the right.
 fn container(
     title: crate::i18n::LocalizedText,
     description: Option<AnyElement>,
@@ -303,10 +294,6 @@ fn container(
         .when_some(action, |view, action| {
             view.child(div().flex_shrink_0().child(action))
         })
-}
-
-fn page(title: crate::i18n::LocalizedText) -> Div {
-    body().child(controls::page_title(title.text).a11y_language(title.locale))
 }
 
 fn body() -> Div {
@@ -335,7 +322,6 @@ fn section(
         })
 }
 
-/// `PlanGate`: visible at 60% opacity; pressing it shows the plan-required toast instead.
 pub fn plan_gate(
     allowed: bool,
     content: impl IntoElement,
@@ -356,7 +342,6 @@ pub fn plan_gate(
 }
 
 fn emerald(colors: &Theme) -> Hsla {
-    // `text-emerald-600` / `dark:text-emerald-400`; the design tokens have no green.
     if colors.background.l < 0.5 {
         rgb(0x34d399).into()
     } else {
@@ -373,7 +358,6 @@ impl ProductPane {
         }
     }
 
-    /// Runs an account mutation through the cloud service and reloads the account after it.
     fn account_action(
         &mut self,
         surface: Surface,
@@ -468,7 +452,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// Opens an Anarlog web page (account, billing portal, checkout) in the browser.
     fn open_web(
         &mut self,
         path: &'static str,
@@ -494,14 +477,21 @@ impl ProductPane {
         .detach();
     }
 
-    fn profile_card(&mut self, account: &Account, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profile(
+        &mut self,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<super::profile::ProfileCard>> {
+        if !account.signed_in() && self.account_ui.signing_in {
+            return None;
+        }
         let key = super::profile::key(account);
         if self
             .profile
             .as_ref()
-            .is_none_or(|(current, _)| *current != key)
+            .is_none_or(|(current, _, _)| *current != key)
         {
-            if let Some((_, card)) = &self.profile {
+            if let Some((_, card, _)) = &self.profile {
                 card.update(cx, |card, cx| card.flush(cx));
             }
             let user = account
@@ -510,12 +500,10 @@ impl ProductPane {
                 .map(|user| (user.id.clone(), user.email.clone()));
             let runtime = self.context.runtime.clone();
             let card = cx.new(|cx| super::profile::ProfileCard::new(runtime, user, cx));
-            self.profile = Some((key, card));
+            let observer = cx.observe(&card, |_, _, cx| cx.notify());
+            self.profile = Some((key, card, observer));
         }
-        self.profile
-            .as_ref()
-            .map(|(_, card)| card.clone().into_any_element())
-            .unwrap_or_else(|| div().into_any_element())
+        self.profile.as_ref().map(|(_, card, _)| card.clone())
     }
 
     fn error_notice(&self, colors: &Theme) -> Option<Div> {
@@ -527,43 +515,51 @@ impl ProductPane {
         })
     }
 
-    /// Pages whose shipping content depends on the Anarlog account.
     pub(super) fn account_page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let account = account::current(cx);
         let now = account::now();
         let signed_in = account.signed_in();
         let pro = account.is_pro(now);
         Some(match self.active.id {
-            "account" => {
-                let profile = (signed_in || !self.account_ui.signing_in)
-                    .then(|| self.profile_card(&account, cx));
-                page(crate::i18n::t_resolved("Account and billing", cx))
-                    .child(self.account(&account, colors, cx))
+            "profile" => {
+                let card = self.profile(&account, cx);
+                let sign_in = self.account(&account, colors, cx);
+                let activity =
+                    self.page_links("Activity", &[("insights", "Your insights")], colors, cx);
+                if signed_in {
+                    body().children(card).child(sign_in).child(activity)
+                } else {
+                    body().child(sign_in).children(card).child(activity)
+                }
+            }
+            "plan" => {
+                let referrals = account.earns_referral_months();
+                body()
+                    .when(!signed_in, |view| {
+                        view.child(self.account(&account, colors, cx))
+                    })
+                    .when(signed_in, |view| view.children(self.error_notice(colors)))
                     .child(self.billing(&account, colors, cx))
-                    .children(profile)
-                    .child(self.page_links(
-                        "More",
-                        &[
-                            ("referrals", "Invite friends"),
-                            ("insights", "Your insights"),
-                        ],
-                        colors,
-                        cx,
-                    ))
+                    .when(referrals, |view| {
+                        view.child(self.page_links(
+                            "Earn free months",
+                            &[("referrals", "Invite friends")],
+                            colors,
+                            cx,
+                        ))
+                    })
             }
-            "team" if !signed_in => {
-                page(crate::i18n::t_resolved("Team", cx)).child(text_sm(colors, true).child(
-                    crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
-                ))
-            }
-            "sync" if !signed_in => page(crate::i18n::t_resolved("Notes and sync", cx))
-                .child(self.sync_signed_out(colors, cx)),
-            "sync" if !pro => page(crate::i18n::t_resolved("Notes and sync", cx)).child(plan_gate(
+            "team" if !signed_in => body().child(text_sm(colors, true).child(crate::i18n::t(
+                "Sign in to create a shared workspace for your team.",
+                cx,
+            ))),
+            "sync" if !signed_in => body().child(self.sync_signed_out(colors, cx)),
+            "sync" if !pro => body().child(plan_gate(
                 false,
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
             )),
-            "developers" => page(crate::i18n::t_resolved("Integrations", cx))
+            "developers" => body()
                 .child(self.page_links(
                     "Connected apps",
                     &[
@@ -618,7 +614,6 @@ impl ProductPane {
         })
     }
 
-    /// Account and billing's sign-in or signed-in account rows.
     fn account(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
@@ -705,8 +700,6 @@ impl ProductPane {
                             .text_color(colors.primary_foreground)
                             .text_sm()
                             .font_weight(crate::ui::theme::MEDIUM)
-                            // `shadow-[0_4px_14px_rgba(87,83,78,0.4)]`; GPUI's blur
-                            // radius is the Gaussian sigma, half of CSS's blur.
                             .shadow(vec![gpui::BoxShadow {
                                 color: gpui::hsla(34. / 360., 0.05, 0.33, 0.4),
                                 offset: gpui::point(px(0.), px(4.)),
@@ -737,8 +730,13 @@ impl ProductPane {
             cx,
         );
         body()
+            .child(section(
+                crate::i18n::t_resolved("Sign-in", cx),
+                None,
+                colors,
+            ))
             .child(container(
-                crate::i18n::t_resolved("Your Account", cx),
+                crate::i18n::t_resolved("Sign-in email", cx),
                 Some(match user.email.clone() {
                     Some(email) => {
                         let edit = crate::i18n::t_resolved("Edit", cx);
@@ -784,7 +782,7 @@ impl ProductPane {
                 ),
             ))
             .child(container(
-                crate::i18n::t_resolved("Connected accounts", cx),
+                crate::i18n::t_resolved("Sign-in methods", cx),
                 None,
                 Some(
                     crate::i18n::locale_scope(
@@ -815,7 +813,6 @@ impl ProductPane {
             .children(error)
     }
 
-    /// Rows that open pages kept out of the settings sidebar.
     fn page_links(
         &self,
         heading: &'static str,
@@ -831,7 +828,6 @@ impl ProductPane {
             .child(section(crate::i18n::t_resolved(heading, cx), None, colors))
             .children(links.iter().map(|&(id, msgid)| {
                 let title = crate::i18n::t_resolved(msgid, cx);
-                // One language per name: a title translated while "Open" isn't reads as English.
                 let (name, name_locale) = if title.locale == open.locale {
                     (format!("{}, {}", title.text, open.text), open.locale)
                 } else {
@@ -863,7 +859,6 @@ impl ProductPane {
             }))
     }
 
-    /// `DestructiveConfirmationDialog` for signing out, drawn over the whole pane.
     pub(super) fn sign_out_dialog(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         if !self.account_ui.confirm_sign_out {
             return None;
@@ -1053,8 +1048,6 @@ impl ProductPane {
         )
     }
 
-    /// Account and billing's plan rows; signed out, only the plan comparison, under the sign-in
-    /// above it.
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
             let plans_title = crate::i18n::t_resolved("Plans", cx);
@@ -1084,23 +1077,26 @@ impl ProductPane {
         let workspace_plan = account.workspace_tier().is_some();
         let trialing = !workspace_plan && billing.is_trialing;
         let paused = !workspace_plan && billing.is_paused;
+        let compare = account.can_change_plan(now);
         body()
             .child(self.plan_card(account, colors, cx))
             .when_some(self.plan_limits(account, colors, cx), |view, limits| {
                 view.child(limits)
             })
-            .child(
-                div()
-                    .child(section(
-                        crate::i18n::t_resolved("Compare plans", cx),
-                        None,
-                        colors,
-                    ))
-                    .when(tier == Some(Tier::Free) && !paused, |view| {
-                        view.child(self.period_toggle(colors, cx))
-                    })
-                    .child(self.plan_tiers(account, tier, trialing, colors, cx)),
-            )
+            .when(compare, |view| {
+                view.child(
+                    div()
+                        .child(section(
+                            crate::i18n::t_resolved("Compare plans", cx),
+                            None,
+                            colors,
+                        ))
+                        .when(tier == Some(Tier::Free) && !paused, |view| {
+                            view.child(self.period_toggle(colors, cx))
+                        })
+                        .child(self.plan_tiers(account, tier, trialing, colors, cx)),
+                )
+            })
     }
 
     fn plan_card(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1174,6 +1170,15 @@ impl ProductPane {
                             crate::i18n::tf(key, &[("formattedPeriodEnd", &formatted)], cx)
                         )
                     });
+                let provider = workspace_plan
+                    .then(|| account.paid_workspace())
+                    .flatten()
+                    .map(|workspace| {
+                        format!(
+                            " · {}",
+                            crate::i18n::tf("provided by {0}", &[("0", &workspace.name)], cx)
+                        )
+                    });
                 let plan_line = crate::i18n::tf(
                     "You're on the <0>{planLabel}</0> plan",
                     &[("planLabel", label)],
@@ -1191,6 +1196,7 @@ impl ProductPane {
                             }
                         }))
                         .when_some(renewal, |view, renewal| view.child(renewal))
+                        .when_some(provider, |view, provider| view.child(provider))
                         .into_any_element(),
                 )
             }
@@ -1239,15 +1245,23 @@ impl ProductPane {
             .when(busy, |view| view.opacity(0.5))
             .into_any_element(),
             Some(_) if workspace_plan => pill(
-                "billing-open-teams",
-                crate::i18n::t_resolved("Open Teams", cx),
+                "billing-open-team",
+                crate::i18n::t_resolved("Open Team", cx),
                 false,
                 false,
                 colors,
             )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.select_page(super::navigation::page("team"), cx)),
-            )
+            .on_click({
+                let workspace = account
+                    .paid_workspace()
+                    .map(|workspace| workspace.id.clone());
+                cx.listener(move |this, _, _, cx| {
+                    this.select_page(super::navigation::page("team"), cx);
+                    if let (Some(id), Some(view)) = (workspace.clone(), &this.service) {
+                        view.update(cx, |view, cx| view.select_workspace(id, cx));
+                    }
+                })
+            })
             .into_any_element(),
             Some(Tier::Pro) if paid => pill(
                 "billing-manage",
@@ -1289,7 +1303,11 @@ impl ProductPane {
             .child(section(
                 crate::i18n::t_resolved("Your plan", cx),
                 Some(crate::i18n::t_resolved(
-                    "Manage or cancel your subscription in the billing portal.",
+                    if workspace_plan {
+                        "Your workspace provides this plan. Its owners and admins manage billing in Team."
+                    } else {
+                        "Manage or cancel your subscription in the billing portal."
+                    },
                     cx,
                 )),
                 colors,
@@ -1602,7 +1620,6 @@ impl ProductPane {
         }
     }
 
-    /// `PlanTierList`: the plans side by side with their status chips and actions.
     fn plan_tiers(
         &self,
         account: &Account,
@@ -1861,7 +1878,7 @@ impl ProductPane {
                     colors,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.select_page(super::navigation::page("account"), cx)
+                    this.select_page(super::navigation::page("profile"), cx)
                 })),
             )
     }
@@ -1884,7 +1901,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// `settings/referrals.tsx`.
     fn referrals(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let user = account.user.as_ref().map(|user| user.id.clone());
         if let Some(user) = &user
@@ -1936,7 +1952,7 @@ impl ProductPane {
                             true,
                             colors,
                             Some(Box::new(cx.listener(|this, _, _, cx| {
-                                this.select_page(super::navigation::page("account"), cx)
+                                this.select_page(super::navigation::page("profile"), cx)
                             }))),
                         ),
                     ))
@@ -1954,7 +1970,9 @@ impl ProductPane {
             (Some(_), Some(Ok(data))) => self.referral_summary(&data, colors, cx),
         };
         let email_us = crate::i18n::t_resolved("Email us", cx);
-        page(crate::i18n::t_resolved("Invite friends", cx))
+        div()
+            .flex()
+            .flex_col()
             .gap_8()
             .child(body)
             .child(
@@ -2149,7 +2167,7 @@ impl ProductPane {
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
-                                    this.select_page(super::navigation::page("billing"), cx)
+                                    this.select_page(super::navigation::page("plan"), cx)
                                 }))),
                             ),
                         ))
@@ -2281,7 +2299,6 @@ impl ProductPane {
     }
 }
 
-/// `SyncSettingsPreview`: the Sync page as a free account sees it behind the plan gate.
 fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
     let cloud_sync = crate::i18n::t_resolved("Cloud sync", cx);
     let devices_title = crate::i18n::t_resolved("Devices", cx);
@@ -2417,7 +2434,7 @@ mod tests {
         };
         let free = account(vec![], vec![]);
         assert!(locked("team", true, &free) && locked("sync", true, &free));
-        assert!(!locked("account", false, &free));
+        assert!(!locked("plan", false, &free));
 
         let in_workspace = account(vec![member], vec![]);
         assert!(!locked("team", true, &in_workspace));

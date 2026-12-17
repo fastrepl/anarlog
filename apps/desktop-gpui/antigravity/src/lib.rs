@@ -1,8 +1,3 @@
-//! Google Antigravity as an AI provider. Anarlog runs Google's official `antigravity-acp` agent,
-//! signs it in through the agent's own Google sign-in into a profile only Anarlog uses, and asks
-//! it for one reply at a time over the Agent Client Protocol. Anarlog never reads the agent's
-//! tokens or calls Google itself.
-
 mod agent;
 pub mod release;
 mod runtime;
@@ -23,22 +18,16 @@ use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-/// Starting the agent and opening a session, before any reply.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024;
-/// Transcripts are untrusted text, so the agent is told to answer from them alone. Any tool it
-/// tries anyway ends the reply.
 const GUARD: &str = "Use only the input below. Do not use tools, read or write files, run commands, browse, or ask questions.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// No Google sign-in in Anarlog's profile, or it expired.
     SignInRequired,
-    /// Neither a compatible `antigravity-acp` on `PATH` nor a downloaded one.
     NotInstalled,
-    /// Google publishes no build of the agent for this computer.
     Unsupported,
     Cancelled,
     Failed(String),
@@ -70,7 +59,6 @@ pub struct Model {
     pub name: String,
 }
 
-/// The signed-in account's models, as the agent listed them at sign-in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub models: Vec<Model>,
@@ -83,15 +71,11 @@ pub enum Event {
     Reasoning(String),
 }
 
-/// Everything under `root` belongs to Anarlog: `profile` is the agent's `GEMINI_HOME` with its
-/// Google sign-in, `runtime` the downloaded agent, `account.json` the model list.
 #[derive(Clone)]
 pub struct Antigravity {
     root: PathBuf,
     client_version: String,
-    /// Sign-in, sign-out and runtime changes wait for replies in flight, and replies for them.
     lock: Arc<RwLock<()>>,
-    /// Cancelled when Anarlog quits.
     closing: CancellationToken,
 }
 
@@ -105,14 +89,11 @@ impl Antigravity {
         }
     }
 
-    /// For Anarlog's quit: stops sign-in and replies in flight, and returns once each has
-    /// stopped its agent and deleted its conversation. Nothing starts afterwards.
     pub async fn close(&self) {
         self.closing.cancel();
         let _idle = self.lock.write().await;
     }
 
-    /// Resolves once `cancel` fires or Anarlog quits.
     async fn stopped(&self, cancel: &CancellationToken) {
         tokio::select! {
             _ = cancel.cancelled() => {}
@@ -132,9 +113,7 @@ impl Antigravity {
         self.root.join("account.json")
     }
 
-    /// A compatible `antigravity-acp` on `PATH`, else the downloaded agent.
     pub async fn runtime(&self) -> Result<Runtime, Error> {
-        // Checking a PATH agent starts it, which mustn't happen once quit begins.
         if self.closing.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -154,8 +133,6 @@ impl Antigravity {
         runtime::managed(&self.runtimes()).ok_or(Error::NotInstalled)
     }
 
-    /// Where the agent would come from, found without starting it. A `PATH` agent is only
-    /// checked once it's used, through [`Antigravity::runtime`].
     pub fn located(&self) -> Result<Source, Error> {
         if runtime::path_candidate().is_some() {
             return Ok(Source::Path);
@@ -168,13 +145,10 @@ impl Antigravity {
             .ok_or(Error::NotInstalled)
     }
 
-    /// Whether Anarlog's own download is on disk, which Remove deletes.
     pub fn downloaded(&self) -> bool {
         runtime::managed(&self.runtimes()).is_some()
     }
 
-    /// Downloads Google's archive (`release::current()`), checks its size and SHA-256, unpacks it and
-    /// starts it once to check it is the agent. `progress` gets bytes received and expected.
     pub async fn install(
         &self,
         asset: &release::Asset,
@@ -201,7 +175,6 @@ impl Antigravity {
         .await
     }
 
-    /// Deletes the downloaded agent. The Google sign-in stays in the profile.
     pub async fn remove_runtime(&self) -> Result<(), Error> {
         let _changing = self.lock.write().await;
         remove_dir(&self.runtimes())
@@ -232,8 +205,6 @@ impl Antigravity {
         }
     }
 
-    /// Runs the agent's own Google sign-in (`oauth-personal`). `on_link` gets the sign-in page
-    /// to open; Google sends the browser back to the agent on this computer.
     pub async fn sign_in(
         &self,
         runtime: &Runtime,
@@ -281,8 +252,6 @@ impl Antigravity {
                     }
                 }
             }
-            // The agent holds a sign-in from here on, so Sign out stays offered even if listing
-            // the models fails.
             self.save_account(&Account::default())?;
             within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session)).await
         };
@@ -294,14 +263,9 @@ impl Antigravity {
         agent.close().await;
         let cleaned = remove_session_files(&profile, session.as_deref()).await;
         let account = result.and_then(|account| self.save_account(&account).map(|()| account));
-        // A failed deletion is reported even after a sign-in that worked or was cancelled; one
-        // that worked keeps its model list.
         cleaned.and(account)
     }
 
-    /// Signs the agent out through its own `logout` when a runtime is there, then deletes the
-    /// profile, so no Google sign-in stays on disk either way. The `logout` is best effort; the
-    /// deletion isn't.
     pub async fn sign_out(&self, runtime: Option<&Runtime>) -> Result<(), Error> {
         let _changing = tokio::select! {
             biased;
@@ -325,7 +289,6 @@ impl Antigravity {
                 }
                 Ok::<_, Error>(())
             };
-            // Quit skips the agent's logout; deleting the profile below still signs out.
             tokio::select! {
                 biased;
                 _ = self.closing.cancelled() => {}
@@ -333,7 +296,6 @@ impl Antigravity {
             }
             agent.close().await;
         }
-        // The account file is what offers Sign out again, so it goes only with the profile.
         remove_dir(&profile).await.map_err(|error| {
             Error::Failed(format!("Couldn't remove the Google sign-in: {error}"))
         })?;
@@ -341,9 +303,6 @@ impl Antigravity {
             .map_err(|error| Error::Failed(format!("Couldn't remove the Google sign-in: {error}")))
     }
 
-    /// One reply from `model` (the agent's default when empty), streamed into `events`.
-    /// `instructions` go to the agent's system prompt when it accepts them, else ahead of the
-    /// prompt.
     pub async fn generate(
         &self,
         runtime: &Runtime,
@@ -383,7 +342,6 @@ impl Antigravity {
                 select_model(&agent, &id, &created, model).await?;
                 Ok((id, appends))
             });
-            // A Stop before the prompt goes out keeps the transcript from the agent.
             let (id, appends) = tokio::select! {
                 biased;
                 _ = self.stopped(cancel) => return Err(Error::Cancelled),
@@ -404,8 +362,6 @@ impl Antigravity {
             let deadline = tokio::time::sleep(REPLY_TIMEOUT);
             tokio::pin!(deadline);
             let late = || Error::Failed("Google Antigravity didn't answer in time.".into());
-            // A Stop while the prompt is still being written leaves half a message, so nothing
-            // more is written before the agent is closed.
             let params = json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
             let prompt = tokio::select! {
                 biased;
@@ -427,7 +383,6 @@ impl Antigravity {
                     _ = &mut deadline => return Err(late()),
                 }
             };
-            // Updates sent before the reply are queued ahead of it.
             while let Ok(message) = incoming.try_recv() {
                 reply.handle(message)?;
             }
@@ -452,7 +407,6 @@ impl Antigravity {
         if result == Err(Error::SignInRequired) {
             let _ = self.forget_account();
         }
-        // A failed deletion is reported even over a Stop: the conversation is still on disk.
         cleaned.and(result)
     }
 }
@@ -562,7 +516,6 @@ async fn list_models(
     Ok(account(&created))
 }
 
-/// The `model` select among the session's config options, where the agent lists its models.
 fn model_option(created: &Value) -> Option<&Value> {
     created["configOptions"].as_array()?.iter().find(|option| {
         (option["id"] == "model" || option["configId"] == "model") && option["type"] == "select"
@@ -610,8 +563,6 @@ pub(crate) fn account(created: &Value) -> Account {
     }
 }
 
-/// Switches the session to `model`. A model the account doesn't offer is an error, never a
-/// quiet switch to another one.
 async fn select_model(
     agent: &Agent,
     session: &str,
@@ -641,7 +592,6 @@ async fn select_model(
     request.await.map(drop).map_err(Call::into_error)
 }
 
-/// A private, empty working directory: the agent has nothing to read there.
 fn workspace() -> Result<tempfile::TempDir, Error> {
     tempfile::Builder::new()
         .prefix("anarlog-antigravity-")
@@ -649,8 +599,6 @@ fn workspace() -> Result<tempfile::TempDir, Error> {
         .map_err(|error| Error::Failed(format!("Couldn't prepare Google Antigravity: {error}")))
 }
 
-/// Creates the agent's private profile and pins its sign-in to the personal Google account, so
-/// an API key or another method in the environment is never used.
 fn prepare_profile(profile: &Path) -> Result<(), Error> {
     let failed = |error: std::io::Error| {
         Error::Failed(format!("Couldn't prepare Google Antigravity: {error}"))
@@ -672,7 +620,6 @@ fn prepare_profile(profile: &Path) -> Result<(), Error> {
     .map_err(failed)
 }
 
-/// The agent keeps each conversation in the profile; a reply's transcript shouldn't outlive it.
 async fn remove_session_files(profile: &Path, id: Option<&str>) -> Result<(), Error> {
     let Some(id) = id.filter(|id| is_session_id(id)) else {
         return Ok(());

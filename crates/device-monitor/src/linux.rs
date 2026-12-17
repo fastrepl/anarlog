@@ -25,8 +25,6 @@ struct DefaultDeviceChanges {
 struct DefaultDevices {
     source: Option<String>,
     sink: Option<String>,
-    // Plugging or unplugging an analog jack switches the default sink's active port without
-    // changing its name, so the port's headphone verdict is tracked as its own output change.
     sink_headphone: Option<bool>,
 }
 

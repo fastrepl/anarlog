@@ -49,17 +49,12 @@ const expectedCodes = new Set<ReplicaCredentialErrorCode>([
   "upgrade_required",
 ]);
 
-// The server's answers about the account or this build, which sync shows as a
-// state. Only the other codes are failures.
 export function isExpectedReplicaCredentialError(error: unknown): boolean {
   return (
     error instanceof ReplicaCredentialError && expectedCodes.has(error.code)
   );
 }
 
-// Same capability desktop sends: this build keeps unsent edits in the
-// accepted-state outbox and bundles the Apache-licensed sqlite-sync. The API
-// refuses replica credentials without it once SQLite Cloud is retired.
 const CLOUDSYNC_TRANSPORTS = "replica, accepted_replica";
 
 const keyIdPattern = /^[A-Za-z0-9_-]{22}$/;

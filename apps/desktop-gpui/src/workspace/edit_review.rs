@@ -1,13 +1,9 @@
-//! Shipping's Edit review tab (`edit/tab-content.tsx`), the note's pending-edits banner
-//! (`session/components/pending-proposals-banner.tsx`) and their shared apply/decline actions
-//! (`session/proposal-review.ts`).
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use gpui::{
-    App, Context, Div, EventEmitter, Global, Render, SharedString, Stateful, Task, WeakEntity,
-    Window, div, prelude::*, px, rgb,
+    App, Context, Div, EventEmitter, Global, Render, SharedString, Task, WeakEntity, Window, div,
+    prelude::*, px, rgb,
 };
 use serde_json::json;
 
@@ -17,16 +13,16 @@ use super::{
     shell::WorkspaceView,
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     meeting::{
         ai_view::AiViewServices,
         model::failure,
         tools::{Approvals, EditTarget},
     },
-    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
+    ui::theme::{MEDIUM, monospace_font, radius, theme},
 };
 
-/// Bumped whenever a proposal is created, applied or declined, so banners refresh at once.
 #[derive(Default)]
 pub struct ProposalRevision(pub u64);
 impl Global for ProposalRevision {}
@@ -40,61 +36,6 @@ fn approvals(cx: &App) -> Option<Approvals> {
         .map(|services| services.approvals.clone())
 }
 
-/// A shadcn `Button` at `size="sm"`: outline, or the primary fill.
-pub fn button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    primary: bool,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let colors = *colors;
-    div()
-        .id(id.into())
-        .h_7()
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(MEDIUM)
-        .shadow_xs()
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .when(enabled, |button| {
-                        button.hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                    })
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .text_color(colors.foreground)
-                    .when(enabled, |button| {
-                        button.hover(move |style| {
-                            style.bg(colors.accent).text_color(colors.accent_foreground)
-                        })
-                    })
-            }
-        })
-        .when(enabled, |button| button.cursor_pointer())
-        .when(!enabled, |button| button.opacity(0.5))
-        .a11y_disabled(!enabled)
-        .map(|button| {
-            let label = label.into();
-            button.a11y_button(label.clone()).child(label)
-        })
-}
-
-/// Shipping's `applyProposalReview` / `declineProposalReview`: updates the proposal, answers a
-/// waiting chat edit, then closes its review tab.
 pub fn decide(
     runtime: RuntimeHandle,
     workspace: WeakEntity<WorkspaceView>,
@@ -184,8 +125,6 @@ impl EditReview {
             proposed: edit.proposed,
             source: edit.source,
         });
-        // Shipping's `useStrictModeUnmount(declineOnUnmount)`: leaving the review declines a
-        // chat edit that is still waiting; CLI and MCP proposals stay pending.
         cx.on_release(|this: &mut Self, cx| {
             if let Some(approvals) = approvals(cx)
                 && approvals
@@ -383,7 +322,11 @@ impl Render for EditReview {
                             .flex_shrink_0()
                             .gap_2()
                             .child(
-                                button("edit-decline", decline_label, false, !self.busy, &colors)
+                                Button::new("edit-decline", ButtonVariant::Outline, &colors)
+                                    .text_color(colors.foreground)
+                                    .disabled(self.busy)
+                                    .a11y_disabled(self.busy)
+                                    .label(decline_label)
                                     .when(!self.busy, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.review(false, cx)),
@@ -391,14 +334,15 @@ impl Render for EditReview {
                                     }),
                             )
                             .child(
-                                button("edit-apply", apply_label, true, !self.busy, &colors).when(
-                                    !self.busy,
-                                    |button| {
+                                Button::new("edit-apply", ButtonVariant::Primary, &colors)
+                                    .disabled(self.busy)
+                                    .a11y_disabled(self.busy)
+                                    .label(apply_label)
+                                    .when(!self.busy, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.review(true, cx)),
                                         )
-                                    },
-                                ),
+                                    }),
                             ),
                     ),
             )
@@ -445,7 +389,6 @@ struct DiffLine {
     text: SharedString,
 }
 
-/// A line diff (longest common subsequence after trimming the shared ends).
 fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     let (a, b) = (
         old.lines().collect::<Vec<_>>(),
@@ -522,7 +465,6 @@ fn diff(old: &str, new: &str) -> Vec<DiffLine> {
         .collect()
 }
 
-/// `@pierre/diffs`' light theme, sampled from the shipping review tab.
 const ADDED: u32 = 0x00cab1;
 const REMOVED: u32 = 0xff2e3f;
 const ADDED_LINE: u32 = 0xeaf9f5;
@@ -533,7 +475,6 @@ const REMOVED_NUMBER: u32 = 0xffefec;
 const REMOVED_WORDS: u32 = 0xffcdc6;
 const SYNTAX: u32 = 0xd52c36;
 
-/// Shiki's Markdown colors for a line: headings, and list or quote markers.
 fn syntax(text: &str) -> (usize, bool) {
     let trimmed = text.trim_start();
     let indent = text.len() - trimmed.len();
@@ -551,7 +492,6 @@ fn syntax(text: &str) -> (usize, bool) {
     (marker.map_or(0, |marker| indent + marker), false)
 }
 
-/// Words and the whitespace between them, as the diff's word highlights split a line.
 fn tokens(line: &str) -> Vec<std::ops::Range<usize>> {
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -564,7 +504,6 @@ fn tokens(line: &str) -> Vec<std::ops::Range<usize>> {
         } else {
             2
         };
-        // Punctuation stands alone; words and whitespace runs group.
         if kind.is_some() && (kind != Some(next) || next == 2) {
             tokens.push(start..index);
             start = index;
@@ -577,7 +516,6 @@ fn tokens(line: &str) -> Vec<std::ops::Range<usize>> {
     tokens
 }
 
-/// The parts of a replaced line missing from its partner, by word.
 fn changed_ranges(line: &str, other: &str) -> Vec<std::ops::Range<usize>> {
     let (a, b) = (tokens(line), tokens(other));
     let (n, m) = (a.len(), b.len());
@@ -611,14 +549,12 @@ fn changed_ranges(line: &str, other: &str) -> Vec<std::ops::Range<usize>> {
             i += 1;
         }
     }
-    // A wholly replaced line is shown by its row color alone.
     if ranges.len() == 1 && ranges[0] == (0..line.len()) {
         return Vec::new();
     }
     ranges
 }
 
-/// Splits syntax colors and word highlights into the sorted, disjoint runs text needs.
 fn highlight_runs(
     length: usize,
     syntax: std::ops::Range<usize>,
@@ -663,7 +599,6 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
         .filter(|line| line.change == Change::Removed)
         .count();
     let mono = monospace_font(cx);
-    // Pair each run of removed lines with the added run after it, for word highlights.
     let mut partners = vec![None; lines.len()];
     let mut index = 0;
     while index < lines.len() {
@@ -722,7 +657,6 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
                     .h_full()
                     .flex_shrink_0()
                     .when_some(accent.filter(|_| !removed), |bar, color| bar.bg(rgb(color)))
-                    // Deletions get a dashed bar.
                     .when(removed, |bar| {
                         bar.flex().flex_col().children((0..10).map(|_| {
                             div()
@@ -822,11 +756,8 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
         })
 }
 
-/// Opens a proposal's review from the note banner.
 pub struct OpenReview(pub Arc<str>);
 
-/// Shipping's `PendingProposalsBanner`, refreshed every four seconds like its query, since
-/// the CLI and MCP write proposals from other processes.
 pub struct PendingEdits {
     runtime: RuntimeHandle,
     session: Option<Arc<str>>,
@@ -898,7 +829,6 @@ impl Render for PendingEdits {
             return div();
         }
         let count = self.proposals.len();
-        // Shipping's `px-1` sits inside the note body's 8px inset.
         div().flex_shrink_0().px_3().pt_1().pb_2().child(
             div()
                 .flex()
@@ -927,18 +857,16 @@ impl Render for PendingEdits {
                 .child(div().flex().flex_wrap().justify_end().gap_2().children(
                     self.proposals.iter().map(|proposal| {
                         let id = proposal.id.clone();
-                        button(
-                            format!("review-{id}"),
-                            if proposal.memo() {
+                        Button::new(format!("review-{id}"), ButtonVariant::Outline, &colors)
+                            .text_color(colors.foreground)
+                            .label(if proposal.memo() {
                                 crate::i18n::t("Review memo", cx)
                             } else {
                                 crate::i18n::t("Review summary", cx)
-                            },
-                            false,
-                            true,
-                            &colors,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenReview(id.clone()))))
+                            })
+                            .on_click(
+                                cx.listener(move |_, _, _, cx| cx.emit(OpenReview(id.clone()))),
+                            )
                     }),
                 )),
         )

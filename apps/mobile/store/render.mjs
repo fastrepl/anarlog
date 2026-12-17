@@ -1,5 +1,3 @@
-// Renders App Store / Google Play screenshots and the Play feature graphic.
-// Usage: node apps/mobile/store/render.mjs [outDir]
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

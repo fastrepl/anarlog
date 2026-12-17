@@ -351,7 +351,6 @@ export class SessionLiveTranscription {
         }
         this.native = native;
         this.setStatus("live");
-        // Let native chunk the backlog once so frame tails do not consume extra queue slots.
         const queued = new Uint8Array(this.queuedAudioBytes);
         let offset = 0;
         for (const buffer of this.queuedAudio) {
@@ -696,9 +695,6 @@ export class SessionLiveTranscription {
         } else if (socket.readyState === WebSocket.OPEN) {
           socket.close();
         }
-        // Only treat a wordless resumed stream as complete when the provider
-        // explicitly acknowledged finalization; timeouts and unacknowledged
-        // closes must fall back to batch transcription.
         finalized = this.status === "live" && outcome === "acknowledged";
       } else {
         socket?.close();

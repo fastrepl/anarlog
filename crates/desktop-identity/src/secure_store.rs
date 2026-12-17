@@ -14,7 +14,6 @@ const LINUX_SECRET_SERVICE_UNAVAILABLE_ERROR: &str =
 #[cfg(target_os = "macos")]
 const ERR_SEC_AUTH_FAILED: i32 = -25293;
 
-/// The keychain service (Windows: target suffix) holding a desktop channel's secrets.
 pub fn service(identifier: &str) -> String {
     let identifier = match identifier {
         "com.hyprnote.dev" => "com.anarlog.dev",
@@ -26,18 +25,15 @@ pub fn service(identifier: &str) -> String {
     format!("{identifier}.{SECURE_STORE_SUFFIX}")
 }
 
-/// The keychain account holding `scope`'s `key`.
 pub fn account(identifier: &str, scope: &str, key: &str) -> String {
     let account = format!("{scope}:{key}");
     if identifier == "com.hyprnote.dev" {
-        // Rotate away from dev items whose ACLs captured unstable ad-hoc signatures.
         format!("v2:{account}")
     } else {
         account
     }
 }
 
-/// Earlier `(service, account)` locations of a secret; reads move a secret found there.
 pub fn legacy_locations(identifier: &str, scope: &str, key: &str) -> Vec<(String, String)> {
     let service = service(identifier);
     let legacy_account = format!("{scope}:{key}");
@@ -55,7 +51,6 @@ pub fn legacy_locations(identifier: &str, scope: &str, key: &str) -> Vec<(String
     locations
 }
 
-/// The message the desktop app shows for a credential-store failure.
 pub fn error_message(error: keyring::Error) -> String {
     #[cfg(target_os = "macos")]
     if keychain_error_code(&error) == Some(ERR_SEC_AUTH_FAILED) {
@@ -102,9 +97,6 @@ fn chunked_error(error: ChunkedError) -> String {
 
 pub type KeyringEntry = fn(&str, &str) -> keyring::Result<keyring::Entry>;
 
-/// A desktop channel's secrets: shipping's service and account names, chunking for values
-/// over the platform's size limit, and migration out of legacy locations. Calls block on the
-/// platform credential store, which may wait for a user prompt.
 pub struct SecureStore<F> {
     identifier: String,
     entry: F,
@@ -121,7 +113,6 @@ where
     F: Fn(&str, &str) -> keyring::Result<S>,
     S: SecretSlot,
 {
-    /// `entry` opens the credential at `(service, account)`.
     pub fn new(identifier: &str, entry: F) -> Self {
         Self {
             identifier: identifier.to_string(),
@@ -286,8 +277,6 @@ mod tests {
         }
     }
 
-    /// Every identifier the shipping app has used: its service, an account and the legacy
-    /// locations a read migrates from.
     #[test]
     fn identifier_keychain_golden() {
         for (identifier, expected_service, expected_account, expected_legacy) in [
@@ -475,7 +464,6 @@ mod tests {
         assert!(store.read(" ", "deepgram").is_err());
     }
 
-    /// The chunk layout shipping writes when a value exceeds the platform limit.
     #[test]
     fn chunk_layout_golden() {
         let keychain = Rc::new(Keychain::default());

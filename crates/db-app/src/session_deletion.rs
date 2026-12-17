@@ -103,8 +103,6 @@ async fn reconcile_deleted_session(
     });
     let deleted_at = (!unseen_content).then_some(context.deleted_at.as_str());
 
-    // Keep the original observation even after restoring the note. Later row
-    // groups must reach the same result regardless of their delivery order.
     sqlx::query(
         "INSERT OR IGNORE INTO e2ee_apply_guard (workspace_id, table_name, row_id)
          VALUES (?, 'sessions', ?)",

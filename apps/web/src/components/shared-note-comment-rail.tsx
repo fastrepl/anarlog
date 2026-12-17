@@ -132,8 +132,10 @@ export function SharedNoteCommentRail({
       {composer ? (
         <div
           ref={measureRef(DRAFT_COMMENT_ID)}
-          className="absolute inset-x-0 transition-[top] duration-75"
-          style={{ top: topById.get(DRAFT_COMMENT_ID) ?? composer.top }}
+          className="absolute inset-x-0 top-0 transition-transform"
+          style={{
+            transform: `translateY(${topById.get(DRAFT_COMMENT_ID) ?? composer.top}px)`,
+          }}
         >
           {composerNode}
         </div>
@@ -144,8 +146,10 @@ export function SharedNoteCommentRail({
           <div
             key={thread.id}
             ref={measureRef(thread.id)}
-            className="absolute inset-x-0 transition-[top] duration-75"
-            style={{ top: topById.get(thread.id) ?? 0 }}
+            className="absolute inset-x-0 top-0 transition-transform"
+            style={{
+              transform: `translateY(${topById.get(thread.id) ?? 0}px)`,
+            }}
           >
             <SharedNoteCommentCard
               active={active}

@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: scripts/nango.sh {create,refresh,delete} INTEGRATION_ID CONNECTION_ID [USER_ID]
-#
-# create  INTEGRATION_ID CONNECTION_ID USER_ID  - upsert connection as connected
-# refresh INTEGRATION_ID CONNECTION_ID          - mark connection as reconnect_required
-# delete  INTEGRATION_ID CONNECTION_ID          - delete connection
-
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$SCRIPT_DIR/../.env.supabase"
 DATABASE_URL=$(grep '^DATABASE_URL=' "$ENV_FILE" | sed "s/^DATABASE_URL=//;s/^['\"]//;s/['\"]$//")

@@ -1,8 +1,9 @@
-//! Home's one-time request for a GitHub star once a few meetings are finished. Starring or
-//! dismissing it retires it for good, and it never shows while a capture starts, records or
-//! saves.
+use std::{f32::consts::PI, time::Duration};
 
-use gpui::{App, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, svg};
+use gpui::{
+    Animation, AnimationExt, App, Context, FocusHandle, Hsla, KeyDownEvent, Svg, Task,
+    Transformation, Window, div, prelude::*, px, rgb, size, svg,
+};
 use serde_json::json;
 
 use super::shell::WorkspaceView;
@@ -10,11 +11,12 @@ use crate::ui::a11y::Accessible;
 use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
-/// Set once the card is starred or dismissed.
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
-/// Whether three meetings finished recording or have a written summary or template note, leaving
-/// out deleted ones and the onboarding demo. A summary that failed or was cancelled before any
-/// text arrived stays an empty document, so it doesn't count. It stops counting at three.
+const STAR: &str = "catalog/StarIcon.svg";
+const STAR_FILLED: &str = "workspace/StarIconFilled.svg";
+const HOVER_POP: Duration = Duration::from_millis(260);
+const STARRING: Duration = Duration::from_millis(420);
+const SPARKS: [(f32, f32); 4] = [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)];
 const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
   SELECT 1 FROM sessions AS session
   WHERE session.deleted_at IS NULL
@@ -33,12 +35,12 @@ const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
 )";
 
 pub(super) struct StarPrompt {
-    /// `None` until read; once true it stays so for the launch, until answered.
     due: Option<bool>,
-    /// `github_star_prompt_shown` went out this launch.
     shown: bool,
-    /// A capture is starting, recording or saving.
     capturing: bool,
+    hovered: bool,
+    hovers: usize,
+    starring: Option<Task<()>>,
     star: FocusHandle,
     dismiss: FocusHandle,
     pub(super) watch: desktop_runtime::CancellationToken,
@@ -50,6 +52,9 @@ impl StarPrompt {
             due: None,
             shown: false,
             capturing: false,
+            hovered: false,
+            hovers: 0,
+            starring: None,
             star: cx.focus_handle().tab_stop(true),
             dismiss: cx.focus_handle().tab_stop(true),
             watch: Default::default(),
@@ -65,13 +70,11 @@ impl WorkspaceView {
         }
     }
 
-    /// Follows the finished meetings until the card is due, unless it was already answered.
     pub(super) fn watch_star_prompt(&mut self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let answered =
                 crate::product::local::data::setting_value(&runtime, ANSWERED_KEY.into()).await;
-            // A stored answer that can't be read may be a dismissal, so it never asks.
             if !matches!(answered, Ok(None)) {
                 let _ = this.update(cx, |this, cx| {
                     this.star_prompt.due = Some(false);
@@ -97,7 +100,34 @@ impl WorkspaceView {
         .detach();
     }
 
+    fn star(&mut self, cx: &mut Context<Self>) {
+        if self.star_prompt.starring.is_some() {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.answer_star_prompt(true, cx);
+            return;
+        }
+        self.star_prompt.starring = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STARRING).await;
+            let _ = this.update(cx, |this, cx| this.answer_star_prompt(true, cx));
+        }));
+        cx.notify();
+    }
+
+    fn hover_star(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        let prompt = &mut self.star_prompt;
+        if hovered && !prompt.hovered {
+            prompt.hovers += 1;
+        }
+        prompt.hovered = hovered;
+        cx.notify();
+    }
+
     fn answer_star_prompt(&mut self, star: bool, cx: &mut Context<Self>) {
+        if self.star_prompt.due != Some(true) {
+            return;
+        }
         self.star_prompt.due = Some(false);
         self.star_prompt.watch.cancel();
         if star {
@@ -127,9 +157,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// While the card is on screen, Tab from the workspace's own focus reaches Star, then Dismiss,
-    /// then hands the keyboard back; Shift-Tab goes the other way. Tab that bubbles up from
-    /// anything else, such as the search dialog covering the card, is left alone.
     pub(super) fn tab_through_star_prompt(
         &mut self,
         event: &KeyDownEvent,
@@ -166,17 +193,22 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The card above Home's timeline, while it is due and no capture is under way.
+    pub(super) fn shows_star_prompt(&self) -> bool {
+        self.star_prompt.due == Some(true)
+            && !self.star_prompt.capturing
+            && self.recording.is_empty()
+    }
+
     pub(super) fn star_prompt_card(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if self.star_prompt.due != Some(true)
-            || self.star_prompt.capturing
-            || !self.recording.is_empty()
-        {
+        if !self.shows_star_prompt() {
             return None;
+        }
+        if !self.star_prompt.star.is_rendered(window) {
+            self.star_prompt.hovered = false;
         }
         if !self.star_prompt.shown {
             self.star_prompt.shown = true;
@@ -242,17 +274,20 @@ impl WorkspaceView {
                         ),
                 )
                 .child(
-                    // The focus ring sits outside the filled button, where it contrasts.
                     div()
                         .flex_shrink_0()
                         .p(px(2.))
                         .rounded(radius::FULL)
                         .border_1()
-                        .border_color(if self.star_prompt.star.is_focused(window) {
-                            colors.ring
-                        } else {
-                            gpui::transparent_black()
-                        })
+                        .border_color(
+                            if self.star_prompt.star.is_focused(window)
+                                && self.star_prompt.starring.is_none()
+                            {
+                                colors.ring
+                            } else {
+                                gpui::transparent_black()
+                            },
+                        )
                         .child(
                             div()
                                 .id("github-star-prompt-star")
@@ -265,6 +300,7 @@ impl WorkspaceView {
                                 .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
+                                .gap_1p5()
                                 .text_xs()
                                 .line_height(px(16.))
                                 .font_weight(MEDIUM)
@@ -272,9 +308,11 @@ impl WorkspaceView {
                                 .bg(colors.foreground)
                                 .text_color(colors.background)
                                 .hover(|style| style.bg(colors.foreground.opacity(0.9)))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.answer_star_prompt(true, cx)),
-                                )
+                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    this.hover_star(*hovered, cx)
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
+                                .child(self.star_icon(colors.background, window))
                                 .child(star.text),
                         ),
                 )
@@ -310,6 +348,73 @@ impl WorkspaceView {
                 .into_any_element(),
         )
     }
+
+    fn star_icon(&self, rest: Hsla, window: &Window) -> gpui::AnyElement {
+        let StarPrompt {
+            hovered, hovers, ..
+        } = self.star_prompt;
+        let starring = self.star_prompt.starring.is_some();
+        let amber: Hsla = if is_dark(window) {
+            rgb(0xd97706)
+        } else {
+            rgb(0xfbbf24)
+        }
+        .into();
+        let icon = div().relative().size(px(14.)).flex_shrink_0();
+        if starring {
+            icon.with_animation(
+                "github-star-prompt-starring",
+                Animation::new(STARRING),
+                move |icon, delta| {
+                    let reach = 1. - (1. - delta).powi(3);
+                    icon.child(star_glyph(STAR_FILLED, amber, pop(delta, 0.45)))
+                        .children(SPARKS.map(|(x, y)| {
+                            svg()
+                                .path(STAR_FILLED)
+                                .absolute()
+                                .size(px(5.))
+                                .left(px(4.5 + x * (4. + 6. * reach)))
+                                .top(px(4.5 + y * (4. + 6. * reach)))
+                                .text_color(
+                                    amber.opacity((delta * 6.).min(1.) * (1. - delta * delta)),
+                                )
+                        }))
+                },
+            )
+            .into_any_element()
+        } else if hovered {
+            icon.with_animation(
+                ("github-star-prompt-hover", hovers),
+                Animation::new(HOVER_POP),
+                move |icon, delta| {
+                    icon.child(star_glyph(STAR, rest.opacity(1. - delta), 1.))
+                        .child(star_glyph(
+                            STAR_FILLED,
+                            amber.opacity(delta),
+                            pop(delta, 0.25),
+                        ))
+                },
+            )
+            .into_any_element()
+        } else {
+            icon.child(star_glyph(STAR, rest, 1.)).into_any_element()
+        }
+    }
+}
+
+fn star_glyph(path: &'static str, color: Hsla, scale: f32) -> Svg {
+    svg()
+        .path(path)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .text_color(color)
+        .with_transformation(Transformation::scale(size(scale, scale)))
+}
+
+fn pop(delta: f32, amount: f32) -> f32 {
+    1. + amount * (PI * delta).sin()
 }
 
 #[cfg(test)]
@@ -323,7 +428,7 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{REPOSITORY, WorkspaceView};
+    use super::{REPOSITORY, STARRING, WorkspaceView};
     use crate::contracts::LaneContext;
     use crate::test_support::wait_until;
 
@@ -360,7 +465,6 @@ mod tests {
         open.summary.id.0.to_string()
     }
 
-    /// A note whose recording ended.
     fn finished(runtime: &RuntimeHandle, title: &str) -> String {
         let session = note(runtime, title);
         execute(
@@ -392,7 +496,11 @@ mod tests {
         cx.debug_bounds("github-star-prompt").is_some()
     }
 
-    /// Shuts the runtime down on another thread while GPUI's tasks keep running.
+    fn finish_starring(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(STARRING);
+        cx.run_until_parked();
+    }
+
     fn shut_down(runtime: &RuntimeHandle, cx: &mut VisualTestContext) {
         let (done, result) = std::sync::mpsc::channel();
         let runtime = runtime.clone();
@@ -404,9 +512,6 @@ mod tests {
         });
     }
 
-    /// Typed notes, the onboarding demo, deleted meetings, a recording still running and a summary
-    /// that never got its text don't count toward the three finished meetings, and a capture
-    /// starting, recording or saving hides the card.
     #[gpui::test]
     fn star_prompt_waits_for_the_third_finished_meeting_and_hides_while_recording(
         cx: &mut TestAppContext,
@@ -476,13 +581,10 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Without a mouse, Tab reaches Star and Dismiss from the workspace and back, and Space or
-    /// Enter answers. Tab inside the search dialog never reaches the card behind it.
     #[gpui::test]
     fn star_prompt_answers_from_the_keyboard(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        // Dismiss first: the test platform keeps the last opened URL.
         for (target, key, opens) in [
             ("dismiss", "space", None),
             ("star", "enter", Some(REPOSITORY)),
@@ -540,22 +642,42 @@ mod tests {
                 prefer_character_input: false,
             });
             cx.simulate_event(KeyUpEvent { keystroke });
+            finish_starring(cx);
             assert!(!card(cx), "{target}");
             assert_eq!(cx.opened_url().as_deref(), opens, "{target}");
             shut_down(&runtime, cx);
         }
     }
 
-    /// Starring or dismissing the card retires it, and a relaunch doesn't bring it back.
     #[gpui::test]
     fn star_prompt_stays_answered_after_a_relaunch(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        // Dismiss first: the test platform keeps the last opened URL.
-        for (button, opens) in [
-            ("github-star-prompt-dismiss", None),
-            ("github-star-prompt-star", Some(REPOSITORY)),
+        for (case, button, reduce_motion, dismiss_while_starring, opens) in [
+            ("dismiss", "github-star-prompt-dismiss", false, false, None),
+            (
+                "dismiss while starring",
+                "github-star-prompt-star",
+                false,
+                true,
+                None,
+            ),
+            (
+                "star",
+                "github-star-prompt-star",
+                false,
+                false,
+                Some(REPOSITORY),
+            ),
+            (
+                "star with reduced motion",
+                "github-star-prompt-star",
+                true,
+                false,
+                Some(REPOSITORY),
+            ),
         ] {
+            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = start(directory.path());
             for title in ["Standup", "Planning", "Retro"] {
@@ -563,11 +685,20 @@ mod tests {
             }
             {
                 let (_, cx) = open(cx, &runtime, ready);
-                assert!(card(cx), "{button}");
+                assert!(card(cx), "{case}");
                 let bounds = cx.debug_bounds(button).unwrap();
                 cx.simulate_click(bounds.center(), Modifiers::none());
-                assert!(!card(cx), "{button}");
-                assert_eq!(cx.opened_url().as_deref(), opens, "{button}");
+                if button == "github-star-prompt-star" && !reduce_motion {
+                    assert!(card(cx), "{case}: the card stays while the star animates");
+                    assert_eq!(cx.opened_url(), None, "{case}");
+                    if dismiss_while_starring {
+                        let bounds = cx.debug_bounds("github-star-prompt-dismiss").unwrap();
+                        cx.simulate_click(bounds.center(), Modifiers::none());
+                    }
+                    finish_starring(cx);
+                }
+                assert!(!card(cx), "{case}");
+                assert_eq!(cx.opened_url().as_deref(), opens, "{case}");
                 shut_down(&runtime, cx);
             }
             let (runtime, ready) = start(directory.path());
@@ -575,9 +706,9 @@ mod tests {
             assert_eq!(
                 workspace.read_with(cx, |workspace, _| workspace.star_prompt.due),
                 Some(false),
-                "{button}"
+                "{case}"
             );
-            assert!(!card(cx), "{button}");
+            assert!(!card(cx), "{case}");
             shut_down(&runtime, cx);
         }
     }

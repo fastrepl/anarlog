@@ -11,8 +11,6 @@ pub const DASHSCOPE_STREAMING_MODEL: &str = "qwen-audio-3.1-asr-flash-streaming"
 const INFERENCE_WS_PATH: &str = "/api-ws/v1/inference";
 const DEFAULT_SAMPLE_RATE: u32 = 16000;
 
-/// DashScope task-based duplex protocol (`run-task` / `task-started` / `result-generated` /
-/// `finish-task` / `task-finished`) used by the Qwen-Audio 3.1 streaming ASR models.
 #[derive(Clone)]
 pub struct DashScopeStreamingAdapter {
     task_id: String,
@@ -86,7 +84,6 @@ impl DashScopeStreamingAdapter {
         }]
     }
 
-    /// Empty finalization marker so consumers waiting on `from_finalize` observe `task-finished`.
     fn finalization_marker() -> StreamResponse {
         StreamResponse::TranscriptResponse {
             is_final: true,
@@ -128,9 +125,6 @@ impl RealtimeSttAdapter for DashScopeStreamingAdapter {
     fn build_ws_url(&self, api_base: &str, params: &ListenParams, _channels: u8) -> url::Url {
         let (mut url, existing_params) = DashScopeAdapter::build_ws_url_from_base(api_base);
 
-        // Direct endpoints (default, China, or workspace-specific `ws-*.maas.aliyuncs.com`
-        // hosts) speak the task protocol on `/api-ws/v1/inference`; the Anarlog proxy keeps
-        // its own `/listen` path and dispatches by model server-side.
         if url.path() == Provider::DashScope.ws_path() {
             url.set_path(INFERENCE_WS_PATH);
         }

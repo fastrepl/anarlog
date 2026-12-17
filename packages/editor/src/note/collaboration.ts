@@ -13,12 +13,6 @@ import type * as Y from "yjs";
 
 type JSONContent = Parameters<typeof prosemirrorJSONToYXmlFragment>[1];
 
-/**
- * Binds the editor to a shared Yjs fragment. The fragment is the source of
- * truth: `initialContent` is ignored once a fragment is supplied and every
- * local transaction is mirrored into it, while remote updates are rendered
- * into the ProseMirror document as regular transactions.
- */
 export type NoteCollaboration = {
   fragment: Y.XmlFragment;
 };
@@ -50,7 +44,6 @@ export function isFragmentEmpty(fragment: Y.XmlFragment): boolean {
   return fragment.length === 0;
 }
 
-/** Writes a ProseMirror document into an empty fragment. */
 export function seedFragment(
   schema: Schema,
   content: JSONContent,

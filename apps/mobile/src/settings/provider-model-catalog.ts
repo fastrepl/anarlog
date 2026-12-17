@@ -1,6 +1,5 @@
 import type { ProviderKind } from "./providers-model";
 
-// Desktop's remote model catalog, including live transcription models.
 const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   deepgram: [
     "flux-general-multi",

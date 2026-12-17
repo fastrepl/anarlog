@@ -1,7 +1,3 @@
-//! Shipping's note Export modal (`outer-header/overflow/export-modal.tsx`): PDF, TXT, Markdown or
-//! Org with the memo, the shown summary and the transcript, written into the export folder
-//! (Downloads by default) and revealed there.
-
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -27,7 +23,6 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
-/// Shows a finished export; tests install a recorder instead of Finder.
 #[derive(Clone)]
 pub struct RevealExport(pub Arc<dyn Fn(&Path) + Send + Sync>);
 
@@ -60,7 +55,6 @@ fn parse_format(value: &str) -> Format {
         .unwrap_or(Format::Pdf)
 }
 
-/// Shipping's file name: `<title>_<ISO time with : and . as ->.<ext>`.
 #[cfg(test)]
 pub(super) fn file_name(title: &str, now: chrono::DateTime<chrono::Utc>, format: Format) -> String {
     file_name_for_locale(title, now, format, crate::i18n::SOURCE_LOCALE)
@@ -165,12 +159,10 @@ pub struct ExportModal {
     runtime: RuntimeHandle,
     session: SessionId,
     title: Arc<str>,
-    /// The summary the note shows; shipping exports only that one, and none from other views.
     summary_id: Option<DocumentId>,
     form: ExportForm,
     phase: ExportModalPhase,
     focus: FocusHandle,
-    /// The note's open editors, saved before reading the note so recent typing is exported.
     editors: Vec<WeakEntity<EditorPane>>,
     _settings_watch: gpui::Task<()>,
     _locale: gpui::Subscription,
@@ -446,7 +438,6 @@ impl ExportModal {
         let runtime = self.runtime.clone();
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
-            // A failed save keeps its draft in the editor; the stored note still exports.
             for flush in flushes {
                 let _ = flush.await;
             }
@@ -513,7 +504,6 @@ impl ExportModal {
         .detach();
     }
 
-    /// Remembers the choices like shipping; a lost race with another writer only skips that.
     fn persist(&self, snapshot: Option<&Snapshot>, submitted: &[(&'static str, Value)]) {
         let Some(snapshot) = snapshot else {
             return;
@@ -635,7 +625,6 @@ impl ExportModal {
     }
 }
 
-/// Chromium's unchecked radio and checkbox outline.
 fn control_border() -> Hsla {
     rgba(0x767676ff).into()
 }
@@ -972,7 +961,6 @@ mod tests {
                 modal.toggle_memo(cx);
             })
             .unwrap();
-        // A later settings::watch snapshot must refresh revisions without clobbering user edits.
         let base_format = window
             .read_with(cx, |modal, _| {
                 modal.settings().unwrap()["export_format"].clone()
@@ -1134,8 +1122,6 @@ mod tests {
         );
         assert_controls(&ko_tree, "ko", false);
 
-        // Unchecking the sole selected section through its AccessKit Click action disables Export
-        // while keeping the button's resolved language through `locale_scope`.
         let summary = crate::i18n::t_resolved_for("ko", "Summary");
         window.press(ko_tree.find(Role::CheckBox, summary.text).id);
         let disabled_tree = window.draw_tree();
@@ -1207,7 +1193,6 @@ mod tests {
             }
         };
 
-        // While Loading, Export is disabled and invoking export() is ignored.
         let loading_tree = window.draw_tree();
         assert!(loading_tree.find(Role::Button, "Export").disabled());
         window.press(loading_tree.find(Role::Button, "Export").id);
@@ -1222,8 +1207,6 @@ mod tests {
                 .is_none()
         );
 
-        // User edits radio/checkbox while Loading; a late initial snapshot hydrates only untouched
-        // fields and transitions Loading -> Ready without clobbering user choices.
         window.press(still_loading_tree.find(Role::RadioButton, "Markdown").id);
         window.press(still_loading_tree.find(Role::CheckBox, "Memo").id);
         let initial_snapshot = snapshot_with(&[
@@ -1241,7 +1224,6 @@ mod tests {
         assert!(!ready_tree.find(Role::Button, "Export").disabled());
         assert_selections(&ready_tree, "Markdown", true, false, true);
 
-        // Subsequent snapshot in Ready still never overwrites locally edited fields.
         window.press(ready_tree.find(Role::CheckBox, "Transcript").id);
         let later_snapshot = snapshot_with(&[
             ("export_format", json!("txt")),
@@ -1258,7 +1240,6 @@ mod tests {
         assert!(!updated_tree.find(Role::Button, "Export").disabled());
         assert_selections(&updated_tree, "Markdown", true, true, false);
 
-        // While Exporting, submit button and every form control render disabled and ignore edits.
         window.app.update(|cx| {
             modal.update(cx, |modal, cx| {
                 let ExportModalPhase::Ready {

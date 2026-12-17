@@ -158,7 +158,6 @@ pub(super) fn resolve_batch_model(model: Option<&str>) -> &str {
 }
 
 fn multipart_text_fields(params: &ListenParams) -> Vec<(&'static str, String)> {
-    // Mistral's timestamp granularities are incompatible with the language hint.
     vec![
         (
             "model",

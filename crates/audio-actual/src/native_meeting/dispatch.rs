@@ -1,6 +1,3 @@
-//! Turns helper messages into Anarlog's capture stream and meeting events. Pure: the process
-//! layer feeds it messages and delivers what it returns, so every rule here is unit-tested.
-
 use std::sync::Arc;
 
 use anlg_audio::meeting::{
@@ -14,7 +11,6 @@ use super::convert::{Chunk, Converter};
 use super::echo::EchoCanceller;
 use super::wire::{EventLine, Message, Track};
 
-/// A track whose buffers stop, or whose samples stay exactly zero, this long is reported once.
 const QUIET_FRAMES: u64 = 3 * NATIVE_SAMPLE_RATE as u64;
 
 pub(crate) struct Started {
@@ -134,12 +130,10 @@ impl Dispatcher {
             }
             "microphone-configured" => {
                 self.set_voice_processed(line, out);
-                // The graph follows the Mac's default input, which may be another device now.
                 if let Some(name) = line.get("microphoneName") {
                     self.microphone_name = Some(name.to_string());
                 }
                 self.mic.ready = false;
-                // A rebuilt graph is a new echo path.
                 self.echo.reset();
             }
             "microphone-interrupted" => self.channel_failed(
@@ -216,7 +210,6 @@ impl Dispatcher {
                 let at = CaptureInstant(line.u64("frame").unwrap_or(self.clock));
                 self.paused = paused;
                 if !paused {
-                    // Nothing was owed while paused; quiet time restarts at the resume.
                     for state in [&mut self.mic, &mut self.remote] {
                         state.pcm_end = state.pcm_end.max(at.0);
                         state.sound_end = state.sound_end.max(at.0);
@@ -287,7 +280,6 @@ impl Dispatcher {
         }
     }
 
-    /// The helper's output ended. `exited_cleanly` is whether it exited with status 0.
     pub(crate) fn close(&mut self, exited_cleanly: bool, detail: Option<String>) -> Vec<Output> {
         let mut out = Vec::new();
         if !self.started && self.failure.is_none() {
@@ -304,8 +296,6 @@ impl Dispatcher {
         let at = CaptureInstant(self.ended.as_ref().map_or(self.clock, |ended| ended.frame));
         if self.started {
             out.push(Output::Event(MeetingCaptureEvent::Ended { at, reason }));
-            // The helper finished its tracks on purpose: the runtime ends the recording, so the
-            // stream must not read as a failure the listener would reopen.
             if !matches!(
                 reason,
                 CaptureEndReason::UserStopped
@@ -399,8 +389,6 @@ impl Dispatcher {
         let participant_count = line
             .get("participantCount")
             .and_then(|count| count.parse::<u32>().ok());
-        // Complete only when the app's own count matches the rows it shows. Fixtures support this
-        // for Webex with its participant panel open; nothing else reports a count.
         let roster_complete = line.bool("rosterVisible") == Some(true)
             && participant_count.is_some_and(|count| count as usize == participants.len());
         Some(SpeakerObservation {
@@ -411,13 +399,10 @@ impl Dispatcher {
             participants,
             roster_complete,
             participant_count,
-            // Accessibility has no speaking signal: absent, never "nobody is speaking".
             speaking: (line.get("speakerStatus") == Some("available")).then_some(speaking),
         })
     }
 
-    /// Chunks drained from now on carry the new mode; the event records when it changed. The
-    /// mode the helper started with comes from `started`, so earlier reports announce nothing.
     fn set_voice_processed(&mut self, line: &EventLine, out: &mut Vec<Output>) {
         let voice_processed = line.bool("voiceProcessing").unwrap_or(true);
         if self.started && voice_processed != self.voice_processed {
@@ -463,8 +448,6 @@ impl Dispatcher {
         self.status(track, status, out);
     }
 
-    /// A ready track that delivers nothing, or only exact zeros, says so once. A silent call tap
-    /// gets no buffers at all; a muted device can deliver zeros; both differ from a device error.
     fn quiet(&mut self, out: &mut Vec<Output>) {
         if self.paused || self.ended.is_some() {
             return;
@@ -524,9 +507,6 @@ impl Dispatcher {
     }
 
     fn chunk(&mut self, mut chunk: Chunk) -> Output {
-        // Apple's voice processing already cancelled the echo: the frame says so, and the
-        // capture's provenance tells Anarlog never to cancel it again. A raw microphone gets
-        // Anarlog's canceller against the call track, as on the existing engine.
         if self.voice_processed {
             chunk.frame.aec_mic = Some(Arc::clone(&chunk.frame.raw_mic));
         } else if chunk.captured && self.mic.ready && self.remote.ready {
@@ -558,7 +538,6 @@ fn end_reason(reason: &str) -> CaptureEndReason {
     }
 }
 
-/// Refusals the user can act on are "unavailable"; anything else failed.
 fn start_error(line: &EventLine, message: String) -> Error {
     match line.get("code") {
         Some(
@@ -585,7 +564,6 @@ mod tests {
         }
     }
 
-    /// Headphones: no echo cancellation, so raw frames stay raw.
     fn dispatcher() -> Dispatcher {
         Dispatcher::new(
             identity(),
@@ -690,7 +668,6 @@ mod tests {
                 call_url: Some("https://meet.google.com/abc-defg-hij".into()),
             })
         );
-        // An app capture without its confirmed call is refused, never treated as system-wide.
         let mut dispatcher = super::tests::dispatcher();
         let out = dispatcher.handle(event("started", &[("scope", "application"), ("pid", "1")]));
         assert!(matches!(&out[..], [Output::Started(Err(_))]));
@@ -712,8 +689,6 @@ mod tests {
         assert_eq!(message, "microphone_not_default: Not the default");
     }
 
-    /// A capture with a pause: audio before and after, Gap over the pause on the same clock,
-    /// and the pause reported as capture instants.
     #[test]
     fn a_pause_is_gap_padding_and_paired_instants() {
         let mut dispatcher = dispatcher();
@@ -754,8 +729,6 @@ mod tests {
             record(output, &mut seen);
         }
         assert_eq!(seen.samples, 96_000, "6 s of capture time at 16 kHz");
-        // Four seconds paused, longer than a quiet track is reported after: every whole chunk
-        // inside the pause is a Gap.
         assert_eq!(seen.gaps, 64_000 / 1_920 - 1);
         assert_eq!(seen.frames + seen.gaps, 96_000_usize.div_ceil(1_920));
         assert_eq!(seen.voice_processed_frames, seen.frames);
@@ -772,7 +745,6 @@ mod tests {
                 "Ended { at: CaptureInstant(288000), reason: UserStopped }",
             ]
         );
-        // A pause is not a track without buffers.
         assert!(
             !seen
                 .statuses
@@ -790,7 +762,6 @@ mod tests {
             vec![
                 started(),
                 event("call-audio-configured", &[]),
-                // The microphone delivers exact zeros (a muted device); the call tap nothing.
                 pcm(Track::Microphone, 0, vec![0.0; 48_000 * 4]),
                 tick(48_000 * 4),
                 event("microphone-unavailable", &[("message", "device gone")]),
@@ -813,7 +784,6 @@ mod tests {
             ]
         );
         assert_eq!(seen.failed, vec![CaptureChannel::Mic]);
-        // Sound on the call clears its quiet status.
         feed(
             &mut dispatcher,
             vec![pcm(Track::Remote, 48_000 * 4, vec![0.3; 4_800])],
@@ -882,7 +852,6 @@ mod tests {
             seen.errors,
             vec!["meeting capture failed: killed by signal 9"]
         );
-        // A failure the helper reported wins over a clean-looking end.
         let mut dispatcher = super::tests::dispatcher();
         let mut seen = Seen::default();
         feed(
@@ -938,8 +907,6 @@ mod tests {
                     "Ended {{ at: CaptureInstant(4800), reason: {expected:?} }}"
                 )]
             );
-            // A failure here would make the listener reopen the helper: past the limit, or on a
-            // call app that is gone.
             assert!(seen.errors.is_empty(), "{reason}: {:?}", seen.errors);
         }
     }
@@ -951,7 +918,6 @@ mod tests {
         feed(
             &mut dispatcher,
             vec![
-                // The graph is configured before `started`; that is the starting mode, not a change.
                 event("microphone-configured", &[("voiceProcessing", "true")]),
                 started(),
                 pcm(Track::Microphone, 0, vec![0.1; 4_800]),
@@ -970,7 +936,6 @@ mod tests {
             seen.events,
             vec!["MicProcessingChanged { at: CaptureInstant(4800), mic: Raw }"]
         );
-        // Raw frames are not marked as already echo-cancelled.
         assert!(seen.frames > seen.voice_processed_frames);
     }
 
@@ -1041,7 +1006,6 @@ mod tests {
             observation.participants[1].display_name.as_deref(),
             Some("Sam")
         );
-        // A visible roster without the app's own count is never complete.
         let out = dispatcher.handle(event(
             "meeting-observation",
             &[

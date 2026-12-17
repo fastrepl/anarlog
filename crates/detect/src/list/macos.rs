@@ -168,10 +168,8 @@ unsafe extern "C-unwind" {
     fn IOPMCopyAssertionsByProcess(assertions_by_pid: *mut *const CFDictionary) -> i32;
 }
 
-/// Owners of the power assertions whose name contains `name`.
 fn power_assertion_pids(name: &str) -> Result<Vec<i32>, crate::Error> {
     let mut raw: *const CFDictionary = std::ptr::null();
-    // SAFETY: `raw` is a valid out pointer for the dictionary.
     let status = unsafe { IOPMCopyAssertionsByProcess(&mut raw) };
     if status != 0 {
         return Err(crate::Error::PowerAssertionQuery(format!(
@@ -181,8 +179,6 @@ fn power_assertion_pids(name: &str) -> Result<Vec<i32>, crate::Error> {
     let Some(raw) = NonNull::new(raw.cast_mut()) else {
         return Ok(Vec::new());
     };
-    // SAFETY: a copy function returns a dictionary the caller owns. It maps pids to arrays of
-    // assertion dictionaries, and every key and value is downcast before use.
     let by_pid = unsafe {
         CFRetained::cast_unchecked::<CFDictionary<CFType, CFType>>(CFRetained::from_raw(raw))
     };
@@ -196,13 +192,11 @@ fn power_assertion_pids(name: &str) -> Result<Vec<i32>, crate::Error> {
         let Ok(assertions) = assertions.downcast::<CFArray>() else {
             continue;
         };
-        // SAFETY: array entries are CF objects, each downcast before use.
         let assertions = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(assertions) };
         let named = assertions.iter().any(|assertion| {
             let Ok(assertion) = assertion.downcast::<CFDictionary>() else {
                 return false;
             };
-            // SAFETY: the value is downcast before use.
             let assertion =
                 unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(assertion) };
             assertion

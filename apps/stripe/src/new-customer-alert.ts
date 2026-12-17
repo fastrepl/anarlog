@@ -4,11 +4,8 @@ import { getCustomerOwner, isAutumnManagedCustomer } from "./customer-metadata";
 
 type Product = "anarlog" | "char";
 
-// Stripe retries deliveries that stall, so a slow Slack call must not hold the
-// webhook response open.
 const SLACK_TIMEOUT_MS = 3_000;
 
-// A subscription that moves from one of these to `active` has just started paying.
 const UNPAID_STATUSES: ReadonlySet<string> = new Set([
   "trialing",
   "incomplete",
@@ -22,11 +19,6 @@ export type NewCustomerAlertDependencies = {
   postSlackMessage: (webhookUrl: string, text: string) => Promise<void>;
 };
 
-// Anarlog and Char share one Stripe account, so Stripe's own Slack app cannot
-// pick a channel; Char's customers come from Autumn and carry `autumn_id`.
-// This announces Anarlog signups (Anarlog creates the Stripe customer at signup)
-// and each plan's first paid start for both products. Char signups come from the
-// Char API, because Char creates no Stripe customer when someone signs up.
 export async function sendNewCustomerAlert(
   event: Stripe.Event,
   dependencies?: NewCustomerAlertDependencies,
@@ -131,7 +123,6 @@ function customerLink(event: Stripe.Event, customer: Stripe.Customer) {
   return `<${dashboardUrl}|${escapeSlackText(customer.email ?? customer.id)}>`;
 }
 
-// "Anarlog Pro" and "Char Max" read as "Pro" and "Max" in their own channels.
 function planLabel(productName: string) {
   return productName.replace(/^(Anarlog|Char)\s+/, "");
 }

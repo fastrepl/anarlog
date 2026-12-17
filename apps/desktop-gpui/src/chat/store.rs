@@ -20,7 +20,6 @@ pub struct ChatGroup {
     pub created_at: Option<DateTime<Utc>>,
 }
 
-// Parts are short-lived per message; boxing tool parts would only add indirection.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Display {
@@ -29,7 +28,6 @@ pub enum Display {
     Tool(ToolPart),
 }
 
-/// A tool call as shipping's AI SDK part keeps it: call id, state, input and output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolPart {
     pub id: String,
@@ -75,7 +73,6 @@ impl ToolPart {
         self.state == "output-available"
     }
 
-    /// Shipping renders memo and summary edits as cards outside the activity list.
     pub fn edit(&self) -> bool {
         matches!(self.name.as_str(), "edit_memo" | "edit_summary")
     }
@@ -87,7 +84,6 @@ pub struct ChatMessage {
     pub user: bool,
     pub parts: Vec<Display>,
     pub created_at: Option<DateTime<Utc>>,
-    /// Mentions sent with a user message, from its `metadata.contextRefs`.
     pub refs: Vec<ContextRef>,
 }
 
@@ -103,7 +99,6 @@ impl ChatMessage {
             .join("\n")
     }
 
-    /// Text-only history for the provider; tool and reasoning parts stay in storage.
     pub fn to_request(&self) -> Message {
         Message {
             id: self.id.clone(),
@@ -142,7 +137,6 @@ impl ChatMessage {
     }
 }
 
-/// Shipping's general scope excludes groups whose messages were sent from automations.
 const GENERAL_SCOPE: &str = "NOT EXISTS (SELECT 1 FROM chat_messages AS m WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL AND CASE WHEN json_valid(m.metadata_json) THEN json_extract(m.metadata_json, '$.chatScope') ELSE NULL END = 'automations')";
 
 pub fn recent_groups(runtime: &RuntimeHandle, limit: u32) -> Result<Reply<Vec<ChatGroup>>> {
@@ -222,7 +216,6 @@ fn message(row: &Value) -> Option<ChatMessage> {
     };
     if !message.renderable() {
         if content.trim().is_empty() {
-            // Shipping hides empty assistant placeholders left by interrupted streams.
             return (user).then_some(message);
         }
         message.parts = vec![Display::Text(content.to_owned())];
@@ -242,7 +235,6 @@ fn display(part: &Value) -> Option<Display> {
                 .strip_prefix("tool-")
                 .or_else(|| part["toolName"].as_str())
                 .unwrap_or(kind);
-            // Template edits belong to the templates chat, which this app does not offer.
             if name == "update_prompt_template" {
                 return None;
             }
@@ -264,8 +256,6 @@ fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-/// Creates the group a new conversation is saved into; the owner follows shipping's
-/// owner-user lookup.
 pub fn create_group(runtime: &RuntimeHandle, id: Arc<str>, title: String) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         services
@@ -281,9 +271,6 @@ pub fn create_group(runtime: &RuntimeHandle, id: Arc<str>, title: String) -> Res
     })
 }
 
-/// Whether a usable language model is chosen, and whether it is Anarlog's hosted one.
-/// Shipping's `useLanguageModel` yields none while the provider lacks a required API key or
-/// base URL, so chat shows its setup prompt instead of failing on send.
 pub fn model_configured(runtime: &RuntimeHandle) -> Result<Reply<(bool, bool)>> {
     model_status(runtime, None)
 }
@@ -358,7 +345,6 @@ async fn provider_config(runtime: &RuntimeHandle, provider: &str) -> Result<Valu
         .await
 }
 
-/// Serializes the user message's scope, time, and mentions for the atomic user-row insert.
 pub fn user_metadata_json(refs: &[ContextRef]) -> String {
     let mut metadata = json!({"chatScope": "general", "createdAt": Utc::now().timestamp_millis()});
     if !refs.is_empty() {
@@ -367,7 +353,6 @@ pub fn user_metadata_json(refs: &[ContextRef]) -> String {
     metadata.to_string()
 }
 
-/// Shipping's text contexts for mentioned people, organizations and folders.
 pub fn mention_context(
     runtime: &RuntimeHandle,
     reference: ContextRef,
@@ -565,8 +550,6 @@ mod tests {
                 model_configured(&runtime).unwrap().receive().await.unwrap(),
                 (true, false)
             );
-            // A provider that needs an API key is not ready without one, like shipping's
-            // `useLanguageModel`, so chat shows its setup prompt instead of a send error.
             runtime
                 .submit(|services| async move {
                     services.executor.execute_transaction(vec![statement("UPDATE app_settings SET value_json = '\"openai\"' WHERE id = 'current_llm_provider'", vec![], Some(1))]).await.map_err(failure)

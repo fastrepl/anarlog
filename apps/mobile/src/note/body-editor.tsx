@@ -44,7 +44,6 @@ export function BodyEditor({
   textRef.current = value;
   bodyFormatRef.current = bodyFormat;
   const selectionRef = useRef({ start: 0, end: 0 });
-  // Toolbar commands update the selection without remounting the editor.
   const [selection, setSelection] = useState<{ start: number; end: number }>();
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   const [attaching, setAttaching] = useState(false);

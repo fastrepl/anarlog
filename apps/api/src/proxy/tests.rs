@@ -396,9 +396,6 @@ async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
     gate.begin_drain();
     assert_eq!(gate.active(), 1);
 
-    // New SSE streams arriving during drain (both with Accept: text/event-stream
-    // and OpenAI-compatible JSON `stream: true` without an SSE Accept header)
-    // must be rejected before hitting upstream.
     let rejected = client
         .post(format!("{base}/llm/chat/completions"))
         .header(header::ACCEPT, "application/json, text/event-stream")
@@ -429,7 +426,6 @@ async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
     assert_eq!(rejected_stream_body.headers()[header::RETRY_AFTER], "2");
     assert_eq!(gate.active(), 1);
 
-    // Plain non-streaming completion requests during drain still forward intact.
     let non_stream_body =
         r#"{"model":"auto","stream":false,"messages":[{"role":"user","content":"hi"}]}"#;
     let non_stream = client
@@ -443,7 +439,6 @@ async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
     assert_eq!(non_stream.text().await.unwrap(), non_stream_body);
     assert_eq!(gate.active(), 1);
 
-    // Active SSE stream finishes cleanly and releases its drain permit.
     send.send(Ok("data: [DONE]\n\n")).await.unwrap();
     drop(send);
     assert_eq!(

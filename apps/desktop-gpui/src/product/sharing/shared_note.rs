@@ -1,9 +1,3 @@
-//! Shipping's shared-note tabs (`shared-notes/index.tsx`): a note shared with the account,
-//! read from the durable local cache, and the view-only preview behind a handoff link. Uses the
-//! real `EditorPane` (external backend), editable title & debounced CAS web-edit saving when
-//! `capability == "editor" && web_editable`, inline/footer audio & local file attachments, and
-//! anchored comments.
-
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -29,8 +23,9 @@ use super::{
         PublishedShareSnapshot, SharedNoteDraft, SharedNoteSaveSnapshot, SharedNoteSaveUpdate,
         anchor_comments,
     },
-    popover::{button, icon},
+    popover::icon,
 };
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     contracts::LaneContext,
     editor::{
@@ -76,7 +71,6 @@ fn next_save_generation(current: u64) -> u64 {
     NEXT_SAVE_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Bumped after each shared-note cache reconcile so open notes re-read their cached copy.
 #[derive(Default)]
 pub struct SharedNotesSynced(pub u64);
 
@@ -157,9 +151,6 @@ struct UnsubmittedDraft {
     close_save: Option<PendingCloseSave>,
 }
 
-/// Explicit draft/save lifecycle for `SharedNoteView`, paired with `ShareEditSlot` in the cloud
-/// coordinator. Only truly unsubmitted or failed edits carry a `PendingCloseSave`, so closing a
-/// view while an already-enqueued save is in flight or awaiting UI polling never re-enqueues it.
 #[derive(Default)]
 enum DraftSaveState {
     #[default]
@@ -372,8 +363,6 @@ pub struct SharedNoteView {
 }
 
 impl SharedNoteView {
-    /// `preview` is a handoff link's request id; otherwise `id` is a share in the account's
-    /// cache.
     pub fn new(runtime: RuntimeHandle, id: String, preview: bool, cx: &mut Context<Self>) -> Self {
         let title_input = cx.new(|cx| TextInput::new("Untitled", cx));
         let title_sub = cx.subscribe(&title_input, |this, _, event: &InputEvent, cx| {
@@ -663,7 +652,6 @@ impl SharedNoteView {
         }
     }
 
-    /// Shows `viewer`'s cached copy, keeping the current content until the read finishes.
     fn read_cache(&mut self, viewer: Arc<str>, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -1128,7 +1116,6 @@ impl SharedNoteView {
     }
 
     fn apply_loaded_note(&mut self, note: Note, cx: &mut Context<Self>) {
-        // Never retain an unsaved draft that belonged to a different signed-in account.
         if !self.preview
             && self.web_edit.owner_account.is_some()
             && self.web_edit.owner_account != self.viewer
@@ -1188,8 +1175,6 @@ impl SharedNoteView {
                 self.editor_editable_loaded = Some(editable);
             }
         } else if !editable {
-            // Permission downgraded while a draft is dirty (or while preserving a newer
-            // acknowledged body): stop queued saves without discarding the visible draft.
             self.web_edit.debounce = None;
             self.web_edit.clear_close_save();
         }
@@ -1236,15 +1221,8 @@ impl SharedNoteView {
         } else {
             self.state = State::Ready(Box::new(note));
         }
-        // Always apply read-only and inline attachment previews independently of document
-        // replacement so permission downgrades, conflicts, and cache downloads take effect even
-        // while a local draft is open.
         self.sync_input_read_only(cx);
         self.sync_external_attachment_previews(&attachments, cx);
-        // When edit access returns while an unsubmitted dirty draft is still retained (after a
-        // prior viewer downgrade cancelled timers and close-save state), re-arm the close payload
-        // even while an older save is still in flight (preserving the original CAS base so the
-        // coordinator serializes it behind the in-flight request), and re-arm the debounce when idle.
         if self.is_controls_editable()
             && self.web_edit.has_unsubmitted_draft()
             && self.web_edit.owner_account == self.viewer
@@ -1492,8 +1470,6 @@ impl SharedNoteView {
         };
         self.ensure_save_subscription(cx);
         self.web_edit.debounce = None;
-        // Ownership of this draft generation transfers to `ShareEditSlot`; clear any close-time
-        // payload for it so `Drop` never re-enqueues an already-submitted or already-saved draft.
         self.web_edit.save_state = DraftSaveState::Saving {
             submitted_generation: draft.generation,
             unsubmitted: None,
@@ -1728,8 +1704,6 @@ impl SharedNoteView {
         {
             return Some(existing.clone());
         }
-        // Each downloaded audio attachment owns its own Playback worker so multiple clips in one
-        // shared note decode and play independently without overwriting a shared playback slot.
         let playback = Playback::spawn().ok()?;
         let open_path = path.clone();
         let player = cx.new(|cx| {
@@ -1832,13 +1806,12 @@ impl SharedNoteView {
                                     let att_id = id.clone();
                                     let open_path = local_path.clone();
                                     row.child(
-                                        button(
+                                        Button::new(
                                             SharedString::from(format!(
                                                 "open-shared-attachment-{id}"
                                             )),
-                                            false,
-                                            true,
-                                            colors,
+                                            ButtonVariant::Outline,
+                                            &colors,
                                         )
                                         .h(px(26.))
                                         .px_2()
@@ -2070,10 +2043,6 @@ fn build_external_attachment_previews(
     map
 }
 
-/// Canonicalizes a shared-note TipTap document to match `crates/api-sync/src/snapshot.rs`
-/// (`sanitize_document_with_attachments`): omits empty `"content": []` arrays, strips unsupported
-/// marks (including `underline`), enforces `code` mark exclusivity, normalizes safe links, and
-/// restricts attachment nodes to `sharedAttachmentId`.
 pub(crate) fn canonicalize_shared_note_document(
     body: &Value,
     allowed_attachments: &[String],
@@ -2531,7 +2500,8 @@ impl Render for SharedNoteView {
                     "Sign in to view this shared note",
                     "Shared notes are tied to the account they were shared with.",
                     Some(
-                        button("shared-note-sign-in", true, !self.signing_in, colors)
+                        Button::new("shared-note-sign-in", ButtonVariant::Primary, &colors)
+                            .disabled(self.signing_in)
                             .a11y_button(sign_in_label.text)
                             .a11y_language(sign_in_label.locale)
                             .mt_4()
@@ -2720,7 +2690,7 @@ impl Render for SharedNoteView {
                                         ),
                                 )
                                 .child(
-                                    button("shared-note-reload-conflict", true, true, colors)
+                                    Button::new("shared-note-reload-conflict", ButtonVariant::Primary, &colors)
                                         .h(px(26.))
                                         .px_3()
                                         .text_xs()
@@ -2751,7 +2721,7 @@ impl Render for SharedNoteView {
                                 )
                                 .child({
                                     let retry = i18n::t_resolved("Retry", cx);
-                                    button("shared-note-retry-save", false, true, colors)
+                                    Button::new("shared-note-retry-save", ButtonVariant::Outline, &colors)
                                         .a11y_button(retry.text)
                                         .a11y_language(retry.locale)
                                         .h(px(24.))
@@ -3118,7 +3088,6 @@ mod tests {
                 ]
             })
         );
-        // Empty document normalizes to one empty paragraph, and canonicalization is idempotent.
         assert_eq!(
             canonicalize_shared_note_document(&json!({"type": "doc", "content": []}), &[]),
             json!({"type": "doc", "content": [{"type": "paragraph"}]})
@@ -3166,10 +3135,6 @@ mod tests {
             })
         });
 
-        // Drive real native editor mutations: typing, Bold (`secondary-b`), blocked Underline
-        // (`secondary-u`), Link (`secondary-k` -> URL -> `enter`, which emits `"target": null` in
-        // raw EditorModel JSON), and Enter (`right enter`, which emits `"content": []` in raw
-        // EditorModel JSON).
         let editor = view.read_with(cx, |v, _| v.editor.clone().unwrap());
         cx.update(|window, cx| {
             editor.update(cx, |e, cx| {
@@ -3191,9 +3156,6 @@ mod tests {
         cx.simulate_keystrokes("right enter");
         cx.run_until_parked();
 
-        // Confirm raw editor JSON contains non-canonical artifacts (`target: null`, `"content": []`)
-        // that `crates/api-sync/src/routes/session_shares.rs:429-434` would reject without
-        // canonicalization, and zero `underline` marks.
         let raw = editor.read_with(cx, |e, _| e.document_value().unwrap());
         let raw_str = raw.to_string();
         assert!(
@@ -3355,8 +3317,6 @@ mod tests {
             })
         });
 
-        // Simulate local edit to title and body, then deliver a 409 conflict whose remote snapshot
-        // now has `web_editable: false`.
         view.update(cx, |v, cx| {
             v.title_input
                 .update(cx, |input, cx| input.set_text("Unsaved Title".into(), cx));
@@ -3389,7 +3349,6 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // While conflict is open, unsaved draft stays visible and BOTH title and body reject typing.
         view.update_in(cx, |v, window, cx| {
             assert_eq!(v.title_input.read(cx).buffer.text, "Unsaved Title");
             assert!(v.editor.as_ref().unwrap().read(cx).is_read_only());
@@ -3403,7 +3362,6 @@ mod tests {
             );
         });
 
-        // Reload latest with remote `web_editable == false` keeps BOTH title and body read-only.
         view.update(cx, |v, cx| v.reload_from_conflict(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update_in(cx, |v, window, cx| {
@@ -3418,7 +3376,6 @@ mod tests {
             assert_eq!(v.title_input.read(cx).buffer.text, "Remote Locked Title");
         });
 
-        // Reload latest when remote `web_editable == true` restores editability.
         view.update(cx, |v, cx| {
             v.web_edit.save_state = DraftSaveState::Conflict {
                 generation: v.web_edit.save_generation,
@@ -3481,7 +3438,6 @@ mod tests {
             })
         });
 
-        // Edit title so the draft is dirty.
         view.update(cx, |v, cx| {
             v.title_input.update(cx, |input, cx| {
                 input.set_text("Dirty Draft Title".into(), cx)
@@ -3490,7 +3446,6 @@ mod tests {
         });
         assert!(view.read_with(cx, |v, _| v.web_edit.is_dirty()));
 
-        // Cache sync downgrades role from editor to viewer while the draft is still dirty.
         seed_cached_share(
             &runtime,
             account_a,
@@ -3510,7 +3465,6 @@ mod tests {
             )
         });
 
-        // Unsaved draft stays visible, but BOTH title and body are now read-only.
         view.update_in(cx, |v, window, cx| {
             assert_eq!(v.title_input.read(cx).buffer.text, "Dirty Draft Title");
             assert!(
@@ -3574,7 +3528,6 @@ mod tests {
             })
         });
 
-        // Account A types an unsaved secret draft.
         view.update(cx, |v, cx| {
             v.title_input
                 .update(cx, |input, cx| input.set_text("Secret A Draft".into(), cx));
@@ -3582,7 +3535,6 @@ mod tests {
         });
         assert!(view.read_with(cx, |v, _| v.web_edit.is_dirty()));
 
-        // Switch active account to Account B while SharedNoteView remains mounted.
         cx.update(|_, cx| set_account(cx, account_b));
         settle_view(cx, |cx| {
             view.read_with(cx, |v, _| {
@@ -3875,8 +3827,6 @@ mod tests {
             })
         });
 
-        // Edit title and unmount the view immediately so the real `Drop` tab-close path flushes
-        // `pending_close_save` before the 800 ms debounce can fire.
         host.update(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().clone();
             v.update(cx, |v, cx| {
@@ -3906,7 +3856,6 @@ mod tests {
         }
         drop(conflict_mock);
 
-        // Reopen the shared note and verify the unsaved draft + conflict banner are restored.
         let rt_handle2 = runtime.clone();
         host.update(cx, |h, cx| {
             h.child = Some(cx.new(|cx| SharedNoteView::new(rt_handle2, SHARE.into(), false, cx)));
@@ -4050,7 +3999,6 @@ mod tests {
             })
         });
 
-        // Type "Draft" and close the tab so Save 1 enters flight via real `Drop`.
         host.update(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().clone();
             v.update(cx, |v, cx| {
@@ -4070,7 +4018,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        // Reopen while Save 1 is still in flight, then type "Final" before Save 1 returns.
         let rt2 = runtime.clone();
         host.update(cx, |h, cx| {
             h.child = Some(cx.new(|cx| SharedNoteView::new(rt2, SHARE.into(), false, cx)));
@@ -4096,7 +4043,6 @@ mod tests {
             });
         });
 
-        // Release Save 1 while the new debounce for "Final" is still pending.
         save1_release.store(true, Ordering::SeqCst);
         settle_view(cx, |cx| {
             host.read_with(cx, |h, cx| {
@@ -4106,7 +4052,6 @@ mod tests {
             })
         });
 
-        // Save 1's ack MUST NOT clear `dirty` or `pending_close_save` for "Final".
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
             assert!(
@@ -4121,7 +4066,6 @@ mod tests {
             assert_eq!(pending.base_revision, 5);
         });
 
-        // Closing the reopened tab flushes "Final" against rev 5 -> rev 6.
         host.update(cx, |h, cx| {
             h.child = None;
             cx.notify();
@@ -4200,7 +4144,6 @@ mod tests {
             })
         });
 
-        // Edit at rev 2, then downgrade to viewer before debounce fires.
         host.update(cx, |h, cx| {
             h.child.as_ref().unwrap().update(cx, |v, cx| {
                 v.title_input
@@ -4232,8 +4175,6 @@ mod tests {
             assert!(v.web_edit.pending_close_save().is_none());
         });
 
-        // 1. Regain editor access at the SAME revision (rev 2): debounce & close-save must
-        //    re-arm and save the retained draft against baseRevision == 2 -> rev 3 without typing.
         let same_rev_save_mock = rt.block_on(
             Mock::given(method("PUT"))
                 .and(path(format!("/sync/shares/{SHARE}/web-edit")))
@@ -4287,7 +4228,6 @@ mod tests {
             assert_eq!(pending.draft.title, "Retained Draft");
         });
 
-        // Closing immediately without typing flushes the retained draft to rev 3.
         host.update(cx, |h, cx| {
             h.child = None;
             cx.notify();
@@ -4305,9 +4245,6 @@ mod tests {
         }
         drop(same_rev_save_mock);
 
-        // 2. Reopen at rev 3, edit, downgrade to viewer, then regain editor access at a NEWER
-        //    remote revision (rev 4): original CAS base_revision == 3 must be preserved so a
-        //    conflict surfaces cleanly instead of clobbering rev 4.
         let rt2 = runtime.clone();
         host.update(cx, |h, cx| {
             h.child = Some(cx.new(|cx| SharedNoteView::new(rt2, SHARE.into(), false, cx)));
@@ -4535,8 +4472,6 @@ mod tests {
                 .expect(1)
                 .mount_as_scoped(&server),
         );
-        // Mount Draft B's mock before parking Draft A inside wiremock's responder so mounting does
-        // not contend with wiremock's internal mock registry lock while Draft A is blocked.
         let draft_b_mock = rt.block_on(
             Mock::given(method("PUT"))
                 .and(path(format!("/sync/shares/{SHARE}/web-edit")))
@@ -4558,7 +4493,6 @@ mod tests {
                 .expect(1)
                 .mount_as_scoped(&server),
         );
-        // Declared after mocks so unwinding signals `BlockingOnceResponder` before mock/server drop.
         let release_guard = ReleaseOnDrop(release.clone());
 
         let rt_handle = runtime.clone();
@@ -4574,7 +4508,6 @@ mod tests {
             })
         });
 
-        // 1. Start saving Draft A and wait until its HTTP request is in flight.
         host.update(cx, |h, cx| {
             h.child.as_ref().unwrap().update(cx, |v, cx| {
                 v.title_input
@@ -4593,7 +4526,6 @@ mod tests {
             }
         }
 
-        // 2. While Draft A is still saving, type Draft B, downgrade to viewer, then regain editor.
         host.update(cx, |h, cx| {
             h.child.as_ref().unwrap().update(cx, |v, cx| {
                 v.title_input
@@ -4626,8 +4558,6 @@ mod tests {
             assert!(v.web_edit.pending_close_save().is_none());
         });
 
-        // Regain editor access while Draft A is STILL in flight: pending_close_save must be
-        // rebuilt with Draft B and original base_revision == 2.
         seed_cached_share(
             &runtime,
             ACCOUNT,
@@ -4655,8 +4585,6 @@ mod tests {
             assert_eq!(pending.draft.title, "Draft B");
         });
 
-        // 3. Close the tab BEFORE Draft A returns, then release Draft A: coordinator must
-        //    serialize Draft B behind Draft A and land both rev 3 and rev 4.
         host.update(cx, |h, cx| {
             h.child = None;
             cx.notify();
@@ -4773,7 +4701,6 @@ mod tests {
             }
         ]);
 
-        // Seed durable shared note cache and pending attachment cache rows.
         {
             let body_str = body.to_string();
             let att_str = attachments_json.to_string();
@@ -4834,7 +4761,6 @@ mod tests {
             .unwrap();
         }
 
-        // Mount download-grant + signed-storage mocks for all 3 durable attachments.
         for (att_id, filename, mime, bytes, sha) in [
             (&img_id, "whiteboard.png", "image/png", &img_bytes, &img_sha),
             (
@@ -4906,8 +4832,6 @@ mod tests {
             })
         });
 
-        // 1. Before downloads finish, document attrs are hydrated from the manifest and
-        //    attachments show as pending with no resolved local path.
         view.read_with(cx, |v, _| {
             let State::Ready(note) = &v.state else {
                 panic!("expected Ready state");
@@ -4930,8 +4854,6 @@ mod tests {
             );
         });
 
-        // 2. Run the background durable attachment cache runner and bump `SharedAttachmentsUpdated`:
-        //    SharedNoteView must resolve all 3 attachments and push inline previews to EditorPane.
         let report = rt
             .block_on(cache_runner.run_pass(&CancellationToken::new()))
             .unwrap();
@@ -4970,8 +4892,6 @@ mod tests {
         assert_eq!(std::fs::read(&resolved_pdf).unwrap(), pdf_bytes);
         assert_eq!(std::fs::read(&resolved_audio).unwrap(), audio_bytes);
 
-        // 3. Opening the durable PDF verifies via SharedAttachmentResolver::resolve_durable and
-        //    passes the verified cached path to the opener.
         let pdf_for_open = pdf_id.clone();
         view.update(cx, |v, cx| {
             v.open_shared_attachment(pdf_for_open, None, cx);
@@ -4979,8 +4899,6 @@ mod tests {
         settle_view(cx, |_| !opened_paths.lock().unwrap().is_empty());
         assert_eq!(*opened_paths.lock().unwrap(), vec![resolved_pdf.clone()]);
 
-        // 4. Deleting the cached file on disk before opening triggers self-healing: opener is NOT
-        //    called, UI reverts to pending with an error, and SQLite row transitions back to pending.
         std::fs::remove_file(&resolved_pdf).unwrap();
         opened_paths.lock().unwrap().clear();
         let pdf_for_missing = pdf_id.clone();
@@ -5278,7 +5196,6 @@ mod tests {
         assert_eq!(std::fs::read(&preview_pdf_path).unwrap(), pdf_bytes);
         assert_eq!(std::fs::read(&preview_audio_path).unwrap(), audio_bytes);
 
-        // Opening the preview PDF resolves from the cached lease scope without re-fetching.
         let pdf_for_open = pdf_id.clone();
         host.update(cx, |h, cx| {
             h.child
@@ -5292,7 +5209,6 @@ mod tests {
             vec![preview_pdf_path.clone()]
         );
 
-        // Dropping the preview tab cleans up its `preview:{leaseId}` disk cache scope.
         host.update(cx, |h, cx| {
             h.child = None;
             cx.notify();
@@ -5413,7 +5329,6 @@ mod tests {
             })
         });
 
-        // 1. Hold a rev-1 cache load in flight (with a non-body attachment availability change).
         let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
         let release_slot = Arc::new(Mutex::new(Some(release_rx)));
@@ -5461,7 +5376,6 @@ mod tests {
             v.cache_read_barrier = None;
         });
 
-        // 2. While the rev-1 cache read is paused, save a rev-2 body edit and receive its ack.
         let save_rev2_mock = rt.block_on(
             Mock::given(method("PUT"))
                 .and(path(format!("/sync/shares/{SHARE}/web-edit")))
@@ -5503,8 +5417,6 @@ mod tests {
         });
         drop(save_rev2_mock);
 
-        // 3. Release the stale rev-1 cache result: non-body attachment state must update, while
-        //    the editor document, base_revision, and Ready note body/revision stay at rev 2.
         let _ = release_tx.send(());
         settle_view(cx, |cx| {
             view.read_with(cx, |v, _| {
@@ -5532,7 +5444,6 @@ mod tests {
             assert_eq!(editor_body, rev2_body);
         });
 
-        // 4. Perform a title-only edit: outgoing save MUST retain the rev-2 body against base 2.
         let save_rev3_mock = rt.block_on(
             Mock::given(method("PUT"))
                 .and(path(format!("/sync/shares/{SHARE}/web-edit")))
@@ -5570,8 +5481,6 @@ mod tests {
         });
         drop(save_rev3_mock);
 
-        // 5. A stale rev-1 cache read carrying a permission downgrade still applies access changes
-        //    without clobbering the acknowledged rev-3 body/title/revision.
         seed_cached_share(
             &runtime,
             ACCOUNT,
@@ -5673,7 +5582,6 @@ mod tests {
                 .expect(1)
                 .mount_as_scoped(&server),
         );
-        // Any zombie second PUT rebased onto rev 2 must never fire.
         let forbid_zombie_put = rt.block_on(
             Mock::given(method("PUT"))
                 .and(path(format!("/sync/shares/{SHARE}/web-edit")))
@@ -5727,8 +5635,6 @@ mod tests {
             });
         });
 
-        // Wait for the background coordinator to finish rev 1 -> rev 2 WITHOUT polling GPUI's
-        // `save_updates_task`, then drop the view immediately.
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
@@ -5750,7 +5656,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
-        // Even a direct late enqueue of the already-acknowledged generation must be ignored.
         cloud.enqueue_shared_note_save(
             ACCOUNT.into(),
             SHARE.into(),

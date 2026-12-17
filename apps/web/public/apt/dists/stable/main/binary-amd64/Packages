@@ -1,7 +1,7 @@
 Package: anarlog
-Version: 2.0.15
+Version: 2.0.18
 Architecture: amd64
-Installed-Size: 1120547
+Installed-Size: 1127882
 Maintainer: Fastrepl
 Priority: optional
 Section: utils
@@ -12,8 +12,8 @@ Conflicts: char
 Replaces: char
 Description: Anarlog
  Anarlog desktop application.
-Filename: pool/desktop_v2.0.15/amd64/anarlog.deb
-Size: 238839314
-MD5sum: f354303a0ed973ca3c67dee40a966430
-SHA1: d5b12793ae7b1f9d01d91c874ce9e2d52c4a4ff2
-SHA256: 59e813b149aa33781aaa80597ad89185ab9077e06ae724d2e3179359ca62fdeb
+Filename: pool/desktop_v2.0.18/amd64/anarlog.deb
+Size: 240190972
+MD5sum: 35ca24abfac5ad2c245592ef40ceb349
+SHA1: 6477dda1e75ec2dbbba61dc02a75629af56b26d6
+SHA256: df80a4ed03eef6cfd0398a55a2a63e6d6cd1a764d2e74d626e181ce16d0887fa

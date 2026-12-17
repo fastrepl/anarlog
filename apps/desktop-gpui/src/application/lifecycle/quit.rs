@@ -1,8 +1,3 @@
-//! macOS ⌘Q / ⌘⇧Q key-down filter: a fresh press quits immediately through the drain
-//! (or force-quits a timed-out drain), while held key repeats are ignored so holding
-//! ⌘Q / ⌘⇧Q across a drain deadline cannot bypass the drain.
-
-/// Filters macOS ⌘Q / ⌘⇧Q key-downs so only fresh (non-repeat) presses trigger quit.
 #[derive(Debug, Default)]
 pub struct QuitKeys;
 
@@ -12,8 +7,6 @@ pub enum QuitSignal {
 }
 
 impl QuitKeys {
-    /// A ⌘Q or ⌘⇧Q key-down. The caller swallows every one so AppKit's menu equivalent
-    /// cannot deliver held repeats or duplicate quits.
     pub fn press(&mut self, _shift: bool, repeat: bool) -> Option<QuitSignal> {
         if repeat {
             return None;

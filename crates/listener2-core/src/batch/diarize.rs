@@ -1,7 +1,3 @@
-//! On-device speaker diarization for batch transcripts produced by local
-//! providers, which return words without speaker labels. Cloud providers
-//! diarize server-side, so this only runs when a channel came back unlabeled.
-
 use std::cell::Cell;
 use std::fs::File;
 use std::io::BufReader;
@@ -19,19 +15,10 @@ use super::{BatchParams, BatchProvider, BatchRunOutput};
 use crate::{BatchEvent, BatchRuntime};
 
 pub(super) const LOCAL_DIARIZATION_PROVIDER: &str = "pyannote-local";
-/// Diarization reports progress from here to 1.0, continuing where local
-/// transcription providers stop.
 pub(super) const DIARIZATION_PROGRESS_START: f64 = 0.95;
-/// Word timings in a batch response are seconds; recorded audio is 16 kHz.
 pub(super) const SAMPLE_RATE: usize = anlg_pyannote_local::SAMPLE_RATE as usize;
-/// A system-audio channel with no more speech than this carried no call:
-/// a stray word or two of noise, not a remote participant.
 pub(super) const REMOTE_SILENCE_MAX_SECONDS: f64 = 3.0;
-/// Word channel for a microphone shared by several people in the room. The
-/// renderer names its speakers instead of folding them into "You".
 pub(super) const SHARED_MIC_CHANNEL: i32 = 2;
-/// Progressive sessions are torn down after 60 s without a streamed event, so
-/// the diarizer emits a progress heartbeat at least this often.
 pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// A participant voiceprint the caller already trusts, forwarded to the
@@ -60,25 +47,12 @@ fn is_loopback_url(url: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0")
 }
 
-/// Which recorded audio backs one transcript channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChannelAudio {
-    /// One resampled channel file.
     File(usize),
-    /// All recorded channels averaged: the provider downmixed a stereo
-    /// capture into a single transcript channel, so its words come from the
-    /// mic and the system audio together.
     Mix,
 }
 
-/// Maps a transcript channel onto recorded audio and a speaker budget.
-/// Mirrors the live path: on a stereo capture channel 0 is the direct mic
-/// (the user alone) and channel 1 carries every remote participant, so
-/// participant counts shift by one. Progressive local providers collapse a
-/// stereo recording into one transcript channel; that channel is scored on
-/// the mix with the full participant count. In an in-person meeting the mic
-/// is shared by everyone, so channel 0 takes the full count too. `None`
-/// means skip the channel.
 pub(super) fn plan_channel(
     listen_params: &owhisper_interface::ListenParams,
     transcript_channels: usize,
@@ -95,10 +69,6 @@ pub(super) fn plan_channel(
     channel_speaker_bounds(listen_params, shift).map(|bounds| (audio, bounds))
 }
 
-/// Which recorded audio a transcript channel was heard from, and how many of the
-/// session's participants that audio cannot contain (the direct-mic user on a
-/// stereo capture). `None` for the direct-mic channel of a call and for
-/// layouts the pipeline does not produce.
 pub(super) fn channel_audio(
     transcript_channels: usize,
     recording_channels: usize,
@@ -114,12 +84,6 @@ pub(super) fn channel_audio(
     }
 }
 
-/// Whether a stereo capture was an in-person meeting: the session expected
-/// several participants, yet the system-audio channel stayed silent, so they
-/// were all in the room sharing the microphone. Headphones are not a factor;
-/// they keep the far end out of the mic, not the people beside it. Unknown
-/// participant counts stay closed: a solo memo and a two-person meeting sound
-/// the same to the recorder.
 pub(super) fn in_person_capture(
     listen_params: &owhisper_interface::ListenParams,
     response: &batch::Response,
@@ -147,9 +111,6 @@ fn channel_speech_seconds(channel: &batch::Channel) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Upper bound on distinct speakers a channel should carry, from the session's
-/// participant hints. Unlike [`channel_speaker_bounds`] this keeps a cap of one:
-/// a provider that split a single remote voice in two still has to be collapsed.
 pub(super) fn expected_speaker_cap(
     listen_params: &owhisper_interface::ListenParams,
     shift: usize,
@@ -173,11 +134,6 @@ pub(super) fn expected_speaker_cap(
     Some(cap.max(1))
 }
 
-/// Whether any recording layout the resampler can produce would let
-/// [`plan_channel`] accept this transcript channel. The declared channel
-/// count is an upper bound: a stereo file with identical channels collapses
-/// to one. Lets the common stereo case (unlabeled mic channel, labeled or
-/// single-voice remote channel) skip the full resample entirely.
 pub(super) fn could_plan_channel(
     listen_params: &owhisper_interface::ListenParams,
     transcript_channels: usize,
@@ -228,9 +184,6 @@ fn channel_speaker_bounds(
     })
 }
 
-/// Whether a hosted provider's channels were uploaded one at a time. Those
-/// providers return no speaker labels, so the remote channel is diarized on
-/// device exactly like a local transcript.
 pub(super) fn is_channel_split_response(response: &batch::Response) -> bool {
     response
         .metadata
@@ -259,10 +212,6 @@ pub(super) async fn apply_local_diarization(
     }
     let transcript_channels = output.response.results.channels.len();
     let in_person = in_person_capture(listen_params, &output.response);
-    // Only word timings cross into the blocking task; the transcript itself
-    // stays here so a panic in the diarizer cannot lose it. Channels that no
-    // recording layout could plan are dropped now, before the recording is
-    // resampled.
     let unlabeled: Vec<UnlabeledChannel> = output
         .response
         .results
@@ -362,14 +311,11 @@ pub(super) async fn apply_local_diarization(
 
 struct UnlabeledChannel {
     index: usize,
-    /// `(start, end)` of every word, per alternative.
     alternatives: Vec<Vec<(f64, f64)>>,
 }
 
 struct DiarizeJob<'a> {
     file_path: &'a str,
-    /// Must match how the transcript was split, or a channel the transcript
-    /// has may be missing from the resampled recording.
     collapse: ChannelCollapse,
     listen_params: &'a owhisper_interface::ListenParams,
     transcript_channels: usize,
@@ -380,12 +326,9 @@ struct DiarizeJob<'a> {
 
 struct ChannelLabels {
     index: usize,
-    /// Speaker per word, per alternative, aligned with `UnlabeledChannel`.
     alternatives: Vec<Vec<Option<usize>>>,
     speaker_count: usize,
     identified: usize,
-    /// The direct mic of an in-person meeting: its words move to the shared
-    /// channel when more than one person turned out to be speaking into it.
     shared_mic: bool,
 }
 
@@ -436,11 +379,6 @@ fn apply_labels(response: &mut batch::Response, labels: &[ChannelLabels]) -> Dia
     summary
 }
 
-/// Streams `Progress` events while the diarizer works. Progressive local
-/// sessions have an idle monitor that aborts the run when nothing has been
-/// streamed for a minute; a long recording spends longer than that here,
-/// after transcription has already finished, so silence would throw away a
-/// completed transcript.
 pub(super) struct Heartbeat<'a> {
     runtime: &'a dyn BatchRuntime,
     session_id: String,
@@ -456,7 +394,6 @@ impl<'a> Heartbeat<'a> {
         }
     }
 
-    /// Emits unless a heartbeat went out within [`HEARTBEAT_INTERVAL`].
     pub(super) fn beat(&self, percentage: f64) {
         let due = self
             .last_sent
@@ -495,8 +432,6 @@ fn diarize_channels(
     } = *job;
     heartbeat.emit(DIARIZATION_PROGRESS_START);
     let source = anlg_audio_utils::source_from_path(file_path).map_err(|e| e.to_string())?;
-    // A stereo file whose channels were identical collapses to one file, so
-    // the recording layout is only known after resampling.
     let channel_files = resample_audio_to_channel_files_with(
         file_path,
         source,
@@ -523,9 +458,6 @@ fn diarize_channels(
         return Ok(Vec::new());
     }
 
-    // Loading the models can include an accelerator cache rebuild, which is a
-    // full recompile of both; give it a fresh idle window rather than whatever
-    // the last throttled resample beat left over.
     heartbeat.emit(DIARIZATION_PROGRESS_START);
     let mut diarizer = Diarizer::new(DiarizationConfig::default()).map_err(|e| e.to_string())?;
     let is_cancelled = || runtime.is_cancelled();
@@ -620,8 +552,6 @@ impl WavAudioSource {
     }
 }
 
-/// One or more resampled channel files read in lockstep and averaged, so a
-/// downmixed transcript can be diarized on the same mix the provider heard.
 pub(super) struct MixedAudioSource {
     channels: Vec<WavAudioSource>,
     scratch: Vec<f32>,
@@ -751,7 +681,6 @@ mod tests {
             (ChannelAudio::File(1), SpeakerBounds::exact(2))
         );
 
-        // A 1:1 call has a single remote voice: nothing to separate.
         assert!(plan_channel(&listen_params(Some(2), None, None), 2, 2, 1, false).is_none());
         assert!(plan_channel(&listen_params(None, None, Some(2)), 2, 2, 1, false).is_none());
 
@@ -763,19 +692,15 @@ mod tests {
 
     #[test]
     fn in_person_meeting_opens_the_direct_mic_with_the_full_count() {
-        // Everyone was in the room, so the mic carried all three people and
-        // the system-audio channel has nothing to plan.
         let params = listen_params(Some(3), None, None);
         assert_eq!(
             plan_channel(&params, 2, 2, 0, true).unwrap(),
             (ChannelAudio::File(0), SpeakerBounds::exact(3))
         );
-        // An in-person 1:1 still has two voices on the mic.
         assert_eq!(
             plan_channel(&listen_params(Some(2), None, None), 2, 2, 0, true).unwrap(),
             (ChannelAudio::File(0), SpeakerBounds::exact(2))
         );
-        // The remote channel keeps its call-shaped budget either way.
         assert_eq!(
             plan_channel(&params, 2, 2, 1, true).unwrap(),
             (ChannelAudio::File(1), SpeakerBounds::exact(2))
@@ -784,15 +709,11 @@ mod tests {
 
     #[test]
     fn downmixed_stereo_transcript_is_scored_on_the_mix() {
-        // Whisper/Argmax collapse a stereo capture into one transcript
-        // channel; its words come from mic and system audio together, so the
-        // direct mic file alone would miss every remote turn.
         let (audio, bounds) =
             plan_channel(&listen_params(Some(3), None, None), 1, 2, 0, false).unwrap();
         assert_eq!(audio, ChannelAudio::Mix);
         assert_eq!(bounds, SpeakerBounds::exact(3));
 
-        // A 1:1 call still has two voices in the mix.
         let (audio, bounds) =
             plan_channel(&listen_params(Some(2), None, None), 1, 2, 0, false).unwrap();
         assert_eq!(audio, ChannelAudio::Mix);
@@ -803,8 +724,6 @@ mod tests {
     fn single_speaker_and_unexpected_layouts_are_skipped() {
         assert!(plan_channel(&listen_params(Some(1), None, None), 1, 1, 0, false).is_none());
         assert!(plan_channel(&listen_params(None, None, None), 3, 3, 2, false).is_none());
-        // Identical stereo channels collapse to one file; the transcript's
-        // remote channel then has no audio of its own.
         assert!(plan_channel(&listen_params(None, None, None), 2, 1, 1, false).is_none());
     }
 
@@ -814,22 +733,15 @@ mod tests {
             channels: 2,
             ..listen_params(None, None, None)
         };
-        // The direct-mic channel of a call is never diarized, so a
-        // Soniqo/Apple Speech batch whose remote channel is already labeled
-        // must not pay for a second resample.
         assert!(!could_plan_channel(&stereo, 2, 0, false));
         assert!(could_plan_channel(&stereo, 2, 1, false));
-        // A 1:1 call: one remote voice, nothing to separate.
         let one_on_one = owhisper_interface::ListenParams {
             channels: 2,
             ..listen_params(Some(2), None, None)
         };
         assert!(!could_plan_channel(&one_on_one, 2, 1, false));
-        // In person, the same 1:1 puts both voices on the mic.
         assert!(could_plan_channel(&one_on_one, 2, 0, true));
 
-        // Downmixed transcripts stay eligible whether the stereo file keeps
-        // both channels or collapses to one.
         assert!(could_plan_channel(&stereo, 1, 0, false));
         let mono = owhisper_interface::ListenParams {
             channels: 1,
@@ -837,7 +749,6 @@ mod tests {
         };
         assert!(could_plan_channel(&mono, 1, 0, false));
         assert!(!could_plan_channel(&mono, 2, 1, false));
-        // Unknown channel count stays permissive.
         assert!(could_plan_channel(
             &listen_params(None, None, None),
             1,
@@ -866,7 +777,6 @@ mod tests {
             &listen_params(None, Some(2), None),
             &silent
         ));
-        // A solo memo and a two-person meeting sound the same to the recorder.
         assert!(!in_person_capture(
             &listen_params(None, None, None),
             &silent
@@ -876,7 +786,6 @@ mod tests {
             &silent
         ));
 
-        // A stray word of noise on system audio is still silence.
         let noise = two_channel_response(vec![batch::Word {
             start: 10.0,
             end: 11.5,
@@ -888,7 +797,6 @@ mod tests {
             &noise
         ));
 
-        // Real far-end speech means a call, however many people were invited.
         let call = two_channel_response(vec![batch::Word {
             start: 10.0,
             end: 20.0,
@@ -900,7 +808,6 @@ mod tests {
             &call
         ));
 
-        // Downmixed transcripts have no remote channel to judge by.
         let downmixed = batch::Response {
             metadata: serde_json::json!({}),
             results: batch::Results {
@@ -928,9 +835,6 @@ mod tests {
 
     #[tokio::test]
     async fn channel_split_hosted_response_is_diarized_on_device() {
-        // Stereo recording: quiet distinct mic signal on channel 0, two remote
-        // speakers (`english_1`) on channel 1. Hosted Groq/Together channel-split
-        // uploads tag metadata with `channel_split: true` and leave words unlabeled.
         let file = super::super::test_fixtures::remote_two_speaker_fixture();
         let params = params(
             BatchProvider::Groq,
@@ -1103,8 +1007,6 @@ mod tests {
         .await;
 
         let progress = runtime.progress.lock().unwrap();
-        // One forced beat before the resample and one before the models load,
-        // so neither phase starts with a partly spent idle window.
         let start_beats = progress
             .iter()
             .filter(|p| **p == DIARIZATION_PROGRESS_START)
@@ -1200,7 +1102,6 @@ mod tests {
         )
         .await;
 
-        // Labelling from the mic channel alone would only ever hear speaker0.
         let speakers = output.response.results.channels[0].alternatives[0]
             .words
             .iter()
@@ -1212,8 +1113,6 @@ mod tests {
         );
     }
 
-    /// A stereo transcript whose remote channel is empty: every word came
-    /// from the mic.
     fn in_person_output(word_count: usize, duration: f64) -> BatchRunOutput {
         let mut output = unlabeled_output(word_count, duration);
         output.response.results.channels.push(channel(vec![]));
@@ -1260,8 +1159,6 @@ mod tests {
 
     #[tokio::test]
     async fn call_with_far_end_speech_keeps_the_mic_as_the_user() {
-        // Same recording layout, but the remote channel carried a voice, so
-        // this was a call and the mic stays the local user's alone.
         let file = in_person_fixture();
         let mut params = params(
             BatchProvider::WhisperLocal,

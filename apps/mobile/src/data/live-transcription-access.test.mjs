@@ -541,7 +541,6 @@ test("a cleanly finalized silent resumed live stream completes without replacing
       VALUES ('edited', 'note-a', '[{"text":"Corrected"}]', 1000);`);
   fixture.db = db;
 
-  // Native provider: clean finalize with 0 words on resume completes cleanly.
   providerSession();
   const nativeLive = new SessionLiveTranscription(
     "note-a",
@@ -556,7 +555,6 @@ test("a cleanly finalized silent resumed live stream completes without replacing
   assert.equal(nativeLive.hasWords, false);
   assert.equal(nativeLive.transcriptId, "cont-native");
 
-  // Native provider: failed finalize with 0 words on resume falls back to batch.
   fixture.finalizeFailed = true;
   const failedLive = new SessionLiveTranscription(
     "note-a",
@@ -569,7 +567,6 @@ test("a cleanly finalized silent resumed live stream completes without replacing
   assert.equal(await failedLive.stop(), false);
   fixture.finalizeFailed = false;
 
-  // Hosted WebSocket: clean finalize with 0 words on resume completes cleanly.
   fixture.provider = null;
   fixture.session = session({
     subscription_status: "active",
@@ -637,7 +634,6 @@ test("resumed hosted live stream recognizes from_finalize Results and falls back
     entitlements: ["hyprnote_pro"],
   });
 
-  // 1. Hosted proxy (Soniox) acknowledges silent resume with an empty final Results carrying from_finalize: true.
   const ackLive = new SessionLiveTranscription("note-ack", 16000, 1, () => {}, {
     startedAtMs: 6000,
     resuming: true,
@@ -675,7 +671,6 @@ test("resumed hosted live stream recognizes from_finalize Results and falls back
   assert.equal(ackLive.hasWords, false);
   assert.ok(ackSocket.sent.includes(JSON.stringify({ type: "CloseStream" })));
 
-  // 2. Final Results with from_finalize: true and words persists those words while acknowledging stop.
   const wordsLive = new SessionLiveTranscription(
     "note-ack-words",
     16000,
@@ -721,7 +716,6 @@ test("resumed hosted live stream recognizes from_finalize Results and falls back
     "Flushed",
   );
 
-  // 3. Open hosted socket receives only tentative text and never acknowledges Finalize before 3s timeout.
   const timedOutLive = new SessionLiveTranscription(
     "note-timeout",
     16000,
@@ -740,7 +734,6 @@ test("resumed hosted live stream recognizes from_finalize Results and falls back
   assert.equal(await timeoutStop, false);
   assert.equal(timedOutLive.hasWords, false);
 
-  // 4. Open hosted socket closes during Finalize without emitting a terminal or from_finalize acknowledgment.
   const closedLive = new SessionLiveTranscription(
     "note-closed",
     16000,
@@ -794,7 +787,6 @@ test("live transcription refuses hosted and BYOK connections without AI consent 
   assert.equal(fixture.failures.length, 0);
   assert.equal(await byok.stop(), false);
 
-  // Mid-stream revocation closes an active hosted socket immediately.
   fixture.provider = null;
   fixture.session = session({
     subscription_status: "active",
@@ -820,7 +812,6 @@ test("live transcription refuses hosted and BYOK connections without AI consent 
 });
 
 test("revoking AI consent while Stop is finalizing immediately cancels native drain and closes hosted finalization without operational failure", async () => {
-  // 1. Native BYOK: revoking consent while native.finish() is draining queued audio immediately calls native.cancel().
   providerSession();
   await grantAiDataSharingConsent(["stt:assemblyai"]);
   let releaseNativeFinish;
@@ -848,7 +839,6 @@ test("revoking AI consent while Stop is finalizing immediately cancels native dr
     "native.cancel() must run immediately when consent is revoked during native.finish()",
   );
   assert.equal(nativeUpdates.at(-1).status, "fallback");
-  // Late messages arriving after revocation must be ignored.
   native.listener.onMessage(transcript("Late words"));
   assert.equal(await nativeStop, false);
   assert.equal(fixture.transactions.length, 0);
@@ -856,7 +846,6 @@ test("revoking AI consent while Stop is finalizing immediately cancels native dr
   releaseNativeFinish?.(true);
   fixture.finalizeWait = null;
 
-  // 2. Hosted WebSocket: revoking consent while awaiting Finalize closes the socket immediately without sending CloseStream.
   fixture.provider = null;
   fixture.session = session({
     subscription_status: "active",

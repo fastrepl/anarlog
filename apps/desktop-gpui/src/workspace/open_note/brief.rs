@@ -1,8 +1,3 @@
-//! Shipping's pre-meeting brief (`session/insights/pre-meeting.ts`, `past-notes.ts`,
-//! `hooks/useCreatePreMeetingBrief.ts` and `pre-meeting-brief-job.ts`): earlier notes with
-//! the same series, title or people, their saved `key_facts`, and the brief the configured
-//! model streams into an upcoming meeting's empty memo.
-
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock},
@@ -30,6 +25,7 @@ use crate::{
         model::failure,
     },
     ui::theme::{Theme, radius},
+    workspace::automation_runner::{PreparingBrief, RunGuard, hold_pre_meeting_brief},
     workspace::calendar::parse_instant,
 };
 
@@ -47,8 +43,8 @@ const BRIEF_MAX_OUTPUT_TOKENS: u32 = 512;
 const ERROR: &str = "Could not create the pre-meeting brief. Try again.";
 const EMPTY_MEMO_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
 
-/// Shipping's `useSessionCalendarEvent` (`SESSION_EVENT_MATCH`, `SESSION_EVENT_ORDER`).
-pub(super) const SESSION_EVENT_SQL: &str = "SELECT event.title, event.started_at, event.ended_at,
+pub(super) const SESSION_EVENT_SQL: &str =
+    "SELECT event.id, event.title, event.started_at, event.ended_at,
        event.is_all_day, event.location, event.description, event.participants_json
      FROM sessions AS session
      JOIN events AS event ON event.deleted_at IS NULL AND (event.id = session.event_id OR (
@@ -87,7 +83,6 @@ pub(super) struct EventParticipant {
     is_current_user: bool,
 }
 
-/// Shipping's `PreMeetingBriefEvent`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct BriefEvent {
     title: String,
@@ -106,7 +101,6 @@ enum Relationship {
     SameSeries,
 }
 
-/// Shipping's `PastSessionNote`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PastNote {
     title: String,
@@ -114,33 +108,34 @@ pub(super) struct PastNote {
     participant_names: Vec<String>,
     source_summary: String,
     relationship: Relationship,
-    /// The saved `key_facts` document, when it was made from the current summaries.
     summary: Option<String>,
     date_ms: i64,
 }
 
-/// What the brief needs about the open note, loaded when it opens.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Brief {
-    /// The linked calendar event (`useSessionCalendarEvent`).
     event: Option<BriefEvent>,
-    /// The note's title and people, briefed when there is no calendar event.
+    event_id: Option<Arc<str>>,
     fallback: BriefEvent,
     has_participants: bool,
     notes: Vec<PastNote>,
 }
 
 impl Brief {
-    /// Shipping's `canCreatePreMeetingBrief`.
     pub(super) fn available(&self, now: DateTime<Utc>) -> bool {
         (match &self.event {
             Some(event) => should_show(event, now),
             None => self.has_participants,
         }) && !source_notes(&self.notes).is_empty()
     }
+
+    fn upcoming(&self, now: DateTime<Utc>) -> bool {
+        self.event
+            .as_ref()
+            .is_some_and(|event| parse_instant(&event.started_at).is_some_and(|start| start > now))
+    }
 }
 
-/// Explicit lifecycle for a pre-meeting brief streaming into a session's memo.
 #[derive(Default)]
 pub(super) struct BriefJob {
     next_generation: u64,
@@ -160,6 +155,8 @@ struct ActiveBrief {
     editor: Entity<EditorPane>,
     cancellation: CancellationToken,
     last_written_body: Option<String>,
+    restore_body: String,
+    _run: RunGuard,
 }
 
 impl Drop for ActiveBrief {
@@ -188,6 +185,8 @@ impl BriefJob {
         &mut self,
         session: SessionId,
         editor: Entity<EditorPane>,
+        replacing: Option<String>,
+        run: RunGuard,
     ) -> (u64, CancellationToken) {
         self.next_generation = self.next_generation.wrapping_add(1);
         let generation = self.next_generation;
@@ -197,7 +196,11 @@ impl BriefJob {
             session,
             editor,
             cancellation: cancellation.clone(),
-            last_written_body: None,
+            restore_body: replacing
+                .clone()
+                .unwrap_or_else(|| EMPTY_MEMO_DOC.to_owned()),
+            last_written_body: replacing,
+            _run: run,
         });
         (generation, cancellation)
     }
@@ -314,7 +317,7 @@ async fn load_with_event(
             let explicit_event = if let Some(ref event_id) = event_id {
                 executor
                     .execute(
-                        "SELECT title, started_at, ended_at, is_all_day, location, description,
+                        "SELECT id, title, started_at, ended_at, is_all_day, location, description,
                                 participants_json
                          FROM events
                          WHERE id = ? AND deleted_at IS NULL
@@ -326,20 +329,24 @@ async fn load_with_event(
                     .map_err(failure)?
                     .into_iter()
                     .next()
-                    .map(|row| brief_event_from_row(&row))
             } else {
                 None
             };
-            let event = match explicit_event {
-                Some(event) => Some(event),
+            let event_row = match explicit_event {
+                Some(row) => Some(row),
                 None => executor
                     .execute(SESSION_EVENT_SQL.into(), vec![json!(session)])
                     .await
                     .map_err(failure)?
                     .into_iter()
-                    .next()
-                    .map(|row| brief_event_from_row(&row)),
+                    .next(),
             };
+            let event = event_row.as_ref().map(brief_event_from_row);
+            let event_id = event_row
+                .as_ref()
+                .and_then(|row| row["id"].as_str())
+                .filter(|id| !id.is_empty())
+                .map(Arc::from);
             let participants = executor
                 .execute(PARTICIPANTS_SQL.into(), vec![])
                 .await
@@ -415,6 +422,7 @@ async fn load_with_event(
             }
             Ok(Brief {
                 event,
+                event_id,
                 fallback,
                 has_participants,
                 notes: past_notes(&sessions, &participants, &summaries, &key_facts, &session.0),
@@ -424,7 +432,6 @@ async fn load_with_event(
         .await
 }
 
-/// Loads brief sources directly for a calendar event without creating a session row.
 pub(super) async fn load_for_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
@@ -562,6 +569,7 @@ pub(super) async fn load_for_event(
             Ok(Some(Brief {
                 fallback: brief_event.clone(),
                 event: Some(brief_event),
+                event_id: Some(event_id.clone()),
                 has_participants,
                 notes,
             }))
@@ -594,7 +602,6 @@ fn title_key(row: &SessionRow) -> String {
     }
 }
 
-/// `event.started_at || created_at` as epoch milliseconds, or 0.
 fn timestamp(row: &SessionRow) -> i64 {
     let value = row.event["started_at"]
         .as_str()
@@ -603,7 +610,6 @@ fn timestamp(row: &SessionRow) -> i64 {
     parse_instant(value).map_or(0, |at| at.timestamp_millis())
 }
 
-/// date-fns `MMM d, yyyy` in local time.
 fn date_label(row: &SessionRow) -> String {
     let value = row.event["started_at"]
         .as_str()
@@ -614,14 +620,12 @@ fn date_label(row: &SessionRow) -> String {
         .unwrap_or_default()
 }
 
-/// Adds `id` unless present, keeping first-seen order like the JavaScript `Set`s shipping uses.
 fn insert<'a>(ids: &mut Vec<&'a str>, id: &'a str) {
     if !ids.contains(&id) {
         ids.push(id);
     }
 }
 
-/// Shipping's `getSessionParticipantIds`: the people other than the note's owner.
 fn participant_ids<'a>(rows: &[&'a ParticipantRow], user: Option<&str>) -> Vec<&'a str> {
     let mut ids = Vec::new();
     for row in rows {
@@ -707,8 +711,6 @@ fn candidates_for_target<'a>(
     found
 }
 
-/// The earlier notes related to `session` by series, title and people, before their summaries
-/// are known (shipping's candidate loop up to `getSessionKeyFactsSource`).
 fn candidates<'a>(
     sessions: &'a [SessionRow],
     participants: &'a [ParticipantRow],
@@ -787,8 +789,6 @@ fn past_notes_from_candidates(
     notes
 }
 
-/// Shipping's `buildPastSessionNotes`: up to eight related earlier notes with summaries, by
-/// relationship then most recent.
 fn past_notes(
     sessions: &[SessionRow],
     participants: &[ParticipantRow],
@@ -812,7 +812,6 @@ fn spaces(text: &str, with: &str) -> String {
     SPACE.replace_all(text, with).into_owned()
 }
 
-/// Shipping's `extractPlainText`: TipTap JSON's text joined by spaces, other text as is.
 fn plain_text(value: &str) -> String {
     fn node_text(node: &Value) -> String {
         match node["text"].as_str().filter(|text| !text.is_empty()) {
@@ -835,7 +834,6 @@ fn plain_text(value: &str) -> String {
     }
 }
 
-/// JavaScript's `slice`-based word truncation, counted in UTF-16 units like shipping.
 fn truncate(text: &str, max: usize, ellipsis: &str) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() <= max {
@@ -853,7 +851,6 @@ fn truncate(text: &str, max: usize, ellipsis: &str) -> String {
     )
 }
 
-/// Shipping's `getSessionKeyFactsSource`: the note's summaries as one plain text.
 fn key_facts_source(summaries: &[(i64, String)]) -> Option<String> {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| regex(r"[`*_~>#]"));
     static LIST: LazyLock<Regex> = LazyLock::new(|| regex(r"(^|\s)([-+]|[0-9]+[.)])\s+"));
@@ -876,7 +873,6 @@ fn key_facts_source(summaries: &[(i64, String)]) -> Option<String> {
     (!text.is_empty()).then(|| truncate(text, MAX_SOURCE_LENGTH, "..."))
 }
 
-/// Shipping's `createSourceHash`: 32-bit FNV-1a over UTF-16 units, in hex.
 fn source_hash(text: &str) -> String {
     let mut hash: u32 = 0x811c9dc5;
     for unit in text.encode_utf16() {
@@ -886,7 +882,6 @@ fn source_hash(text: &str) -> String {
     format!("{hash:x}")
 }
 
-/// Shipping's `compactBriefText`.
 fn compact(value: &str, max: usize) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"<[^>]*>"));
     static URL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)https?://\S+"));
@@ -902,7 +897,6 @@ fn compact(value: &str, max: usize) -> String {
     truncate(spaces(&text, " ").trim(), max, "…")
 }
 
-/// Shipping's `getPreMeetingBriefFacts`: saved key facts, else the summary itself.
 fn facts(note: &PastNote) -> Vec<String> {
     let mut generated: Vec<String> = Vec::new();
     if let Some(summary) = &note.summary {
@@ -928,7 +922,6 @@ fn facts(note: &PastNote) -> Vec<String> {
     }
 }
 
-/// Shipping's `selectBriefSourceNotes`.
 fn source_notes(notes: &[PastNote]) -> Vec<&PastNote> {
     notes
         .iter()
@@ -937,8 +930,6 @@ fn source_notes(notes: &[PastNote]) -> Vec<&PastNote> {
         .collect()
 }
 
-/// Shipping's `shouldShowPreMeetingBrief`: before the start, then until the end (or five
-/// minutes after a start without an end).
 fn should_show(event: &BriefEvent, now: DateTime<Utc>) -> bool {
     if event.is_all_day {
         return false;
@@ -969,7 +960,6 @@ fn participant_names(event: &BriefEvent) -> Vec<String> {
     names
 }
 
-/// `pre-meeting-brief.system.md.jinja`.
 fn system_prompt(language: &str) -> String {
     format!(
         "You write a 20-second pre-meeting brief from the meeting notes and CRM records in the user message only.
@@ -1261,7 +1251,6 @@ async fn fetch_crm_context_with_timeout(
     }
 }
 
-/// `pre-meeting-brief.user.md.jinja` with shipping's `getBriefPromptMeetings` plus CRM context.
 fn user_prompt(event: &BriefEvent, notes: &[&PastNote], crm: &[CrmAttendeeContext]) -> String {
     let title = match event.title.trim() {
         "" => "Untitled",
@@ -1378,7 +1367,6 @@ fn date_label_short(created_at: &str) -> &str {
     }
 }
 
-/// Shipping's zod `briefSchema`.
 fn schema() -> Value {
     json!({
         "type": "object",
@@ -1441,7 +1429,6 @@ fn instruction_leftover(text: &str) -> bool {
     LEFTOVER.is_match(plain.trim())
 }
 
-/// Shipping's `formatPreMeetingBrief` over a (partial) `{opener, bullets}` object.
 fn format_brief(brief: &Value) -> String {
     let opener = sanitize_opener(brief["opener"].as_str().unwrap_or_default());
     let bullets: Vec<String> = brief["bullets"]
@@ -1464,7 +1451,6 @@ fn format_brief(brief: &Value) -> String {
     .join("\n\n")
 }
 
-/// Shipping's `trimPreMeetingBrief`, for a reply that is Markdown instead of the object.
 fn trim_brief(text: &str) -> String {
     static HEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"^#{1,6}\s+(.+)$"));
     static BULLET: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:[-*+]|\d+[.)])\s+(.+)$"));
@@ -1498,8 +1484,6 @@ fn trim_brief(text: &str) -> String {
         .join("\n\n")
 }
 
-/// The object so far in a streamed JSON reply, like the AI SDK's partial output: open strings
-/// and containers close, and a dangling key or comma is dropped.
 fn partial_json(text: &str) -> Option<Value> {
     let mut text = text.trim_start();
     for _ in 0..8 {
@@ -1547,7 +1531,6 @@ fn partial_json(text: &str) -> Option<Value> {
     None
 }
 
-/// The streamed reply as the memo's Markdown so far.
 fn streamed_brief(text: &str) -> String {
     partial_json(text)
         .filter(Value::is_object)
@@ -1555,8 +1538,6 @@ fn streamed_brief(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The finished brief: the object when it matches the schema, else shipping's fallback that
-/// keeps a Markdown reply with exactly three bullets.
 fn final_brief(text: &str) -> Option<String> {
     let valid = serde_json::from_str::<Value>(text).ok().filter(|brief| {
         brief["opener"].is_string()
@@ -1581,8 +1562,6 @@ fn final_brief(text: &str) -> Option<String> {
     (!brief.is_empty()).then(|| brief.to_owned())
 }
 
-/// Shipping's `streamPreMeetingBrief`: the brief's Markdown (`None` when the reply holds no
-/// usable brief), with the reply's text passed to `observe` as it streams.
 pub(super) async fn generate(
     ai: &AiServices,
     session: SessionId,
@@ -1625,10 +1604,6 @@ pub(crate) enum BriefOutcome {
     DeferredMissingClient,
 }
 
-/// Only treats a memo as empty when it is blank text or a recognized empty TipTap/ProseMirror
-/// document (`{"type": "doc", ...}` containing no non-empty paragraphs or non-paragraph nodes).
-/// Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars like `"123"`)
-/// are always preserved as non-empty.
 pub(in crate::workspace) fn is_empty_memo_body(body: &str, body_format: &str) -> bool {
     fn is_empty_paragraph(node: &Value) -> bool {
         let Some(obj) = node.as_object() else {
@@ -1942,13 +1917,18 @@ pub(in crate::workspace) async fn save_brief_if_empty(
             let live_now_sql = crate::workspace::calendar::LIVE_NOW_MS_SQL;
             if base.is_unsaved() {
                 let mut sql = String::from(
-                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                     SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id
+                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, generation_metadata_json, created_by, updated_by)
+                     SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, json_object('pre_meeting_brief', ?), owner_user_id, owner_user_id
                      FROM sessions
                      WHERE id = ? AND deleted_at IS NULL
                        AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)",
                 );
-                let mut params = vec![json!(base.id), json!(body), json!(base.session_id)];
+                let mut params = vec![
+                    json!(base.id),
+                    json!(body),
+                    json!(brief_marker(&body)),
+                    json!(base.session_id),
+                ];
                 if let Some((ref guard_event_id, ref guard_started_at)) = event_guard {
                     sql.push_str(
                         " AND EXISTS (SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?)",
@@ -1965,6 +1945,7 @@ pub(in crate::workspace) async fn save_brief_if_empty(
                        kind = 'note',
                        body_format = excluded.body_format,
                        body = excluded.body,
+                       generation_metadata_json = excluded.generation_metadata_json,
                        updated_by = excluded.updated_by,
                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                        deleted_at = NULL
@@ -1990,9 +1971,10 @@ pub(in crate::workspace) async fn save_brief_if_empty(
                 services.observe_document(&base.id, &base.session_id);
                 return Ok(BriefOutcome::Written);
             }
-            let mut sql = String::from(
+            let mut sql = format!(
                 "UPDATE session_documents
                  SET body = ?, body_format = 'prosemirror_json',
+                     generation_metadata_json = {BRIEF_MARKER_SQL},
                      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                  WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ?
                    AND deleted_at IS NULL
@@ -2000,6 +1982,7 @@ pub(in crate::workspace) async fn save_brief_if_empty(
             );
             let mut params = vec![
                 json!(body),
+                json!(brief_marker(&body)),
                 json!(base.id),
                 json!(base.session_id),
                 json!(base.body),
@@ -2057,9 +2040,32 @@ pub(crate) async fn prepare_brief_for_session(
         None,
         crm_filter,
         start_ms,
+        false,
         cancellation,
     )
     .await
+}
+
+async fn brief_language(runtime: &RuntimeHandle, auto_only: bool) -> Result<String> {
+    let settings = match crate::meeting::config::preferences(runtime).await {
+        Ok(settings) => Some(settings),
+        Err(_) if auto_only => return Err(ServiceError::Cancelled),
+        Err(_) => None,
+    };
+    if let Some(settings) = &settings
+        && (settings.value("intelligence_disabled") == &Value::Bool(true)
+            || auto_only && settings.value("auto_pre_meeting_brief") == &Value::Bool(false))
+    {
+        return Err(ServiceError::Cancelled);
+    }
+    let language = settings
+        .map(|settings| settings.text("ai_language"))
+        .unwrap_or_default();
+    Ok(if language.is_empty() {
+        "en".into()
+    } else {
+        language
+    })
 }
 
 async fn prepare_brief_for_session_inner(
@@ -2070,6 +2076,7 @@ async fn prepare_brief_for_session_inner(
     event_id: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<BriefOutcome> {
     if cancellation.is_cancelled() {
@@ -2126,15 +2133,7 @@ async fn prepare_brief_for_session_inner(
         }
         return Ok(BriefOutcome::SkippedNoContext);
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,
@@ -2168,10 +2167,6 @@ async fn prepare_brief_for_session_inner(
     .await
 }
 
-/// Prepares a pre-meeting brief for a scheduled calendar event. If the event does not yet have
-/// a linked session, past notes and CRM context are checked and the brief is generated BEFORE
-/// atomically creating the session and writing its brief memo via
-/// `calendar::commit_scheduled_brief_for_event`, avoiding orphan empty notes.
 pub(crate) async fn prepare_brief_for_event(
     runtime: &RuntimeHandle,
     ai: &AiServices,
@@ -2180,6 +2175,7 @@ pub(crate) async fn prepare_brief_for_event(
     viewer: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<(BriefOutcome, Option<SessionId>)> {
     if cancellation.is_cancelled() {
@@ -2208,6 +2204,7 @@ pub(crate) async fn prepare_brief_for_event(
             Some(event_id),
             crm_filter,
             start_ms,
+            auto_only,
             cancellation,
         )
         .await?;
@@ -2237,15 +2234,7 @@ pub(crate) async fn prepare_brief_for_event(
         }
         return Ok((BriefOutcome::SkippedNoContext, None));
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,
@@ -2293,6 +2282,32 @@ pub(crate) async fn prepare_brief_for_event(
     })
 }
 
+pub(in crate::workspace) const BRIEF_MARKER_SQL: &str = "json_set(CASE WHEN json_valid(generation_metadata_json) THEN generation_metadata_json ELSE '{}' END, '$.pre_meeting_brief', ?)";
+
+pub(in crate::workspace) fn brief_marker(body: &str) -> String {
+    source_hash(body)
+}
+
+async fn mark_brief(runtime: &RuntimeHandle, session: SessionId, body: String) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    format!(
+                        "UPDATE session_documents SET generation_metadata_json = {BRIEF_MARKER_SQL}
+                         WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL AND body = ?"
+                    ),
+                    vec![json!(brief_marker(&body)), json!(session), json!(body)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
+}
+
 fn markdown_body(markdown: &str) -> Option<String> {
     anlg_tiptap::md_to_tiptap_json(markdown)
         .ok()
@@ -2330,11 +2345,49 @@ impl NoteView {
                 .is_locked_by_other_than(EditorReadOnlyReason::BriefGenerating, cx)
     }
 
-    /// Shipping's `useCreatePreMeetingBrief` `available`.
+    fn brief_preparing(&self, cx: &gpui::App) -> bool {
+        self.brief
+            .as_ref()
+            .and_then(|brief| brief.event_id.as_deref())
+            .is_some_and(|id| PreparingBrief::event(cx) == Some(id))
+    }
+
+    fn memo_holds_brief(&self) -> bool {
+        let (body, _) = &self.details.memo;
+        !body.is_empty() && self.details.memo_brief.as_deref() == Some(&*brief_marker(body))
+    }
+
+    pub(super) fn regenerate_brief_row(&self, cx: &gpui::App) -> Option<bool> {
+        (self.memo_holds_brief()
+            && !self.is_viewing_kept_version()
+            && self
+                .brief
+                .as_ref()
+                .is_some_and(|brief| brief.upcoming(Utc::now())))
+        .then(|| !self.brief_regenerable(cx))
+    }
+
+    fn brief_regenerable(&self, cx: &gpui::App) -> bool {
+        self.memo_holds_brief()
+            && !self.is_viewing_kept_version()
+            && self.brief_available(cx)
+            && self
+                .brief
+                .as_ref()
+                .is_some_and(|brief| brief.upcoming(Utc::now()))
+            && self.memo_editor().is_some_and(|editor| {
+                let editor = editor.read(cx);
+                !editor.is_dirty()
+                    && self.details.memo_brief.as_deref()
+                        == Some(&*brief_marker(editor.base_body()))
+            })
+    }
+
     fn brief_available(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
             && !self.brief_job.is_generating()
+            && !self.brief_preparing(cx)
             && !self.is_writers_paused_or_closing()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
             && !self.memo_editor().is_some_and(|editor| {
@@ -2351,12 +2404,43 @@ impl NoteView {
                 .is_some_and(|brief| brief.available(Utc::now()))
     }
 
-    /// Shipping's `CreateBriefSuggestion`, above the memo's template suggestions.
     pub(super) fn brief_suggestion(
         &self,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.brief_preparing(cx) {
+            let label = crate::i18n::t_resolved("Preparing a brief…", cx);
+            return Some(
+                div()
+                    .id("preparing-brief")
+                    .a11y_text(label.text)
+                    .a11y_language(label.locale)
+                    .mb_6()
+                    .ml(px(-12.))
+                    .h_8()
+                    .max_w_full()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(colors.muted_foreground)
+                    .child(super::summary::pulse(
+                        icon("editor/SparkleIcon.svg", 16., colors.muted_foreground),
+                        "preparing-brief-pulse",
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(SharedString::new_static(label.text)),
+                    )
+                    .into_any_element(),
+            );
+        }
         if !self.brief_available(cx) {
             return None;
         }
@@ -2393,9 +2477,6 @@ impl NoteView {
         )
     }
 
-    /// Stops any active brief without writing to SQLite (for writer pause / window close),
-    /// reverts any uncommitted streaming preview back to an empty memo, and releases only
-    /// [`EditorReadOnlyReason::BriefGenerating`].
     pub(super) fn abort_brief(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.brief_job.take() {
             finish_aborted_brief(job, true, cx);
@@ -2403,9 +2484,6 @@ impl NoteView {
         }
     }
 
-    /// Cancels a streaming brief for any session in `ids` so it stops mutating a deleted or held
-    /// memo, reverting any uncommitted streaming preview when no newer draft is dirty in another
-    /// window and the editor still displays what the brief last previewed.
     pub(super) fn cancel_brief(
         &mut self,
         ids: &[SessionId],
@@ -2422,7 +2500,6 @@ impl NoteView {
         None
     }
 
-    /// Points a running brief at the session's memo editor once it is shown again.
     pub(super) fn adopt_brief_editor(
         &mut self,
         editor: &Entity<EditorPane>,
@@ -2449,30 +2526,50 @@ impl NoteView {
             BriefPhase::Generating(job) if &job.editor != editor => Some((
                 std::mem::replace(&mut job.editor, editor.clone()),
                 job.last_written_body.clone(),
+                job.restore_body.clone(),
             )),
             _ => None,
         };
-        if let Some((previous, preview)) = adopted {
+        if let Some((previous, preview, restore)) = adopted {
             if let Some(preview) = preview.as_deref() {
                 previous.update(cx, |editor, cx| {
-                    editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
+                    editor.clear_brief_preview(preview, &restore, cx);
                 });
             }
             brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
             if let Some(preview) = preview.as_deref() {
-                editor.update(cx, |editor, cx| {
-                    editor.set_brief_preview(None, preview, cx);
+                let installed = editor.update(cx, |editor, cx| {
+                    editor.set_brief_preview(Some(&restore), preview, cx)
                 });
+                if let BriefPhase::Generating(job) = &mut self.brief_job.phase {
+                    job.last_written_body =
+                        installed.or_else(|| (restore != EMPTY_MEMO_DOC).then_some(restore));
+                }
             }
         }
     }
 
-    /// Shipping's `createBrief` and `runPreMeetingBriefJob`.
     fn create_brief(&mut self, cx: &mut Context<Self>) {
-        if !self.brief_available(cx) {
+        if self.brief_available(cx) {
+            self.start_brief(None, cx);
+        }
+    }
+
+    pub(super) fn regenerate_brief(&mut self, cx: &mut Context<Self>) {
+        if !self.brief_regenerable(cx) {
             return;
         }
+        let Some(current) = self
+            .memo_editor()
+            .and_then(|editor| editor.read(cx).document_body())
+        else {
+            return;
+        };
+        self.start_brief(Some(current), cx);
+    }
+
+    fn start_brief(&mut self, replacing: Option<String>, cx: &mut Context<Self>) {
         let (Some(session), Some(brief), Some(editor), Some(services)) = (
             self.current.as_ref().map(|s| s.summary.id.clone()),
             self.brief.clone(),
@@ -2492,7 +2589,12 @@ impl NoteView {
             .event
             .clone()
             .unwrap_or_else(|| brief.fallback.clone());
-        let (generation, cancellation) = self.brief_job.start(session.clone(), editor.clone());
+        let Some(run) = hold_pre_meeting_brief(&session) else {
+            return;
+        };
+        let (generation, cancellation) =
+            self.brief_job
+                .start(session.clone(), editor.clone(), replacing, run);
         let job_cancel = cancellation.clone();
         brief_editor(&editor, true, cx);
         cx.notify();
@@ -2617,8 +2719,6 @@ impl NoteView {
         }
     }
 
-    /// Streams an uncommitted brief preview while generating (`flush == false`) and commits +
-    /// saves the final brief to SQLite once generation succeeds (`flush == true`).
     fn show_brief_for_generation(
         &mut self,
         generation: u64,
@@ -2649,19 +2749,18 @@ impl NoteView {
         let Some(job) = self.brief_job.active_mut(generation) else {
             return false;
         };
-        job.editor.update(cx, |editor, cx| {
+        let saved = job.editor.update(cx, |editor, cx| {
             if flush {
                 if editor.commit_brief_content(
                     job.last_written_body.as_deref(),
-                    EMPTY_MEMO_DOC,
+                    &job.restore_body,
                     &body,
                     cx,
                 ) {
                     job.last_written_body = editor.document_body();
-                    drop(editor.flush());
-                    true
+                    Some(editor.flush())
                 } else {
-                    false
+                    None
                 }
             } else {
                 if let Some(written) =
@@ -2669,16 +2768,28 @@ impl NoteView {
                 {
                     job.last_written_body = Some(written);
                 }
-                false
+                None
             }
-        })
+        });
+        let Some(saved) = saved else {
+            return false;
+        };
+        if let Some(body) = job.last_written_body.clone() {
+            let runtime = self.runtime.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if matches!(saved.await, Ok(Ok(()))) {
+                        crate::log_err!(mark_brief(&runtime, session, body).await);
+                    }
+                })
+                .detach();
+        }
+        true
     }
 }
 
 #[cfg(test)]
 impl NoteView {
-    /// Whether the model and brief reads `show` starts have landed. A model or brief a test
-    /// sets before then is overwritten when they do.
     pub(crate) fn brief_loaded_for_test(&self) -> bool {
         self.model.is_some() && self.brief.is_some()
     }
@@ -2761,6 +2872,7 @@ impl NoteView {
         });
         self.brief = Some(Arc::new(Brief {
             event: None,
+            event_id: None,
             fallback: BriefEvent {
                 title: "Pricing sync".into(),
                 started_at: String::new(),
@@ -2793,14 +2905,12 @@ fn finish_aborted_brief(job: ActiveBrief, rollback: bool, cx: &mut gpui::App) {
     job.cancellation.cancel();
     if rollback && let Some(preview) = job.last_written_body.as_deref() {
         job.editor.update(cx, |editor, cx| {
-            editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
+            editor.clear_brief_preview(preview, &job.restore_body, cx);
         });
     }
     brief_editor(&job.editor, false, cx);
 }
 
-/// While generating, the memo is read-only under [`EditorReadOnlyReason::BriefGenerating`] and
-/// says "Creating brief..." (shipping's `readOnly={isGenerating}` and placeholder).
 fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| {
         editor.set_placeholder(Some(
@@ -2835,7 +2945,6 @@ mod tests {
         let brief = "**Confirm the pricing decision**\n\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
         assert_eq!(shown.last().unwrap(), brief);
         assert_eq!(final_brief(reply).unwrap(), brief);
-        // Shipping's fallback keeps a Markdown reply only with exactly three bullets.
         let markdown = "## Recap:\nConfirm the pricing decision\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
         assert_eq!(final_brief(markdown).unwrap(), brief);
         assert_eq!(final_brief("Confirm pricing\n- One\n- Two"), None);
@@ -2957,8 +3066,6 @@ mod tests {
         assert_eq!(streamed_brief(&streamed.lock().unwrap()), expected);
         let (prompt, structured) = seen.lock().unwrap().clone().unwrap();
         assert!(structured);
-        // The matching-title note leads with its key facts, whose hash shipping computed; the
-        // stale facts fall back to the summary, and the later note is left out.
         assert!(prompt.contains("## Pricing sync (Mar 10, 2026)\n\nParticipants: Ana Lima\n\nAna owns the SKU list\nLegal review closes Friday\n\n"));
         assert!(prompt.contains(
             "## Kickoff (Feb 1, 2026)\n\nParticipants: Ana Lima\n\nKickoff recap: scope agreed"
@@ -3070,6 +3177,7 @@ mod tests {
 
         let upcoming = Arc::new(Brief {
             event: None,
+            event_id: None,
             fallback: BriefEvent {
                 title: "Pricing sync".into(),
                 started_at: String::new(),
@@ -3107,7 +3215,6 @@ mod tests {
             note.create_brief(cx);
         });
         assert!(note.read_with(cx, |note, _| note.brief_generating()));
-        // Wait until the initial delta actually streams into the memo before taking the hold.
         for _ in 0..400 {
             cx.run_until_parked();
             if provider.delta.lock().unwrap().is_some()
@@ -3120,7 +3227,6 @@ mod tests {
         assert!(provider.delta.lock().unwrap().is_some());
         assert!(!memo.read_with(cx, |editor, _| editor.is_pristine()));
 
-        // Holding the note (as during deletion) must cancel the job, revert partial content, and block writes.
         let hold = cx.update(|_, cx| NoteHolds::hold(vec![session.clone()], cx));
         for _ in 0..400 {
             cx.run_until_parked();
@@ -3235,7 +3341,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Reload the note with an edit saved from another window and adopt that editor.
         let mut reloaded_doc = open.note.unwrap();
         reloaded_doc.body = json!({"type": "doc", "content": [
             {"type": "paragraph", "content": [{"type": "text", "text": "Send the price sheet"}]}
@@ -3358,8 +3463,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        // 1. Lock the memo with WindowClosing while a brief is streaming; finishing the stream
-        // must NOT write into the memo or strip WindowClosing.
         note.update(cx, |note, cx| {
             note.show(open, cx);
             note.set_content(&session, memo.clone().into(), cx);
@@ -3417,8 +3520,6 @@ mod tests {
             );
         });
 
-        // 2. Pausing writers via `flush_summaries(true)` aborts an active brief without writing
-        // and preserves `WritersPaused` on the memo.
         memo.update(cx, |e, cx| {
             e.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
         });
@@ -3459,6 +3560,86 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    struct MemoNote<'a> {
+        _directory: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        open: desktop_runtime::OpenSession,
+        note: Entity<NoteView>,
+        memo: Entity<EditorPane>,
+        cx: &'a mut gpui::VisualTestContext,
+    }
+
+    fn memo_note<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        provider: Arc<dyn crate::meeting::ai::ProviderAdapter>,
+        database: &str,
+    ) -> MemoNote<'a> {
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join(database),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(
+            runtime
+                .create_note("Pricing sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let approvals = crate::meeting::tools::Approvals::default();
+        let ai_services = AiViewServices {
+            ai: Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let provider = provider.clone();
+                        Box::pin(async move { Ok(provider) })
+                    }),
+                    crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: crate::meeting::context::resolver(runtime.clone()),
+            approvals,
+        };
+        cx.update(|cx| cx.set_global(ai_services));
+
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let init = EditorInit {
+            session_id: open.summary.id.clone(),
+            document: open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let memo = cx.update(|window, cx| cx.new(|cx| EditorPane::new(lane, init, window, cx)));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if memo.read_with(cx, |editor, _| editor.is_pristine()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        MemoNote {
+            _directory: directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        }
+    }
+
     #[gpui::test]
     fn streaming_brief_preview_preserves_memo_undo_history_across_abort_and_commit(
         cx: &mut gpui::TestAppContext,
@@ -3467,7 +3648,6 @@ mod tests {
 
         use futures::executor::block_on;
 
-        use crate::contracts::{EditorInit, LaneContext};
         use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
 
         struct ControlledBriefProvider {
@@ -3488,73 +3668,18 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("brief-undo-history.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
-        let open = block_on(
-            runtime
-                .create_note("Pricing sync".into())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        let session = open.summary.id.clone();
-
         let provider = Arc::new(ControlledBriefProvider {
             senders: Mutex::new(Vec::new()),
         });
-        let provider_handle = provider.clone();
-        let approvals = crate::meeting::tools::Approvals::default();
-        let ai_services = AiViewServices {
-            ai: Arc::new(
-                AiServices::new(
-                    runtime.clone(),
-                    Arc::new(move |_| {
-                        let provider = provider_handle.clone();
-                        Box::pin(async move { Ok(provider as Arc<dyn ProviderAdapter>) })
-                    }),
-                    crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: crate::meeting::context::resolver(runtime.clone()),
-            approvals,
-        };
-        cx.update(|cx| cx.set_global(ai_services));
-
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        let init = EditorInit {
-            session_id: session.clone(),
-            document: open.note.clone().unwrap(),
-            return_focus: cx.update(|_, cx| cx.focus_handle()),
-        };
-        let runtime_clone = runtime.clone();
-        let memo = cx.update(|window, cx| {
-            cx.new(|cx| {
-                EditorPane::new(
-                    LaneContext {
-                        runtime: runtime_clone,
-                    },
-                    init,
-                    window,
-                    cx,
-                )
-            })
-        });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if memo.read_with(cx, |editor, _| editor.is_pristine()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-undo-history.sqlite");
+        let session = open.summary.id.clone();
 
         let flush_clean = |memo: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
             block_on(memo.update(cx, |editor, _| editor.flush()))
@@ -3569,8 +3694,6 @@ mod tests {
             }
         };
 
-        // Write an earlier draft, clear it, and save so the memo is pristine while keeping the
-        // earlier draft on its undo stack.
         let earlier_doc = json!({
             "type": "doc",
             "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Earlier memo draft"}]}]
@@ -3623,7 +3746,6 @@ mod tests {
             "partial brief preview must be displayed before aborting"
         );
 
-        // Aborting a streaming preview must restore the original model with its undo history.
         note.update(cx, |note, cx| note.abort_brief(cx));
         drop(tx);
         cx.run_until_parked();
@@ -3637,8 +3759,6 @@ mod tests {
             "aborting a streaming brief preview must preserve prior memo undo history"
         );
 
-        // Clear and save again, then stream and commit a completed brief: Undo once removes the
-        // new brief, and Undo a second time recovers the earlier cleared text.
         memo.update(cx, |editor, cx| editor.replace_content(EMPTY_MEMO_DOC, cx));
         flush_clean(&memo, cx);
         note.update(cx, |note, cx| note.create_brief(cx));
@@ -3707,6 +3827,407 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn a_regeneration_lands_in_a_memo_reopened_before_it_loads(cx: &mut gpui::TestAppContext) {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::channel::mpsc::UnboundedSender;
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        type Held = Arc<Mutex<Option<UnboundedSender<Result<ProviderEvent>>>>>;
+        struct HeldSecondProvider(AtomicUsize, Held);
+
+        impl ProviderAdapter for HeldSecondProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm pricing", "bullets": ["Brief number 1", "Legal review open", "Confirm budget"]}"#.to_owned(),
+                    )));
+                } else {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm final pricing"#.to_owned(),
+                    )));
+                    *self.1.lock().unwrap() = Some(tx);
+                }
+                Box::pin(async move { Ok(rx.boxed()) })
+            }
+        }
+
+        let held: Held = Arc::default();
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(
+            cx,
+            Arc::new(HeldSecondProvider(AtomicUsize::new(0), held.clone())),
+            "brief-reopen.sqlite",
+        );
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        let body_of = |editor: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| editor.document_body().unwrap_or_default())
+        };
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(cx, "the brief inputs to load", &|cx| {
+            note.read_with(cx, |note, _| note.brief_loaded_for_test())
+        });
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        note.update(cx, |note, _| {
+            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            let mut event = brief.fallback.clone();
+            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+            brief.event = Some(event);
+            brief.event_id = Some("ev-upcoming".into());
+            note.brief = Some(Arc::new(brief));
+        });
+
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        wait(cx, "the regeneration preview", &|cx| {
+            body_of(&memo, cx).contains("Confirm final pricing")
+        });
+        let saved = block_on(
+            runtime
+                .open_session(session.clone(), desktop_runtime::CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let reopened = cx.update(|window, cx| {
+            let init = EditorInit {
+                session_id: session.clone(),
+                document: saved.note.unwrap(),
+                return_focus: cx.focus_handle(),
+            };
+            let lane = LaneContext {
+                runtime: runtime.clone(),
+            };
+            cx.new(|cx| EditorPane::new(lane, init, window, cx))
+        });
+        assert!(reopened.read_with(cx, |editor, _| editor.document_body().is_none()));
+        note.update(cx, |note, cx| {
+            note.set_content(&session, reopened.clone().into(), cx)
+        });
+        wait(cx, "the reopened memo to load", &|cx| {
+            body_of(&reopened, cx).contains("Brief number 1")
+        });
+
+        let tx = held.lock().unwrap().take().unwrap();
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#"", "bullets": ["Brief number 2", "Legal review open", "Confirm budget"]}"#
+                .to_owned(),
+        )));
+        drop(tx);
+        wait(cx, "the regenerated brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.details.memo.0.contains("Brief number 2")
+            })
+        });
+        assert!(body_of(&reopened, cx).contains("Brief number 2"));
+        drop((memo, reopened, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn regenerate_brief_is_hidden_while_another_devices_version_is_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::executor::block_on;
+
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        struct CountingProvider(AtomicUsize);
+
+        impl ProviderAdapter for CountingProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let reply = r#"{"opener": "Confirm pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#;
+                Box::pin(async move {
+                    Ok(
+                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
+                            .boxed(),
+                    )
+                })
+            }
+        }
+
+        let provider = Arc::new(CountingProvider(AtomicUsize::new(0)));
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-kept-version.sqlite");
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        let conflict_session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                             VALUES ('title', 'sessions', ?, 'title', '\"Their title\"')"
+                                .into(),
+                            vec![json!(conflict_session)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(
+            cx,
+            "the brief inputs and the other version to load",
+            &|cx| {
+                note.read_with(cx, |note, _| {
+                    note.brief_loaded_for_test() && note.version_conflicts_len() == 1
+                })
+            },
+        );
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        note.update(cx, |note, _| {
+            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            let mut event = brief.fallback.clone();
+            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+            brief.event = Some(event);
+            brief.event_id = Some("ev-upcoming".into());
+            note.brief = Some(Arc::new(brief));
+        });
+        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.menu_items(cx)
+                    .into_iter()
+                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
+                    .map(|item| item.disabled)
+            })
+        };
+        assert_eq!(regenerate_row(cx), Some(false));
+
+        note.update_in(cx, |note, window, cx| note.view_kept_version(window, cx));
+        assert!(note.read_with(cx, |note, _| note.is_viewing_kept_version()));
+        assert_eq!(regenerate_row(cx), None);
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        cx.run_until_parked();
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+
+        note.update(cx, |note, cx| note.close_kept_version(cx));
+        assert_eq!(regenerate_row(cx), Some(false));
+        drop((memo, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn regenerate_replaces_only_an_untouched_brief_and_a_scheduled_brief_hides_the_button(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::executor::block_on;
+
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+        use crate::workspace::automation_runner::PreparingBrief;
+
+        struct NumberedProvider(AtomicUsize);
+
+        impl ProviderAdapter for NumberedProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let call = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+                let reply = format!(
+                    r#"{{"opener": "Confirm pricing", "bullets": ["Brief number {call}", "Legal review open", "Confirm budget"]}}"#
+                );
+                Box::pin(async move {
+                    Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply))]).boxed())
+                })
+            }
+        }
+
+        let provider = Arc::new(NumberedProvider(AtomicUsize::new(0)));
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-regenerate.sqlite");
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(cx, "the brief inputs to load", &|cx| {
+            note.read_with(cx, |note, _| note.brief_loaded_for_test())
+        });
+        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.menu_items(cx)
+                    .into_iter()
+                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
+                    .map(|item| item.disabled)
+            })
+        };
+
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Brief number 1")
+        }));
+        assert_eq!(regenerate_row(cx), None);
+        let link_upcoming_event = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, _| {
+                let mut brief = (**note.brief.as_ref().unwrap()).clone();
+                let mut event = brief.fallback.clone();
+                event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+                brief.event = Some(event);
+                brief.event_id = Some("ev-upcoming".into());
+                note.brief = Some(Arc::new(brief));
+            })
+        };
+        link_upcoming_event(cx);
+        assert_eq!(regenerate_row(cx), Some(false));
+
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        wait(cx, "the regenerated brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            }) && note.read_with(cx, |note, _| note.details.memo.0.contains("Brief number 2"))
+        });
+        assert!(!memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Brief number 1")
+        }));
+        let marked = note.read_with(cx, |note, _| {
+            (note.details.memo.clone(), note.details.memo_brief.clone())
+        });
+
+        let edited = json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "My own agenda"}]}]
+        })
+        .to_string();
+        memo.update(cx, |editor, cx| editor.replace_content(&edited, cx));
+        block_on(memo.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        wait(cx, "the edit to save", &|cx| {
+            note.read_with(cx, |note, _| !note.memo_holds_brief())
+                && memo.read_with(cx, |editor, _| {
+                    !editor.is_dirty() && editor.base_body().contains("My own agenda")
+                })
+        });
+        link_upcoming_event(cx);
+        assert_eq!(regenerate_row(cx), None);
+
+        note.update(cx, |note, _| {
+            (note.details.memo, note.details.memo_brief) = marked.clone();
+        });
+        assert_eq!(regenerate_row(cx), Some(true));
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        cx.run_until_parked();
+        assert_eq!(provider.0.load(Ordering::SeqCst), 2);
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("My own agenda")
+        }));
+
+        note.update(cx, |note, cx| assert!(note.brief_available(cx)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _observer = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&note, move |_, _| notified.set(notified.get() + 1))
+        });
+        cx.update(|_, cx| PreparingBrief::set(Some("ev-upcoming".into()), cx));
+        cx.run_until_parked();
+        assert!(notified.get() > 0);
+        note.update(cx, |note, cx| {
+            assert!(note.brief_preparing(cx));
+            assert!(!note.brief_available(cx));
+            PreparingBrief::set(None, cx);
+            assert!(note.brief_available(cx));
+        });
+
+        drop((memo, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
     #[test]
     fn user_prompt_includes_crm_context_even_without_past_notes_and_detects_empty_memos() {
         assert!(is_empty_memo_body("", "prosemirror_json"));
@@ -3723,8 +4244,6 @@ mod tests {
             r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Existing note"}]}]}"#,
             "prosemirror_json"
         ));
-        // Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars)
-        // must never be classified as empty.
         assert!(!is_empty_memo_body(
             r#"{"type":"doc","content":[{"type":"attachment","attrs":{"attachmentId":"att-1","fileName":"deck.pdf"}}]}"#,
             "prosemirror_json"

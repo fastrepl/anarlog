@@ -26,8 +26,6 @@ const MAX_RATE_LIMIT_RETRIES: usize = 3;
 const DEFAULT_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-// Fails stalled connections without cutting off large pages that are still
-// downloading on slow mobile networks. Must exceed the server's wait hold.
 const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -358,8 +356,6 @@ impl E2eeWitnessClient {
             self.publish_pending(pool, keyring, false, cancellation)
                 .await?
         } else if status.initialized {
-            // Receiving history can retire pending local versions. Publish them
-            // first so an offline edit reaches the witness before hydration.
             let published = self
                 .publish_pending(pool, keyring, false, cancellation)
                 .await?;
@@ -384,7 +380,6 @@ impl E2eeWitnessClient {
                 .await
                 .map_err(replica_error)?
             {
-                // Initial local encryption runs in the background loop; ensure dirty rows are staged before bootstrapping an empty witness.
                 anlg_db_app::encrypt_e2ee_replica_changes_deferring_active_captures_cancellable(
                     pool,
                     &std::collections::HashMap::from([(
@@ -963,8 +958,6 @@ impl E2eeWitnessClient {
             .await
     }
 
-    /// Long-poll the witness service until its head advances past `after` or
-    /// the server's hold expires. Returns the new head when it advanced.
     pub async fn wait_for_remote_head(
         &self,
         after: u64,
@@ -1018,8 +1011,6 @@ impl E2eeWitnessClient {
     ) -> io::Result<Option<ReadPage>> {
         let mut retried_upgrade = false;
         loop {
-            // Cache missing support until a legacy route requests an upgrade.
-            // Avoid an extra request for every legacy history page and refresh.
             if self.accepted_support.load(Ordering::Acquire) != 1 {
                 let response = self
                     .send_with_rate_limit_retry(

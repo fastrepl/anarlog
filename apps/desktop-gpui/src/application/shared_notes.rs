@@ -1,7 +1,3 @@
-//! Shipping's `DurableSharedNoteCacheSync` + `SharedAttachmentCacheLifecycle`: reconciles the
-//! shared-note cache and drains `shared_session_attachment_cache` while signed in, and purges
-//! preview attachment scopes on sign-out.
-
 use std::{path::PathBuf, time::Duration};
 
 use gpui::Context;
@@ -32,7 +28,7 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                 .unwrap_or(true);
             let signed_in = reconcile_cloud.identity().account_id.is_some();
             if was_signed_in && !signed_in {
-                let _ = reconcile_cloud.clear_preview_attachment_scopes().await;
+                crate::log_err!(reconcile_cloud.clear_preview_attachment_scopes().await);
             }
             was_signed_in = signed_in;
             if !paused && signed_in {

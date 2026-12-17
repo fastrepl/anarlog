@@ -81,7 +81,6 @@ tasks:
             /^STUDIO_URL=/ { print "SUPABASE_STUDIO_URL=" $2 }
           ' > .env.supabase
 
-  # infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path="/supabase" -- task supabase-start
   supabase-start:
     cmds:
       - cp supabase/config.default.toml supabase/config.toml

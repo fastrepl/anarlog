@@ -1,7 +1,3 @@
-//! Shipping's `ResourceShareButton` dialog (`resource-sharing/share-dialog.tsx`) for folders and
-//! templates: the sign-in and Pro gates, the Team library select, guest invites, who has
-//! access, and Stop sharing.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
@@ -14,10 +10,11 @@ use serde_json::json;
 use super::{
     SharingCloud,
     model::ShareWorkspace,
-    popover::{button, icon, select_item, select_list, spinner},
+    popover::{icon, select_item, select_list, spinner},
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     product::{
         account,
@@ -66,7 +63,6 @@ pub struct ResourceShareDialog {
     owned: Option<SharedResource>,
     guests: Vec<Guest>,
     workspaces: Arc<[ShareWorkspace]>,
-    /// The Team picked in the select; `Some(None)` is "Not shared with a Team".
     draft: Option<Option<Arc<str>>>,
     select_open: bool,
     pending: Option<Pending>,
@@ -314,8 +310,6 @@ impl Render for ResourceShareDialog {
                         cx,
                     )),
             )
-            // Shipping balances these short lines (`text-wrap: pretty`); the width reproduces
-            // its break for this copy.
             .child(
                 div()
                     .max_w(px(320.))
@@ -332,7 +326,7 @@ impl Render for ResourceShareDialog {
             let sign_in = i18n::t_resolved("Sign in", cx);
             gate(
                 i18n::t("Sign in to share folders, templates, and automations.", cx),
-                button("resource-share-sign-in", true, true, colors)
+                Button::new("resource-share-sign-in", ButtonVariant::Primary, &colors)
                     .a11y_button(sign_in.text)
                     .a11y_language(sign_in.locale)
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -350,7 +344,7 @@ impl Render for ResourceShareDialog {
                     "Folder access controls and reusable sharing are included with Pro.",
                     cx,
                 ),
-                button("resource-share-upgrade", true, true, colors)
+                Button::new("resource-share-upgrade", ButtonVariant::Primary, &colors)
                     .a11y_button(upgrade.text)
                     .a11y_language(upgrade.locale)
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -518,7 +512,7 @@ impl ResourceShareDialog {
                                     .child(div().w_full().overflow_hidden().child(self.email.clone())),
                             )
                             .child(
-                                button("resource-share-invite", true, typed && paid && !inviting, colors)
+                                Button::new("resource-share-invite", ButtonVariant::Primary, &colors).disabled(!(typed && paid && !inviting))
                                     .h(px(36.))
                                     .px_4()
                                     .text_sm()
@@ -654,7 +648,7 @@ impl ResourceShareDialog {
             )
             .child(
                 div().flex().child(
-                    button("resource-share-open-teams", true, true, colors)
+                    Button::new("resource-share-open-teams", ButtonVariant::Primary, &colors)
                         .a11y_button(open_teams.text)
                         .a11y_language(open_teams.locale)
                         .on_click(cx.listener(|_, _, _, cx| {

@@ -1,6 +1,3 @@
-# Nightly OS-level journey on Linux: the debug desktop app records a meeting under Xvfb, driven
-# through its accessibility tree, against local fake transcription and language-model providers.
-# It is informational and gates nothing.
 on:
   workflow_dispatch:
   schedule:
@@ -39,13 +36,10 @@ jobs:
             ffmpeg imagemagick python3-venv
       - working-directory: apps/desktop-gpui
         run: rustup show
-      # Matches gpui_linux's toolchain cleanup, which its cache key depends on.
       - working-directory: apps/desktop-gpui
         run: |
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
           rustup toolchain uninstall stable
-      # Restores desktop_ci's gpui_linux cache when main still has one, and never saves, so this
-      # lane can't evict it. Without that cache the build takes about 25 minutes.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-gpui
@@ -57,6 +51,7 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r scripts/desktop-e2e-linux/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s scripts/desktop-e2e-linux
       - run: |
           scripts/desktop-e2e-linux/session.sh "$RUNNER_TEMP/e2e" \
             "$RUNNER_TEMP/venv/bin/python" scripts/desktop-e2e-linux/journey.py \

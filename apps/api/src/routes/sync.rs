@@ -90,8 +90,6 @@ pub(crate) fn build_sync_routes(
             auth_state,
             auth::require_auth,
         ));
-    // Authenticated by a short-lived ticket minted under bearer auth above;
-    // browsers cannot attach Authorization headers to WebSocket upgrades.
     let live_socket_routes = anlg_api_sync::live_socket_router(state);
 
     replica_routes

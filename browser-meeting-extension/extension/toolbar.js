@@ -17,7 +17,6 @@
   api.runtime.onInstalled.addListener(() => void installMenus());
   api.runtime.onStartup.addListener(() => void installMenus());
 
-  // The click is what grants activeTab: only a Meet call the person clicked is ever read.
   api.action.onClicked.addListener((tab) => {
     if (meeting.meetingUrl(tab?.url)) {
       void api.action.setBadgeText({ tabId: tab.id, text: null });

@@ -1,7 +1,3 @@
-//! Installs the Developers page's services and keeps the Cloud API's server-readable copy current,
-//! like shipping's `CloudApiBackfillLifecycle`: finish pending work at sign-in, then delete or
-//! upload each changed meeting (uploads 1.5 seconds after the last change).
-
 use std::{
     sync::{
         Arc,
@@ -29,8 +25,6 @@ use crate::{
     },
 };
 
-/// Reads the tables `REVISIONS_SQL` reads, so it notifies on every change to them. The
-/// revisions themselves are read in full: a library outgrows one watch's 1,000 rows.
 const CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM session_documents) AS documents,
     EXISTS(SELECT 1 FROM transcripts) AS transcripts,
@@ -39,9 +33,7 @@ const CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM organizations) AS organizations,
     EXISTS(SELECT 1 FROM action_items) AS action_items";
 const UPLOAD_DELAY: Duration = Duration::from_millis(1500);
-/// Shipping retries a snapshot the API rejected as invalid after these delays.
 const INVALID_RETRIES: [u64; 2] = [5, 15];
-/// A failed revisions read is retried after this delay, doubling up to `READ_RETRY_MAX`.
 const READ_RETRY: Duration = Duration::from_millis(500);
 const READ_RETRY_MAX: Duration = Duration::from_secs(30);
 
@@ -82,10 +74,8 @@ pub(super) fn start(native: &NativeServices, cx: &mut Context<ApplicationView>) 
                     executor.spawn(api.initialize()).detach();
                 }
             }
-            // A failed refresh still signals a write; the full read below does not depend on it.
             while watch.errors.try_recv().is_ok() {}
             let sequence = watch.snapshots.borrow_and_update().sequence;
-            // Sequence 0 is the placeholder before the first result; it is not an empty library.
             let rows = match user.as_ref().filter(|_| sequence > 0) {
                 Some(_) => match async {
                     runtime
@@ -99,8 +89,6 @@ pub(super) fn start(native: &NativeServices, cx: &mut Context<ApplicationView>) 
                         retry = None;
                         Some(rows)
                     }
-                    // The write that prompted this read was consumed, so nothing else would
-                    // read it again; retry until a read succeeds.
                     Err(error) => {
                         let delay =
                             retry.map_or(READ_RETRY, |delay| (delay * 2).min(READ_RETRY_MAX));

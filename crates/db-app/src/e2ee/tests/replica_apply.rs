@@ -615,8 +615,6 @@ async fn bounded_received_preflight_skips_foreign_and_unwitnessed_prefixes() {
     }
 
     assert!(rejected_unwitnessed >= 256);
-    // The witnessed row was reached, but a row absent locally waits for the
-    // snapshot download to finish before it is materialized.
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM e2ee_parked_records
@@ -1004,7 +1002,6 @@ async fn oversized_rows_are_parked_instead_of_failing_the_round() {
         .expect("oversized title record is parked");
     assert_eq!(reason, "too_large");
 
-    // A build with a larger budget applies the row after startup requeues it.
     assert!(requeue_parked_e2ee_records(target.pool()).await.unwrap() >= 1);
     let stats = apply_e2ee_replica_changes(target.pool(), &workspace_keys)
         .await

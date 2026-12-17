@@ -49,9 +49,6 @@ async function isLatestPrePeriodBoundaryEvent(
   if (releaseWorkspaceLock) {
     await client.query("SAVEPOINT workspace_seat_boundary_check");
   }
-  // Acquire the workspace row lock in a separate statement first so the next
-  // query takes a fresh READ COMMITTED snapshot after waiting for concurrent
-  // membership transactions to commit.
   const lockResult = await client.query(
     "SELECT 1 FROM public.workspaces WHERE id = $1 FOR UPDATE",
     [event.workspace_id],
@@ -112,8 +109,6 @@ export async function processWorkspaceSeatEvent(
   try {
     await client.query("BEGIN");
     inTx = true;
-    // Only the oldest unfinished change per workspace is eligible, even when
-    // another machine holds its row lock or it is waiting for a retry.
     const result = await client.query<WorkspaceSeatEvent>(`
       SELECT
         event.id,
@@ -147,8 +142,6 @@ export async function processWorkspaceSeatEvent(
             pendingBoundaryTracking = { action: "clear", eventId: event.id };
             break;
           case "deferred":
-            // Expected waits keep per-workspace ordering intact without
-            // counting as failures or spamming error reporting.
             await client.query(
               "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
               [event.id, outcome.retryDelaySeconds],
@@ -175,9 +168,6 @@ export async function processWorkspaceSeatEvent(
                   boundaryTimestampMs;
 
                 if (followUp.retryDelaySeconds > 0) {
-                  // Keep this row in place with its original occurred_at and
-                  // lower id ahead of pending post-period events until the
-                  // invoice settles.
                   await client.query(
                     alreadyReported
                       ? "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1"
@@ -245,8 +235,6 @@ export async function processWorkspaceSeatEvent(
                         nextFollowUp &&
                         nextFollowUp.occurredAt.getTime() > boundaryTimestampMs
                       ) {
-                        // A newer period boundary began between calls; re-run
-                        // the boundary check against that period on the next tick.
                         await client.query(
                           "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE id = $1",
                           [event.id],
@@ -299,8 +287,6 @@ export async function processWorkspaceSeatEvent(
               }
             }
             if (!handledBoundary) {
-              // Resolve terminal mismatches so later seat changes for the
-              // workspace are not head-of-line blocked forever.
               await client.query(
                 "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
                 [event.id],

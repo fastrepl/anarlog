@@ -39,9 +39,6 @@ export async function deliverSubscriptionNotice(
   const client = await pool.connect();
   let inTx = false;
   try {
-    // Phase 1: durably freeze the first payload and attempt timestamp before
-    // contacting Loops so crashes or lost responses never lose the 23h dedup
-    // clock or overwrite a payload Loops may already have accepted for this key.
     await client.query("BEGIN");
     inTx = true;
     await client.query(
@@ -52,9 +49,6 @@ export async function deliverSubscriptionNotice(
     await client.query("COMMIT");
     inTx = false;
 
-    // Phase 2 (Sending -> Sent | RetryableFailed | NeedsReview): hold the row
-    // lock across the provider call so concurrent deliveries for the same key
-    // serialize and retries always resend the frozen payload.
     await client.query("BEGIN");
     inTx = true;
     const {

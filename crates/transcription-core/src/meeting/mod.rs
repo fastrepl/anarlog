@@ -1,7 +1,3 @@
-//! The one owner of a meeting recording's context: which capture is current, for which account,
-//! what call it confirmed, who attached to it, and what was observed during it. Everything that
-//! acts asynchronously for a recording asks this runtime before acting.
-
 mod router;
 mod staging;
 
@@ -21,11 +17,8 @@ use anlg_audio::meeting::{
 };
 use anlg_transcript::MeetingSpeakerEvidence;
 
-/// Bounds one capture's evidence: a long call with constant turn-taking sends a few per second.
 const MAX_OBSERVATIONS: usize = 50_000;
-/// Ended captures whose evidence final reconciliation may still read.
 const ENDED_KEPT: usize = 4;
-/// A wall time further than this from now is the reader's clock, not ours.
 const MAX_WALL_SKEW_MS: i64 = 5 * 60 * 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -72,19 +65,15 @@ pub struct ActiveCapture {
 struct Active {
     capture: ActiveCapture,
     origin_wall_ms: Option<i64>,
-    /// Epoch ms of this capture's transcript start, which evidence times are relative to.
     transcript_started_at_ms: Option<i64>,
     evidence: Option<MeetingSpeakerEvidence>,
     connected: bool,
     link: Option<LinkToken>,
     extension_actions: bool,
-    /// The extension start whose reservation this capture took.
     extension_request: Option<String>,
     observations: Vec<SpeakerObservation>,
 }
 
-/// An extension start the window was told to record: only the record path's begin carrying this
-/// request id, for this note, is the extension's, and it gets this capture id.
 struct Reservation {
     request_id: String,
     session_id: String,
@@ -100,7 +89,6 @@ struct Ended {
 
 #[derive(Default)]
 struct State {
-    /// The signed-in account; `None` while signed out.
     account_id: Option<String>,
     active: Option<Active>,
     ended: VecDeque<Ended>,
@@ -108,7 +96,6 @@ struct State {
 }
 
 impl State {
-    /// An account change ends the active capture, so "still active" also means "same account".
     fn current(&self, capture: &CaptureIdentity) -> Result<&Active, MeetingError> {
         self.active
             .as_ref()
@@ -148,8 +135,6 @@ impl State {
         identity
     }
 
-    /// Moves the active capture to the ended list with its evidence closed. Idempotent; an older
-    /// capture finishing never ends a newer one.
     fn end(&mut self, capture: &CaptureIdentity) -> bool {
         let Some(mut active) = self
             .active
@@ -175,9 +160,6 @@ impl State {
     }
 }
 
-/// Lifecycle events in the order the state changed. They are queued under the state lock and
-/// delivered outside it by one thread at a time, so no observer hears an attach or an end before
-/// the start it follows, and an observer may call back into the runtime.
 #[derive(Default)]
 struct Outbox {
     queue: VecDeque<MeetingLifecycleEvent>,
@@ -226,12 +208,10 @@ impl MeetingRuntime {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Queues an event. Call with the state lock held, right where the state changed.
     fn queue(&self, event: MeetingLifecycleEvent) {
         self.outbox().queue.push_back(event);
     }
 
-    /// Delivers queued events in order. Call after releasing the state lock.
     fn deliver(&self) {
         let Some(this) = self.this.upgrade() else {
             return;
@@ -265,13 +245,6 @@ impl MeetingRuntime {
         self.state().account_id.clone()
     }
 
-    /// The signed-in account changed (`None`: signed out). Any change drops a pending extension
-    /// reservation, so a start asked for under one account never records under another. Signing
-    /// in from signed out keeps an already-started local-library recording, while ending any
-    /// unconfirmed start (still preparing before audio opens) and any unlinked extension capture
-    /// bound to the signed-out state. Signing out or switching accounts ends the active capture
-    /// before returning, with `AccountChanged`. Returns that capture so the caller stops its
-    /// recorder.
     pub fn set_account(&self, account_id: Option<String>) -> Option<CaptureIdentity> {
         let ended = {
             let mut state = self.state();
@@ -281,8 +254,6 @@ impl MeetingRuntime {
             }
             state.extension_reservation = None;
             let active = state.active.as_ref()?;
-            // Signing in from signed out keeps an already-started local-library recording,
-            // while ending unconfirmed preparations and unlinked extension captures.
             if previous.is_none()
                 && active.capture.scope.is_some()
                 && (active.capture.owner == LifecycleOwner::App || active.capture.linked)
@@ -301,9 +272,6 @@ impl MeetingRuntime {
         Some(ended)
     }
 
-    /// Reserves the capture of extension start `request_id`: only the record path's begin that
-    /// carries this request id for exactly `session_id` takes it, as the extension's, with the
-    /// returned capture id. One reservation at a time, and none while recording.
     pub fn reserve_extension_start(
         &self,
         request_id: &str,
@@ -323,9 +291,6 @@ impl MeetingRuntime {
         Ok(capture_id)
     }
 
-    /// Like [`Self::reserve_extension_start`], but checks under the same state lock that
-    /// `account_id` matches the runtime's current account (treating a missing or empty account as
-    /// `local_account`) and binds the reservation to that account.
     pub fn reserve_extension_start_for_account(
         &self,
         request_id: &str,
@@ -355,9 +320,6 @@ impl MeetingRuntime {
         Ok(capture_id)
     }
 
-    /// Withdraws the reservation of `request_id`, so its begin is refused from now on. If its
-    /// begin came first and that capture is still active, returns it so the caller stops it
-    /// through the record path.
     pub fn cancel_extension_start(&self, request_id: &str) -> Option<CaptureIdentity> {
         let mut state = self.state();
         if state
@@ -374,10 +336,6 @@ impl MeetingRuntime {
             .map(|active| active.capture.identity.clone())
     }
 
-    /// The record path's begin. A start the extension asked for carries its request id: it is the
-    /// extension's capture only while that request's reservation for this note is current, and is
-    /// refused otherwise, never begun as anything else. Without one, it is the app's capture
-    /// whatever is reserved.
     pub fn begin_recording(
         &self,
         account_id: &str,
@@ -416,10 +374,6 @@ impl MeetingRuntime {
         ))
     }
 
-    /// Like [`Self::begin_recording`], but verifies under the same state lock that `account_id`
-    /// matches the runtime's current account (treating a missing or empty account as
-    /// `local_account`). Refuses a start whose account changed concurrently with
-    /// [`MeetingError::AccountMismatch`].
     pub fn begin_recording_for_account(
         &self,
         account_id: &str,
@@ -475,7 +429,6 @@ impl MeetingRuntime {
         Ok(state.start(identity, LifecycleOwner::App, None))
     }
 
-    /// A capture with exactly this owner. Never takes an extension reservation.
     pub fn begin(
         &self,
         account_id: &str,
@@ -494,9 +447,6 @@ impl MeetingRuntime {
         Ok(state.start(identity, owner, None))
     }
 
-    /// Records what the engine actually opened. The first confirmation starts the capture clock
-    /// and announces the recording, once per capture, with the engine that opened; a later one
-    /// must match exactly, never broaden it.
     pub fn confirm(
         &self,
         capture: &CaptureIdentity,
@@ -553,8 +503,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// The OS switched the microphone between voice processing and raw input. The capture's
-    /// provenance follows, so nothing presents processed audio as raw or cancels its echo again.
     pub fn set_mic_processing(
         &self,
         capture: &CaptureIdentity,
@@ -568,7 +516,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// Ends the capture. Idempotent; an older capture finishing never ends a newer one.
     pub fn finish(&self, capture: &CaptureIdentity, reason: CaptureEndReason) {
         {
             let mut state = self.state();
@@ -629,8 +576,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// Where this capture's transcript starts, so evidence lands on its word offsets. Set before
-    /// the engine opens; later calls change nothing.
     pub fn set_transcript_start(
         &self,
         capture: &CaptureIdentity,
@@ -642,7 +587,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// A helper fact for this capture's evidence. Observations still go through [`Self::observe`].
     pub fn record_helper_event(
         &self,
         capture: &CaptureIdentity,
@@ -656,8 +600,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// The live transcription stream connected. Every connection after the first restarts the
-    /// provider's voice indices.
     pub fn transcription_connected(&self, capture: &CaptureIdentity) -> Result<(), MeetingError> {
         let mut state = self.state();
         let active = state.current_mut(capture)?;
@@ -675,7 +617,6 @@ impl MeetingRuntime {
         Ok(())
     }
 
-    /// A snapshot of this capture's evidence to persist: open while recording, closed after.
     pub fn evidence(&self, capture: &CaptureIdentity) -> Option<MeetingSpeakerEvidence> {
         let state = self.state();
         if let Some(active) = state
@@ -692,7 +633,6 @@ impl MeetingRuntime {
             .and_then(|ended| ended.evidence.clone())
     }
 
-    /// Evidence for exactly this capture, also shortly after it ended for final reconciliation.
     pub fn observations(&self, capture: &CaptureIdentity) -> Vec<SpeakerObservation> {
         let state = self.state();
         if let Some(active) = state
@@ -725,8 +665,6 @@ impl MeetingRuntime {
         (wall_ms >= origin).then(|| CaptureInstant::from_millis((wall_ms - origin) as f64))?
     }
 
-    /// Links a browser tab to the capture whose confirmed call is exactly `call_url`. A new link
-    /// replaces the previous one, whose token then resolves as stale.
     pub fn link(
         &self,
         capture: &CaptureIdentity,
@@ -774,8 +712,6 @@ impl MeetingRuntime {
             .map_err(|_| MeetingError::StaleLink)
     }
 
-    /// Decides only; the caller stops through the one recorder path on `StopRecording`. The
-    /// extension keeps the call's actions after detaching so native code never repeats them.
     pub fn detach(&self, token: &LinkToken) -> Result<DetachOutcome, MeetingError> {
         let owner = {
             let mut state = self.state();
@@ -828,7 +764,6 @@ impl CaptureAuthority for MeetingRuntime {
     }
 }
 
-// Exact canonical comparison until the browser lane's canonicalizer is registered.
 fn same_meet_call(confirmed: &str, requested: &str) -> bool {
     confirmed == requested
 }

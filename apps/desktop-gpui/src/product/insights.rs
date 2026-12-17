@@ -1,6 +1,3 @@
-//! `settings/stats`: conversation counts, weekday patterns and the past year's activity,
-//! computed from transcripts like shipping's `ACTIVITY_SQL` and `summarizeActivity`.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
@@ -53,10 +50,8 @@ const ACTIVITY_SQL: &str = "
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
     pub session_id: String,
-    /// Milliseconds since the epoch.
     pub started_at: i64,
     pub duration_ms: i64,
-    /// The onboarding welcome demo, which badges do not count.
     pub is_demo: bool,
 }
 
@@ -73,9 +68,7 @@ pub struct Stats {
     pub hours: f64,
     pub active_days: usize,
     pub streak: usize,
-    /// The heatmap's days from the start of the week a year ago through today.
     pub days: Vec<(NaiveDate, usize)>,
-    /// Session counts by weekday (0 = Sunday), in week order.
     pub weekdays: Vec<(u32, usize)>,
     pub median_minutes: Option<f64>,
     pub timed_conversations: usize,
@@ -91,7 +84,6 @@ fn week_start(date: NaiveDate, monday: bool) -> NaiveDate {
     date - Duration::days(offset.into())
 }
 
-/// `summarizeActivity`.
 pub fn summarize(
     records: &[Record],
     now: DateTime<Utc>,
@@ -202,7 +194,6 @@ pub fn summarize(
     }
 }
 
-/// Formats like `Intl.NumberFormat` with at most one fraction digit.
 fn number(value: f64) -> String {
     let rounded = (value * 10.).round() / 10.;
     if rounded.fract() == 0. {
@@ -231,7 +222,6 @@ pub struct InsightsView {
     range: Range,
     cancel: CancellationToken,
     collection: Option<Result<badges::Collection>>,
-    /// Saving newly earned badges failed; shipping offers "Try again".
     collect_failed: bool,
     selected_badge: Option<&'static str>,
     dialog_focus: gpui::FocusHandle,
@@ -293,7 +283,6 @@ impl InsightsView {
         .detach();
     }
 
-    /// Shipping's `CollectNewBadges`: badges that reached their target are saved as collected.
     fn collect_new(&mut self, cx: &mut Context<Self>) {
         let Some(progress) = self.badge_progress() else {
             return;
@@ -674,7 +663,6 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
         )))
 }
 
-/// The tremor `Tracker` heatmap: one column per week, one square per day.
 fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
     let shades: [Hsla; 5] = [
         colors.muted,
@@ -754,7 +742,6 @@ fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
 }
 
 impl InsightsView {
-    /// `BadgeCollection`.
     fn badge_collection(&self, colors: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let small = |text: SharedString| {
             div()
@@ -902,7 +889,6 @@ impl InsightsView {
             .into_any_element()
     }
 
-    /// The badge `Dialog`: artwork, name, description, then the collected date or progress.
     fn badge_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let id = self.selected_badge?;
         let colors = theme(window);
@@ -1044,13 +1030,7 @@ impl InsightsView {
 impl Render for InsightsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let page = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(controls::page_title(i18n::t("Your insights", cx)));
+        let page = div().w_full().min_w_0().flex().flex_col().gap_8();
         let records = match &self.records {
             None => {
                 return page.child(
@@ -1205,7 +1185,6 @@ mod tests {
             is_demo: false,
         };
         let records = [
-            // Two transcripts of one meeting overlap; its time counts once.
             record("a", "2026-11-16", 30),
             record("a", "2026-11-16", 20),
             record("b", "2026-11-09", 60),

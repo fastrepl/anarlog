@@ -1,5 +1,3 @@
-//! Write helpers shared by the workspace's data modules.
-
 use anlg_db_execute::{DbExecutor, TransactionStatement};
 use desktop_runtime::{Result, ServiceError};
 use serde_json::Value;
@@ -22,7 +20,6 @@ pub(super) fn statement(
     }
 }
 
-/// Runs `statements` atomically; an unexpected row count (a lost CAS) is a conflict.
 pub(super) async fn transaction(
     executor: &DbExecutor,
     statements: Vec<TransactionStatement>,
@@ -37,7 +34,6 @@ pub(super) async fn transaction(
         })
 }
 
-/// A `WHERE` clause matching every column of the row as it was read.
 pub(super) fn cas(base: &Value) -> Result<(String, Vec<Value>)> {
     let base = base.as_object().ok_or(ServiceError::Conflict)?;
     let mut clauses = Vec::new();
@@ -55,7 +51,6 @@ pub(super) fn cas(base: &Value) -> Result<(String, Vec<Value>)> {
     Ok((clauses.join(" AND "), params))
 }
 
-/// Settings store strings as JSON strings, so JSON settings arrive encoded twice.
 pub fn decode_json_text(text: &str) -> Result<Value> {
     let value: Value = serde_json::from_str(text)
         .map_err(|error| ServiceError::Failed(format!("Invalid stored JSON: {error}").into()))?;

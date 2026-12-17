@@ -1,6 +1,3 @@
-//! Google Antigravity's card in Settings → Intelligence: download Google's agent, sign in to
-//! Google through it, and sign out or remove the download again.
-
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -15,7 +12,6 @@ const TERMS_URL: &str = "https://antigravity.google/terms";
 
 #[derive(Default)]
 pub(super) struct Card {
-    /// Where the agent would come from, found without starting it; `None` until Settings looked.
     agent: Option<std::result::Result<Source, Error>>,
     account: Option<Account>,
     downloaded: bool,
@@ -49,7 +45,6 @@ impl Card {
         }
     }
 
-    /// The account's models, its default first.
     pub(super) fn models(&self) -> Vec<(String, String, Option<SharedString>)> {
         let Some(account) = &self.account else {
             return Vec::new();
@@ -70,14 +65,19 @@ impl Card {
     pub(super) fn stop(&self) {
         self.cancel.cancel();
     }
+
+    #[cfg(test)]
+    pub(super) fn start_test_sign_in(&mut self) -> CancellationToken {
+        self.task = Some(Task::SigningIn { link: None });
+        self.cancel = CancellationToken::new();
+        self.cancel.clone()
+    }
 }
 
 fn megabytes(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
-/// Runs `work` as a runtime service. Quitting presses the card's Cancel, so the work still
-/// stops its agent and deletes its session itself, within the runtime's shutdown grace.
 fn service<T: Send + 'static>(
     view: &ProviderView,
     work: impl Future<Output = std::result::Result<T, Error>> + Send + 'static,
@@ -94,7 +94,6 @@ fn service<T: Send + 'static>(
 }
 
 impl ProviderView {
-    /// Looks for the agent and the signed-in account again.
     pub(super) fn refresh_antigravity(&mut self, cx: &mut Context<Self>) {
         let Some(antigravity) = self.services.antigravity.clone() else {
             return;
@@ -106,8 +105,6 @@ impl ProviderView {
         let Ok(reply) = self.services.runtime.service(move |_| async move {
             let settings = crate::meeting::config::preferences(&runtime).await?;
             let managed_off = crate::meeting::antigravity::managed_off(&settings);
-            // Turned off, the agent isn't started, but a sign-in or download left from before
-            // can still be removed.
             let found = (!managed_off).then(|| antigravity.located());
             Ok((
                 managed_off,
@@ -144,7 +141,6 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// Starts `task` with a fresh cancel token, then refreshes the card when `reply` ends.
     fn run_antigravity<T: Send + 'static>(
         &mut self,
         task: Task,
@@ -229,12 +225,12 @@ impl ProviderView {
             return;
         };
         let cancel = self.fresh_antigravity_cancel();
+        let cancelled = cancel.clone();
         let (links_tx, mut links) = futures::channel::mpsc::unbounded();
         let reply = service(self, async move {
             let on_link = move |link: String| {
                 let _ = links_tx.unbounded_send(link);
             };
-            // Finding a PATH agent can start it to check it, which Cancel also stops.
             let runtime = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -254,7 +250,7 @@ impl ProviderView {
             while let Some(link) = futures::StreamExt::next(&mut links).await {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(Task::SigningIn { link: shown }) = &mut this.antigravity.task {
-                        if shown.is_none() {
+                        if shown.is_none() && !cancelled.is_cancelled() {
                             cx.open_url(&link);
                         }
                         *shown = Some(link);
@@ -270,7 +266,6 @@ impl ProviderView {
         let Some(antigravity) = self.services.antigravity.clone() else {
             return;
         };
-        // Turned off, the profile is deleted without starting the agent to sign it out.
         let managed_off = self.antigravity.managed_off;
         self.fresh_antigravity_cancel();
         let reply = service(self, async move {
@@ -298,6 +293,15 @@ impl ProviderView {
     fn cancel_antigravity(&mut self, cx: &mut Context<Self>) {
         self.antigravity.cancel.cancel();
         cx.notify();
+    }
+
+    pub(super) fn cancel_antigravity_setup(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.antigravity.task,
+            Some(Task::SigningIn { .. } | Task::Downloading)
+        ) {
+            self.cancel_antigravity(cx);
+        }
     }
 
     pub(super) fn render_antigravity_section(
@@ -446,7 +450,6 @@ impl ProviderView {
                 }
             }
         }
-        // Offered whatever the agent's state, so a sign-in can be removed without it.
         if idle && card.account.is_some() {
             actions = actions.child(destructive_ghost_button(
                 "antigravity-sign-out",

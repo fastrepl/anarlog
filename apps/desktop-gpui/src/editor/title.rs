@@ -1,6 +1,3 @@
-//! Shipping's first-line session title for summaries (`session/title-content.ts`): the summary
-//! editor shows the note title as its first H1, and editing that line renames the note.
-
 use serde_json::{Value, json};
 
 use super::{document::NodeRef, sequence::Sequence};
@@ -17,8 +14,6 @@ fn is_title_heading(node: &Value) -> bool {
     node["type"] == "heading" && node["attrs"]["level"] == 1
 }
 
-/// `ensureFirstLineTitle`: the body with `title` as its first H1, or `None` when the stored
-/// body already starts with it and needs no change.
 pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
     let title = title.trim();
     if title.is_empty() {
@@ -48,8 +43,6 @@ pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
     Some(document.to_string())
 }
 
-/// `extractFirstLineTitle`: the first block's text; `""` when it is blank but the document has
-/// text, `None` when the document has none.
 pub fn first_line_title(body: &str) -> Option<String> {
     let document: Value = serde_json::from_str(body).ok()?;
     let title = document["content"]
@@ -67,8 +60,6 @@ pub fn first_line_title(body: &str) -> Option<String> {
     }
 }
 
-/// Shipping's `isPristineNoteDoc`: no blocks, or one paragraph without content. Checked on
-/// the editor's nodes every frame, so it never serializes the document.
 pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {
     match blocks.len() {
         0 => true,
@@ -79,8 +70,6 @@ pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {
     }
 }
 
-/// Shipping's `handleApplyTemplate` content: titled sections as H2s, each over an empty
-/// paragraph; `None` when no section has a title.
 pub fn template_body(sections: &[&str]) -> Option<Value> {
     let content: Vec<Value> = sections
         .iter()

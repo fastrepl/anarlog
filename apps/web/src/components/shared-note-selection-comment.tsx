@@ -33,8 +33,6 @@ export function SharedNoteSelectionComment({
 
   const active = visible && rect !== null;
 
-  // External sync: floating-ui keeps the portal pill aligned with the
-  // viewport rect of the current selection.
   useEffect(() => {
     if (!pill || !active) return;
     const reference = {

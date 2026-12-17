@@ -5,8 +5,6 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_foundation::{MainThreadMarker, NSTimer};
 
-/// A repeating main-run-loop timer that retains its callback for the timer's
-/// lifetime and invalidates defensively on drop.
 pub struct RepeatingTimer {
     timer: Retained<NSTimer>,
 }

@@ -93,8 +93,6 @@ async fn do_transcribe_file(
 }
 
 fn transcription_config(params: &ListenParams) -> serde_json::Value {
-    // Word timestamps require verbatim mode. Google rejects custom vocabulary
-    // when timestamp_granularities is set, so keywords stay on the live path.
     let mut config = serde_json::json!({
         "mode": {
             "type": "verbatim",

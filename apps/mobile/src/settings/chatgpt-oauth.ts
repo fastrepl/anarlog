@@ -8,7 +8,6 @@ export const CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/codex";
 export const CHATGPT_DEVICE_URL = "https://auth.openai.com/codex/device";
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTH_URL = "https://auth.openai.com";
-// OpenAI filters newer models out of catalogs requested by older clients.
 const CODEX_CLIENT_VERSION = "0.165.0";
 
 export type ChatgptCredential = {

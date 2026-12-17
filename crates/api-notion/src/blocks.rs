@@ -1,7 +1,5 @@
 use serde_json::{Value, json};
 
-/// Notion caps children at 100 blocks per append request; leave room for the
-/// heading block prepended by the update route.
 pub(crate) const MAX_CONTENT_BLOCKS: usize = 90;
 const MAX_RICH_TEXT_CHARS: usize = 2000;
 
@@ -13,9 +11,6 @@ pub(crate) fn heading_block(text: &str) -> Value {
     })
 }
 
-/// Line-based markdown-to-blocks conversion. Notion has no markdown import
-/// API, so headings, list items, and to-dos map to their block types and
-/// everything else becomes paragraphs; inline formatting stays literal.
 pub(crate) fn markdown_to_blocks(markdown: &str) -> Vec<Value> {
     let mut blocks = Vec::new();
     for line in markdown.lines() {

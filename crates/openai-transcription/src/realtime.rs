@@ -1,9 +1,6 @@
 use crate::batch::{TranscriptionLogprob, TranscriptionUsage};
 use serde::{Deserialize, Serialize};
 
-// Every outbound event variant owns its payload, so a caller cannot pair a
-// valid wire type with the wrong body. The serde tag reproduces the exact
-// OpenAI realtime `type` strings.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type")]
 pub enum ClientEvent {

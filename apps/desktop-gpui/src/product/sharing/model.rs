@@ -1,7 +1,3 @@
-//! Share state the native surfaces render, parsed from the same RPC rows shipping reads
-//! (`session-sharing/client-contract.ts`), and the invite-recipient rules of
-//! `session-sharing/invite-recipients.tsx`.
-
 use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::SessionId;
@@ -13,7 +9,6 @@ use super::attachments::{
 };
 use crate::product::cloud::shared_view::SharedNoteAttachment;
 
-/// Ordered from least to most access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
     Viewer,
@@ -62,7 +57,6 @@ pub enum EntryKind {
     Request,
 }
 
-/// One row of `list_session_share_access`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessEntry {
     pub kind: EntryKind,
@@ -93,7 +87,6 @@ impl AccessEntry {
         })
     }
 
-    /// `AccessEntryRow`'s name line.
     pub fn label(&self, contact: Option<&str>) -> String {
         contact
             .filter(|name| !name.is_empty())
@@ -102,7 +95,6 @@ impl AccessEntry {
             .to_owned()
     }
 
-    /// `AccessEntryRow`'s second line.
     pub fn detail(&self, contact: Option<&str>) -> String {
         let locale = crate::i18n::active_locale();
         match (contact.filter(|name| !name.is_empty()), &self.email) {
@@ -119,14 +111,12 @@ impl AccessEntry {
     }
 }
 
-/// A shared workspace the account can share into (`useAvailableShareWorkspaces`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareWorkspace {
     pub id: Arc<str>,
     pub name: Arc<str>,
 }
 
-/// The general-access select's value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GeneralAccess {
     Restricted,
@@ -176,7 +166,6 @@ impl GeneralAccess {
     }
 }
 
-/// `default_meeting_share_access`: what the draft panel's select starts on.
 pub fn default_general_access(setting: &str, workspaces: &[ShareWorkspace]) -> GeneralAccess {
     match workspaces.first() {
         Some(workspace) if setting == "workspace" => GeneralAccess::Workspace(workspace.id.clone()),
@@ -184,7 +173,6 @@ pub fn default_general_access(setting: &str, workspaces: &[ShareWorkspace]) -> G
     }
 }
 
-/// A note's published share, as its owner manages it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ManagedShare {
     pub share_id: Arc<str>,
@@ -194,7 +182,6 @@ pub struct ManagedShare {
     pub conflict: bool,
 }
 
-/// One local attachment exposed in the share popover's attachment controls (e.g. "Share audio").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareAttachmentItem {
     pub id: Arc<str>,
@@ -205,10 +192,6 @@ pub struct ShareAttachmentItem {
     pub local_present: bool,
 }
 
-/// Derives the "Share audio" toggle item (`SessionAttachmentControls`) from local session
-/// attachments, currently published shared attachments, and an optional recording-specific
-/// published ID (`published_audio_id`) when the local `session_audio` row was tombstoned or
-/// deleted. Never matches arbitrary `audio/*` attachments by MIME type.
 pub fn share_audio_item(
     local_attachments: &[SessionShareAttachment],
     shared_attachments: &[SharedNoteAttachment],
@@ -251,7 +234,6 @@ pub fn share_audio_item(
     })
 }
 
-/// Share popover commands, extending cloud share mutations with attachment toggling.
 #[derive(Clone, Debug)]
 pub enum ShareCommand {
     Cloud(crate::product::cloud::ShareCommand),
@@ -267,7 +249,6 @@ impl From<crate::product::cloud::ShareCommand> for ShareCommand {
     }
 }
 
-/// The share state last loaded for each note, so reopening the popover shows it immediately.
 #[derive(Default)]
 pub struct Shares(HashMap<SessionId, ManagedShare>);
 
@@ -286,9 +267,6 @@ pub fn remember(session: SessionId, share: Option<ManagedShare>, cx: &mut App) {
     };
 }
 
-/// Recap recipients the API won't email yet: neither the owner nor one of the addresses
-/// `list_session_share_recap_recipients` returns. Emailing the notes invites them as viewers
-/// first.
 pub fn recap_invitees(recipients: &[String], owner: &str, eligible: &[String]) -> Vec<String> {
     recipients
         .iter()
@@ -300,7 +278,6 @@ pub fn recap_invitees(recipients: &[String], owner: &str, eligible: &[String]) -
         .collect()
 }
 
-/// `isInviteEmail`: `^[^\s@]+@[^\s@]+\.[^\s@]+$`, at most 320 characters, no control characters.
 pub fn is_invite_email(value: &str) -> bool {
     let value = value.trim();
     let Some((local, domain)) = value.split_once('@') else {
@@ -324,12 +301,9 @@ pub struct Recipient {
     pub name: Arc<str>,
 }
 
-/// `useShareInvite`: meeting participants are suggested until removed, plus people the user
-/// added. Recipients are derived each time so participants that load later still appear.
 #[derive(Clone, Debug, Default)]
 pub struct Invite {
     pub participants: Vec<Recipient>,
-    /// The owner's and already-invited emails.
     pub excluded: Vec<String>,
     added: Vec<Recipient>,
     dismissed: Vec<String>,
@@ -370,7 +344,6 @@ impl Invite {
                 .any(|recipient| recipient.email.to_lowercase() == key)
     }
 
-    /// The emails the Invite button sends: every recipient plus a valid typed address.
     pub fn emails(&self, typed: &str) -> Vec<String> {
         let typed = typed.trim();
         let mut emails: Vec<String> = self
@@ -404,7 +377,6 @@ impl Invite {
         }
     }
 
-    /// Enter in the field: adds a valid typed address. Returns whether to clear the field.
     pub fn commit(&mut self, typed: &str) -> bool {
         let typed = typed.trim();
         if !is_invite_email(typed) {
@@ -496,7 +468,6 @@ mod tests {
             invite.emails("jordan@contoso.example"),
             ["maya@northwind.example", "jordan@contoso.example"]
         );
-        // A typed address that is already a recipient, the owner or invited is not doubled.
         assert_eq!(invite.emails("MAYA@northwind.example").len(), 1);
         assert_eq!(invite.emails("owner@lumen.example").len(), 1);
         assert!(invite.can_submit(""));
@@ -509,7 +480,6 @@ mod tests {
         assert!(!invite.commit("jordan"));
         assert_eq!(invite.emails(""), ["jordan@contoso.example"]);
 
-        // Revoking someone's access suggests them again.
         invite.restore("maya@northwind.example");
         assert_eq!(invite.recipients().len(), 2);
         invite.add(person("maya@northwind.example", "Maya"));
@@ -606,12 +576,10 @@ mod tests {
         assert!(included_item.included);
         assert!(included_item.available);
 
-        // Already-shared audio remains visible for unsharing even if evicted locally.
         let unshare_only = share_audio_item(&[absent_audio], &published, None).unwrap();
         assert!(unshare_only.included);
         assert!(!unshare_only.available);
 
-        // Already-shared audio remains unshareable by its known recording published ID after local deletion.
         let deleted_local_unshare = share_audio_item(
             &[],
             &published,
@@ -626,8 +594,6 @@ mod tests {
         assert!(!deleted_local_unshare.available);
         assert!(!deleted_local_unshare.local_present);
 
-        // Unrelated deleted local audio/* attachment (e.g. an MP3 note upload) without a known
-        // recording published ID must NOT appear as "Share audio".
         let published_mp3 = vec![SharedNoteAttachment {
             id: "22222222-2222-4222-8222-222222222222".into(),
             filename: "voice-memo.mp3".into(),

@@ -62,7 +62,6 @@ select throws_ok(
 select tests.clear_authentication();
 reset role;
 
--- Billing is provisioned server-side after checkout completes.
 update public.workspaces
 set stripe_customer_id = 'cus_seat_team', seat_limit = 2
 where id = (select workspace_id from workspace_billing_test_state where name = 'hq');
@@ -154,7 +153,6 @@ select results_eq(
 select tests.clear_authentication();
 reset role;
 
--- A resumable personal trial must not hide an effective workspace plan.
 update public.profiles
 set stripe_customer_id = 'cus_seat_member_paused'
 where id = tests.get_supabase_uid('seat_member');

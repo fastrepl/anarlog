@@ -706,8 +706,6 @@ async fn a_deferred_upload_that_fails_is_sent_again_without_a_new_edit() {
                 }
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).await.unwrap();
-                // The first upload is accepted without being applied, the provider
-                // then reports it rolled back, and the second upload is applied.
                 let body = String::from_utf8(body).unwrap().replace(' ', "");
                 let sent = body
                     .split_once("\"dbVersionMax\":")

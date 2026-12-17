@@ -1,6 +1,3 @@
-//! Shipping's `stt/meeting-apps.ts`: how a microphone app is named and drawn in the
-//! "meeting detected" notification, including the meeting platform a browser call is on.
-
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 use anlg_notification_interface::NotificationIcon;
@@ -21,7 +18,6 @@ impl MicApp {
     }
 }
 
-/// The calendar event closest to now, for the notification title and the browser's platform.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NearbyEvent {
     pub id: String,
@@ -269,7 +265,6 @@ fn is_browser(app: &MicApp) -> bool {
     BROWSER_APP_IDS.contains(&app.id.as_str())
 }
 
-/// Shipping's notification icons: the shipping sources in debug builds, else the package's.
 pub fn notification_icons() -> Option<std::path::PathBuf> {
     crate::platform::package::Resources::current().map(|resources| resources.notification_icons())
 }
@@ -384,8 +379,6 @@ fn text_platform(value: &str) -> Option<Platform> {
         .map(|(_, platform)| *platform)
 }
 
-/// The meeting platform a browser call is on, read from the nearby event, unless a native
-/// meeting app is also using the microphone.
 pub fn browser_platform(apps: &[MicApp], event: Option<&NearbyEvent>) -> Option<Platform> {
     let event = event?;
     if !apps.iter().any(is_browser)
@@ -430,7 +423,6 @@ fn display_icon(
     }
 }
 
-/// The notification's icon: the first detected app that has one.
 pub fn detected_icon(
     resources: Option<&Path>,
     apps: &[MicApp],
@@ -449,7 +441,6 @@ pub fn footer_icon(
         .and_then(|app| display_icon(resources, &display_app(app, platform), platform))
 }
 
-/// Apps the footer can offer to ignore: identified, without duplicates.
 pub fn ignorable(apps: &[MicApp]) -> Vec<MicApp> {
     let mut seen = HashSet::new();
     apps.iter()
@@ -487,7 +478,6 @@ pub fn ignore_footer_text(apps: &[MicApp]) -> String {
     )
 }
 
-/// Shipping's `getMicDetectedNotificationTitle`.
 pub fn detected_title(event: Option<&NearbyEvent>) -> String {
     let Some(event) = event else {
         return "Are you in a meeting?".into();
@@ -499,7 +489,6 @@ pub fn detected_title(event: Option<&NearbyEvent>) -> String {
     }
 }
 
-/// One entry of a session's `source_apps_json` (shipping's `SessionSourceApp`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceApp {
     pub app: String,
@@ -582,8 +571,6 @@ fn parse_sources(json: &str) -> Vec<SourceApp> {
         .collect()
 }
 
-/// Shipping's `mergeSessionSourceApps`: one entry per app identity, newer names and
-/// platforms winning over stored ones.
 pub fn merge_sources(current: Vec<SourceApp>, updates: &[SourceApp]) -> Vec<SourceApp> {
     let mut merged = current;
     for update in updates
@@ -609,7 +596,6 @@ pub fn merge_sources(current: Vec<SourceApp>, updates: &[SourceApp]) -> Vec<Sour
     merged
 }
 
-/// Shipping's `recordDetectedMeetingApps`: remembers which apps a captured call ran in.
 pub fn record_source_apps(
     runtime: &desktop_runtime::RuntimeHandle,
     session: desktop_runtime::SessionId,

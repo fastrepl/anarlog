@@ -19,8 +19,6 @@ pub struct ReplicaSyncTask {
 }
 
 impl ReplicaSyncTask {
-    /// Signals shutdown and waits for the background replica sync task to stop, aborting it if
-    /// the in-flight round does not exit promptly so no SQLx connection stays checked out.
     pub async fn stop(mut self) {
         drop(self.shutdown_tx.take());
         if let Some(mut join) = self.join.take()
@@ -117,8 +115,6 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                 let health_changed = hook.watch_health_changed.notified();
                 tokio::pin!(health_changed);
                 health_changed.as_mut().enable();
-                // /wait delivers prompt remote change notifications; relax periodic polling to a
-                // heartbeat once connected while still picking up local SQLite writes promptly.
                 let interval = if hook.witness_watch_healthy() {
                     heartbeat_interval
                 } else {
@@ -274,8 +270,6 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                     let retry = retry_base
                         .saturating_mul(2_u32.saturating_pow(failure_streak - 1))
                         .min(REPLICA_SYNC_RETRY_MAX);
-                    // `requested` may have fired already and would stay ready; a fresh one still
-                    // sees a request made during the failed round.
                     requested.set(hook.replica_sync_requested.notified());
                     tokio::select! {
                         _ = &mut shutdown_rx => return,

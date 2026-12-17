@@ -1,6 +1,3 @@
-//! Exercises the Swift bridge end to end. Skips when the host cannot run Apple Speech
-//! (pre-macOS 26, ineligible device, or assets not installed yet).
-
 use transcribe_speechanalyzer as apple_speech;
 
 const LOCALE: &str = "en-US";
@@ -11,15 +8,12 @@ fn sample_wav() -> std::path::PathBuf {
 
 fn read_wav_samples(path: &std::path::Path) -> Vec<f32> {
     let bytes = std::fs::read(path).expect("read wav");
-    // Minimal 16-bit PCM WAV reader: skip the 44-byte canonical header.
     bytes[44..]
         .chunks_exact(2)
         .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / i16::MAX as f32)
         .collect()
 }
 
-/// Assets are reserved per calling binary, so even a system-installed locale needs a
-/// reservation before it reports ready. That is instant when the files already exist.
 fn skip_unless_ready() -> bool {
     match apple_speech::availability() {
         Ok(value) if value.status == "available" => {}
@@ -99,15 +93,12 @@ fn unsupported_languages_never_resolve_to_a_locale() {
         return;
     }
 
-    // Norwegian is not transcribable, and `supportedLocale(equivalentTo:)` echoes the tag
-    // back rather than returning nil, so the bridge must reject it explicitly.
     let norwegian: anlg_language::Language = "nb".parse().unwrap();
     assert_eq!(apple_speech::resolve_session_locale(&[norwegian]), None);
 
     let hindi: anlg_language::Language = "hi".parse().unwrap();
     assert_eq!(apple_speech::resolve_session_locale(&[hindi]), None);
 
-    // Rejection surfaces as an error state, matching the download-state contract.
     let state = apple_speech::model_download_state("nb-NO").unwrap();
     assert_eq!(state.status, "error");
     assert!(
@@ -176,7 +167,6 @@ fn live_session_emits_partials_and_finals() {
     let mut session = apple_speech::LiveTranscriptionSession::start(LOCALE).unwrap();
     let mut partials = Vec::new();
 
-    // 250ms at 16kHz, matching the live flush interval.
     for chunk in samples.chunks(4_000) {
         partials.extend(
             session

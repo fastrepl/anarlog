@@ -19,8 +19,6 @@ pub struct WitnessWatchTask {
 }
 
 impl WitnessWatchTask {
-    /// Signals shutdown and waits for the background witness watch task to exit, aborting it if
-    /// it does not stop promptly so no SQLx connection stays checked out.
     pub async fn stop(mut self) {
         drop(self.shutdown_tx.take());
         if let Some(mut join) = self.join.take()
@@ -43,10 +41,6 @@ impl Drop for WitnessWatchTask {
     }
 }
 
-/// Long-polls the witness service so remote changes trigger a sync round
-/// promptly instead of waiting for the next background interval. The task
-/// parks while no witness is configured and follows witness swaps via the
-/// hook's change notifications; dropping the returned handle stops it.
 pub fn spawn_witness_watch(db: Arc<Db>, hook: Arc<E2eeSyncHook>) -> WitnessWatchTask {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let join = super::spawn_background(async move {

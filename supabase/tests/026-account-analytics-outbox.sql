@@ -227,7 +227,6 @@ select id, kind || '@example.com', created_at,
   end
 from account_analytics_test_users where kind in ('delivered_boundary', 'missing');
 
--- The privacy migration erased these queue records, including delivery markers.
 delete from private.account_analytics_outbox
 where user_id in (select id from account_analytics_test_users
   where kind in ('delivered_boundary', 'missing'));

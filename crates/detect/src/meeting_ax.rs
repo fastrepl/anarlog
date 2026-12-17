@@ -376,7 +376,6 @@ pub fn send_meeting_chat_message(
     message: String,
     mic_active_bundle_ids: Vec<String>,
 ) -> MeetingChatSendResult {
-    // Never drive a meeting app while the chat notice or the camera switch drives one.
     let _guard = crate::meeting_automation::macos::applications::lock_meeting_app();
     if let Err(warning) = validate_meeting_chat_message(&message) {
         return MeetingChatSendResult {
@@ -433,7 +432,6 @@ pub fn send_meeting_chat_message(
         };
     }
 
-    // supports_meeting_chat_mutation admits only Slack, so a Huddle is the only surface to post to.
     let mut huddles = Vec::new();
     let mut warnings = Vec::new();
     for (app, pid) in running_apps_for_bundle(scoped_bundle_id) {
@@ -1097,7 +1095,6 @@ fn collect_native_meeting_roots(
         .filter_map(|element| {
             let window_title = string_attr(&element, ax::attr::title());
             let mut nodes = Vec::new();
-            // An incomplete snapshot is still read; collect_nodes records the truncation warning.
             collect_nodes(&element, 0, &mut nodes, warnings);
             native_meeting_root_from_snapshot(platform, window_title, nodes)
         })
@@ -1854,7 +1851,6 @@ fn url_attr(element: &ax::UiElement) -> Option<String> {
     }
 
     let value_ref: &cf::Type = &value;
-    // AXURL is a CFURL on some browsers and a CFString on others.
     let url = unsafe { &*(std::ptr::from_ref(value_ref).cast::<cf::Url>()) };
     Some(url.cf_string().to_string())
 }
@@ -1862,7 +1858,6 @@ fn url_attr(element: &ax::UiElement) -> Option<String> {
 #[cfg(target_os = "macos")]
 fn ax_attr_value(element: &ax::UiElement, attribute: &ax::Attr) -> Result<arc::R<cf::Type>, i32> {
     let mut value = None;
-    // cidre's closed AXError enum aborts on valid error codes returned by stale UI elements.
     let status = unsafe { ax_ui_element_copy_attribute_value_raw(element, attribute, &mut value) };
     if status == 0 {
         value.ok_or(-1)

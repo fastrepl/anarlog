@@ -1,6 +1,3 @@
-//! The onboarding chrome and each step's section, from `onboarding/index.tsx`, `shared.tsx`
-//! and the step components.
-
 use std::time::Duration;
 
 use gpui::{
@@ -13,6 +10,7 @@ use gpui::{
 
 use super::OnboardingView;
 use crate::i18n;
+use crate::platform::permissions::ACCESSIBILITY_PANE;
 use crate::product::onboarding::OnDevice;
 use crate::ui::a11y::Accessible;
 use crate::{
@@ -37,9 +35,7 @@ const AMBER_900: u32 = 0x7b3306;
 const RED_400: u32 = 0xff6467;
 const RED_500: u32 = 0xfb2c36;
 const RED_600: u32 = 0xe7000b;
-/// Shipping's warm shadow tint, `rgba(87,83,78,…)`.
 const SHADOW: u32 = 0x57534e;
-/// `onboarding-video.mp4`'s frame size.
 const FRAME: (f32, f32) = (832., 464.);
 
 fn shadow(color: u32, alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
@@ -56,6 +52,10 @@ fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
 }
 
+pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
+    i18n::tf_resolved_for(locale, "Open {pane} in System Settings", &[("pane", pane)])
+}
+
 fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
     icon("product/LoaderCircleIcon.svg", size, color).with_animation(
         id,
@@ -64,7 +64,6 @@ fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement
     )
 }
 
-/// `OnboardingButton` (`shared.tsx`) before its variant.
 fn button(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
@@ -122,7 +121,6 @@ fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
         .hover(move |style| style.bg(card.opacity(0.75)).text_color(foreground))
 }
 
-/// `StepRow`.
 fn step_row(
     id: &'static str,
     status: StepStatus,
@@ -163,7 +161,6 @@ enum StepStatus {
     Failed,
 }
 
-/// `TrialOfferCard` (`account/offer-card.tsx`).
 fn offer_card(
     days: u32,
     icon_path: Option<&'static str>,
@@ -184,8 +181,6 @@ fn offer_card(
         .rounded(radius::XL)
         .border_1()
         .border_color(Hsla::from(rgb(AMBER_900)).opacity(0.1))
-        // `bg-white/75` over the page, made opaque: GPUI paints box shadows under translucent
-        // fills, where CSS clips them to the outside of the box.
         .bg(colors.background.blend(gpui::white().opacity(0.75)))
         .shadow(vec![
             BoxShadow {
@@ -218,7 +213,6 @@ fn offer_card(
                                 .child(days.to_string()),
                         ),
                 )
-                // `tracking-[0.22em]` with `pl-[0.22em]`: GPUI has no letter spacing.
                 .child(
                     text(10., 15.)
                         .mt_1()
@@ -269,7 +263,6 @@ fn offer_card(
         )
 }
 
-/// `OnboardingSection`'s heading props.
 struct Heading {
     title: &'static str,
     completed: &'static str,
@@ -383,6 +376,7 @@ impl OnboardingView {
 
     fn permissions(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let block = |permission: Permission,
+                     pane: &'static str,
                      enabled: &'static str,
                      enable: &'static str,
                      path: &'static str,
@@ -394,15 +388,19 @@ impl OnboardingView {
             };
             let authorized = access == Access::Authorized;
             let pending = self.state.pending == Some(permission);
-            let label = i18n::t_resolved(if authorized { enabled } else { enable }, cx);
+            let (label, locale) = if access == Access::Denied {
+                settings_label(pane, i18n::current_locale(cx))
+            } else {
+                i18n::tf_resolved(if authorized { enabled } else { enable }, &[], cx)
+            };
             let primary = colors.primary;
             div()
                 .id(SharedString::from(format!(
                     "onboarding-permission-{}",
                     permission.id()
                 )))
-                .a11y_button(label.text)
-                .a11y_disabled_language(pending, label.locale)
+                .a11y_button(label.clone())
+                .a11y_disabled_language(authorized || self.state.pending.is_some(), locale)
                 .group("permission")
                 .w_full()
                 .min_w_0()
@@ -457,7 +455,7 @@ impl OnboardingView {
                         } else {
                             colors.primary_foreground
                         })
-                        .child(label.text),
+                        .child(label),
                 )
                 .when(!authorized, |block| {
                     block.child(
@@ -476,6 +474,7 @@ impl OnboardingView {
             .gap_2()
             .child(block(
                 Permission::Microphone,
+                "Microphone",
                 "Anarlog can hear your voice",
                 "Help Anarlog listen to you",
                 "product/Mic01Icon.svg",
@@ -483,6 +482,7 @@ impl OnboardingView {
             ))
             .child(block(
                 Permission::SystemAudio,
+                "System Audio",
                 "Anarlog can hear others",
                 "Help Anarlog listen to others",
                 "product/VolumeHighIcon.svg",
@@ -490,6 +490,7 @@ impl OnboardingView {
             ))
             .child(block(
                 Permission::Accessibility,
+                &ACCESSIBILITY_PANE,
                 "Anarlog can read meeting details",
                 "Help Anarlog read meeting activity",
                 "product/Cursor01Icon.svg",
@@ -779,7 +780,6 @@ impl OnboardingView {
                     connect_label.text
                 })
             } else {
-                // Signed out, hovering swaps the provider for "Sign in to connect".
                 let group = SharedString::from(format!("calendar-{id}"));
                 button(SharedString::from(format!("onboarding-calendar-{id}")))
                     .group(group.clone())
@@ -914,7 +914,6 @@ impl OnboardingView {
                 column.child(self.calendar_selection(colors, cx))
             })
             .when(self.state.enabled_calendars > 0, |column| {
-                // `w-fit`: the button keeps its own width in the column.
                 column.child(
                     div().flex().child(
                         primary_button("onboarding-calendar-continue", colors)
@@ -931,8 +930,6 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    /// Shipping's `CalendarSelection` under the providers: discovered calendars start disabled,
-    /// so each account's calendars are listed to turn on.
     fn calendar_selection(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let untitled = i18n::t_resolved("Untitled", cx);
         let mut list = div()
@@ -993,7 +990,7 @@ impl OnboardingView {
                                             gpui::svg()
                                                 .path("workspace/CheckIcon.svg")
                                                 .size(px(12.))
-                                                .text_color(colors.primary_foreground),
+                                                .text_color(Theme::light().primary_foreground),
                                         )
                                     }),
                             )
@@ -1011,7 +1008,6 @@ impl OnboardingView {
         list
     }
 
-    /// `TroubleShootingLink`; the native permission service has no reset.
     fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let foreground = colors.foreground;
         let link = |id: &'static str, label: &'static str, cx: &App| {
@@ -1064,8 +1060,6 @@ impl OnboardingView {
             )
     }
 
-    /// The compact `MeetingImportScreen`. Without installed-app detection only the
-    /// always-available Google Meet import is listed, as shipping does when nothing is found.
     fn imports(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let signed_in = self.state.signed_in;
         let muted = colors.muted_foreground;
@@ -1120,7 +1114,7 @@ impl OnboardingView {
                     .font_weight(crate::ui::theme::MEDIUM)
                     .text_color(text_color)
                     .cursor_pointer()
-                    .map(|button| {
+                    .when(!self.state.signing_in, |button| {
                         if signed_in {
                             button.hover(move |style| style.bg(primary_foreground.opacity(0.1)))
                         } else {
@@ -1426,8 +1420,6 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    /// The video layer and its fades. The frame covers the window from the bottom like
-    /// `object-cover object-bottom`; its blur is baked into the image.
     fn backdrop(&self, window: &Window, colors: &Theme) -> Div {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
@@ -1482,16 +1474,15 @@ impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let muted = colors.muted_foreground;
-        let macos = cfg!(target_os = "macos");
         let description = self.final_description(&colors, cx);
-        let permissions_description = i18n::t(
-            if macos {
-                "Anarlog needs microphone and system audio to transcribe your meetings, plus Accessibility to read meeting controls, visible chat."
-            } else {
-                "Anarlog needs access to your microphone and system audio to record and transcribe your meetings"
-            },
-            cx,
-        );
+        let permissions_description = (self.current == Step::Permissions).then(|| {
+            i18n::tf(
+                "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
+                &[("pane", *ACCESSIBILITY_PANE)],
+                cx,
+            )
+            .into_any_element()
+        });
         let login_description = i18n::t(
             "New accounts start with a free Pro trial for transcripts and summaries.",
             cx,
@@ -1511,7 +1502,7 @@ impl Render for OnboardingView {
                 Heading {
                     title: "Start with permissions",
                     completed: "Permissions granted",
-                    description: Some(permissions_description.into_any_element()),
+                    description: permissions_description,
                     skippable: false,
                 },
                 &colors,

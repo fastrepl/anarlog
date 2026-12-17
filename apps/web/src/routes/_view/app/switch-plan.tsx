@@ -104,7 +104,7 @@ function Component() {
         <a
           href={scheme ? `/app/portal?scheme=${scheme}` : "/app/portal"}
           className={cn([
-            "flex h-12 w-full items-center justify-center text-base font-medium transition-all",
+            "flex h-12 w-full items-center justify-center text-base font-medium transition-transform",
             "rounded-full bg-linear-to-t from-stone-600 to-stone-500 text-white shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
           ])}
         >

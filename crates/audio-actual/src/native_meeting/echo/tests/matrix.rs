@@ -1,10 +1,3 @@
-//! The canceller across simulated rooms, speaker delays and loudspeaker distortion, scored
-//! against committed baselines so a change that makes any case worse fails here.
-//!
-//! Rooms come from `data/echo_matrix/generate_rirs.py`. After an intended change in quality,
-//! rewrite the baselines with `UPDATE_AEC_BASELINE=1 cargo test -p audio-actual echo::tests::matrix`
-//! and commit them with the change.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,30 +9,22 @@ use serde::{Deserialize, Serialize};
 use super::{AEC_LATENCY, IN_RATE, capture, converted, db, noise, power, seconds, silence, speech};
 
 const ROOMS: [&str; 3] = ["laptop_office", "meeting_room", "reverberant_hall"];
-/// How far the call track leads its echo: none, the built-in speakers' 48 ms, a late route.
 const DELAYS_MS: [usize; 3] = [0, 48, 250];
 const SPEAKERS: [Speaker; 2] = [Speaker::Clean, Speaker::Overdriven];
 
-/// Allowed drop below a baseline before a case fails. Run-to-run noise is zero on one machine;
-/// the margins absorb ONNX Runtime's small differences between CPUs.
 const ERLE_MARGIN_DB: f32 = 3.0;
 const SI_SDR_MARGIN_DB: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug)]
 enum Speaker {
-    /// A small speaker: no bass, otherwise linear.
     Clean,
-    /// Driven into clipping and a sigmoid nonlinearity, as the AEC Challenge simulates.
     Overdriven,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Scores {
-    /// Echo return loss enhancement while only the call talks, after convergence.
     erle_db: f32,
-    /// Scale-invariant SDR of the processed microphone against the person's clean speech, alone.
     near_si_sdr_db: f32,
-    /// The same while both talk, with the call's echo as the interference.
     double_talk_si_sdr_db: f32,
 }
 
@@ -51,8 +36,6 @@ struct Signals {
 
 #[test]
 fn echo_cancellation_holds_its_baselines_across_rooms_delays_and_speakers() {
-    // The call alone for 8 s, so a late route has locked before ERLE is measured from 5 s; the
-    // person alone from 8.5 s; then both from 12 s.
     let mut far = speech(anlg_data::english_1::AUDIO_PATH, 15, 16, -20.0);
     silence(&mut far, 8.0, 12.0);
     let mut near = speech(anlg_data::english_2::AUDIO_PATH, 7, 16, -26.0);
@@ -190,8 +173,6 @@ fn room_response(room: &str) -> Vec<f32> {
         .collect()
 }
 
-/// The call through a loudspeaker with no bass, the room, and `delay_ms` of route latency,
-/// 12.8 dB below the call as on the built-in speakers.
 fn echo(far: &[f32], room: &[f32], delay_ms: usize, speaker: Speaker) -> Vec<f32> {
     let alpha = 1.0 / (1.0 + 2.0 * std::f32::consts::PI * 250.0 / IN_RATE as f32);
     let (mut previous_in, mut previous_out) = (0.0, 0.0);
@@ -243,7 +224,6 @@ fn convolve(signal: &[f32], response: &[f32]) -> Vec<f32> {
     output.iter().map(|s| s / len as f32).collect()
 }
 
-/// Scale-invariant signal-to-distortion ratio (Le Roux et al., 2019).
 fn si_sdr(estimate: &[f32], reference: &[f32]) -> f32 {
     let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
     let scale = dot(estimate, reference) / dot(reference, reference);

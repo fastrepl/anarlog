@@ -1,6 +1,3 @@
-//! Where the agent comes from: a compatible `antigravity-acp` on `PATH`, or Google's archive
-//! downloaded on request, checked against the pinned size and SHA-256 and by an ACP `initialize`.
-
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
@@ -14,10 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Error, agent::Agent, release};
 
-/// Agents before 1.5.1 serve their models only to Google's own editors.
 const MIN_VERSION: (u64, u64, u64) = (1, 5, 1);
 const AGENT_NAME: &str = "antigravity-acp";
-/// Where the downloaded agent lives, and the record of what was installed there.
 const AGENT_DIR: &str = "agent";
 const INSTALLED: &str = "installed.json";
 
@@ -31,9 +26,7 @@ struct Installed {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// The user's own `antigravity-acp` on `PATH`.
     Path,
-    /// Google's archive that Anarlog downloaded.
     Managed,
 }
 
@@ -46,22 +39,15 @@ pub struct Runtime {
     pub version: String,
 }
 
-/// A file's path, size and modification time.
 type Key = (PathBuf, u64, Option<SystemTime>);
 
-/// What starting a `PATH` candidate found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Checked {
-    /// A supported `antigravity-acp`, at this version.
     Compatible(String),
-    /// It answered, but isn't a supported `antigravity-acp`.
     Incompatible,
-    /// It couldn't be asked, say for want of a temporary directory. It's asked again when used,
-    /// but Settings offers the download meanwhile.
     Unanswered,
 }
 
-/// The last `PATH` candidate checked, so a compatible agent isn't started on every request.
 static CHECKED: Mutex<Option<(Key, Checked)>> = Mutex::new(None);
 
 fn executable_name(name: &str) -> String {
@@ -85,7 +71,6 @@ fn is_executable(path: &Path) -> bool {
     metadata.is_file()
 }
 
-/// `antigravity-acp` in an absolute `PATH` directory, resolved through links.
 pub fn on_path() -> Option<PathBuf> {
     let name = executable_name(AGENT_NAME);
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -95,7 +80,6 @@ pub fn on_path() -> Option<PathBuf> {
         .and_then(|path| std::fs::canonicalize(path).ok())
 }
 
-/// The registry's launch arguments for this platform, which a `PATH` install shares.
 fn platform_args() -> Vec<String> {
     release::current()
         .map(|asset| asset.args.iter().map(|arg| (*arg).to_owned()).collect())
@@ -117,7 +101,6 @@ pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-/// Starts `runtime` and returns the name and version it answers `initialize` with.
 async fn identify(
     runtime: &Runtime,
     profile: &Path,
@@ -143,7 +126,6 @@ async fn identify(
     Ok((field("name"), field("version")))
 }
 
-/// The version of an agent that answered as `name`, if it's a supported `antigravity-acp`.
 fn supported(name: &str, version: &str) -> Result<String, Error> {
     if name != AGENT_NAME {
         return Err(Error::Failed(
@@ -161,7 +143,6 @@ fn supported(name: &str, version: &str) -> Result<String, Error> {
     }
 }
 
-/// The file's identity for the `PATH` check, and what the last check of it found, if any.
 fn checked(program: &Path) -> Option<(Key, Option<Checked>)> {
     let metadata = std::fs::metadata(program).ok()?;
     let key = (program.to_owned(), metadata.len(), metadata.modified().ok());
@@ -174,15 +155,12 @@ fn checked(program: &Path) -> Option<(Key, Option<Checked>)> {
     Some((key, cached))
 }
 
-/// The `antigravity-acp` on `PATH`, found without starting it, unless its last check failed.
 pub(crate) fn path_candidate() -> Option<PathBuf> {
     let program = on_path()?;
     let (_, cached) = checked(&program)?;
     matches!(cached, None | Some(Checked::Compatible(_))).then_some(program)
 }
 
-/// Starts `runtime` and checks that it answers `initialize` as a supported `antigravity-acp`.
-/// Returns its version.
 async fn validate(
     runtime: &Runtime,
     profile: &Path,
@@ -192,8 +170,6 @@ async fn validate(
     supported(&name, &version)
 }
 
-/// A compatible `antigravity-acp` on `PATH`, checked once per file version. An agent that
-/// couldn't be asked is asked again next time.
 pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Runtime> {
     let program = on_path()?;
     let (key, cached) = checked(&program)?;
@@ -266,7 +242,6 @@ pub(crate) async fn install(
     let archive = staging.path().join("archive.zip");
     download(&archive, asset, client, progress, cancel).await?;
 
-    // A Cancel from here on drops `staging`, so nothing unpacked is installed.
     let unpacked = staging.path().join("runtime");
     let (from, to) = (archive.clone(), unpacked.clone());
     tokio::task::spawn_blocking(move || anlg_model_downloader::extract_zip(from, to))
@@ -318,8 +293,6 @@ pub(crate) async fn install(
         return Err(Error::Cancelled);
     }
 
-    // The installed agent moves aside, not away, until the new one is in place; `staging`
-    // deletes it afterwards.
     let home = dir.join(AGENT_DIR);
     let previous = staging.path().join("previous");
     if home.exists() {

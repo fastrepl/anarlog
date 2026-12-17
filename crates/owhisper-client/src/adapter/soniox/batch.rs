@@ -134,8 +134,6 @@ impl SonioxAdapter {
     }
 }
 
-// An EU project's key only works on the EU host, so keep a configured Soniox host.
-// Other bases, such as the Anarlog proxy, don't serve Soniox's file API.
 fn batch_api_base(api_base: &str) -> String {
     url::Url::parse(api_base)
         .ok()

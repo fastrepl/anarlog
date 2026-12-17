@@ -1241,7 +1241,6 @@ mod tests {
     fn unsubscribe_does_not_wait_for_blocked_foreign_delivery() {
         type OwnerJob = Box<dyn FnOnce() + Send>;
 
-        // Mirrors a foreign listener that blocks until the owning (JS) thread runs it.
         struct OwnerThreadListener {
             owner: std::thread::ThreadId,
             jobs: std::sync::mpsc::Sender<OwnerJob>,

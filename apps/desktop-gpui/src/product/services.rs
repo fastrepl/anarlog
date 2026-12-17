@@ -34,7 +34,7 @@ impl Surface {
             Self::Account => "Account",
             Self::Billing => "Billing",
             Self::Teams => "Team",
-            Self::CloudSync => "Notes and sync",
+            Self::CloudSync => "Sync",
             Self::Sharing => "Share meeting",
             Self::Imports => "Imports",
             Self::Exports => "Export meeting",
@@ -120,7 +120,6 @@ pub enum Action {
     CopyRecoveryKey,
     ExportRecoveryKey,
     ReplaceDevice,
-    RenameDevice,
     RemoveDevice,
     PauseSync,
     ResumeSync,
@@ -332,7 +331,6 @@ impl StorageLocations {
     }
 }
 
-/// The host supplies transport-free domain services; no credential belongs in a Panel.
 pub trait ProductServices: Send + Sync {
     fn load(&self, surface: Surface, request: Request) -> BoxFuture<'static, Result<Panel>>;
     fn perform(

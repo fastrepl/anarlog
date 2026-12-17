@@ -22,11 +22,6 @@ export type SupabaseCookie = {
   };
 };
 
-/**
- * A damaged SSR auth cookie must behave like a missing session. Supabase's
- * decoder intentionally throws for invalid UTF-8, which otherwise turns an
- * anonymous request into a server error before the route can handle it.
- */
 export function filterInvalidSupabaseCookies(cookies: SupabaseRequestCookie[]) {
   const authCookieChunks = new Map<string, SupabaseRequestCookie[]>();
 

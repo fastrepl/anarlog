@@ -1,7 +1,3 @@
-//! Shipping's chat tool rendering (`chat/components/message/{normal,shared}.tsx` and
-//! `message/tool/{edit-summary,search-meetings,generic,shared}.tsx`): the Activity
-//! disclosure with flat search and generic rows, and the memo/summary edit cards.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -16,13 +12,13 @@ use super::{
     view::{icon, spinner},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     meeting::ai_view::AiViewServices,
     ui::theme::{MEDIUM, Theme, radius},
     workspace::{edit_review, navigation::Route},
 };
 
-/// Shipping's `formatToolName`.
 fn tool_title(name: &str) -> String {
     let mut text = name.replace('_', " ");
     if let Some(first) = text.get(..1) {
@@ -46,7 +42,6 @@ fn local_time(value: &Value) -> Option<String> {
     })
 }
 
-/// `formatSearchInput`: the searched text and the detail lines under the title.
 fn search_input(input: &Value) -> (String, Vec<String>) {
     let query = input["query"]
         .as_str()
@@ -89,7 +84,6 @@ fn search_input(input: &Value) -> (String, Vec<String>) {
     (title, details)
 }
 
-/// `parseMeetingSearchResults`.
 fn search_results(output: &Value, untitled: &str) -> Vec<(String, String, String, Value)> {
     output["results"]
         .as_array()
@@ -142,7 +136,6 @@ fn pretty(output: &Value) -> Option<String> {
 }
 
 impl ChatView {
-    /// Shipping's "Activity" disclosure: reasoning and every tool but the edit cards.
     pub(super) fn activity(
         &self,
         id: &str,
@@ -253,7 +246,6 @@ impl ChatView {
                                     Display::Tool(tool) => self.generic_row(tool, colors, cx),
                                     Display::Text(_) => div(),
                                 };
-                                // Shipping's `my-1.5` rows collapse into a 6px gap.
                                 row.when(index > 0, |row| row.mt(px(6.)))
                             })),
                     )
@@ -262,7 +254,6 @@ impl ChatView {
         )
     }
 
-    /// A flat `Disclosure` row: icon (or spinner while running) and the title.
     fn flat_title(
         &self,
         id: &str,
@@ -292,7 +283,6 @@ impl ChatView {
             .child(div().min_w_0().flex_1().truncate().child(title))
     }
 
-    /// Shipping's `ToolGeneric` inside the activity list.
     fn generic_row(&self, tool: &ToolPart, colors: &Theme, cx: &gpui::App) -> Div {
         let name = tool_title(&tool.name);
         if tool.running() {
@@ -357,7 +347,6 @@ impl ChatView {
             )
     }
 
-    /// Shipping's `ToolSearchMeetings`: the searched text, details and a result carousel.
     fn search_row(
         &self,
         tool: &ToolPart,
@@ -425,7 +414,6 @@ impl ChatView {
             .children(body.map(|body| div().mt_1().pl_5().child(body)))
     }
 
-    /// The results carousel: one card per view below `sm`, two from `sm`, three from `lg`.
     fn carousel(
         &self,
         id: &str,
@@ -587,7 +575,6 @@ impl ChatView {
             })
     }
 
-    /// Shipping's `ToolEditMemo` / `ToolEditSummary` card with its review actions.
     pub(super) fn edit_card(
         &self,
         tool: &ToolPart,
@@ -655,7 +642,7 @@ impl ChatView {
         let preview_style = markdown::Style {
             colors: Theme {
                 foreground: colors.muted_foreground,
-                ..*colors
+                ..style.colors
             },
             ..style.clone()
         };
@@ -670,7 +657,6 @@ impl ChatView {
             } else {
                 colors.border.opacity(0.8)
             })
-            // GPUI paints a shadow under the whole box; the chat's surface keeps it outside.
             .bg(self.surface(window))
             .shadow_sm()
             .child(
@@ -786,29 +772,28 @@ impl ChatView {
                         .px(px(14.))
                         .py(px(10.))
                         .child(
-                            edit_review::button(
+                            Button::new(
                                 format!("chat-edit-decline-{id}"),
-                                crate::i18n::t("Decline", cx),
-                                false,
-                                true,
+                                ButtonVariant::Outline,
                                 colors,
                             )
+                            .text_color(colors.foreground)
+                            .label(crate::i18n::t("Decline", cx))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| this.review_edit(decline.clone(), false, cx),
                             )),
                         )
                         .child(
-                            edit_review::button(
+                            Button::new(
                                 format!("chat-edit-apply-{id}"),
-                                if memo {
-                                    crate::i18n::t("Apply to memo", cx)
-                                } else {
-                                    crate::i18n::t("Apply to summary", cx)
-                                },
-                                true,
-                                true,
+                                ButtonVariant::Primary,
                                 colors,
                             )
+                            .label(if memo {
+                                crate::i18n::t("Apply to memo", cx)
+                            } else {
+                                crate::i18n::t("Apply to summary", cx)
+                            })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| this.review_edit(apply.clone(), true, cx),
                             )),
@@ -818,7 +803,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The card's Decline / Apply. Like shipping's, a failure leaves the edit pending.
     fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
         edit_review::decide(
             self.runtime.clone(),

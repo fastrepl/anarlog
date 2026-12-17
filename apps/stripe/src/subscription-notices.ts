@@ -54,7 +54,6 @@ export async function sendSubscriptionNotice(
   kind: "acknowledgment" | "renewal",
   deps: SubscriptionNoticeDependencies,
 ): Promise<SubscriptionNoticeOutcome> {
-  // Re-fetch so delayed/out-of-order webhook payloads cannot resurrect old terms.
   const subscription = await deps.getSubscription(id);
   const customerId =
     typeof subscription.customer === "string"
@@ -112,7 +111,6 @@ export async function sendSubscriptionNotice(
       (invoice.total <= 0 && invoice.amount_paid <= 0)
     )
       return { state: "skipped" };
-    // A fully discounted invoice is free; a positive total settled by credits is still paid.
     for await (const earlier of deps.listPaidInvoices(id, invoice.created)) {
       if (
         earlier.id !== invoice.id &&
@@ -182,7 +180,6 @@ function formatAmount(amount: number, currency: string) {
     currency,
     currencyDisplay: "code",
   });
-  // Stripe keeps ISK and UGX in hundredths despite their zero-decimal display.
   const digits = ["isk", "ugx"].includes(currency)
     ? 2
     : (formatter.resolvedOptions().maximumFractionDigits ?? 2);

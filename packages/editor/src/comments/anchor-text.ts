@@ -13,22 +13,12 @@ type Segment = {
 
 export type DocTextIndex = {
   text: string;
-  /** Text offset of a match start → ProseMirror position (skips separators forward). */
   posAt(index: number): number;
-  /** Exclusive text offset of a match end → ProseMirror position (skips separators backward). */
   endPosAt(index: number): number;
-  /** ProseMirror position → text offset. */
   indexAt(pos: number): number;
-  /** Whether the character at this text offset is a block separator (as opposed to a real newline inside a code block). */
   isSeparatorAt(index: number): boolean;
 };
 
-/**
- * Builds a text projection of the document equal to
- * `doc.textBetween(0, doc.content.size, ANCHOR_BLOCK_SEPARATOR, ANCHOR_LEAF_TEXT)`
- * together with an offset↔position mapping. Capture and resolution share this
- * one traversal so surfaces can never disagree on separator semantics.
- */
 export function buildDocTextIndex(doc: PMNode): DocTextIndex {
   const segments: Segment[] = [];
   let text = "";

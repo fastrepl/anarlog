@@ -31,11 +31,9 @@ lateral (
 create extension "supabase-dbdev";
 select dbdev.install('supabase-dbdev');
 
--- Drop and recreate the extension to ensure a clean installation
 drop extension if exists "supabase-dbdev";
 create extension "supabase-dbdev";
 
--- Install test helpers package
 select dbdev.install('basejump-supabase_test_helpers');
 create extension if not exists "basejump-supabase_test_helpers" version '0.0.6';
 

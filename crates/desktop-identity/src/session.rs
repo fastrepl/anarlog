@@ -1,9 +1,3 @@
-//! Where each platform keeps the sign-in session, and how: the plaintext `auth.json` on macOS,
-//! which the bundled CLI also reads; DPAPI-protected `auth.dpapi` on Windows; and Secret Service
-//! on Linux, keeping the plaintext file while Secret Service is unreadable and honoring the
-//! CLI's `auth.cli.json` fallback. The session is a supabase-js storage map whose session
-//! JSON sits under the key ending in [`SESSION_KEY_SUFFIX`].
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,14 +9,11 @@ pub type SessionMap = HashMap<String, String>;
 
 pub const SESSION_KEY_SUFFIX: &str = "-auth-token";
 
-/// The key shipping's supabase-js client stores the session under:
-/// `sb-<first label of the Supabase host>-auth-token`.
 pub fn storage_key(supabase_host: &str) -> String {
     let project = supabase_host.split('.').next().unwrap_or_default();
     format!("sb-{project}{SESSION_KEY_SUFFIX}")
 }
 
-/// The secure store holding the Linux session.
 pub trait Secrets: Send + Sync {
     fn read(&self, scope: &str, key: &str) -> Result<Option<String>, String>;
     fn write(&self, scope: &str, key: &str, value: &str) -> Result<(), String>;
@@ -47,7 +38,6 @@ where
     }
 }
 
-/// An encrypted session file: DPAPI on Windows.
 pub trait Vault: Send + Sync {
     fn load(&self, path: &Path) -> Result<SessionMap, String>;
     fn persist(&self, path: &Path, session: &SessionMap) -> Result<(), String>;
@@ -72,7 +62,6 @@ impl Vault for Dpapi {
     }
 }
 
-/// One channel's session storage. Calls block on the file system and credential store.
 pub struct SessionStore {
     backend: Backend,
 }
@@ -90,7 +79,6 @@ enum Backend {
 }
 
 impl SessionStore {
-    /// The backend the shipping app uses on this platform for the channel `identifier`.
     pub fn for_platform(paths: AuthPaths, identifier: &str) -> Self {
         #[cfg(target_os = "linux")]
         let store = Self::secret_service(paths, SecureStore::keyring(identifier));
@@ -127,8 +115,6 @@ impl SessionStore {
         }
     }
 
-    /// The stored session map; empty when there is none or it can't be read. Never clears a
-    /// session it could not read from a secure store.
     pub fn load(&self) -> SessionMap {
         match &self.backend {
             Backend::File(path) => read_file(path).unwrap_or_default(),
@@ -181,8 +167,6 @@ fn write_file(path: &Path, session: &SessionMap) -> Result<(), String> {
     anlg_storage::fs::atomic_write(path, &content).map_err(|error| error.to_string())
 }
 
-// A leftover auth.json is less harmful than refusing a session the secure store
-// already holds, so cleanup failures are reported rather than propagated.
 fn discard_plaintext(path: &Path) {
     if let Err(error) = crate::auth::remove_plaintext(path) {
         tracing::warn!(
@@ -197,10 +181,6 @@ fn load_secret_service(paths: &AuthPaths, secrets: &dyn Secrets) -> SessionMap {
     let auth_path = paths.resolve();
     let cli_fallback_path = cli_fallback_path(&auth_path);
 
-    // A locked or unavailable keyring must not abort startup, otherwise the app
-    // cannot start and the plaintext session can never be migrated. `Ok(None)` means
-    // there is no secret yet; `Err` only means it could not be read this time, which
-    // is a distinction the migration below depends on.
     let secure_read = secrets.read(LINUX_SECRET_SCOPE, LINUX_SECRET_KEY);
     let keyring_readable = secure_read.is_ok();
     let secure_data = match secure_read {
@@ -230,7 +210,6 @@ fn load_secret_service(paths: &AuthPaths, secrets: &dyn Secrets) -> SessionMap {
 
     if let Some(data) = secure_data {
         match serde_json::from_str::<SessionMap>(&data) {
-            // Only drop the plaintext copy once the secure payload is known to be usable.
             Ok(auth) => {
                 discard_plaintext(&auth_path);
                 return auth;
@@ -248,22 +227,16 @@ fn load_secret_service(paths: &AuthPaths, secrets: &dyn Secrets) -> SessionMap {
     let auth = match read_file(&auth_path) {
         Ok(auth) => auth,
         Err(error) => {
-            // Matches the keyring path: a corrupt or truncated auth.json costs the
-            // session, but must not stop the app from launching. Dropping it also
-            // breaks the loop where a half-removed file fails to parse every launch.
             tracing::warn!(%error, "ignoring_unreadable_plaintext_auth");
             discard_plaintext(&auth_path);
             return SessionMap::new();
         }
     };
 
-    // Writing now could clobber a secret that exists but could not be read, so an
-    // unreadable keyring keeps the plaintext copy and retries on a later launch.
     if !keyring_readable {
         return auth;
     }
 
-    // persist_secret_service drops the plaintext copy itself once the keyring owns it.
     if let Err(error) = persist_secret_service(paths, secrets, &auth) {
         tracing::warn!(%error, "failed_to_migrate_auth_to_secret_service");
     }
@@ -290,10 +263,6 @@ fn clear_secret_service(paths: &AuthPaths, secrets: &dyn Secrets) -> Result<(), 
     drop_secret_service_plaintext(paths)
 }
 
-// The keyring is authoritative once it has been written or cleared, so a plaintext
-// copy left behind by a failed migration must not outlive it and silently restore
-// the session on the next launch. Loading prefers the CLI's fallback to the keyring,
-// so a save or sign-out that leaves it behind fails.
 fn drop_secret_service_plaintext(paths: &AuthPaths) -> Result<(), String> {
     let path = paths.resolve();
     discard_plaintext(&path);
@@ -314,8 +283,6 @@ fn load_protected(paths: &AuthPaths, vault: &dyn Vault) -> SessionMap {
                 discard_protected_plaintext(paths);
                 auth
             }
-            // A plaintext copy may be the only readable one left. It may also be stale, so it
-            // isn't used; the next sign-in saves a protected session and drops it.
             Err(error) => {
                 tracing::warn!(%error, "ignoring_unreadable_windows_auth");
                 SessionMap::new()
@@ -411,8 +378,6 @@ mod tests {
         store.clear().unwrap();
     }
 
-    /// Stands in for Secret Service; reads fail while `unreadable` is set, as when an existing
-    /// item can't be decrypted this time.
     #[derive(Clone, Default)]
     struct Keyring {
         items: Arc<Mutex<BTreeMap<String, String>>>,
@@ -522,8 +487,6 @@ mod tests {
         assert!(store.load().is_empty());
     }
 
-    /// Loading prefers the CLI's fallback to the keyring, so a stale one that can't be truncated
-    /// must still go, or the next launch restores it.
     #[cfg(unix)]
     #[test]
     fn a_read_only_cli_fallback_never_outlives_a_save_or_sign_out() {
@@ -546,7 +509,6 @@ mod tests {
         assert!(store.load().is_empty());
     }
 
-    /// Stands in for DPAPI: a marked JSON file, failing writes while `refuse` is set.
     #[derive(Default)]
     struct FakeVault {
         refuse: bool,

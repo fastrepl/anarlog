@@ -109,14 +109,12 @@ fn tag_locale(name: Option<&str>) -> Locale {
 }
 
 pub(crate) struct Cache {
-    /// `None` once shutdown closed it.
     observer: Option<SqliteConnection>,
     version: i64,
     pages: VecDeque<(PageKey, LibraryPage)>,
     bytes: usize,
 }
 
-/// Search text and sort order of a cached page.
 type PageKey = (Arc<str>, bool);
 
 impl Cache {
@@ -134,7 +132,6 @@ impl Cache {
         })
     }
 
-    /// Shutdown closes the observer with the pool, so no connection outlives it.
     pub(crate) async fn close(&mut self) {
         if let Some(observer) = self.observer.take() {
             let _ = observer.close().await;
@@ -173,7 +170,6 @@ fn page_slice(page: &LibraryPage, offset: u32, limit: u32) -> LibraryPage {
 
 const EMPTY_PROSEMIRROR_DOC: &str = "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}";
 
-/// Whether a stored note body contains any visible text or non-empty media/embed nodes.
 pub fn has_note_body_content(body: &str, format: &str) -> bool {
     let trimmed = body.trim();
     if trimmed.is_empty() {
@@ -185,7 +181,6 @@ pub fn has_note_body_content(body: &str, format: &str) -> bool {
         }
         return match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(value) => prosemirror_value_has_content(&value),
-            // Keep corrupt or unknown JSON rather than hiding a potentially non-empty note.
             Err(_) => true,
         };
     }
@@ -246,10 +241,6 @@ fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
         .is_some_and(|children| children.iter().any(prosemirror_value_has_content))
 }
 
-/// Notes ordered like shipping's timeline: by the start of the calendar event they were created
-/// from (the live event, else the copy saved on the note), falling back to creation time.
-/// `+d.kind` keeps the note-body lookups on the session index; without planner statistics
-/// SQLite picks the kind index instead and reads every note for each session.
 fn library_sql(filter: &str, oldest: bool) -> String {
     let order = if oldest { "ASC" } else { "DESC" };
     format!(
@@ -342,7 +333,6 @@ impl LibraryRow {
     }
 }
 
-/// Reads `limit` rows (and whether more follow) with their tag lines.
 async fn read_rows(
     services: &Services,
     search: &str,
@@ -504,8 +494,6 @@ impl RuntimeHandle {
             services
                 .executor
                 .execute_transaction(vec![
-                    // Like shipping's `insert_session`: the note joins its note home and is
-                    // owned by the active library, or CloudSync never uploads it.
                     TransactionStatement {
                         sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id)
                               SELECT ?, ?, 'note',
@@ -540,8 +528,6 @@ impl RuntimeHandle {
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
-            // Only the title is compared: filing the note, a recording, or sync move `updated_at`
-            // without touching the title, and must not turn a title save into a conflict.
             services.executor.execute_transaction(vec![TransactionStatement {
                 sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
                 params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
@@ -558,7 +544,6 @@ impl RuntimeHandle {
             ));
         }
         self.submit(move |services| async move {
-            // Shipping decodes Markdown notes for editing and stores the edit as ProseMirror JSON.
             if !matches!(input.base.body_format.as_ref(), "prosemirror_json" | "markdown") {
                 return Err(ServiceError::Unsupported("Document format is read-only.".into()));
             }
@@ -567,9 +552,6 @@ impl RuntimeHandle {
                 return Err(ServiceError::Unsupported("Expected a ProseMirror doc root.".into()));
             }
             if input.base.is_unsaved() {
-                // Shipping's memo upsert, restricted so it can only create: a live memo that
-                // appeared meanwhile (or a document of another session with this id) is a
-                // conflict, never overwritten.
                 let row = services.executor.execute(
                     "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
                     vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
@@ -707,8 +689,6 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
 mod tests {
     use super::*;
 
-    /// Without planner statistics, SQLite read every note to find one session's note body,
-    /// which made the note list take seconds to load with a few thousand notes.
     #[tokio::test]
     async fn note_list_finds_each_note_body_through_its_session() {
         let dir = tempfile::tempdir().unwrap();

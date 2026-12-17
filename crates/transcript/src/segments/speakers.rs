@@ -33,11 +33,6 @@ pub(super) fn create_speaker_state(
         }
     }
 
-    // When every channel-level identity on a channel names the same human, an
-    // unindexed mic word captured while diarization was off can only be that
-    // voice: it would otherwise lose an explicit speaker assignment. Indexed
-    // words keep their own scope, and words outside an isolated interval are
-    // untouched, so voices from a shared-mic era are unaffected.
     let mut humans_by_channel: HashMap<ChannelProfile, HashSet<&str>> = HashMap::new();
     let mut indices_by_channel: HashMap<ChannelProfile, HashSet<i32>> = HashMap::new();
     for assignment in assignments {
@@ -202,8 +197,6 @@ fn apply_identity_rules(
         })
     {
         if let Some(human_id) = &state.isolated_mic_human {
-            // The mic verdict says only the local voice can be here, so the
-            // word is named even when scoped assignments name other humans.
             identity.human_id = Some(human_id.clone());
         } else if let Some((speaker_index, human_id)) =
             state.single_human_by_channel.get(&word.channel)

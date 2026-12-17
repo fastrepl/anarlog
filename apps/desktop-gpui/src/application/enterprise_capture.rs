@@ -1,6 +1,3 @@
-//! Shipping's `EnterpriseCaptureSync`: polls enterprise capture delivery every 15 seconds while
-//! signed in, then runs each delivered meeting's meeting-completed automations.
-
 use gpui::Context;
 
 use super::ApplicationView;
@@ -25,8 +22,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                             tracing::warn!(%error, "enterprise capture delivery failed");
                         }
                         for completion in delivery.completions {
-                            // Shipping also emits the local API's `meeting.completed` event,
-                            // which the native app has no server for yet.
                             let started = this.update(cx, |this, cx| {
                                 this.workspace.update(cx, |workspace, cx| {
                                     workspace.run_automations(
@@ -46,8 +41,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     }
                     Err(desktop_runtime::ServiceError::Closed) => break,
                     Err(desktop_runtime::ServiceError::Cancelled) => {
-                        // Sign-out cancels account-scoped requests without shutting down the
-                        // runtime; only stop polling once runtime shutdown has begun.
                         let stopping = this
                             .update(cx, |this, _| this.shutdown_begun())
                             .unwrap_or(true);

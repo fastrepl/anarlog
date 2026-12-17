@@ -8,13 +8,9 @@ const SIGNATURE_WIDTH: u32 = 64;
 const SIGNATURE_HEIGHT: u32 = 36;
 const MAX_CAPTURE_WIDTH: u32 = 1920;
 const JPEG_QUALITY: u8 = 80;
-// Going back to an earlier slide should not save it again.
 const MAX_REMEMBERED_FRAMES: usize = 200;
-// Mean per-channel difference (0..1) on the downscaled colour signature.
 const STABLE_FRAME_DISTANCE: f32 = 0.02;
 const NEW_CONTENT_DISTANCE: f32 = 0.06;
-// Same-template slides that only change text or swap a similarly bright
-// colour have a low mean difference, so also count strongly changed cells.
 const CHANGED_CELL_DIFFERENCE: u8 = 32;
 const NEW_CONTENT_CHANGED_CELLS: f32 = 0.04;
 
@@ -42,8 +38,6 @@ impl FrameSignature {
         total as f32 / (self.0.len() as f32 * 255.0)
     }
 
-    // Only the inner area counts, so meeting chrome along the window edges
-    // (auto-hiding toolbars, participant strips) does not look like a new slide.
     fn shows_new_content(&self, kept: &Self) -> bool {
         if self.0.len() != kept.0.len() || self.0.is_empty() {
             return true;
@@ -72,8 +66,6 @@ impl FrameSignature {
     }
 }
 
-/// Keeps a frame once it has held still for two samples (skips live video and
-/// slide transitions) and differs from every frame kept so far (a new slide).
 #[derive(Debug, Default)]
 pub struct ScreenShareSampler {
     previous: Option<FrameSignature>,
@@ -82,10 +74,6 @@ pub struct ScreenShareSampler {
 }
 
 impl ScreenShareSampler {
-    /// Picks the meeting whose remote share should be captured. Zoom drops most
-    /// of its accessibility tree (share label and Leave button included) while
-    /// its controls auto-hide, so a share stays followed until the meeting is
-    /// seen again without it or its window can no longer be captured.
     pub fn follow(
         &mut self,
         inspections: &[MeetingAccessibilityInspection],
@@ -129,8 +117,6 @@ impl ScreenShareSampler {
         keep
     }
 
-    /// Forget the in-progress sample but remember kept frames so a share
-    /// that pauses and resumes on the same slide is not captured twice.
     pub fn pause(&mut self) {
         self.previous = None;
     }

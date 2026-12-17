@@ -343,8 +343,6 @@ pub(super) fn report_stream_start_failure(
     report_start_failure(myself, failure.into(), context);
 }
 
-/// For failures that already carry user-facing copy, unlike the provider errors
-/// that `report_stream_start_failure` has to translate first.
 pub(super) fn report_start_failure(
     myself: &ActorRef<BatchMsg>,
     error: crate::Error,
