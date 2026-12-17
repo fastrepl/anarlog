@@ -120,7 +120,6 @@ pub enum Action {
     CopyRecoveryKey,
     ExportRecoveryKey,
     ReplaceDevice,
-    RenameDevice,
     RemoveDevice,
     PauseSync,
     ResumeSync,

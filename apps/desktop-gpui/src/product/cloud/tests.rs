@@ -6425,17 +6425,14 @@ async fn ensure_attachment_cleanup_keys_serializes_against_sign_out_and_never_ca
     {
         use super::calls::{CloudCalls, SyncCommand};
 
-        let _mock_rename = Mock::given(method("PATCH"))
-            .and(path("/sync/devices/fixture-device"))
+        let _mock_disconnect = Mock::given(method("DELETE"))
+            .and(path("/sync/devices/remote-device"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
             .expect(1)
             .mount_as_scoped(&server)
             .await;
         cloud
-            .sync(SyncCommand::RenameDevice {
-                fingerprint: "fixture-device".into(),
-                name: "Desk Mac".into(),
-            })
+            .sync(SyncCommand::RemoveDevice("remote-device".into()))
             .await
             .expect("sync controls must not be blocked by background cleanup grant fetch");
     }

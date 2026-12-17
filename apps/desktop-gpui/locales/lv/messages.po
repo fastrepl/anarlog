@@ -1862,10 +1862,6 @@ msgid "Device limit reached"
 msgstr ""
 
 #: src/settings/sync/index.tsx
-msgid "Device name"
-msgstr ""
-
-#: src/settings/sync/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Devices"
@@ -4077,14 +4073,6 @@ msgstr ""
 msgid "Remove photo"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Rename device"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Rename this device"
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Render canonical Markdown"
 msgstr ""
@@ -5219,10 +5207,6 @@ msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "This guest needs Team access"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "This name is synced to your other devices signed in to this account."
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx

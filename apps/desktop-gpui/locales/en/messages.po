@@ -2413,10 +2413,6 @@ msgid "Device limit reached"
 msgstr "Device limit reached"
 
 #: src/settings/sync/index.tsx
-msgid "Device name"
-msgstr "Device name"
-
-#: src/settings/sync/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Devices"
@@ -5254,17 +5250,9 @@ msgstr "Remove workspace logo"
 msgid "Rename"
 msgstr "Rename"
 
-#: src/settings/sync/index.tsx
-msgid "Rename device"
-msgstr "Rename device"
-
 #: src/sidebar/folder-materials.tsx
 msgid "Rename folder"
 msgstr "Rename folder"
-
-#: src/settings/sync/index.tsx
-msgid "Rename this device"
-msgstr "Rename this device"
 
 #: src/automations/starters.tsx
 msgid "Render canonical Markdown"
@@ -6722,10 +6710,6 @@ msgstr "This guest needs Team access"
 #: src/session/components/outer-header/index.tsx
 msgid "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
 msgstr "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
-
-#: src/settings/sync/index.tsx
-msgid "This name is synced to your other devices signed in to this account."
-msgstr "This name is synced to your other devices signed in to this account."
 
 #: src/calendar/components/event-chip.tsx
 msgid "This note"
