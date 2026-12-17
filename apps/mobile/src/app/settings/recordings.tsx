@@ -44,6 +44,7 @@ export default function RecordingStorageScreen() {
           icon="back"
           iconSize={22}
           onPress={() => router.back()}
+          variant="glass"
         />
         <Text style={styles.title}>Saved recordings</Text>
         <View style={styles.spacer} />

@@ -30,6 +30,7 @@ export function SessionTranscript({
     <FlatList
       ref={listRef}
       style={styles.list}
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.content}
       data={segments}
       keyExtractor={(item) => item.id}

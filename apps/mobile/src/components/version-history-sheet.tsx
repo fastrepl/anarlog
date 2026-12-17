@@ -96,6 +96,7 @@ function VersionHistory({
           accessibilityLabel="Close version history"
           icon="close"
           onPress={onClose}
+          variant="glass"
         />
       </View>
       {history.isLoading && <ActivityIndicator color={Colors.muted} />}

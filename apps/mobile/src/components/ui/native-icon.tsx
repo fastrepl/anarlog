@@ -1,7 +1,7 @@
 import { Host, Icon } from "@expo/ui";
 import { View, type ColorValue } from "react-native";
 
-const nativeIcons = {
+export const nativeIcons = {
   back: Icon.select({
     ios: "chevron.left",
     android: import("@expo/material-symbols/arrow_back.xml"),

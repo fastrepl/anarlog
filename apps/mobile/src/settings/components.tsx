@@ -43,6 +43,7 @@ export function SettingsPage({
           onPress={() =>
             router.canGoBack() ? router.back() : router.replace("/")
           }
+          variant="glass"
         />
         <Text style={styles.title}>{title}</Text>
         <View style={styles.spacer} />

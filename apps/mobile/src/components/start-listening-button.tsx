@@ -1,5 +1,7 @@
 import { Pressable, Text, View } from "react-native";
 
+import { useGlass } from "@/components/ui/glass";
+import { GlassStartListeningButton } from "@/components/ui/glass-controls";
 import {
   CornerCurve,
   LISTENING_CONTROL_HEIGHT,
@@ -12,6 +14,8 @@ import { createStyleHook } from "@/settings/theme-provider";
 
 export function StartListeningButton({ onPress }: { onPress: () => void }) {
   const styles = useStyles();
+  const glass = useGlass();
+  if (glass) return <GlassStartListeningButton onPress={onPress} />;
   return (
     <Pressable
       accessibilityRole="button"

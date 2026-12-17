@@ -1,11 +1,24 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
-import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
-import { Alert, Keyboard, Share, Text, TextInput, View } from "react-native";
+import { useIsFocused, useRouter } from "expo-router";
+import { useRef, useState, useSyncExternalStore } from "react";
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Share,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { endMobileCapture } from "@/audio/capture-lifecycle";
+import {
+  endMobileCapture,
+  getMobileCaptureActive,
+  subscribeMobileCapture,
+} from "@/audio/capture-lifecycle";
 import { useSessionRecorder } from "@/audio/use-session-recorder";
 import { useAuth } from "@/auth/context";
 import { FolderPickerSheet } from "@/components/folder-picker-sheet";
@@ -15,7 +28,6 @@ import { NoteConflictBanner } from "@/components/note-conflict-banner";
 import { SessionTranscript } from "@/components/session-transcript";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { IconButton } from "@/components/ui/icon-button";
-import { PillTabs } from "@/components/ui/pill-tabs";
 import { VersionHistorySheet } from "@/components/version-history-sheet";
 import { Spacing, Typography } from "@/constants/theme";
 import { useNoteAttachments } from "@/data/note-attachment-catalog";
@@ -36,6 +48,7 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { BodyEditor } from "./body-editor";
 import { NoteFiles } from "./note-files";
 import { NoteSummary } from "./note-summary";
+import { NoteTabs } from "./note-tabs";
 import {
   runRecordingConsentStart,
   type NoteAutoListenMode,
@@ -83,6 +96,12 @@ export function NoteScreen({
   const closeSheet = (name: typeof sheet) =>
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
+  const focused = useIsFocused();
+  const captureActive = useSyncExternalStore(
+    subscribeMobileCapture,
+    getMobileCaptureActive,
+    getMobileCaptureActive,
+  );
   const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
@@ -95,7 +114,6 @@ export function NoteScreen({
     hasTranscript: transcriptState.data === true,
     selection,
   });
-  const showMemos = current.type === "raw";
   const showEmptyNoteCta =
     !active &&
     !editorFocused &&
@@ -273,188 +291,222 @@ export function NoteScreen({
     setSheet("actions");
   };
 
+  const recordingBar = active && !keyboardVisible && (
+    <ListeningSheet
+      phase={recorder.phase}
+      failure={recorder.failure}
+      amplitude={recorder.amplitude}
+      durationMs={recorder.durationMs}
+      onStop={() => void handleStop()}
+      onRetry={() => void handleRetryRecording()}
+      onOpenSettings={() => void handleOpenSettings()}
+    />
+  );
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <IconButton
-          accessibilityLabel="Back"
-          icon="back"
-          iconSize={22}
-          onPress={() => void handleBack()}
-        />
-        {!isLoading && data ? (
-          <TextInput
-            key={`${data.id}:${restored?.titleToken ?? 0}`}
-            accessibilityLabel="Note title"
-            style={styles.title}
-            defaultValue={restored?.title ?? data.title}
-            placeholder="Untitled"
-            placeholderTextColor={Colors.muted}
-            returnKeyType="done"
-            onSubmitEditing={() => Keyboard.dismiss()}
-            onBlur={() => {
-              setEditorFocused(false);
-              void flush();
-            }}
-            onChangeText={(title) => onEdit({ title })}
-            onFocus={() => setEditorFocused(true)}
+    <KeyboardAvoidingView
+      style={styles.safeArea}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={
+          Platform.OS === "web" ||
+          (Platform.OS === "android" && tabs.length === 1)
+            ? undefined
+            : ["top", "left", "right"]
+        }
+      >
+        <View style={styles.header}>
+          <IconButton
+            accessibilityLabel="Back"
+            icon="back"
+            iconSize={22}
+            onPress={() => void handleBack()}
+            variant="glass"
           />
-        ) : (
-          <View style={styles.title} />
-        )}
-        <IconButton
-          accessibilityLabel="More actions"
-          disabled={!data}
-          icon="more"
-          iconSize={22}
-          onPress={handleMoreActions}
-          testID="note-actions"
-          tone="muted"
-        />
-      </View>
-
-      {!isLoading && data && (
-        <View key={data.id} style={styles.editor}>
-          {tabs.length > 1 && (
-            <View style={styles.tabs}>
-              <PillTabs
-                labels={tabs.map((tab) =>
-                  tab.type === "enhanced"
-                    ? "Summary"
-                    : tab.type === "raw"
-                      ? "Memos"
-                      : "Transcript",
-                )}
-                selectedIndex={selectedIndex}
-                onChange={(index) => {
-                  void flush();
-                  Keyboard.dismiss();
-                  setEditorFocused(false);
-                  const view = tabs[index];
-                  if (view) setSelection({ sessionId: id, active, view });
-                }}
-              />
-            </View>
+          {!isLoading && data ? (
+            <TextInput
+              key={`${data.id}:${restored?.titleToken ?? 0}`}
+              accessibilityLabel="Note title"
+              style={styles.title}
+              defaultValue={restored?.title ?? data.title}
+              placeholder="Untitled"
+              placeholderTextColor={Colors.muted}
+              returnKeyType="done"
+              onSubmitEditing={() => Keyboard.dismiss()}
+              onBlur={() => {
+                setEditorFocused(false);
+                void flush();
+              }}
+              onChangeText={(title) => onEdit({ title })}
+              onFocus={() => setEditorFocused(true)}
+            />
+          ) : (
+            <View style={styles.title} />
           )}
-          <NoteSummary
-            sessionId={id}
-            active={active}
-            localOnly={recorder.liveStatus === "local_only"}
-            skipAutoSummary={recorder.skipAutoSummary}
-            visible={current.type === "enhanced"}
-            summary={data.summary}
-            hasTranscript={transcriptState.data === true}
-            audio={audio}
-            onBeforeGenerate={() => flush(true)}
+          <IconButton
+            accessibilityLabel="More actions"
+            disabled={!data}
+            icon="more"
+            iconSize={22}
+            onPress={handleMoreActions}
+            testID="note-actions"
+            tone="muted"
+            variant="glass"
           />
-          {current.type === "transcript" && (
-            <SessionTranscript
-              sessionId={id}
-              live={
-                active
-                  ? {
-                      status: recorder.liveStatus,
-                      text: recorder.liveTranscript,
-                    }
-                  : undefined
-              }
-              recordingDetails={
-                !active && (
-                  <RecordingDetails
-                    sessionId={id}
-                    audio={audio}
-                    hasTranscript={transcriptState.data}
-                  />
-                )
-              }
-            />
-          )}
-          <View style={[styles.editor, !showMemos && styles.hidden]}>
-            <NoteFiles sessionId={id} attachments={noteAttachments} />
-            {data.document && !data.plainEditable && (
-              <View style={styles.readOnlyChip}>
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={12}
-                  color={Colors.muted}
-                />
-                <Text style={styles.readOnlyLabel}>
-                  Formatted note — edit the body on desktop
-                </Text>
-              </View>
-            )}
-            <NoteConflictBanner
-              sessionId={id}
-              onBeforeRestore={flush}
-              onRestored={handleRestored}
-            />
-            {!data.document ? (
-              <Text style={styles.readOnlyLabel}>
-                Waiting for note content to sync…
-              </Text>
-            ) : (
-              <BodyEditor
-                key={`${data.id}:${restored?.bodyToken ?? 0}`}
-                accessoryId={`note-editor-controls-${data.id}`}
-                bodyFormat={bodyDraft?.format ?? data.bodyFormat}
-                value={bodyDraft?.text ?? data.noteText}
-                editable={data.plainEditable}
-                onAttach={handleAttachFile}
-                onChangeText={(body, bodyFormat) =>
-                  onEdit({ body, bodyFormat })
-                }
-                onCommit={flush}
-                onFocusChange={setEditorFocused}
-              />
-            )}
-          </View>
         </View>
-      )}
 
-      {showEmptyNoteCta && (
-        <StartListeningButton onPress={handleStartListening} />
-      )}
+        {!isLoading && data ? (
+          <NoteTabs
+            key={data.id}
+            tabs={tabs}
+            selectedIndex={selectedIndex}
+            keyboardVisible={keyboardVisible}
+            playback={
+              current.type === "transcript" &&
+              focused &&
+              !active &&
+              !captureActive &&
+              audio.availableLocally &&
+              audio.file &&
+              audio.data?.localRelativePath
+                ? {
+                    sessionId: id,
+                    relativePath: audio.data.localRelativePath,
+                    uri: audio.file.uri,
+                    key: `${audio.file.uri}:${audio.data.createdAt}`,
+                  }
+                : null
+            }
+            footer={
+              recordingBar ||
+              (showEmptyNoteCta && (
+                <StartListeningButton onPress={handleStartListening} />
+              ))
+            }
+            onChange={(index) => {
+              void flush();
+              Keyboard.dismiss();
+              setEditorFocused(false);
+              const view = tabs[index];
+              if (view) setSelection({ sessionId: id, active, view });
+            }}
+          >
+            {{
+              enhanced: (
+                <NoteSummary
+                  sessionId={id}
+                  active={active}
+                  localOnly={recorder.liveStatus === "local_only"}
+                  skipAutoSummary={recorder.skipAutoSummary}
+                  visible={current.type === "enhanced"}
+                  summary={data.summary}
+                  hasTranscript={transcriptState.data === true}
+                  audio={audio}
+                  onBeforeGenerate={() => flush(true)}
+                />
+              ),
+              transcript: current.type === "transcript" && (
+                <SessionTranscript
+                  sessionId={id}
+                  live={
+                    active
+                      ? {
+                          status: recorder.liveStatus,
+                          text: recorder.liveTranscript,
+                        }
+                      : undefined
+                  }
+                  recordingDetails={
+                    !active && (
+                      <RecordingDetails
+                        sessionId={id}
+                        audio={audio}
+                        hasTranscript={transcriptState.data}
+                      />
+                    )
+                  }
+                />
+              ),
+              raw: (
+                <>
+                  <NoteFiles sessionId={id} attachments={noteAttachments} />
+                  {data.document && !data.plainEditable && (
+                    <View style={styles.readOnlyChip}>
+                      <Ionicons
+                        name="lock-closed-outline"
+                        size={12}
+                        color={Colors.muted}
+                      />
+                      <Text style={styles.readOnlyLabel}>
+                        Formatted note — edit the body on desktop
+                      </Text>
+                    </View>
+                  )}
+                  <NoteConflictBanner
+                    sessionId={id}
+                    onBeforeRestore={flush}
+                    onRestored={handleRestored}
+                  />
+                  {!data.document ? (
+                    <Text style={styles.readOnlyLabel}>
+                      Waiting for note content to sync…
+                    </Text>
+                  ) : (
+                    <BodyEditor
+                      key={`${data.id}:${restored?.bodyToken ?? 0}`}
+                      accessoryId={`note-editor-controls-${data.id}`}
+                      bodyFormat={bodyDraft?.format ?? data.bodyFormat}
+                      value={bodyDraft?.text ?? data.noteText}
+                      editable={data.plainEditable}
+                      onAttach={handleAttachFile}
+                      onChangeText={(body, bodyFormat) =>
+                        onEdit({ body, bodyFormat })
+                      }
+                      onCommit={flush}
+                      onFocusChange={setEditorFocused}
+                    />
+                  )}
+                </>
+              ),
+            }}
+          </NoteTabs>
+        ) : (
+          <SafeAreaView edges={["bottom"]} style={styles.loading}>
+            {recordingBar}
+          </SafeAreaView>
+        )}
 
-      <NoteActionsSheet
-        hasRecordingHistory={hasRecordingHistory}
-        listening={active}
-        onClose={() => closeSheet("actions")}
-        onDelete={() => void handleDelete()}
-        onExport={() => void handleExport()}
-        onSelectFolder={() => setSheet("folders")}
-        onImportRecording={audio.importRecording}
-        onStartListening={handleStartListening}
-        onStopListening={() => void handleStop()}
-        onVersionHistory={() => setSheet("versions")}
-        visible={sheet === "actions"}
-      />
-
-      <FolderPickerSheet
-        sessionId={id}
-        visible={sheet === "folders"}
-        onClose={() => closeSheet("folders")}
-      />
-
-      <VersionHistorySheet
-        sessionId={id}
-        visible={sheet === "versions"}
-        onBeforeRestore={flush}
-        onClose={() => closeSheet("versions")}
-        onRestored={handleRestored}
-      />
-
-      {active && !keyboardVisible && (
-        <ListeningSheet
-          phase={recorder.phase}
-          failure={recorder.failure}
-          amplitude={recorder.amplitude}
-          durationMs={recorder.durationMs}
-          onStop={() => void handleStop()}
-          onRetry={() => void handleRetryRecording()}
-          onOpenSettings={() => void handleOpenSettings()}
+        <NoteActionsSheet
+          hasRecordingHistory={hasRecordingHistory}
+          listening={active}
+          onClose={() => closeSheet("actions")}
+          onDelete={() => void handleDelete()}
+          onExport={() => void handleExport()}
+          onSelectFolder={() => setSheet("folders")}
+          onImportRecording={audio.importRecording}
+          onStartListening={handleStartListening}
+          onStopListening={() => void handleStop()}
+          onVersionHistory={() => setSheet("versions")}
+          visible={sheet === "actions"}
         />
-      )}
-    </SafeAreaView>
+
+        <FolderPickerSheet
+          sessionId={id}
+          visible={sheet === "folders"}
+          onClose={() => closeSheet("folders")}
+        />
+
+        <VersionHistorySheet
+          sessionId={id}
+          visible={sheet === "versions"}
+          onBeforeRestore={flush}
+          onClose={() => closeSheet("versions")}
+          onRestored={handleRestored}
+        />
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -470,8 +522,9 @@ const useStyles = createStyleHook((Colors) => ({
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
   },
-  editor: {
+  loading: {
     flex: 1,
+    justifyContent: "flex-end",
   },
   title: {
     flex: 1,
@@ -481,8 +534,6 @@ const useStyles = createStyleHook((Colors) => ({
     textAlign: "center",
     color: Colors.ink,
   },
-  tabs: { marginHorizontal: Spacing.md, marginVertical: Spacing.md },
-  hidden: { display: "none" },
   readOnlyChip: {
     flexDirection: "row",
     alignItems: "center",

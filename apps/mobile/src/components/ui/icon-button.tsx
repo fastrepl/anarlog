@@ -3,6 +3,8 @@ import { Pressable, StyleSheet } from "react-native";
 import { ControlSize, CornerCurve, Radius } from "@/constants/theme";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
+import { useGlass } from "./glass";
+import { GlassIconButton } from "./glass-controls";
 import { NativeIcon, type NativeIconName } from "./native-icon";
 
 export function IconButton({
@@ -22,16 +24,31 @@ export function IconButton({
   onPress: () => void;
   testID?: string;
   tone?: "default" | "muted" | "destructive";
-  variant?: "ghost" | "surface";
+  variant?: "ghost" | "surface" | "glass";
 }) {
   const styles = useStyles();
   const Colors = useColors();
+  const glass = useGlass();
   const color =
     tone === "destructive"
       ? Colors.destructive
       : tone === "muted"
         ? Colors.muted
         : Colors.ink;
+
+  if (variant === "glass" && glass) {
+    return (
+      <GlassIconButton
+        accessibilityLabel={accessibilityLabel}
+        color={color}
+        disabled={disabled}
+        icon={icon}
+        iconSize={iconSize}
+        onPress={onPress}
+        testID={testID}
+      />
+    );
+  }
 
   return (
     <Pressable
