@@ -194,6 +194,7 @@ pub struct NoteView {
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
     audio: Option<PathBuf>,
+    audio_task: Option<Task<()>>,
     batch: Option<Job>,
     menu_note_content: bool,
     transcript_events: Vec<Subscription>,
@@ -210,6 +211,7 @@ pub struct NoteView {
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
+    details_pending: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -830,6 +832,7 @@ impl NoteView {
             named_refresh: None,
             mode: SessionMode::Inactive,
             audio: None,
+            audio_task: None,
             batch: None,
             menu_note_content: false,
             transcript_events: Vec::new(),
@@ -846,6 +849,7 @@ impl NoteView {
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
+            details_pending: false,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -1338,16 +1342,15 @@ impl NoteView {
         else {
             return;
         };
-        let id = session.summary.id.clone();
-        let Ok(reply) = services.capture.audio_path(id.clone()) else {
+        let Ok(reply) = services.capture.audio_path(session.summary.id.clone()) else {
             return;
         };
-        cx.spawn(async move |this, cx| {
+        self.audio_task = Some(cx.spawn(async move |this, cx| {
             let path = reply.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                if this.current.as_ref().map(|session| &session.summary.id) != Some(&id)
-                    || this.audio == path
-                {
+                this.audio_task = None;
+                cx.notify();
+                if this.audio == path {
                     return;
                 }
                 this.audio = path;
@@ -1356,10 +1359,9 @@ impl NoteView {
                     let audio = this.audio.clone();
                     transcript.update(cx, |transcript, cx| transcript.set_audio(audio, cx));
                 }
-                cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     pub fn set_content(
@@ -1457,6 +1459,7 @@ impl NoteView {
         self.tab_menu = None;
         self.details = Details::default();
         self.details_task = None;
+        self.details_pending = false;
         self.view = None;
         self.summary_editors.clear();
         self.inline_title = false;
@@ -1464,6 +1467,7 @@ impl NoteView {
         self.transcript_events.clear();
         self.transcript_state = (false, false);
         self.audio = None;
+        self.audio_task = None;
         self.player = None;
         self.picker = None;
         self.versions.reset();
@@ -1697,6 +1701,7 @@ impl NoteView {
 
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
+        self.details_pending = true;
         let reply = self.runtime.watch_query(
             "SELECT s.folder_path, s.event_json,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
@@ -1729,6 +1734,7 @@ impl NoteView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
+                        this.details_pending = false;
                         this.message = format!("Note details unavailable: {error}");
                         cx.notify();
                     });
@@ -1750,6 +1756,7 @@ impl NoteView {
                         {
                             return;
                         }
+                        this.details_pending = false;
                         if let Some(error) = error {
                             this.message = format!("Note details unavailable: {error}");
                         } else if let Some(row) = rows.first() {
@@ -3555,7 +3562,12 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let current = self.current.as_ref()?;
-        if self.mode == SessionMode::Inactive && self.has_recording() {
+        if self.mode == SessionMode::Inactive
+            && (self.load_phase.is_opening()
+                || self.details_pending
+                || self.audio_task.is_some()
+                || self.has_recording())
+        {
             return None;
         }
         if crate::application::lock::note_access(&current.summary.id, cx)
@@ -4911,11 +4923,11 @@ mod tests {
         switch(cx, ChatEvent::OpenRightPanel);
         centered(cx, "chat-new-note");
         switch(cx, ChatEvent::Close);
-        let id = block_on(runtime.create_note("Weekly sync".into()).unwrap().receive())
-            .unwrap()
-            .summary
-            .id;
-        workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
+        let session =
+            block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        workspace.update(cx, |view, cx| {
+            view.open_session(session.summary.id.clone(), cx)
+        });
         settle(cx, |cx| cx.debug_bounds("record-note").is_some());
         let record = cx.debug_bounds("record-note").unwrap();
         let ask = cx.debug_bounds("chat-cta").unwrap();
@@ -4937,12 +4949,15 @@ mod tests {
         execute(
             &runtime,
             "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
-            vec![json!(id.0), json!(r#"[{"text":"Hello"}]"#)],
+            vec![json!(session.summary.id.0), json!(r#"[{"text":"Hello"}]"#)],
         );
+        note.update_in(cx, |note, window, cx| {
+            note.show(session, cx);
+            assert!(note.dock_record(window, cx).is_none());
+        });
         settle(cx, |cx| {
             note.read_with(cx, |note, _| note.details.has_transcript)
         });
-        note.update(cx, |note, _| note.audio = None);
         switch(cx, ChatEvent::OpenRightPanel);
         assert!(cx.debug_bounds("record-note").is_none());
         for mode in [SessionMode::Active, SessionMode::Finalizing] {
@@ -4979,9 +4994,7 @@ mod tests {
         });
         workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
         cx.simulate_resize(gpui::size(px(910.), px(600.)));
-        settle(cx, |cx| {
-            note.read_with(cx, |note, _| note.current.is_some())
-        });
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
         let start = format!(
             "{:?}",
             MeetingIntent::Start {
