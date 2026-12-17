@@ -51,6 +51,7 @@ enum Press {
 
 #[derive(Clone)]
 struct Countdown {
+    automatic: bool,
     duration: Duration,
     label: Rc<dyn Fn(u64) -> (String, &'static str)>,
     handler: TimeoutHandler,
@@ -168,6 +169,27 @@ impl Toast {
             label: label.text.into(),
             locale: Some(crate::i18n::resolve_display_locale(label.locale)),
             press: Press::Countdown(Countdown {
+                automatic: false,
+                duration,
+                label: Rc::new(counting),
+                handler: Rc::new(handler),
+            }),
+        });
+        self
+    }
+
+    pub(super) fn automatic_countdown(
+        mut self,
+        duration: Duration,
+        counting: impl Fn(u64) -> (String, &'static str) + 'static,
+        handler: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        self.duration = None;
+        self.action = Some(ToastAction {
+            label: SharedString::default(),
+            locale: None,
+            press: Press::Countdown(Countdown {
+                automatic: true,
                 duration,
                 label: Rc::new(counting),
                 handler: Rc::new(handler),
@@ -246,6 +268,10 @@ impl Item {
             Press::Countdown(countdown) => Some(countdown),
             Press::Run(_) => None,
         }
+    }
+
+    fn automatic(&self) -> bool {
+        self.countdown().is_some_and(|action| action.automatic)
     }
 }
 
@@ -346,6 +372,10 @@ impl Toasts {
     }
 
     fn run_timers(&mut self, now: Instant) {
+        let front = self.items.last().map(|item| item.toast.id.clone());
+        self.items.retain(|item| {
+            !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
+        });
         let held = self.hovered || self.hidden;
         let start = self.items.len().saturating_sub(VISIBLE);
         let front = self.items.len().saturating_sub(1);
@@ -466,7 +496,7 @@ impl Toasts {
                     .timer(Duration::from_millis(100))
                     .await;
                 let Ok((busy, timed_out)) = this.update(cx, |this, cx| {
-                    let timed_out = this.expire(Instant::now());
+                    let timed_out = this.expire(cx.background_executor().now());
                     cx.notify();
                     let busy = this.busy();
                     if !busy {
@@ -496,6 +526,16 @@ impl Toasts {
     }
 
     fn press_countdown(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(handler) = self.items.iter().find_map(|item| {
+            (item.toast.id == id && item.leaving.is_none() && item.counting.is_some())
+                .then(|| item.countdown().filter(|action| action.automatic))
+                .flatten()
+                .map(|action| action.handler.clone())
+        }) {
+            self.close(id.to_owned().into(), cx);
+            cx.defer(move |cx| handler(cx));
+            return true;
+        }
         let pressed = self.toggle_countdown(id, Instant::now());
         if pressed {
             self.watch(cx);
@@ -713,6 +753,9 @@ impl Toasts {
                     }
                 };
                 let button = button(format!("toast-action-{id}").into(), label, true, &colors)
+                    .when(item.automatic(), |button| {
+                        button.debug_selector(|| "record-countdown".into())
+                    })
                     .bg(fill(1.))
                     .hover(move |style| style.bg(fill(0.9)))
                     .when_some(locale, |button, locale| button.a11y_language(locale));
@@ -741,6 +784,9 @@ impl Toasts {
                         &colors,
                     )
                     .a11y_language(dismiss.locale)
+                    .when(item.automatic(), |button| {
+                        button.debug_selector(|| "cancel-countdown".into())
+                    })
                     .on_click(run(id.clone(), toast.on_dismiss.clone(), true)),
                 );
             }
@@ -873,7 +919,15 @@ impl Toasts {
 
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
+        if let Some(item) = self.items.last_mut()
+            && item.automatic()
+            && item.leaving.is_none()
+            && item.counting.is_none()
+        {
+            item.counting = Some(now);
+            self.watch(cx);
+        }
         let start = self.items.len().saturating_sub(VISIBLE);
         let count = self.items.len() - start;
         let stacked = count > 1 && !self.hovered;

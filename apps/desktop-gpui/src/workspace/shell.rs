@@ -834,6 +834,16 @@ impl WorkspaceView {
             .unwrap_or(Route::Home)
     }
 
+    pub(crate) fn visible_session(&self, cx: &App) -> Option<SessionId> {
+        let Route::Session(session) = self.current_route() else {
+            return None;
+        };
+        (self.pending.is_none()
+            && self.pending_create.is_none()
+            && self.note.read(cx).session_id() == Some(&session))
+        .then_some(session)
+    }
+
     pub fn open_native_route(&mut self, route: Route, cx: &mut Context<Self>) {
         self.navigate(Navigate::Open(route, false), cx);
     }

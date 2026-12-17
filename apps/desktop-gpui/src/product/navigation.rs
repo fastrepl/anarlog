@@ -157,6 +157,7 @@ pub const PAGES: &[Page] = &[
             "Stop recording when the meeting ends",
             "Stop when meeting ends",
             "Ask to record when a call starts",
+            "Record calls automatically in new notes",
             "Microphone detection",
             "Post a recording notice in the meeting chat",
             "Post recording disclosure in meeting chat",

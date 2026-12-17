@@ -15,6 +15,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "나중에"),
             ("Restart", "재시작"),
             ("Restarting in {0}s", "{0}초 후 재시작"),
+            ("Did you forget to record?", "녹음을 깜빡하셨나요?"),
+            ("Recording in {0}s", "{0}초 후 녹음 시작"),
+            (
+                "Record calls automatically in new notes",
+                "새 노트에서 통화 자동 녹음",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "다른 앱에서 마이크를 사용하면 5초 후 녹음이 시작됩니다. 그 전에 취소할 수 있습니다.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
@@ -184,6 +194,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "後で"),
             ("Restart", "再起動"),
             ("Restarting in {0}s", "{0}秒後に再起動"),
+            ("Did you forget to record?", "録音をお忘れですか？"),
+            ("Recording in {0}s", "{0}秒後に録音開始"),
+            (
+                "Record calls automatically in new notes",
+                "新しいノートで通話を自動録音",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "他のアプリがマイクを使用すると、5秒後に録音を開始します。開始前にキャンセルできます。",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
@@ -356,6 +376,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Más tarde"),
             ("Restart", "Reiniciar"),
             ("Restarting in {0}s", "Reiniciando en {0} s"),
+            ("Did you forget to record?", "¿Olvidaste grabar?"),
+            ("Recording in {0}s", "Grabación en {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Grabar llamadas automáticamente en notas nuevas",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Cuando otra aplicación usa el micrófono, tienes 5 segundos para cancelar antes de que empiece la grabación.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcripción no está configurada. Elige un proveedor en Ajustes.",
@@ -535,6 +565,19 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Restart", "Redémarrer"),
             ("Restarting in {0}s", "Redémarrage dans {0} s"),
             (
+                "Did you forget to record?",
+                "Vous avez oublié d’enregistrer ?",
+            ),
+            ("Recording in {0}s", "Enregistrement dans {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Enregistrer les appels automatiquement dans les nouvelles notes",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Lorsqu’une autre application utilise le micro, vous avez 5 secondes pour annuler avant le début de l’enregistrement.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
             ),
@@ -712,6 +755,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Später"),
             ("Restart", "Neu starten"),
             ("Restarting in {0}s", "Neustart in {0} s"),
+            ("Did you forget to record?", "Aufnahme vergessen?"),
+            ("Recording in {0}s", "Aufnahme in {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Anrufe in neuen Notizen automatisch aufnehmen",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Wenn eine andere App das Mikrofon verwendet, hast du 5 Sekunden Zeit, um die Aufnahme vor dem Start abzubrechen.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
@@ -884,6 +937,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "稍后"),
             ("Restart", "重启"),
             ("Restarting in {0}s", "{0} 秒后重启"),
+            ("Did you forget to record?", "忘记录音了吗？"),
+            ("Recording in {0}s", "{0} 秒后开始录音"),
+            (
+                "Record calls automatically in new notes",
+                "在新笔记中自动录制通话",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "当其他应用使用麦克风时，你有 5 秒钟的时间在录音开始前取消。",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "尚未设置转录。请在设置中选择提供商。",
@@ -1047,6 +1110,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Mais tarde"),
             ("Restart", "Reiniciar"),
             ("Restarting in {0}s", "Reiniciando em {0} s"),
+            ("Did you forget to record?", "Esqueceu de gravar?"),
+            ("Recording in {0}s", "Gravação em {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Gravar chamadas automaticamente em novas notas",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Quando outro aplicativo usa o microfone, você tem 5 segundos para cancelar antes do início da gravação.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "A transcrição não está configurada. Escolha um provedor em Configurações.",
@@ -1222,6 +1295,19 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Più tardi"),
             ("Restart", "Riavvia"),
             ("Restarting in {0}s", "Riavvio tra {0} s"),
+            (
+                "Did you forget to record?",
+                "Hai dimenticato di registrare?",
+            ),
+            ("Recording in {0}s", "Registrazione tra {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Registra automaticamente le chiamate nelle nuove note",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Quando un’altra app usa il microfono, hai 5 secondi per annullare prima che inizi la registrazione.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
@@ -1400,6 +1486,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Позже"),
             ("Restart", "Перезапустить"),
             ("Restarting in {0}s", "Перезапуск через {0} с"),
+            ("Did you forget to record?", "Забыли включить запись?"),
+            ("Recording in {0}s", "Запись через {0} с"),
+            (
+                "Record calls automatically in new notes",
+                "Автоматически записывать звонки в новых заметках",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Когда другое приложение использует микрофон, у вас есть 5 секунд, чтобы отменить запись до её начала.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Расшифровка не настроена. Выберите провайдера в настройках.",
@@ -1572,6 +1668,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "لاحقًا"),
             ("Restart", "إعادة التشغيل"),
             ("Restarting in {0}s", "إعادة التشغيل خلال {0} ث"),
+            ("Did you forget to record?", "هل نسيت بدء التسجيل؟"),
+            ("Recording in {0}s", "يبدأ التسجيل خلال {0} ث"),
+            (
+                "Record calls automatically in new notes",
+                "تسجيل المكالمات تلقائيًا في الملاحظات الجديدة",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "عندما يستخدم تطبيق آخر الميكروفون، لديك 5 ثوانٍ للإلغاء قبل بدء التسجيل.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
@@ -1738,6 +1844,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Later"),
             ("Restart", "Herstarten"),
             ("Restarting in {0}s", "Herstarten over {0} s"),
+            ("Did you forget to record?", "Vergeten op te nemen?"),
+            ("Recording in {0}s", "Opname over {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Gesprekken automatisch opnemen in nieuwe notities",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Wanneer een andere app de microfoon gebruikt, heb je 5 seconden om te annuleren voordat de opname begint.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
@@ -1910,6 +2026,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Później"),
             ("Restart", "Uruchom ponownie"),
             ("Restarting in {0}s", "Ponowne uruchomienie za {0} s"),
+            ("Did you forget to record?", "Nie włączono nagrywania?"),
+            ("Recording in {0}s", "Nagrywanie za {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Automatycznie nagrywaj rozmowy w nowych notatkach",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Gdy inna aplikacja używa mikrofonu, masz 5 sekund na anulowanie nagrywania przed jego rozpoczęciem.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
@@ -2086,6 +2212,19 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Restart", "Yeniden başlat"),
             ("Restarting in {0}s", "{0} sn içinde yeniden başlatılıyor"),
             (
+                "Did you forget to record?",
+                "Kaydı başlatmayı unuttunuz mu?",
+            ),
+            ("Recording in {0}s", "Kayıt {0} sn sonra"),
+            (
+                "Record calls automatically in new notes",
+                "Yeni notlarda aramaları otomatik kaydet",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Başka bir uygulama mikrofonu kullandığında kayıt başlamadan önce iptal etmek için 5 saniyeniz olur.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
             ),
@@ -2260,6 +2399,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Để sau"),
             ("Restart", "Khởi động lại"),
             ("Restarting in {0}s", "Khởi động lại sau {0} giây"),
+            ("Did you forget to record?", "Bạn quên ghi âm?"),
+            ("Recording in {0}s", "Ghi âm sau {0} giây"),
+            (
+                "Record calls automatically in new notes",
+                "Tự động ghi âm cuộc gọi trong ghi chú mới",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Khi ứng dụng khác dùng micrô, bạn có 5 giây để hủy trước khi bắt đầu ghi âm.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
@@ -2438,6 +2587,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Senare"),
             ("Restart", "Starta om"),
             ("Restarting in {0}s", "Omstart om {0} s"),
+            ("Did you forget to record?", "Glömde du att spela in?"),
+            ("Recording in {0}s", "Inspelning om {0} s"),
+            (
+                "Record calls automatically in new notes",
+                "Spela in samtal automatiskt i nya anteckningar",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "När en annan app använder mikrofonen har du 5 sekunder på dig att avbryta innan inspelningen börjar.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
@@ -2613,6 +2772,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Пізніше"),
             ("Restart", "Перезапустити"),
             ("Restarting in {0}s", "Перезапуск через {0} с"),
+            ("Did you forget to record?", "Забули ввімкнути запис?"),
+            ("Recording in {0}s", "Запис через {0} с"),
+            (
+                "Record calls automatically in new notes",
+                "Автоматично записувати дзвінки в нових нотатках",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Коли інша програма використовує мікрофон, у вас є 5 секунд, щоб скасувати запис до його початку.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
@@ -2779,6 +2948,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "Nanti"),
             ("Restart", "Mulai ulang"),
             ("Restarting in {0}s", "Memulai ulang dalam {0} dtk"),
+            ("Did you forget to record?", "Lupa merekam?"),
+            ("Recording in {0}s", "Rekam dalam {0} dtk"),
+            (
+                "Record calls automatically in new notes",
+                "Rekam panggilan otomatis di catatan baru",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "Saat aplikasi lain menggunakan mikrofon, Anda punya 5 detik untuk membatalkan sebelum perekaman dimulai.",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
@@ -2945,6 +3124,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "ภายหลัง"),
             ("Restart", "รีสตาร์ท"),
             ("Restarting in {0}s", "รีสตาร์ทใน {0} วินาที"),
+            ("Did you forget to record?", "ลืมบันทึกเสียงหรือเปล่า"),
+            ("Recording in {0}s", "เริ่มบันทึกใน {0} วินาที"),
+            (
+                "Record calls automatically in new notes",
+                "บันทึกเสียงการโทรอัตโนมัติในโน้ตใหม่",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "เมื่อแอปอื่นใช้ไมโครโฟน คุณมีเวลา 5 วินาทีในการยกเลิกก่อนเริ่มบันทึกเสียง",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
@@ -3114,6 +3303,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Later", "बाद में"),
             ("Restart", "पुनः आरंभ करें"),
             ("Restarting in {0}s", "{0} सेकंड में पुनः आरंभ"),
+            ("Did you forget to record?", "क्या आप रिकॉर्ड करना भूल गए?"),
+            ("Recording in {0}s", "{0} सेकंड में रिकॉर्डिंग"),
+            (
+                "Record calls automatically in new notes",
+                "नए नोट में कॉल अपने आप रिकॉर्ड करें",
+            ),
+            (
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                "जब कोई दूसरा ऐप माइक्रोफ़ोन का इस्तेमाल करता है, तो रिकॉर्डिंग शुरू होने से पहले आपके पास रद्द करने के लिए 5 सेकंड होते हैं।",
+            ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",

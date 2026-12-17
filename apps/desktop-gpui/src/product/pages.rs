@@ -1663,6 +1663,19 @@ impl PreferencesView {
                             cx,
                         ))
                     })
+                    .child(self.switch_row(
+                        "auto_start_open_note",
+                        i18n::t_resolved("Record calls automatically in new notes", cx),
+                        Some(i18n::t(
+                            "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                            cx,
+                        )),
+                        self.flag("auto_start_open_note")
+                            || (detect && notify && self.flag("notification_recording")
+                                && self.flag("auto_start_scheduled_meetings")),
+                        &colors,
+                        cx,
+                    ))
                     .when(!windows, |view| {
                         view.child(self.switch_row(
                             "consent_auto_send_chat",

@@ -333,6 +333,14 @@
     ],
     "default": true
   },
+  "auto_start_open_note": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "auto_start_open_note"
+    ],
+    "default": false
+  },
   "notification_summary_complete": {
     "type": "boolean",
     "path": [
