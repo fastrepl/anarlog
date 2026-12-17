@@ -3005,6 +3005,27 @@ test("Venice model discovery excludes offline and non-text entries", () => {
   );
 });
 
+test("Scaleway offers Whisper for transcription and only chat models for summaries", async () => {
+  const { isListableRemoteSttProvider, parseSttProviderModels } =
+    await import("./provider-models.ts");
+  const models = {
+    data: [
+      { id: "whisper-large-v3" },
+      { id: "bge-multilingual-gemma2" },
+      { id: "lightonocr-3-0.8b" },
+      { id: "vision-preview", mode: "image_generation" },
+      { id: "llama-3.3-70b-instruct" },
+    ],
+  };
+  assert.equal(isListableRemoteSttProvider("scaleway"), true);
+  assert.deepEqual(parseSttProviderModels("scaleway", models), [
+    "whisper-large-v3",
+  ]);
+  assert.deepEqual(parseProviderModels("scaleway", models), [
+    "llama-3.3-70b-instruct",
+  ]);
+});
+
 test("Vertex AI, Cloudflare Workers AI, and remote STT model discovery support live endpoints", async () => {
   const { isListableRemoteSttProvider, parseSttProviderModels } =
     await import("./provider-models.ts");

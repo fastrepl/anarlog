@@ -426,6 +426,13 @@ function ProviderFields({
   if (!open) return null;
   return (
     <Column spacing={Spacing.md} style={{ paddingBottom: Spacing.sm }}>
+      {config.provider === "scaleway" && (
+        <Text variant="detail">
+          {kind === "stt"
+            ? "Anarlog uses your key to list models at api.scaleway.ai. After recording, Scaleway receives audio, language and dictionary terms."
+            : "Anarlog uses your key to list models at api.scaleway.ai. For summaries and titles, Scaleway receives notes, transcripts and speaker names."}
+        </Text>
+      )}
       {config.provider === "kimi_code" && (
         <Column spacing={Spacing.sm}>
           <Text variant="detail">

@@ -5,8 +5,8 @@ use owhisper_client::{
     AzureSpeechAdapter, BatchSttAdapter, CartesiaAdapter, CohereAdapter, DeepgramAdapter,
     ElevenLabsAdapter, FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter,
     GoogleGenerativeAiAdapter, GroqAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter,
-    PyannoteAdapter, RevAiAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter,
-    SpeechmaticsAdapter, TogetherAdapter, XaiAdapter, ZaiAdapter,
+    PyannoteAdapter, RevAiAdapter, ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter,
+    SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter, XaiAdapter, ZaiAdapter,
 };
 use owhisper_interface::{ListenParams, batch::Response};
 use reqwest_middleware::ClientWithMiddleware;
@@ -185,6 +185,7 @@ async fn dispatch(
         OpenRouter => OpenRouterAdapter,
         Pyannote => PyannoteAdapter,
         RevAi => RevAiAdapter,
+        Scaleway => ScalewayAdapter,
         SiliconFlow => SiliconFlowAdapter,
         SmallestAI => SmallestAIAdapter,
         Soniox => SonioxAdapter,
@@ -274,6 +275,7 @@ mod tests {
             "openrouter",
             "pyannote",
             "revai",
+            "scaleway",
             "siliconflow",
             "smallestai",
             "soniox",
