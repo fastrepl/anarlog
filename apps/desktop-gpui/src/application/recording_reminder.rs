@@ -23,6 +23,7 @@ use crate::{
         model::failure,
         retention,
     },
+    platform::context_menu::NativeMenu,
     product::settings,
 };
 
@@ -224,7 +225,8 @@ impl ApplicationView {
     }
 
     fn reminder_valid(&self, target: &Target, cx: &App) -> bool {
-        self.visible_note(cx).as_ref() == Some(&target.session)
+        !NativeMenu::active(cx)
+            && self.visible_note(cx).as_ref() == Some(&target.session)
             && !self.recording_reminder.suppressed.contains(&target.session)
             && self
                 .automation
@@ -296,7 +298,8 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) {
         let automation = self.automation.read(cx);
-        if lock::is_gated(cx)
+        if NativeMenu::active(cx)
+            || lock::is_gated(cx)
             || startup::is_active(cx)
             || self
                 .product

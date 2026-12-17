@@ -344,6 +344,9 @@ impl ApplicationView {
             }),
             cx.observe(&automation, |this, _, cx| this.sync_recording_reminder(cx)),
             cx.observe_global::<lock::AppLock>(|this, cx| this.sync_recording_reminder(cx)),
+            cx.observe_global::<crate::platform::context_menu::NativeMenu>(|this, cx| {
+                this.cancel_recording_reminder(cx)
+            }),
             cx.observe_window_visibility(window, |this, visibility, _, cx| {
                 if !visibility.is_visible() {
                     this.cancel_recording_reminder(cx);
@@ -4352,6 +4355,28 @@ mod attachment_pause_tests {
             assert!(visual.debug_bounds("record-countdown").is_none());
             cx.executor().advance_clock(Duration::from_secs(6));
             assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn native_menus_disarm_the_gauge_and_block_new_countdowns(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            let menu = cx.update(crate::platform::context_menu::NativeMenu::begin);
+            cx.run_until_parked();
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            platform.send(Signal::MicStopped(vec![mic]));
+            let mic = detect(&platform, "meet", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            assert!(platform.shown.lock().unwrap().is_empty());
+            drop(menu);
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "teams", cx);
+            gauge(&mut visual);
             block_on(app.runtime.shutdown()).unwrap();
         }
 

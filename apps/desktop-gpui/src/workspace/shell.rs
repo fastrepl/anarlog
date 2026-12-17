@@ -1221,7 +1221,9 @@ impl WorkspaceView {
         }
         if let Route::Session(id) = &route {
             self.pending = Some(intent);
-            cx.notify();
+            if matches!(self.current_route(), Route::Session(_)) {
+                cx.notify();
+            }
             self.note.update(cx, |note, cx| note.open(id.clone(), cx));
         } else {
             self.pending = None;
