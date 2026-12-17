@@ -676,7 +676,9 @@ mod tests {
     fn permissions_continue_only_when_every_grant_is_authorized() {
         use Access::*;
         assert!(permissions_complete(Authorized, Authorized, Authorized));
+        assert!(!permissions_complete(Denied, Authorized, Authorized));
         assert!(!permissions_complete(Authorized, Denied, Authorized));
+        assert!(!permissions_complete(Authorized, Authorized, Denied));
         assert!(!permissions_complete(
             Authorized,
             Authorized,

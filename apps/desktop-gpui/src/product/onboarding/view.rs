@@ -291,13 +291,6 @@ impl OnboardingView {
         }
     }
 
-    fn can_skip_accessibility(&self) -> bool {
-        self.current == Step::Permissions
-            && self.state.microphone == Access::Authorized
-            && self.state.system_audio == Access::Authorized
-            && self.state.accessibility != Access::Authorized
-    }
-
     fn skip(&mut self, on_device: bool, cx: &mut Context<Self>) {
         if self.live {
             if self.current == Step::Login {

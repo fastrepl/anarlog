@@ -10,7 +10,7 @@ use gpui::{Role, px, size};
 
 use super::*;
 use crate::{
-    platform::permissions::NOT_REQUESTED,
+    platform::permissions::{ACCESSIBILITY_PANE, NOT_REQUESTED, accessibility_pane},
     product::{
         local::PERMISSION_ALLOWED,
         services::{Panel, Row},
@@ -94,6 +94,26 @@ impl ProductServices for Permissions {
 }
 
 #[test]
+fn meeting_activity_retries_name_the_running_macos_privacy_pane() {
+    for (version, pane) in [
+        ("26.4", "Accessibility"),
+        ("27.2.1", "Device Control and Data Access"),
+        ("27.3", "System & App Protection Override"),
+    ] {
+        assert_eq!(
+            sections::settings_label(accessibility_pane(version), "en").0,
+            format!("Open {pane} in System Settings")
+        );
+    }
+}
+
+#[test]
+fn settings_retry_keeps_the_pane_in_the_fallback_language() {
+    let (label, locale) = sections::settings_label("Microphone", "es");
+    assert!(label.contains(crate::i18n::t_static(locale, "Microphone")));
+}
+
+#[test]
 fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -153,16 +173,26 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
         .insert(Permission::Microphone);
     allow.send(()).unwrap();
     window.platform.dispatcher.run_until_parked();
-    window.draw_tree().find(Role::Button, skip);
-    let accessibility = "Allow Accessibility to read meeting controls and visible chat (optional)";
+    let audio_only = window.draw_tree();
+    audio_only.find(Role::Heading, "Start with permissions");
+    assert!(audio_only.try_find(Role::Button, skip).is_none());
+    let accessibility = "Help Anarlog read meeting activity";
     services.busy.store(true, Ordering::Relaxed);
     press(accessibility);
     assert!(opened.try_recv().is_err());
     services.busy.store(false, Ordering::Relaxed);
+    poll();
     press(accessibility);
     assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
-    press(accessibility);
+    let retry = format!("Open {} in System Settings", *ACCESSIBILITY_PANE);
+    press(&retry);
     assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
+    assert!(
+        window
+            .draw_tree()
+            .try_find(Role::Heading, "Create account")
+            .is_none()
+    );
     services.busy.store(true, Ordering::Relaxed);
     poll();
     services.busy.store(false, Ordering::Relaxed);

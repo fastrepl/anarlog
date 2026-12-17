@@ -52,6 +52,10 @@ fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
 }
 
+pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
+    i18n::tf_resolved_for(locale, "Open {pane} in System Settings", &[("pane", pane)])
+}
+
 fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
     icon("product/LoaderCircleIcon.svg", size, color).with_animation(
         id,
@@ -372,6 +376,7 @@ impl OnboardingView {
 
     fn permissions(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let block = |permission: Permission,
+                     pane: &'static str,
                      enabled: &'static str,
                      enable: &'static str,
                      path: &'static str,
@@ -383,27 +388,19 @@ impl OnboardingView {
             };
             let authorized = access == Access::Authorized;
             let pending = self.state.pending == Some(permission);
-            let label = i18n::t_resolved(
-                match (access, permission) {
-                    (Access::Authorized, _) => enabled,
-                    (Access::Denied, Permission::Microphone) => {
-                        "Open Microphone in System Settings"
-                    }
-                    (Access::Denied, Permission::SystemAudio) => {
-                        "Open System Audio in System Settings"
-                    }
-                    _ => enable,
-                },
-                cx,
-            );
+            let (label, locale) = if access == Access::Denied {
+                settings_label(pane, i18n::current_locale(cx))
+            } else {
+                i18n::tf_resolved(if authorized { enabled } else { enable }, &[], cx)
+            };
             let primary = colors.primary;
             div()
                 .id(SharedString::from(format!(
                     "onboarding-permission-{}",
                     permission.id()
                 )))
-                .a11y_button(label.text)
-                .a11y_disabled_language(authorized || self.state.pending.is_some(), label.locale)
+                .a11y_button(label.clone())
+                .a11y_disabled_language(authorized || self.state.pending.is_some(), locale)
                 .group("permission")
                 .w_full()
                 .min_w_0()
@@ -458,7 +455,7 @@ impl OnboardingView {
                         } else {
                             colors.primary_foreground
                         })
-                        .child(label.text),
+                        .child(label),
                 )
                 .when(!authorized, |block| {
                     block.child(
@@ -477,6 +474,7 @@ impl OnboardingView {
             .gap_2()
             .child(block(
                 Permission::Microphone,
+                "Microphone",
                 "Anarlog can hear your voice",
                 "Help Anarlog listen to you",
                 "product/Mic01Icon.svg",
@@ -484,6 +482,7 @@ impl OnboardingView {
             ))
             .child(block(
                 Permission::SystemAudio,
+                "System Audio",
                 "Anarlog can hear others",
                 "Help Anarlog listen to others",
                 "product/VolumeHighIcon.svg",
@@ -491,35 +490,12 @@ impl OnboardingView {
             ))
             .child(block(
                 Permission::Accessibility,
+                &ACCESSIBILITY_PANE,
                 "Anarlog can read meeting details",
-                "Allow Accessibility to read meeting controls and visible chat (optional)",
+                "Help Anarlog read meeting activity",
                 "product/Cursor01Icon.svg",
                 cx,
             ))
-            .when(self.state.accessibility != Access::Authorized, |column| {
-                column.child(
-                    text(13., 18.).text_color(colors.foreground).child(i18n::tf(
-                        "Enable Anarlog in System Settings → Privacy & Security → {pane}. If it’s not listed, use + to add it.",
-                        &[("pane", i18n::t(&ACCESSIBILITY_PANE, cx))],
-                        cx,
-                    )),
-                )
-            })
-            .when(self.can_skip_accessibility(), |column| {
-                let label = i18n::t_resolved("Continue without Accessibility", cx);
-                column.child(div().flex().justify_end().pt_2().child(
-                    secondary_button("onboarding-skip-accessibility", colors)
-                        .text_color(colors.foreground)
-                        .a11y_button(label.text)
-                        .a11y_language(label.locale)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            if this.can_skip_accessibility() {
-                                this.skip(false, cx);
-                            }
-                        }))
-                        .child(label.text),
-                ))
-            })
             .into_any_element()
     }
 
@@ -1499,10 +1475,14 @@ impl Render for OnboardingView {
         let colors = theme(window);
         let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
-        let permissions_description = i18n::t(
-            "Anarlog needs access to your microphone and system audio to record and transcribe your meetings",
-            cx,
-        );
+        let permissions_description = (self.current == Step::Permissions).then(|| {
+            i18n::tf(
+                "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
+                &[("pane", *ACCESSIBILITY_PANE)],
+                cx,
+            )
+            .into_any_element()
+        });
         let login_description = i18n::t(
             "New accounts start with a free Pro trial for transcripts and summaries.",
             cx,
@@ -1521,12 +1501,8 @@ impl Render for OnboardingView {
                 Step::Permissions,
                 Heading {
                     title: "Start with permissions",
-                    completed: if self.state.accessibility == Access::Authorized {
-                        "Permissions granted"
-                    } else {
-                        "Audio permissions granted"
-                    },
-                    description: Some(permissions_description.into_any_element()),
+                    completed: "Permissions granted",
+                    description: permissions_description,
                     skippable: false,
                 },
                 &colors,
