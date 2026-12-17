@@ -1,6 +1,6 @@
 mod analytics;
 mod device;
-mod hang;
+pub mod hang;
 mod reason;
 mod schema;
 mod sentry;
