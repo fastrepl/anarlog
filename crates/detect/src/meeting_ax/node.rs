@@ -164,10 +164,30 @@ pub(super) fn is_platform_active_call_control(platform: &MeetingPlatform, node: 
     })
 }
 
-pub(super) fn nodes_show_remote_screen_share(nodes: &[AxNode]) -> bool {
+pub(super) fn nodes_show_remote_screen_share(platform: &MeetingPlatform, nodes: &[AxNode]) -> bool {
     nodes
         .iter()
         .any(|node| node_labels(node).any(label_indicates_remote_screen_share))
+        || (*platform == MeetingPlatform::MicrosoftTeams && teams_has_remote_share_stage(nodes))
+}
+
+fn teams_has_remote_share_stage(nodes: &[AxNode]) -> bool {
+    nodes.iter().any(|stage| {
+        stage.role.as_deref() == Some("AXMenuItem")
+            && node_labels(stage).any(|label| {
+                let label = label.trim().to_ascii_lowercase();
+                let label = label.strip_suffix(", selected").unwrap_or(&label);
+                label
+                    .strip_prefix("content shared by ")
+                    .is_some_and(|name| !matches!(name.trim(), "" | "you" | "me"))
+            })
+            && nodes.iter().any(|group| {
+                group.role.as_deref() == Some("AXGroup")
+                    && super::path_is_ancestor(&group.tree_path, &stage.tree_path)
+                    && node_labels(group)
+                        .any(|label| label.trim().eq_ignore_ascii_case("shared content view"))
+            })
+    })
 }
 
 pub(super) fn label_indicates_remote_screen_share(label: &str) -> bool {

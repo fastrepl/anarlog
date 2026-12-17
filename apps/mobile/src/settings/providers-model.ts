@@ -188,6 +188,12 @@ export const TRANSCRIPTION_PROVIDERS = [
     model: "transcribe-2-pro",
   },
   {
+    id: "scaleway",
+    name: "Scaleway",
+    baseUrl: "https://api.scaleway.ai/v1",
+    model: "whisper-large-v3",
+  },
+  {
     id: "meta",
     name: "Meta Muse",
     baseUrl: "https://api.meta.ai/v1",
@@ -398,6 +404,12 @@ export const SUMMARY_PROVIDERS = [
     id: "cerebras",
     name: "Cerebras",
     baseUrl: "https://api.cerebras.ai/v1",
+    model: "",
+  },
+  {
+    id: "scaleway",
+    name: "Scaleway",
+    baseUrl: "https://api.scaleway.ai/v1",
     model: "",
   },
   {

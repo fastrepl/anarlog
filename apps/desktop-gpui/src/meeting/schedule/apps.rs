@@ -337,11 +337,7 @@ impl MeetingApps for DetectMeetingApps {
                 sampler.pause();
                 return Ok(ScreenShare::default());
             };
-            let image = anlg_detect::capture_meeting_window(
-                inspection.pid,
-                inspection.window_title.as_deref(),
-            )
-            .inspect_err(|_| {
+            let image = anlg_detect::capture_meeting_window(&inspection).inspect_err(|_| {
                 sampler.unfollow();
                 sampler.pause();
             })?;

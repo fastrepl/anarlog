@@ -1489,6 +1489,58 @@ async fn stereo_recording_is_uploaded_one_channel_at_a_time() {
 }
 
 #[tokio::test]
+async fn channel_split_skips_a_digitally_silent_channel() {
+    use super::super::{BatchProvider, test_fixtures};
+
+    let upload_key = "channel-split-skips-silent-channel";
+    for (mic, system, uploads, expected) in [
+        (0.0, -0.5, 1, &["", "system"][..]),
+        (0.25, 0.0, 1, &["mic", ""]),
+        (0.0001, -0.0001, 2, &["mic", "system"]),
+        (0.0, 0.0, 0, &[""]),
+        (0.0, -0.00005, 0, &["", ""]),
+    ] {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, mic, system);
+        let mut params = test_fixtures::params(
+            BatchProvider::Groq,
+            "https://api.groq.com/openai/v1",
+            source.path().to_str().unwrap(),
+        );
+        params.api_key = upload_key.to_string();
+        let output = run_channel_split_batch::<ChannelLevelAdapter>(
+            Arc::new(test_fixtures::NeverCancelled),
+            "channel-level",
+            params,
+            owhisper_interface::ListenParams {
+                channels: 2,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            take_channel_uploads(upload_key).len(),
+            uploads,
+            "mic={mic}, system={system}"
+        );
+        let channels = &output.response.results.channels;
+        assert_eq!(channels.len(), expected.len());
+        for (index, &text) in expected.iter().enumerate() {
+            let alternative = &channels[index].alternatives[0];
+            assert_eq!(alternative.transcript, text);
+            if text.is_empty() {
+                assert!(alternative.words.is_empty());
+            } else {
+                assert_eq!(alternative.words[0].channel, index as i32);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn channel_split_stops_before_uploading_when_cancelled() {
     struct AlwaysCancelled;
     impl crate::BatchRuntime for AlwaysCancelled {

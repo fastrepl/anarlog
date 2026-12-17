@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use image::{DynamicImage, RgbImage, RgbaImage, imageops::FilterType};
 
-use crate::MeetingAccessibilityInspection;
+use crate::{MeetingAccessibilityInspection, MeetingPlatform};
 
 const SIGNATURE_WIDTH: u32 = 64;
 const SIGNATURE_HEIGHT: u32 = 36;
@@ -84,9 +84,10 @@ impl ScreenShareSampler {
         {
             self.followed = Some(sharing.clone());
         } else if let Some(followed) = &self.followed
-            && inspections
-                .iter()
-                .any(|inspection| inspection.pid == followed.pid && inspection.active_call)
+            && (followed.platform == MeetingPlatform::MicrosoftTeams
+                || inspections
+                    .iter()
+                    .any(|inspection| inspection.pid == followed.pid && inspection.active_call))
         {
             self.followed = None;
         }
@@ -123,31 +124,45 @@ impl ScreenShareSampler {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub fn capture_meeting_window(pid: i32, window_title: Option<&str>) -> Result<RgbaImage, String> {
-    let pid = u32::try_from(pid).map_err(|_| "invalid meeting process id".to_string())?;
+pub fn capture_meeting_window(
+    inspection: &MeetingAccessibilityInspection,
+) -> Result<RgbaImage, String> {
+    let pid =
+        u32::try_from(inspection.pid).map_err(|_| "invalid meeting process id".to_string())?;
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
-    let window_title = window_title
+    let window_title = inspection
+        .window_title
+        .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty());
 
-    let window = windows
+    let candidates = windows
         .into_iter()
         .filter(|window| window.pid().is_ok_and(|window_pid| window_pid == pid))
-        .filter(|window| !window.is_minimized().unwrap_or(false))
-        .max_by_key(|window| {
-            let title_match = window_title
-                .is_some_and(|expected| window.title().is_ok_and(|title| title.trim() == expected));
+        .filter(|window| !window.is_minimized().unwrap_or(false));
+    let title_matches = |window: &xcap::Window| {
+        window_title
+            .is_some_and(|expected| window.title().is_ok_and(|title| title.trim() == expected))
+    };
+    let window = if inspection.platform == MeetingPlatform::MicrosoftTeams {
+        let mut matches = candidates.filter(title_matches);
+        matches.next().filter(|_| matches.next().is_none())
+    } else {
+        candidates.max_by_key(|window| {
             let area =
                 u64::from(window.width().unwrap_or(0)) * u64::from(window.height().unwrap_or(0));
-            (title_match, area)
+            (title_matches(window), area)
         })
-        .ok_or_else(|| "meeting window not found".to_string())?;
+    }
+    .ok_or_else(|| "meeting window not found".to_string())?;
 
     window.capture_image().map_err(|error| error.to_string())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn capture_meeting_window(_pid: i32, _window_title: Option<&str>) -> Result<RgbaImage, String> {
+pub fn capture_meeting_window(
+    _inspection: &MeetingAccessibilityInspection,
+) -> Result<RgbaImage, String> {
     Err("screen share capture is not supported on this platform".to_string())
 }
 
@@ -272,6 +287,19 @@ mod tests {
             remote_screen_share,
             warnings: Vec::new(),
         }
+    }
+
+    #[test]
+    fn teams_stops_following_when_only_chat_remains_in_the_same_process() {
+        let mut sampler = ScreenShareSampler::default();
+        let mut teams = inspection(7, true, true);
+        teams.platform = MeetingPlatform::MicrosoftTeams;
+        teams.window_title = Some("Meeting".into());
+        assert!(sampler.follow(std::slice::from_ref(&teams)).is_some());
+        teams.active_call = false;
+        teams.remote_screen_share = false;
+        teams.window_title = Some("Chat".into());
+        assert!(sampler.follow(&[teams]).is_none());
     }
 
     #[test]
