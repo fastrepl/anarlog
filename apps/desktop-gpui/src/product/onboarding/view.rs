@@ -442,6 +442,9 @@ impl OnboardingView {
                         };
                         let requested = this.requested.contains(&permission);
                         let access = permission.access(&row.detail, requested);
+                        if this.state.pending == Some(permission) && access != Access::Authorized {
+                            continue;
+                        }
                         let current = this.access_mut(permission);
                         if *current == access {
                             continue;
@@ -465,6 +468,7 @@ impl OnboardingView {
                     }
                     this.current == Step::Permissions
                 }
+                Err(ServiceError::Busy) if this.current == Step::Permissions => true,
                 Err(error) => {
                     this.fail(error, cx);
                     false
@@ -537,11 +541,17 @@ impl OnboardingView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    if action == Action::RequestPermission
-                        && permission == Permission::Accessibility
-                    {
-                        this.run_permission_action(permission, Action::OpenPermissionSettings, cx);
-                        return;
+                    if action == Action::RequestPermission {
+                        if !matches!(error, ServiceError::Failed(_)) {
+                            this.requested.remove(&permission);
+                        } else if permission == Permission::Accessibility {
+                            this.run_permission_action(
+                                permission,
+                                Action::OpenPermissionSettings,
+                                cx,
+                            );
+                            return;
+                        }
                     }
                     this.fail(error, cx);
                 }

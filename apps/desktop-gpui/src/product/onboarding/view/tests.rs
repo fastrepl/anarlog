@@ -1,11 +1,16 @@
-use std::sync::{Mutex, mpsc};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 use desktop_runtime::{Profile, Result};
-use futures::future::BoxFuture;
+use futures::{channel::oneshot, future::BoxFuture};
 use gpui::{Role, px, size};
 
 use super::*;
 use crate::{
+    platform::permissions::NOT_REQUESTED,
     product::{
         local::PERMISSION_ALLOWED,
         services::{Panel, Row},
@@ -16,11 +21,16 @@ use crate::{
 struct Permissions {
     grants: Mutex<HashSet<Permission>>,
     settings: mpsc::Sender<Arc<str>>,
+    busy: AtomicBool,
+    microphone_prompt: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
 impl ProductServices for Permissions {
     fn load(&self, surface: Surface, request: Request) -> BoxFuture<'static, Result<Panel>> {
         assert_eq!(surface, Surface::Permissions);
+        if self.busy.load(Ordering::Relaxed) {
+            return Box::pin(async { Err(ServiceError::Busy) });
+        }
         let grants = self.grants.lock().unwrap();
         let rows = [
             Permission::Microphone,
@@ -32,6 +42,8 @@ impl ProductServices for Permissions {
             title: permission.id().into(),
             detail: if grants.contains(&permission) {
                 PERMISSION_ALLOWED
+            } else if permission == Permission::Microphone {
+                NOT_REQUESTED
             } else {
                 "Denied in System Settings"
             }
@@ -58,8 +70,18 @@ impl ProductServices for Permissions {
         assert_eq!(surface, Surface::Permissions);
         let target = mutation.operation.target_id.unwrap();
         match mutation.operation.action {
+            Action::RequestPermission if &*target == "microphone" => {
+                let prompt = self.microphone_prompt.lock().unwrap().take().unwrap();
+                Box::pin(async move {
+                    prompt.await.unwrap();
+                    Ok(Outcome::Refresh)
+                })
+            }
             Action::RequestPermission => {
                 assert_eq!(&*target, "accessibility");
+                if self.busy.load(Ordering::Relaxed) {
+                    return Box::pin(async { Err(ServiceError::Busy) });
+                }
                 Box::pin(async { Err(ServiceError::Failed("Not trusted".into())) })
             }
             Action::OpenPermissionSettings => {
@@ -80,9 +102,12 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     .unwrap();
     futures::executor::block_on(ready.receive()).unwrap();
     let (settings, opened) = mpsc::channel();
+    let (allow, prompt) = oneshot::channel();
     let services = Arc::new(Permissions {
-        grants: Mutex::new(HashSet::from([Permission::SystemAudio])),
+        grants: Mutex::default(),
         settings,
+        busy: AtomicBool::new(false),
+        microphone_prompt: Mutex::new(Some(prompt)),
     });
     let window = TestA11yWindow::open(
         size(px(910.), px(600.)),
@@ -102,24 +127,51 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
         view.live = true;
         view.refresh_permissions(cx);
     });
-    let grant = |permission| {
-        services.grants.lock().unwrap().insert(permission);
+    let poll = || {
         window.platform.dispatcher.advance_clock(PERMISSION_POLL);
         window.platform.dispatcher.run_until_parked();
     };
     let press = |name| window.press(window.draw_tree().find(Role::Button, name).id);
     let skip = "Continue without Accessibility";
     assert!(window.draw_tree().try_find(Role::Button, skip).is_none());
-    press("Open Microphone in System Settings");
-    assert_eq!(&*opened.try_recv().unwrap(), "microphone");
-    grant(Permission::Microphone);
+    press("Open System Audio in System Settings");
+    assert_eq!(&*opened.try_recv().unwrap(), "system_audio");
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::SystemAudio);
+    let microphone = "Help Anarlog listen to you";
+    press(microphone);
+    poll();
+    window.draw_tree().find(Role::Button, microphone);
+    assert!(window.draw_tree().try_find(Role::Button, skip).is_none());
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::Microphone);
+    allow.send(()).unwrap();
+    window.platform.dispatcher.run_until_parked();
     window.draw_tree().find(Role::Button, skip);
     let accessibility = "Allow Accessibility to read meeting controls and visible chat (optional)";
+    services.busy.store(true, Ordering::Relaxed);
+    press(accessibility);
+    assert!(opened.try_recv().is_err());
+    services.busy.store(false, Ordering::Relaxed);
     press(accessibility);
     assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
     press(accessibility);
     assert_eq!(&*opened.try_recv().unwrap(), "accessibility");
-    grant(Permission::Accessibility);
+    services.busy.store(true, Ordering::Relaxed);
+    poll();
+    services.busy.store(false, Ordering::Relaxed);
+    services
+        .grants
+        .lock()
+        .unwrap()
+        .insert(Permission::Accessibility);
+    poll();
     window.draw_tree().find(Role::Heading, "Create account");
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
