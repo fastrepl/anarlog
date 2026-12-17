@@ -232,16 +232,19 @@ mod tests {
             suggest_providers_for_languages_live,
             suggest_providers_for_languages_batch,
         ] {
-            assert!(
-                suggest(&["ko".parse().unwrap()])
-                    .iter()
-                    .any(|id| id == "zoom_scribe")
-            );
-            assert!(
-                !suggest(&["ru".parse().unwrap()])
-                    .iter()
-                    .any(|id| id == "zoom_scribe")
-            );
+            for (code, supported) in [
+                ("ko", true),
+                ("zh-CN", true),
+                ("ru", false),
+                ("zh-HK", false),
+            ] {
+                let providers = suggest(&[code.parse().unwrap()]);
+                assert_eq!(
+                    providers.iter().any(|id| id == "zoom_scribe"),
+                    supported,
+                    "{code}"
+                );
+            }
         }
     }
 

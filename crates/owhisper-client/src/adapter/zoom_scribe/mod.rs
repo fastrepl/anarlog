@@ -99,8 +99,9 @@ impl ZoomScribeAdapter {
             supported_model(model)
                 && languages.len() <= 1
                 && languages.iter().all(|lang| {
-                    model.strip_prefix("zoom-scribe-") == Some(lang.iso639_code())
-                        || (model == "zoom-scribe-en-pro" && lang.iso639_code() == "en")
+                    locale(lang).is_some()
+                        && (model.strip_prefix("zoom-scribe-") == Some(lang.iso639_code())
+                            || (model == "zoom-scribe-en-pro" && lang.iso639_code() == "en"))
                 })
         };
         if supported {
@@ -132,6 +133,9 @@ fn supported_model(model: &str) -> bool {
 }
 
 fn locale(language: &Language) -> Option<String> {
+    if language.iso639_code() == "zh" && language.region() == Some("HK") {
+        return None;
+    }
     let (_, default) = LOCALES
         .iter()
         .find(|(code, _)| *code == language.iso639_code())?;
