@@ -1344,6 +1344,7 @@ fn onboarding_steps_have_headings_and_named_actions() {
             tree.outline()
         );
         assert_named(&tree, "permissions");
+        tree.find(Role::Button, "Help Anarlog read meeting activity");
         let skip = "Continue without Accessibility";
         assert!(tree.try_find(Role::Button, skip).is_none());
         preview(
@@ -1356,10 +1357,12 @@ fn onboarding_steps_have_headings_and_named_actions() {
             },
         );
         app.settle();
-        app.press(app.tree().find(Role::Button, skip).id);
-        let login = app.tree();
-        login.find(Role::Heading, "Audio permissions granted");
-        login.find(Role::Heading, "Create account");
+        let denied = app.tree();
+        let pane = *desktop_gpui::platform::permissions::ACCESSIBILITY_PANE;
+        let retry = denied.find(Role::Button, &format!("Open {pane} in System Settings"));
+        assert!(retry.clickable() && !retry.disabled());
+        assert!(denied.try_find(Role::Button, skip).is_none());
+        assert!(denied.try_find(Role::Heading, "Create account").is_none());
     } else {
         preview(Step::Login, granted.clone());
         app.open(Route::Onboarding);
