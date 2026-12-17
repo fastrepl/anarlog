@@ -1,0 +1,29 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: ".*Design review: onboarding.*"
+    timeout: 60000
+- tapOn: ".*Design review: onboarding.*"
+- waitForAnimationToEnd
+- takeScreenshot: single-memo
+- tapOn:
+    point: 50%,30%
+- inputText: "checkdraft"
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: note-actions
+- waitForAnimationToEnd
+- takeScreenshot: live-memo
+- tapOn: ".*Transcript.*"
+- waitForAnimationToEnd
+- takeScreenshot: live-transcript
+- tapOn:
+    id: listening-action
+- waitForAnimationToEnd
+- takeScreenshot: post-stop-summary
+- tapOn: ".*Memos.*"
+- waitForAnimationToEnd
+- takeScreenshot: saved-memo
+- assertVisible: ".*checkdraft.*"

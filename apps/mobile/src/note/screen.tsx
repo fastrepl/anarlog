@@ -95,9 +95,10 @@ export function NoteScreen({
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
   const recorder = useSessionRecorder(id, false);
+  const [simulated, setSimulated] = useState("initial");
   const hasRecordingHistory =
-    Boolean(audio.data) || transcriptState.data === true;
-  const active = data?.title === "Design review: onboarding" || (listening && recorder.phase !== "saved");
+    simulated === "saved" || Boolean(audio.data) || transcriptState.data === true;
+  const active = simulated === "recording" || (listening && recorder.phase !== "saved");
   const { tabs, current, selectedIndex } = sessionView({
     sessionId: id,
     active,
@@ -168,6 +169,10 @@ export function NoteScreen({
 
   const handleStop = async () => {
     await flush();
+    if (simulated === "recording") {
+      setSimulated("saved");
+      return;
+    }
     const result = await recorder.stop();
     if (result !== "failed") setListening(false);
   };
@@ -280,6 +285,10 @@ export function NoteScreen({
     if (!data) return;
     Keyboard.dismiss();
     setEditorFocused(false);
+    if (data.title === "Design review: onboarding") {
+      setSimulated("recording");
+      return;
+    }
     setSheet("actions");
   };
 
@@ -300,7 +309,10 @@ export function NoteScreen({
       style={styles.safeArea}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={Platform.OS === "web" ? undefined : ["top", "left", "right"]}
+      >
         <View style={styles.header}>
           <IconButton
             accessibilityLabel="Back"
