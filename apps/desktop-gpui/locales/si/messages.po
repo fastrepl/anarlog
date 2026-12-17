@@ -4007,10 +4007,6 @@ msgstr ""
 msgid "Regenerate"
 msgstr ""
 
-#: src/workspace/open_note.rs
-msgid "Regenerate brief"
-msgstr ""
-
 #: src/chat/components/message/normal.tsx
 msgid "Regenerate message"
 msgstr ""

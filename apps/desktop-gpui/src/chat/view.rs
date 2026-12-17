@@ -286,7 +286,7 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
             .flex_shrink_0()
             .bg(colors.card)
             .border_l_1()
-            .border_r_1()
+            .when(!cfg!(target_os = "macos"), |panel| panel.border_r_1())
             .border_color(colors.border)
             .overflow_hidden()
             .on_drag_move(move |event: &gpui::DragMoveEvent<ResizeChat>, window, cx| {

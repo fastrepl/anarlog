@@ -2676,6 +2676,17 @@ fn note_title(
         capture(cx,window,out,"chat-overlay");
         resize(cx,820.);
         capture(cx,window,out,"docked-narrow");
+        #[cfg(all(target_os="linux",debug_assertions))]
+        {
+            use desktop_gpui::application::DesktopDecorations;
+            use gpui::{Decorations,WindowButtonLayout};
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(Decorations::Client {tiling: Default::default()}, WindowButtonLayout::linux_default()));
+                cx.refresh_windows();
+            });
+            capture(cx,window,out,"docked-client");
+            cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+        }
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::Close,window,cx));
         resize(cx,620.);
         let new=futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
@@ -2693,9 +2704,14 @@ fn note_title(
         let main:AnyWindowHandle=window.into();
         if let Some(other)=cx.update(|cx|cx.windows()).into_iter().find(|w|*w!=main){
             shoot(cx,other,out,"secondary");
-            press(cx,other,360.,790.);
-            shoot(cx,other,out,"secondary-floating");
-            press(cx,other,654.,592.);
+            cx.update_window(other, |root,window,cx| {
+                let root=root.downcast::<desktop_gpui::note_window::NoteWindow>().unwrap();
+                let chat=root.read(cx).chat.clone();
+                chat.update(cx,|chat,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
+                window.resize(size(px(920.),px(820.)));
+                window.bounds_changed(cx);
+            }).unwrap();
+            settle(cx);
             shoot(cx,other,out,"secondary-chat");
         }
         return;

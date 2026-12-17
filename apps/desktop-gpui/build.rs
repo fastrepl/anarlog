@@ -15,6 +15,10 @@ fn main() {
     swift_rs::SwiftLinker::new("14.2")
         .with_package("local-llm-swift", "swift/local-llm-swift")
         .link();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-exported_symbol,_main");
+        println!("cargo:rustc-link-arg-bins=-Wl,-exported_symbol,__mh_execute_header");
+    }
     let source = "../../packages/design-system/src/tokens.css";
     println!("cargo:rerun-if-changed={source}");
     let css = fs::read_to_string(source).expect("design system tokens");

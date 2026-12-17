@@ -36,7 +36,7 @@ pub struct NoteWindow {
     vault: PathBuf,
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
-    chat: Entity<ChatView>,
+    pub chat: Entity<ChatView>,
     toasts: Entity<crate::application::toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
@@ -538,10 +538,12 @@ impl Render for NoteWindow {
                                 .flex_col()
                                 .overflow_hidden()
                                 .bg(colors.card)
-                                .border_1()
-                                .border_t_0()
-                                .when(chat_panel.is_some(), |card| card.border_r_0())
-                                .border_color(colors.border)
+                                .when(!cfg!(target_os = "macos"), |card| {
+                                    card.border_1()
+                                        .border_t_0()
+                                        .when(chat_panel.is_some(), |card| card.border_r_0())
+                                        .border_color(colors.border)
+                                })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
                                 .when(!self.status.is_empty(), |card| {
                                     card.child(

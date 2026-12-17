@@ -1,0 +1,47 @@
+{
+  "home": {
+    "heading": "Calendar and Scroll to top on Home",
+    "anchor": "On **Home**, **Open calendar** is now at the top right.",
+    "alt": "On Home, Open calendar changes to Scroll to top as you scroll past the first screen of meetings and notes.",
+    "still": "calendar",
+    "height": 560,
+    "width": 996,
+    "crop": [0, 81, 1020, 320],
+    "beats": [
+      ["calendar", 1450],
+      ["scroll-1", 100],
+      ["scroll-2", 100],
+      ["scroll-3", 100],
+      ["scroll-4", 100],
+      ["scroll-5", 100],
+      ["scroll-6", 100],
+      ["scroll-7", 150],
+      ["scroll-8", 2000, { "click": [971, 189] }],
+      ["returned", 350],
+      ["calendar", 350]
+    ],
+    "social": {
+      "width": 802,
+      "panels": {
+        "calendar": [
+          ["calendar", { "left": 108, "top": 61 }],
+          ["scroll-8", { "left": 290, "top": 362 }]
+        ]
+      }
+    }
+  },
+  "corners": {
+    "heading": "Smoother corners on menus and panels",
+    "anchor": "Menus, panels and multiline fields have smoother corners.",
+    "alt": "The meeting access menu has softly rounded corners. The People in the meeting row has round ends when highlighted, while Only me stays selected.",
+    "still": "hover",
+    "height": 640,
+    "width": 854,
+    "crop": [832, 228, 462, 226],
+    "beats": [
+      ["hover", 1300],
+      ["sharing", 1600],
+      ["hover", 1300]
+    ]
+  }
+}
