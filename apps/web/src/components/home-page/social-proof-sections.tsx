@@ -384,24 +384,18 @@ function TestimonialTweetCard({
 export function CredibilityLogoMarquee() {
   return (
     <section
-      className="relative mt-6 pt-0 pb-2 text-center min-[900px]:mt-20 md:pb-0"
+      className="mt-6 pb-2 text-center md:mt-10 md:pb-0"
       aria-labelledby="credibility-heading"
     >
+      <h2
+        id="credibility-heading"
+        className="text-brand-dark/85 mb-4 font-sans text-[11px] leading-4 font-medium tracking-[0.08em] uppercase md:mb-5"
+      >
+        People love us at
+      </h2>
       <p className="sr-only">
         {credibilityLogos.map((logo) => logo.name).join(", ")}
       </p>
-      <div
-        className="pointer-events-none absolute -top-[4.4rem] left-1/2 z-20 h-20 w-[15rem] -translate-x-[160%] text-neutral-950 max-[899px]:hidden"
-        aria-hidden="true"
-      >
-        <p className="text-brand-dark absolute top-2 left-0 w-max font-sans text-xs leading-none font-medium tracking-[0.06em] whitespace-nowrap uppercase">
-          people love us at
-        </p>
-        <ArrowRight
-          className="absolute top-[1.65rem] left-[1.15rem] h-[2.9rem] w-[4.65rem] rotate-90 text-neutral-950"
-          aria-hidden="true"
-        />
-      </div>
 
       <div className="relative left-1/2 w-[100cqw] -translate-x-1/2 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
         <div
@@ -443,12 +437,6 @@ export function CredibilityLogoMarquee() {
           ))}
         </div>
       </div>
-      <h2
-        id="credibility-heading"
-        className="text-brand-dark mt-2 font-sans text-xs leading-none font-medium tracking-[0.06em] uppercase min-[900px]:sr-only"
-      >
-        people love us at
-      </h2>
     </section>
   );
 }
