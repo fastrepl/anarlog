@@ -1569,15 +1569,16 @@ impl TextInput {
             self.buffer.text.clone()
         }
         .into();
+        let focused = self.focus.is_focused(window);
         let text_color = if self.breadcrumb && !is_dark(window) {
             rgb(0x404040).into()
-        } else if self.muted {
+        } else if self.muted && !focused {
             colors.muted_foreground
         } else {
             colors.foreground
         };
-        let underline = (self.breadcrumb && !showing_placeholder && self.focus.is_focused(window))
-            .then_some(UnderlineStyle {
+        let underline =
+            (self.breadcrumb && !showing_placeholder && focused).then_some(UnderlineStyle {
                 color: Some(text_color),
                 thickness: px(1.),
                 wavy: false,
@@ -1614,14 +1615,14 @@ impl TextInput {
             line.x_for_index(self.buffer.cursor)
         };
         let available = (bounds.size.width - px(2.)).max(px(1.));
-        self.scroll = if self.focus.is_focused(window) {
+        self.scroll = if focused {
             horizontal_scroll(self.scroll, cursor_x, line.width, available)
         } else {
             px(0.)
         };
         self.ellipsized = (self.breadcrumb
             && !showing_placeholder
-            && !self.focus.is_focused(window)
+            && !focused
             && line.width > bounds.size.width)
             .then(|| {
                 let (text, runs) = window
@@ -1903,7 +1904,7 @@ impl TextInput {
         let base = TextRun {
             len: text.len(),
             font: style.font(),
-            color: if showing_placeholder || self.muted {
+            color: if showing_placeholder || (self.muted && !self.focus.is_focused(window)) {
                 colors.muted_foreground
             } else {
                 colors.foreground
