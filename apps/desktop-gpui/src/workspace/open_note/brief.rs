@@ -2802,6 +2802,11 @@ impl NoteView {
     }
 
     pub(crate) fn start_test_brief(&mut self, cx: &mut Context<Self>) {
+        self.configure_test_brief();
+        self.create_brief(cx);
+    }
+
+    fn configure_test_brief(&mut self) {
         self.model = Some(super::summary::ModelState {
             configured: true,
             hosted: false,
@@ -2834,7 +2839,6 @@ impl NoteView {
                 date_ms: 1,
             }],
         }));
-        self.create_brief(cx);
     }
 }
 
@@ -3884,21 +3888,29 @@ mod tests {
             memo,
             cx,
         } = memo_note(cx, Arc::new(Fake(Arc::default())), "brief-menu.sqlite");
-        let session = open.summary.id.clone();
-        note.update(cx, |note, cx| {
-            note.show(open, cx);
-            note.set_content(&session, memo.clone().into(), cx);
-        });
-        crate::test_support::wait_until(cx.executor(), "the brief inputs to load", || {
-            note.read_with(cx, |note, _| note.brief_loaded_for_test())
-        });
-        note.update(cx, |note, cx| note.start_test_brief(cx));
-        crate::test_support::wait_until(cx.executor(), "the brief to save", || {
+        let session = open.summary.id;
+        let body = markdown_body("**Confirm pricing**").unwrap();
+        assert_eq!(
+            block_on(save_brief_if_empty(
+                &runtime,
+                session.clone(),
+                None,
+                open.note.unwrap(),
+                body.clone(),
+                None,
+                &CancellationToken::new(),
+            ))
+            .unwrap(),
+            BriefOutcome::Written
+        );
+        note.update(cx, |note, cx| note.open(session, cx));
+        crate::test_support::wait_until(cx.executor(), "the saved brief to load", || {
             note.read_with(cx, |note, _| {
-                !note.brief_generating() && note.details.memo.0.contains("Ana owns the SKU list")
+                note.brief_loaded_for_test() && note.details.memo.0 == body
             })
         });
         note.update(cx, |note, _| {
+            note.configure_test_brief();
             let brief = Arc::make_mut(note.brief.as_mut().unwrap());
             let mut event = brief.fallback.clone();
             event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
