@@ -401,7 +401,7 @@ impl NativeTray {
         #[cfg(target_os = "linux")]
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
         let icon = builder.build().map_err(failure)?;
-        tray_icon::menu::MenuEvent::set_event_handler(Some(menu_event));
+        tray_icon::menu::MenuEvent::set_event_handler(Some(Arc::new(menu_event)));
         #[cfg(target_os = "macos")]
         restore_position(&icon);
         #[cfg(target_os = "macos")]
