@@ -188,14 +188,27 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
     } = payload;
 
     let mut metadata = serde_json::json!({ "provider": provider });
+    let mut timing_segments: Vec<serde_json::Value> = Vec::new();
     let mut words = if top_level_words.is_empty() {
         segments
             .iter()
             .flat_map(|segment| {
+                if provider == "scaleway" {
+                    let (start, source) = match segment.words.first() {
+                        Some(word) => (word.start, "provider_word"),
+                        None if segment.text.trim().is_empty() => return Vec::new(),
+                        None => (segment.start, "provider_segment_interpolated"),
+                    };
+                    if timing_segments
+                        .last()
+                        .is_none_or(|last| last["source"] != source)
+                    {
+                        timing_segments.push(serde_json::json!({"start": start, "source": source}));
+                    }
+                }
                 if !segment.words.is_empty() {
                     segment.words.clone()
                 } else if provider == "scaleway" {
-                    metadata["timing_source"] = "provider_segment_interpolated".into();
                     super::MetaAdapter::word_spans(&segment.text, segment.start, segment.end)
                         .into_iter()
                         .map(|(word, start, end)| CompatibleWord {
@@ -224,7 +237,12 @@ fn convert_response(provider: &str, payload: CompatibleResponse) -> Response {
         if let Some(seconds) = usage["seconds"].as_f64().filter(|s| *s > 0.) {
             metadata["duration"] = seconds.into();
         }
-        if metadata["timing_source"].is_null() && !words.is_empty() {
+        if let Some(first) = timing_segments.first() {
+            metadata["timing_source"] = first["source"].clone();
+            if timing_segments.len() > 1 {
+                metadata["timing_segments_by_channel"] = serde_json::json!([timing_segments]);
+            }
+        } else if !words.is_empty() {
             metadata["timing_source"] = "provider_word".into();
         }
     }
@@ -298,6 +316,22 @@ mod tests {
         assert_eq!(response.metadata["timing_source"], "provider_word");
         assert_eq!(words.len(), 1);
         assert_eq!((words[0].start, words[0].end), (0.3, 2.9));
+
+        let mixed = serde_json::from_value(serde_json::json!({
+            "segments": [
+                {"text": "Hello", "words": [{"word": "Hello", "start": 0.1, "end": 0.6}]},
+                {"text": "again today", "start": 1.0, "end": 2.0}
+            ]
+        }))
+        .unwrap();
+        let response = convert_response("scaleway", mixed);
+        assert_eq!(
+            response.metadata["timing_segments_by_channel"][0],
+            serde_json::json!([
+                {"start": 0.1, "source": "provider_word"},
+                {"start": 1.0, "source": "provider_segment_interpolated"}
+            ])
+        );
     }
 
     #[test]

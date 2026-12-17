@@ -8501,6 +8501,21 @@ async fn scaleway_requires_its_own_key_and_keeps_requests_on_the_project_endpoin
             .unwrap();
         assert_eq!(connection.base_url, "https://api.scaleway.ai/v1");
         assert_eq!(connection.api_key, "fixture-key");
+        if kind == ProviderKind::Stt {
+            let mut offline = services.clone();
+            offline.cloud = Arc::new(|| Box::pin(std::future::pending()));
+            let target = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                crate::dictation::transcribe::target(&offline, &request),
+            )
+            .await
+            .expect("ready dictation must not wait for cloud access")
+            .unwrap();
+            assert!(matches!(
+                target.provider,
+                anlg_listener2_core::BatchProvider::Scaleway
+            ));
+        }
 
         let setting = format!("ai_provider:{}:scaleway", kind.key());
         let project = "https://api.scaleway.ai/11111111-2222-3333-4444-555555555555/v1";

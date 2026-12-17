@@ -460,7 +460,15 @@ pub(super) fn merge_segment_responses(
 
     for (index, response) in responses.into_iter().enumerate() {
         let offset = segment_duration.as_secs_f64() * index as f64;
-        if response.metadata["provider"] == "scaleway"
+        if let Some(intervals) = response.metadata["timing_segments_by_channel"][0].as_array() {
+            for interval in intervals {
+                if let Some(start) = interval["start"].as_f64() {
+                    timing_segments.push(
+                        serde_json::json!({"start": start + offset, "source": interval["source"]}),
+                    );
+                }
+            }
+        } else if response.metadata["provider"] == "scaleway"
             && let Some(source) = response.metadata["timing_source"].as_str()
         {
             timing_segments.push(serde_json::json!({"start": offset, "source": source}));
