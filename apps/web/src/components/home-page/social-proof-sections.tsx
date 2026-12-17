@@ -127,13 +127,6 @@ const testimonials = [
     url: "https://x.com/JamesKoshigoe/status/2024676687980671195",
   },
   {
-    quote: "Really liking Anarlog. Open access to my data and a GPL codebase!",
-    author: "James LePage",
-    username: "jameswlepage",
-    avatar: assetUrl("anarlog/blog/testimonials/james-l.jpg"),
-    url: "https://x.com/jameswlepage/status/2042780872693166169",
-  },
-  {
     quote:
       "I love the flexibility that Anarlog gives me to integrate personal notes with AI summaries.",
     author: "Tom Yang",
@@ -155,7 +148,6 @@ const mobileTestimonialPilePositions: TestimonialCardPosition[] = [
   { x: 7, y: 12, rotate: 1.1, scale: 0.985 },
   { x: -7, y: 24, rotate: -1.4, scale: 0.97 },
   { x: 9, y: 36, rotate: 1.7, scale: 0.955 },
-  { x: -9, y: 48, rotate: -1.7, scale: 0.94 },
 ];
 
 const mobileTestimonialSidePositions: TestimonialCardPosition[] = [
@@ -163,7 +155,6 @@ const mobileTestimonialSidePositions: TestimonialCardPosition[] = [
   { x: "calc(100vw - 5.75rem)", y: 16, rotate: 6, scale: 0.94 },
   { x: "calc(5.25rem - 100vw)", y: 44, rotate: 5, scale: 0.9 },
   { x: "calc(100vw - 5.25rem)", y: 60, rotate: -5, scale: 0.9 },
-  { x: "calc(5.75rem - 100vw)", y: 80, rotate: -2.5, scale: 0.86 },
 ];
 
 const desktopTestimonialPilePositions: TestimonialCardPosition[] = [
@@ -171,7 +162,6 @@ const desktopTestimonialPilePositions: TestimonialCardPosition[] = [
   { x: 10, y: 44, rotate: 1.7, scale: 0.985 },
   { x: -11, y: 54, rotate: -2.2, scale: 0.97 },
   { x: 14, y: 64, rotate: 2.8, scale: 0.955 },
-  { x: -14, y: 74, rotate: -3, scale: 0.94 },
 ];
 
 const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
@@ -179,7 +169,6 @@ const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
   { x: 430, y: 8, rotate: 7, scale: 0.9 },
   { x: -420, y: 132, rotate: 6, scale: 0.88 },
   { x: 420, y: 140, rotate: -6, scale: 0.88 },
-  { x: -430, y: 74, rotate: -3, scale: 0.82 },
 ];
 
 const testimonialDeckStateVersion = 3;
@@ -259,34 +248,35 @@ function TestimonialName({ name }: { name: string }) {
         }
       }}
     >
+      <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
+        {name}
+      </mark>
       <button
         type="button"
-        aria-describedby={tooltipId}
+        aria-label={`About the ${name} name`}
+        aria-describedby={open ? tooltipId : undefined}
         onFocus={(event) => show(event.currentTarget, { focused: true })}
         onBlur={() => setTooltip((current) => ({ ...current, focused: false }))}
         onClick={(event) => {
           event.currentTarget.focus();
           show(event.currentTarget, { focused: true });
         }}
-        className="focus-visible:outline-fg cursor-help rounded-xs [font-family:inherit] focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
-          {name}
-        </mark>
-      </button>
-      <span
-        role="tooltip"
-        id={tooltipId}
-        hidden={!open}
-        className={cn([
-          "absolute bottom-full z-10 w-max max-w-52 pb-2",
-          tooltip.align === "right" ? "right-0" : "left-0",
-        ])}
-      >
-        <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
-          {testimonialNameContext}
+        className="focus-visible:outline-fg absolute inset-0 cursor-help rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+      />
+      {open && (
+        <span
+          role="tooltip"
+          id={tooltipId}
+          className={cn([
+            "absolute bottom-full z-10 w-max max-w-52 pb-2",
+            tooltip.align === "right" ? "right-0" : "left-0",
+          ])}
+        >
+          <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
+            {testimonialNameContext}
+          </span>
         </span>
-      </span>
+      )}
     </span>
   );
 }
@@ -313,6 +303,7 @@ function TestimonialTweetCard({
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
+      aria-description={testimonial.quote}
       inert={covered}
       data-deck-top={top || undefined}
       onClick={onMoveToSide}
