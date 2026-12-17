@@ -206,11 +206,7 @@ pub fn dock_button(
                 cx,
             )
             .into();
-            button.tooltip(move |window, cx| {
-                let hint = hint.clone();
-                let colors = theme(window);
-                cx.new(move |_| Hint { hint, colors }).into()
-            })
+            button.tooltip(crate::ui::components::tooltip(hint))
         })
 }
 
@@ -250,27 +246,6 @@ fn level(color: Hsla, cx: &App) -> AnyElement {
         },
     )
     .into_any_element()
-}
-
-struct Hint {
-    hint: SharedString,
-    colors: Theme,
-}
-
-impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(radius::MD)
-            .border_1()
-            .border_color(self.colors.border)
-            .bg(self.colors.popover)
-            .text_xs()
-            .text_color(self.colors.popover_foreground)
-            .shadow_md()
-            .child(self.hint.clone())
-    }
 }
 
 pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {

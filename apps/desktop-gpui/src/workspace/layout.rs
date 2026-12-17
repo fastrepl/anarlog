@@ -340,6 +340,21 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
+                .when(self.sidebar_folders.editing(), |sidebar| {
+                    sidebar
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_mouse_down_out(
+                            cx.listener(|this, _, window, cx| {
+                                this.commit_folder(false, window, cx)
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.commit_folder(false, window, cx)
+                            }),
+                        )
+                })
                 .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
@@ -534,6 +549,7 @@ impl Render for WorkspaceView {
             .track_focus(&self.focus)
             .when(
                 self.confirm_delete.is_none()
+                    && !self.editing_folder(cx)
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
                 |view| view.key_context(KEY_CONTEXT),
             )

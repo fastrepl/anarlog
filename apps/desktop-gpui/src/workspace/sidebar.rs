@@ -1,18 +1,42 @@
+use std::sync::Arc;
+
 use gpui::{
-    AnyView, App, Context, Pixels, Render, SharedString, Transformation, WeakEntity, Window, div,
-    percentage, prelude::*, px, svg,
+    AnyView, App, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels, Render,
+    ScrollHandle, SharedString, Subscription, Transformation, WeakEntity, Window, div, percentage,
+    prelude::*, px, svg,
 };
 
 use super::{
-    folders::{FolderNode, display_name, folder_tree},
+    folders::{self, FolderNode, display_name, folder_tree},
     navigation::Route,
+    resource_list::Glyph,
     shell::{Navigate, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
 const FOLDER_INDENT: f32 = 16.;
 pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
+
+#[derive(Default)]
+pub(super) struct SidebarFolders {
+    scroll: ScrollHandle,
+    draft: Option<FolderDraft>,
+    reveal: Option<Arc<str>>,
+}
+
+struct FolderDraft {
+    name: Entity<TextInput>,
+    suggested_base: Option<&'static str>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl SidebarFolders {
+    pub(super) fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+}
 
 fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
     div()
@@ -70,6 +94,168 @@ pub(crate) fn nav_item(
 }
 
 impl WorkspaceView {
+    pub(super) fn editing_folder(&self, cx: &App) -> bool {
+        self.sidebar_folders.editing()
+            || (self.folders.read(cx).creating()
+                && matches!(self.current_route(), Route::Folders | Route::Folder(_)))
+    }
+
+    fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_folders.scroll.set_offset(Default::default());
+        if let Some(draft) = &self.sidebar_folders.draft {
+            draft.name.focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
+        }
+        self.sidebar_folders.reveal = None;
+        let label = crate::i18n::t("Folder name", cx);
+        let base = crate::i18n::t("New folder", cx);
+        let paths = self
+            .folders
+            .read(cx)
+            .library()
+            .paths
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        let mut initial = base.to_owned();
+        let mut suffix = 2;
+        while paths.contains(&initial.to_lowercase()) {
+            initial = format!("{base} {suffix}");
+            suffix += 1;
+        }
+        let name = cx.new(|cx| {
+            let mut name = TextInput::new("", cx)
+                .inline()
+                .label(label)
+                .text_size(px(13.));
+            name.set_text(initial, cx);
+            name.select_all(cx);
+            name
+        });
+        let focus = name.focus_handle(cx);
+        let submit = cx.subscribe_in(&name, window, |this, _, event, window, cx| match event {
+            InputEvent::Submitted => this.commit_folder(true, window, cx),
+            InputEvent::Changed => {
+                if let Some(draft) = &mut this.sidebar_folders.draft {
+                    draft.suggested_base = None;
+                }
+            }
+            InputEvent::Rejected => {}
+        });
+        let blur = cx.on_blur(&focus, window, |this, window, cx| {
+            this.commit_folder(false, window, cx);
+        });
+        self.sidebar_folders.draft = Some(FolderDraft {
+            name,
+            suggested_base: Some(base),
+            _subscriptions: [submit, blur],
+        });
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn commit_folder(
+        &mut self,
+        submitted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.sidebar_folders.draft.as_ref() else {
+            return;
+        };
+        let name: Arc<str> = draft.name.read(cx).buffer.text.trim().into();
+        let focused = draft.name.focus_handle(cx).is_focused(window);
+        let suggested_base = draft.suggested_base;
+        let folded = name.to_lowercase();
+        let error = if !folders::valid_root_name(&name) {
+            Some("Enter a valid folder name.")
+        } else if suggested_base.is_none()
+            && self
+                .folders
+                .read(cx)
+                .library()
+                .paths
+                .iter()
+                .any(|path| path.to_lowercase() == folded)
+        {
+            Some("A folder with this name already exists.")
+        } else {
+            None
+        };
+        if submitted && let Some(error) = error {
+            draft.name.update(cx, |input, cx| input.select_all(cx));
+            self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+            return;
+        }
+        self.sidebar_folders.draft = None;
+        if focused {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+        if let Some(error) = error {
+            if !name.is_empty() {
+                self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+            }
+            return;
+        }
+        let reply = folders::create_root(&self.runtime, name, suggested_base);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            if !matches!(result, Err(desktop_runtime::ServiceError::Conflict)) {
+                crate::log_err!(result.as_ref());
+            }
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(path) if !this.sidebar_folders.editing() => {
+                    this.sidebar_folders.reveal = Some(path);
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let message = if matches!(error, desktop_runtime::ServiceError::Conflict) {
+                        "A folder with this name already exists."
+                    } else {
+                        "Could not save the folder."
+                    };
+                    this.set_status(crate::i18n::t(message, cx).to_owned(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn folder_input(
+        &self,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let draft = self.sidebar_folders.draft.as_ref()?;
+        Some(
+            nav_item("sidebar-folder-draft", true, colors)
+                .flex_shrink_0()
+                .px(px(7.))
+                .border_1()
+                .border_color(colors.ring)
+                .bg(colors.card)
+                .cursor_text()
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.sidebar_folders.draft = None;
+                        this.focus.focus(window, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(Glyph::folder_default().render(16.)),
+                )
+                .child(div().min_w_0().flex_1().child(draft.name.clone())),
+        )
+    }
+
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let expanded = self.sidebar.expanded;
@@ -156,6 +342,34 @@ impl WorkspaceView {
         matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
+    fn new_folder_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = crate::i18n::t_resolved("New folder", cx);
+        chrome_button(
+            "sidebar-new-folder",
+            "workspace/FolderAddIcon.svg",
+            theme(window),
+        )
+        .flex_shrink_0()
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .tooltip(crate::ui::components::tooltip(label.text))
+        .when(!self.sidebar_folders.editing(), |button| {
+            button
+                .track_focus(&self.new_folder_focus)
+                .when(self.new_folder_focus.is_focused(window), |button| {
+                    button.border_1().border_color(theme(window).ring)
+                })
+        })
+        .on_click(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.start_folder(window, cx);
+        }))
+    }
+
     pub(super) fn top_row(
         &self,
         with_control: bool,
@@ -181,12 +395,16 @@ impl WorkspaceView {
                 .when(with_control, |row| {
                     row.child(self.toolbar_leading(window, cx))
                 })
-                .child(crate::platform::windows::title_area()),
+                .child(crate::platform::windows::title_area())
+                .when(
+                    with_control && self.sidebar.expanded && !self.current_route().custom_sidebar(),
+                    |row| row.pr_1().child(self.new_folder_button(window, cx)),
+                ),
         )
     }
 
     pub(super) fn navigation(
-        &self,
+        &mut self,
         route: &Route,
         window: &Window,
         cx: &mut Context<Self>,
@@ -202,12 +420,26 @@ impl WorkspaceView {
             .min_h_0()
             .flex()
             .flex_col()
+            .when(
+                !cfg!(target_os = "macos") && !route.custom_sidebar(),
+                |view| {
+                    view.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .pt_1()
+                            .pr_1()
+                            .child(self.new_folder_button(window, cx)),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("navigation-destinations")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.sidebar_folders.scroll)
                     .px_2()
                     .py_2()
                     .flex()
@@ -215,6 +447,7 @@ impl WorkspaceView {
                     .a11y_group(gpui::Role::List, folders.text)
                     .a11y_language(folders.locale)
                     .gap(px(2.))
+                    .children(self.folder_input(colors, cx))
                     .children(self.folder_rows(route, colors, cx)),
             )
             .child(
@@ -265,7 +498,7 @@ impl WorkspaceView {
     }
 
     fn folder_rows(
-        &self,
+        &mut self,
         route: &Route,
         colors: Theme,
         cx: &mut Context<Self>,
@@ -280,6 +513,12 @@ impl WorkspaceView {
                 (node, id, glyph)
             })
             .collect::<Vec<_>>();
+        if let Some(path) = &self.sidebar_folders.reveal
+            && let Some(index) = rows.iter().position(|(node, _, _)| &node.path == path)
+        {
+            self.sidebar_folders.scroll.scroll_to_item(index);
+            self.sidebar_folders.reveal = None;
+        }
         rows.into_iter()
             .map(|(node, id, glyph)| {
                 let FolderNode {
