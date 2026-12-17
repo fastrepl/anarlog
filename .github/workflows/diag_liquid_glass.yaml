@@ -3,7 +3,7 @@ name: diag_liquid_glass
 on:
   push:
     branches:
-      - diag/liquid-glass-renders
+      - diag/note-bottom-tabs
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ env:
   MAESTRO_CLI_NO_ANALYTICS: "1"
   MAESTRO_VERSION: 2.13.0
   MAESTRO_SHA256: ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
-  REUSE_RUN: "49632389657"
+  REUSE_RUN: "49661868501"
   MAESTRO_DRIVER_STARTUP_TIMEOUT: "240000"
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [today, glass]
+        variant: [glass]
     env:
       VARIANT: ${{ matrix.variant }}
     steps:
@@ -43,6 +43,7 @@ jobs:
         run: |
           udid=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS-26-")) | .value[] | select(.name == "iPhone 17")] | last | .udid')
           test -n "$udid" && test "$udid" != null
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
@@ -101,7 +102,14 @@ jobs:
         run: |
           xcrun simctl install "$SIMULATOR_UDID" "$RUNNER_TEMP/app/AnarlogDev.app"
           mkdir -p "$RUNNER_TEMP/out"
-          ditto -c -k --keepParent "$RUNNER_TEMP/app/AnarlogDev.app" "$RUNNER_TEMP/out/AnarlogDev-$VARIANT.zip"
+          container=$(xcrun simctl get_app_container "$SIMULATOR_UDID" so.anarlog.mobile.dev data)
+          mkdir -p "$container/Documents"
+          python3 - "$container/Documents/sample.wav" <<'PY'
+          import wave,sys
+          with wave.open(sys.argv[1], "wb") as w:
+            w.setparams((1, 2, 16000, 0, 'NONE', 'NONE'))
+            w.writeframes(bytes(16000 * 2 * 120))
+          PY
       - name: Install Maestro
         run: |
           curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
@@ -110,11 +118,18 @@ jobs:
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
       - name: Render light and dark
         run: |
-          for mode in light dark; do
-            xcrun simctl ui "$SIMULATOR_UDID" appearance "$mode"
+          for mode in light dark controls; do
+            flow=glass-renders
+            if [ "$mode" = controls ]; then flow=controls; fi
+            xcrun simctl ui "$SIMULATOR_UDID" appearance "${mode/controls/light}"
             xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
-            maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-renders.yaml -e MODE="$VARIANT-$mode" --test-output-dir "$RUNNER_TEMP/out/maestro-$mode" || echo "flow failed for $mode"
+            maestro --device "$SIMULATOR_UDID" test "apps/mobile/.maestro-diag/$flow.yaml" -e MODE="$VARIANT-$mode" --test-output-dir "$RUNNER_TEMP/out/maestro-$mode" || echo "flow failed for $mode"
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bottom-previews
+          path: ${{ runner.temp }}/out
+          retention-days: 3
       - name: Render Increase Contrast
         if: matrix.variant == 'glass'
         continue-on-error: true

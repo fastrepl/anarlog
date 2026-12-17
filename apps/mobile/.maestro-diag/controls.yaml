@@ -1,0 +1,32 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Design review: onboarding.*"
+    timeout: 60000
+- tapOn: "Design review: onboarding.*"
+- waitForAnimationToEnd
+- takeScreenshot: recording-memos
+- tapOn: Transcript
+- waitForAnimationToEnd
+- takeScreenshot: recording-transcript
+- tapOn: Back
+- tapOn: "Quarterly planning sync.*"
+- tapOn: Transcript
+- swipe:
+    start: 50%, 72%
+    end: 50%, 15%
+    duration: 250
+- waitForAnimationToEnd
+- takeScreenshot: audio-end
+- tapOn: ".*sample.wav.*"
+- waitForAnimationToEnd
+- takeScreenshot: audio-playing
+- tapOn: Memos
+- tapOn:
+    point: 50%,30%
+- waitForAnimationToEnd
+- takeScreenshot: memo-keyboard
+- tapOn: Hide keyboard
+- waitForAnimationToEnd
+- takeScreenshot: memo-restored

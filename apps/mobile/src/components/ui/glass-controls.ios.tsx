@@ -1,5 +1,5 @@
 import { Host, Icon } from "@expo/ui";
-import { Button, HStack, Image, Picker, Text } from "@expo/ui/swift-ui";
+import { Button, HStack, Image, Text } from "@expo/ui/swift-ui";
 import {
   accessibilityIdentifier,
   accessibilityLabel,
@@ -10,9 +10,6 @@ import {
   foregroundStyle,
   frame,
   glassEffect,
-  padding,
-  pickerStyle,
-  tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 
@@ -23,7 +20,7 @@ import {
 } from "@/constants/theme";
 import { useAppColorScheme, useColors } from "@/settings/theme-provider";
 
-import type { GlassIconButtonProps, GlassTabsProps } from "./glass-controls";
+import type { GlassIconButtonProps } from "./glass-controls";
 import { nativeIcons } from "./native-icon";
 
 export function GlassIconButton({
@@ -60,30 +57,6 @@ export function GlassIconButton({
           ]}
         />
       </Button>
-    </Host>
-  );
-}
-
-export function GlassTabs({ labels, selectedIndex, onChange }: GlassTabsProps) {
-  const colorScheme = useAppColorScheme();
-  return (
-    <Host matchContents={{ vertical: true }} colorScheme={colorScheme}>
-      <Picker
-        selection={selectedIndex}
-        onSelectionChange={(index: number) => onChange(index)}
-        modifiers={[
-          pickerStyle("segmented"),
-          controlSize("large"),
-          padding({ all: Spacing.xs }),
-          glassEffect({ glass: { variant: "regular" }, shape: "capsule" }),
-        ]}
-      >
-        {labels.map((label, index) => (
-          <Text key={label} modifiers={[tag(index)]}>
-            {label}
-          </Text>
-        ))}
-      </Picker>
     </Host>
   );
 }

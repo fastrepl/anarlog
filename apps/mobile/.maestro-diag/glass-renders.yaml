@@ -9,18 +9,6 @@ name: Liquid Glass renders
     visible: "Design review: onboarding.*"
     timeout: 120000
 - waitForAnimationToEnd
-- takeScreenshot: ${MODE}-01-home-rest
-- swipe:
-    start: 50%, 75%
-    end: 50%, 45%
-    duration: 1500
-- waitForAnimationToEnd
-- takeScreenshot: ${MODE}-02-home-scrolled
-- swipe:
-    start: 50%, 35%
-    end: 50%, 85%
-    duration: 800
-- waitForAnimationToEnd
 - tapOn: "Quarterly planning sync.*"
 - extendedWaitUntil:
     visible: Transcript
@@ -34,6 +22,7 @@ name: Liquid Glass renders
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-04-summary-scrolled
 - tapOn: Transcript
+- assertVisible: ".*Thanks everyone.*"
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-05-transcript-rest
 - swipe:
@@ -45,11 +34,11 @@ name: Liquid Glass renders
 - tapOn: Memos
 - waitForAnimationToEnd
 - takeScreenshot: ${MODE}-07-memos
-- tapOn: Back
-- extendedWaitUntil:
-    visible: "Quarterly planning sync.*"
-    timeout: 30000
-- tapOn:
-    id: open-settings
+- tapOn: Summary
 - waitForAnimationToEnd
-- takeScreenshot: ${MODE}-08-settings
+- swipe:
+    start: 50%, 70%
+    end: 50%, 15%
+    duration: 300
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-08-summary-end
