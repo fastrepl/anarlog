@@ -353,6 +353,21 @@ export function NoteScreen({
             tabs={tabs}
             selectedIndex={selectedIndex}
             keyboardVisible={keyboardVisible}
+            playback={
+              current.type === "transcript" &&
+              !active &&
+              !keyboardVisible &&
+              audio.availableLocally &&
+              audio.file &&
+              audio.data?.localRelativePath
+                ? {
+                    sessionId: id,
+                    relativePath: audio.data.localRelativePath,
+                    uri: audio.file.uri,
+                    key: `${audio.file.uri}:${audio.data.createdAt}`,
+                  }
+                : null
+            }
             footer={
               recordingBar ||
               (showEmptyNoteCta && (
