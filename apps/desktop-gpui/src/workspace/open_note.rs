@@ -1342,12 +1342,16 @@ impl NoteView {
         else {
             return;
         };
-        let Ok(reply) = services.capture.audio_path(session.summary.id.clone()) else {
+        let id = session.summary.id.clone();
+        let Ok(reply) = services.capture.audio_path(id.clone()) else {
             return;
         };
         self.audio_task = Some(cx.spawn(async move |this, cx| {
             let path = reply.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
+                if this.session_id() != Some(&id) {
+                    return;
+                }
                 this.audio_task = None;
                 cx.notify();
                 if this.audio == path {
@@ -3565,6 +3569,7 @@ impl NoteView {
         if self.mode == SessionMode::Inactive
             && (self.load_phase.is_opening()
                 || self.details_pending
+                || !cx.has_global::<MeetingServices>()
                 || self.audio_task.is_some()
                 || self.has_recording())
         {
@@ -4865,6 +4870,40 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    fn install_recording_services(
+        runtime: &RuntimeHandle,
+        directory: &std::path::Path,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        use crate::meeting::{capture::CaptureService, playback::Playback};
+
+        struct Vault(PathBuf);
+        impl anlg_storage::StorageRuntime for Vault {
+            fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+
+            fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+        }
+
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(Vault(directory.into())),
+            Arc::new(|_| Box::pin(async { Err(desktop_runtime::ServiceError::Closed) })),
+        )
+        .unwrap();
+        cx.update(|_, cx| {
+            cx.set_global(MeetingServices {
+                capture,
+                playback: Playback::test_channel().0,
+                vault: directory.into(),
+            });
+        });
+    }
+
     fn recording_workspace<'a>(
         cx: &'a mut gpui::TestAppContext,
         directory: &std::path::Path,
@@ -4928,17 +4967,33 @@ mod tests {
         workspace.update(cx, |view, cx| {
             view.open_session(session.summary.id.clone(), cx)
         });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some() && !note.details_pending
+            })
+        });
+        assert!(cx.debug_bounds("record-note").is_none());
+        install_recording_services(&runtime, directory.path(), cx);
         settle(cx, |cx| cx.debug_bounds("record-note").is_some());
         let record = cx.debug_bounds("record-note").unwrap();
         let ask = cx.debug_bounds("chat-cta").unwrap();
         assert!(record.right() < ask.left());
         switch(cx, ChatEvent::OpenRightPanel);
         centered(cx, "record-note");
+        let recorded = block_on(runtime.create_note("Recorded".into()).unwrap().receive()).unwrap();
+        let audio =
+            crate::meeting::retention::session_directory(directory.path(), &recorded.summary.id)
+                .unwrap();
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("audio.wav"), []).unwrap();
         note.update(cx, |note, cx| {
-            note.audio = Some("recording.wav".into());
-            cx.notify();
+            note.show(recorded.clone(), cx);
+            note.show(session.clone(), cx);
         });
-        settle(cx, |cx| cx.debug_bounds("record-note").is_none());
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
+        note.update(cx, |note, cx| note.show(recorded, cx));
+        settle(cx, |cx| note.read_with(cx, |note, _| note.audio.is_some()));
+        assert!(cx.debug_bounds("record-note").is_none());
         assert!(cx.debug_bounds("chat-cta").is_none());
         switch(cx, ChatEvent::Close);
         let full = cx.debug_bounds("chat-cta").unwrap();
@@ -4975,6 +5030,7 @@ mod tests {
     fn recording_controls_send_the_action_they_show(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
         let id = futures::executor::block_on(
             runtime.create_note("Weekly sync".into()).unwrap().receive(),
         )
