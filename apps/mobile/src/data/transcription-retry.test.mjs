@@ -241,6 +241,52 @@ test("live-only recordings stop automatic retries but can be recovered manually 
   assert.ok(fixture.summaries.includes(fixture.sessionId));
 });
 
+test("Scaleway transcripts keep estimated timings distinct from provider words", async (t) => {
+  const previous = fixture.provider;
+  t.after(() => {
+    fixture.provider = previous;
+    fixture.responseBody = null;
+  });
+  await grantAiDataSharingConsent(["stt:scaleway"]);
+  fixture.provider = {
+    provider: "scaleway",
+    model: "whisper-large-v3",
+    apiKey: "synthetic-key",
+  };
+  for (const sources of [
+    ["synthetic_text"],
+    ["provider_segment_interpolated", "provider_word"],
+  ]) {
+    fixture.pending = true;
+    fixture.sessionId = `scaleway-${sources[0]}`;
+    const words = sources.map((word, start) => ({
+      word,
+      start,
+      end: start + 1,
+    }));
+    fixture.responseBody = JSON.stringify({
+      results: { channels: [{ alternatives: [{ words }] }] },
+      metadata: {
+        timing_source: sources[0],
+        timing_segments_by_channel:
+          sources.length > 1
+            ? [sources.map((source, start) => ({ start, source }))]
+            : undefined,
+      },
+    });
+    await transcribeSession(fixture.sessionId);
+    const insert = fixture.transactions
+      .at(-1)
+      .find(({ sql }) => sql.includes("INSERT INTO transcripts"));
+    assert.deepEqual(
+      JSON.parse(insert.params[5]).map(
+        (word) => JSON.parse(word.metadata).timing.source,
+      ),
+      sources,
+    );
+  }
+});
+
 test("temporary request failures remain eligible for automatic retry", async () => {
   fixture.sessionId = "transient-recording";
   fixture.provider = {

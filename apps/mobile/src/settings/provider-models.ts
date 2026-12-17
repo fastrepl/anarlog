@@ -17,6 +17,7 @@ const LISTABLE_REMOTE_STT_PROVIDERS = new Set([
   "elevenlabs",
   "openai",
   "groq",
+  "scaleway",
   "mistral",
   "fireworks",
   "together",
@@ -342,6 +343,8 @@ export function parseSttProviderModels(
         return /^(whisper|.*transcribe)/i.test(id) ? [id] : [];
       case "groq":
         return /whisper|asr|transcribe/i.test(id) ? [id] : [];
+      case "scaleway":
+        return /whisper/i.test(id) ? [id] : [];
       case "mistral": {
         if (
           Object.prototype.hasOwnProperty.call(
@@ -469,8 +472,20 @@ export function parseProviderModels(
     )
       return [];
     if (
-      provider === "google_vertex_ai" &&
+      (provider === "google_vertex_ai" || provider === "scaleway") &&
       /(imagine|veo|lyria|sora|imagen)/i.test(id)
+    )
+      return [];
+    if (
+      provider === "scaleway" &&
+      (/(?:^|\/)(bge|lightonocr)-/i.test(id) ||
+        [model.type, model.mode].some(
+          (value) =>
+            typeof value === "string" &&
+            /^(embeddings?|audio(_transcription|_speech)?|transcription|stt|speech|tts|image(_generation)?|moderation|rerank(ing)?|video(_generation)?)$/i.test(
+              value.trim(),
+            ),
+        ))
     )
       return [];
     return [id];

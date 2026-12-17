@@ -70,6 +70,16 @@ pub fn run_requested_restart() -> std::io::Result<()> {
                 None => std::env::current_exe()?,
             });
             command.args(arguments);
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::process::CommandExt as _;
+
+                command.process_group(0);
+                command.env(
+                    super::macos_instance::RESTART_PARENT_PID,
+                    std::process::id().to_string(),
+                );
+            }
             command
         }
         Restart::Installer(installer) => {
