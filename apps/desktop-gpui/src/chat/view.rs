@@ -652,6 +652,7 @@ impl ChatView {
 
     const HISTORY_ROW: f32 = 50.;
     const HISTORY_GAP: f32 = 2.;
+    const HISTORY_COMPACT_WIDTH: f32 = 180.;
 
     fn history_button(&self, button: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         const PILL: f32 = 60.;
@@ -669,10 +670,15 @@ impl ChatView {
             )
         } else {
             let size = self.panel_bounds.get().size;
-            (
-                f32::from(size.width) - 2. * button - 24.,
-                f32::from(size.height),
-            )
+            let width = f32::from(size.width);
+            let actions = if self.entries.is_empty() { 1. } else { 2. };
+            let beside_actions = width - actions * button - 24.;
+            let available = if beside_actions >= Self::HISTORY_COMPACT_WIDTH {
+                beside_actions
+            } else {
+                width - 2. * PANEL_INSET
+            };
+            (available, f32::from(size.height))
         };
         let width = available_width.clamp(PILL, 288.);
         let rows = if self.groups.is_empty() {
@@ -718,7 +724,8 @@ impl ChatView {
                 header.child(
                     div()
                         .ml_1()
-                        .whitespace_nowrap()
+                        .min_w_0()
+                        .truncate()
                         .opacity(fade)
                         .text_size(px(10.))
                         .line_height(px(15.))
@@ -760,7 +767,7 @@ impl ChatView {
                 }))
             })
             .child(
-                self.history_menu(&colors, cx)
+                self.history_menu(width, &colors, cx)
                     .w(px(width - 2.))
                     .h(px(body))
                     .opacity(fade),
@@ -768,7 +775,7 @@ impl ChatView {
         slot.child(div().absolute().top_0().left_0().child(deferred(panel)))
     }
 
-    fn history_menu(&self, colors: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn history_menu(&self, width: f32, colors: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let now = Utc::now();
         let items = self.groups.iter().map(|group| {
             let active = self.group.as_ref() == Some(&group.id);
@@ -800,11 +807,13 @@ impl ChatView {
                         this.select_group(id.clone(), cx);
                     }
                 }))
-                .child(icon(
-                    "chat/MessageCircleIcon.svg",
-                    14.,
-                    colors.muted_foreground,
-                ))
+                .when(width >= Self::HISTORY_COMPACT_WIDTH, |row| {
+                    row.child(icon(
+                        "chat/MessageCircleIcon.svg",
+                        14.,
+                        colors.muted_foreground,
+                    ))
+                })
                 .child(
                     div()
                         .flex()
@@ -827,6 +836,7 @@ impl ChatView {
                         .child(
                             div()
                                 .mt(px(2.))
+                                .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
