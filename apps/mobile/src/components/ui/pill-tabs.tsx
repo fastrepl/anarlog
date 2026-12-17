@@ -3,9 +3,6 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { ControlSize, Radius, Spacing, Typography } from "@/constants/theme";
 import { createStyleHook } from "@/settings/theme-provider";
 
-import { useGlass } from "./glass";
-import { GlassTabs } from "./glass-controls";
-
 export function PillTabs({
   labels,
   selectedIndex,
@@ -16,16 +13,6 @@ export function PillTabs({
   onChange: (index: number) => void;
 }) {
   const styles = useStyles();
-  const glass = useGlass();
-  if (glass) {
-    return (
-      <GlassTabs
-        labels={labels}
-        selectedIndex={selectedIndex}
-        onChange={onChange}
-      />
-    );
-  }
   return (
     <View accessibilityRole="tablist" style={styles.track}>
       {labels.map((label, index) => {

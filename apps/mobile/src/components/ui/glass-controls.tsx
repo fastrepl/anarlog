@@ -10,17 +10,7 @@ export type GlassIconButtonProps = {
   testID?: string;
 };
 
-export type GlassTabsProps = {
-  labels: string[];
-  selectedIndex: number;
-  onChange: (index: number) => void;
-};
-
 export function GlassIconButton(_props: GlassIconButtonProps) {
-  return null;
-}
-
-export function GlassTabs(_props: GlassTabsProps) {
   return null;
 }
 
