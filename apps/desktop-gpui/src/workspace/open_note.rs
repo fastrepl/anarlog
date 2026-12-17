@@ -1984,11 +1984,11 @@ impl NoteView {
             if summary.heading != heading {
                 summary.heading = heading.clone();
                 if let Some(title) = heading {
-                    next_title = Some(title);
+                    next_title = Some((title, snapshot.id));
                 }
             }
         }
-        if let Some(title) = next_title
+        if let Some((title, source)) = next_title
             && let Some(session_id) = self
                 .current
                 .as_ref()
@@ -1997,7 +1997,8 @@ impl NoteView {
         {
             EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
-            self.rename(cx);
+            self.reopen_retitled_summaries(cx);
+            self.rename_from(Some(source), cx);
         }
     }
 
@@ -2074,6 +2075,14 @@ impl NoteView {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
+        let active_summary = self
+            .shown_summary()
+            .map(DocumentId)
+            .filter(|id| self.summary_editors.contains_key(id));
+        self.rename_from(active_summary, cx);
+    }
+
+    fn rename_from(&mut self, source: Option<DocumentId>, cx: &mut Context<Self>) {
         if let RenameState::Saving { pending_rerun, .. } = &mut self.rename_state {
             *pending_rerun = true;
             return;
@@ -2101,16 +2110,12 @@ impl NoteView {
             self.cancel_open();
         }
         let session_id = session.summary.id.clone();
-        let active_summary = self
-            .shown_summary()
-            .map(DocumentId)
-            .filter(|id| self.summary_editors.contains_key(id));
         let reply = self.runtime.rename_session_with_editor(
             RenameSession {
                 base: session.summary.clone(),
                 title: title.clone(),
             },
-            active_summary,
+            source,
         );
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
@@ -2149,7 +2154,7 @@ impl NoteView {
                             && !this.rename_state.is_saving()
                             && this.session_id() == Some(&session_id)
                         {
-                            this.rename(cx);
+                            this.rename_from(None, cx);
                         }
                         if !this.rename_state.is_saving() && this.session_id() == Some(&session_id)
                         {
@@ -5932,7 +5937,22 @@ mod tests {
     ) {
         use gpui::EntityInputHandler as _;
 
-        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary", "formatted", "markdown"]);
+        let mut formatted: Value = serde_json::from_str(&summary_body("Old", "Body")).unwrap();
+        formatted["content"][0]["content"] = json!([
+            {"type":"text","text":"O","marks":[{"type":"bold"}]},
+            {"type":"text","text":"ld"}
+        ]);
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'formatted'",
+            vec![json!(formatted.to_string())],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body_format = 'markdown', body = ? WHERE id = 'markdown'",
+            vec![json!("# **O**ld\n\nBody")],
+        );
         let note = fixture.note.clone();
         let session = fixture.open.summary.id.clone();
         cx.update(|window, _| window.activate_window());
@@ -5976,6 +5996,17 @@ mod tests {
                 renamed
             );
             assert_eq!(value["content"][1]["content"][0]["text"], "Body");
+            assert_eq!(
+                first_line_title(&stored_body(&fixture.runtime, "formatted")).as_deref(),
+                Some(renamed)
+            );
+            let markdown =
+                anlg_tiptap::md_to_tiptap_json(&stored_body(&fixture.runtime, "markdown")).unwrap();
+            assert_eq!(
+                first_line_title(&markdown.to_string()).as_deref(),
+                Some(renamed)
+            );
+            assert_eq!(markdown["content"][1]["content"][0]["text"], "Body");
             if renamed.is_empty() {
                 value["content"][1]["content"][0]["text"] = json!("Edited");
                 edit_summary(&editor, value.to_string(), cx);
@@ -5993,6 +6024,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[gpui::test]
+    fn switching_summaries_before_save_does_not_exempt_the_visible_heading_from_rename(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first", "second"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("New", "Body"), cx);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|s| s.summary.title.as_ref() == "New")
+            })
+        });
+        let second: Value = serde_json::from_str(&stored_body(&fixture.runtime, "second")).unwrap();
+        assert_eq!(second["content"][0]["content"][0]["text"], "New");
+        assert_eq!(second["content"][1]["content"][0]["text"], "Body");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .and_then(|summary| summary.editor.read(cx).document_value())
+                    .is_some_and(|body| {
+                        body["content"][0]["content"][0]["text"] == "New"
+                            && body["content"][1]["content"][0]["text"] == "Body"
+                    })
+            })
+        });
     }
 
     #[gpui::test]

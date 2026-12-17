@@ -187,6 +187,27 @@ pub fn has_note_body_content(body: &str, format: &str) -> bool {
     trimmed != "&nbsp;"
 }
 
+fn markdown_title_matches(line: &str, title: &str) -> bool {
+    if !line.trim_start().starts_with('#') {
+        return false;
+    }
+    let Ok(document) = anlg_tiptap::md_to_tiptap_json(line) else {
+        return false;
+    };
+    let heading = &document["content"][0];
+    heading["type"] == "heading"
+        && heading["attrs"]["level"] == 1
+        && heading["content"].as_array().is_some_and(|runs| {
+            runs.iter().all(|run| run["type"] == "text")
+                && runs
+                    .iter()
+                    .filter_map(|run| run["text"].as_str())
+                    .collect::<String>()
+                    .trim()
+                    == title
+        })
+}
+
 fn prosemirror_task_done(node: &serde_json::Value) -> bool {
     let Some(attrs) = node.get("attrs").and_then(serde_json::Value::as_object) else {
         return false;
@@ -536,29 +557,64 @@ impl RuntimeHandle {
         active_summary: Option<DocumentId>,
     ) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
-            services.executor.execute_transaction(vec![
+            let mut changes = vec![
                 TransactionStatement {
                     sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
                     params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
                     expected_rows_affected: Some(1),
                 },
                 TransactionStatement {
-                    sql: "UPDATE session_documents SET body = CASE WHEN ?1 = ''
-                            THEN json_remove(body, '$.content[0].content')
-                            ELSE json_replace(body, '$.content[0].content[0].text', ?1) END,
+                    sql: "UPDATE session_documents SET body = json_set(body, '$.content[0].content',
+                            json(CASE WHEN ?1 = '' THEN '[]' ELSE json_array(json_object('type','text','text',?1)) END)),
                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                           WHERE session_id = ?2 AND deleted_at IS NULL AND id IS NOT ?4
                             AND kind IN ('summary', 'template_output') AND body_format = 'prosemirror_json'
                             AND ?3 <> '' AND json_valid(body)
                             AND json_extract(body, '$.content[0].type') = 'heading'
                             AND json_extract(body, '$.content[0].attrs.level') = 1
-                            AND json_array_length(body, '$.content[0].content') = 1
-                            AND json_extract(body, '$.content[0].content[0].type') = 'text'
-                            AND json_extract(body, '$.content[0].content[0].text') = ?3".into(),
+                            AND (SELECT trim(group_concat(CASE WHEN part.type = 'object'
+                                       THEN json_extract(part.value, '$.text') END, '' ORDER BY part.key))
+                                 FROM json_each(body, '$.content[0].content') part
+                                 HAVING min(CASE WHEN part.type = 'object'
+                                       THEN json_extract(part.value, '$.type') IS 'text' ELSE 0 END) = 1) = ?3".into(),
                     params: vec![json!(input.title.trim()), json!(input.base.id), json!(input.base.title.trim()), json!(active_summary)],
                     expected_rows_affected: None,
                 },
-            ]).await.map_err(map_write_error)?;
+            ];
+            if !input.base.title.trim().is_empty() {
+                let rows = services.executor.execute(
+                    "SELECT id, substr(body, 1, instr(body || char(10), char(10)) - 1) AS line
+                     FROM session_documents WHERE session_id = ? AND id IS NOT ? AND deleted_at IS NULL
+                       AND kind IN ('summary', 'template_output') AND body_format = 'markdown'".into(),
+                    vec![json!(input.base.id), json!(active_summary)],
+                ).await.map_err(failure)?;
+                for row in rows {
+                    let Some(line) = row["line"].as_str() else { continue };
+                    if !markdown_title_matches(line, input.base.title.trim()) {
+                        continue;
+                    }
+                    let mut replacement = String::from("# ");
+                    for ch in input.title.trim().chars() {
+                        if ch.is_ascii_punctuation() {
+                            replacement.push('\\');
+                        }
+                        replacement.push(ch);
+                    }
+                    if line.ends_with('\r') {
+                        replacement.push('\r');
+                    }
+                    changes.push(TransactionStatement {
+                        sql: "UPDATE session_documents SET body = ?1 || substr(body, instr(body || char(10), char(10))),
+                              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                              WHERE id = ?2 AND session_id = ?3 AND deleted_at IS NULL
+                                AND kind IN ('summary', 'template_output') AND body_format = 'markdown'
+                                AND substr(body, 1, instr(body || char(10), char(10)) - 1) = ?4".into(),
+                        params: vec![json!(replacement), row["id"].clone(), json!(input.base.id), json!(line)],
+                        expected_rows_affected: None,
+                    });
+                }
+            }
+            services.executor.execute_transaction(changes).await.map_err(map_write_error)?;
             load_session(&services, input.base.id).await
         })
     }
