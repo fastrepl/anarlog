@@ -41,6 +41,7 @@
     ],
     "resources": {
       "../../../crates/cloudsync/vendor/cloudsync/LICENSE": "sqlite-sync-LICENSE.txt",
+      "../assets/fonts/GeistMono-OFL.txt": "GeistMono-OFL.txt",
       "resources/anagram/AppIcon.icns": "icons/anagram.icns",
       "resources/anagram-dark/AppIcon.icns": "icons/anagram-dark.icns",
       "resources/dev/AppIcon.icns": "icons/dev.icns",

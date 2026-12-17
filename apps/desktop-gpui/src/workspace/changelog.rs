@@ -433,7 +433,7 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
                 .min_h(px(24.))
                 .text_size(px(size))
                 .line_height(px(line))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font(crate::ui::theme::heading_font())
                 .child(styled(inline, id.into(), palette.strong(), palette))
                 .into_any_element()
         }
@@ -592,7 +592,7 @@ fn banner(
                 div()
                     .mb_1()
                     .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font(crate::ui::theme::heading_font())
                     .child(plain_text(title, format!("{id}-title"), palette)),
             )
         })
@@ -723,7 +723,7 @@ impl Render for ChangelogView {
                                             .truncate()
                                             .text_xl()
                                             .line_height(px(28.))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font(crate::ui::theme::heading_font())
                                             .text_color(colors.foreground)
                                             .child(crate::i18n::tf(
                                                 "What's new in {version}?",

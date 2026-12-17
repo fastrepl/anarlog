@@ -542,7 +542,12 @@ impl Render for CloudView {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(div().text_lg().child(operation.label.to_string()));
+                .child(
+                    div()
+                        .text_lg()
+                        .font(crate::ui::theme::heading_font())
+                        .child(operation.label.to_string()),
+                );
             if let Some(confirmation) = &operation.confirmation {
                 dialog = dialog.child(confirmation.to_string());
             }

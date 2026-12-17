@@ -455,7 +455,7 @@ impl Render for ProfileCard {
                 div()
                     .text_sm()
                     .line_height(px(20.))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .child(crate::i18n::t("Your info", cx)),
             )
             .child(muted(crate::i18n::t(

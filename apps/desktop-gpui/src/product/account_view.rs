@@ -140,7 +140,7 @@ fn heading(text: crate::i18n::LocalizedText) -> Stateful<Div> {
         .a11y_language(text.locale)
         .text_sm()
         .line_height(px(20.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .child(text.text)
 }
 
@@ -920,7 +920,7 @@ impl ProductPane {
                                 .child(
                                     div()
                                         .line_height(px(20.))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(title.text),
                                 )
                                 .child(div().line_height(px(17.7)).child(description)),
@@ -1340,7 +1340,7 @@ impl ProductPane {
                                     div()
                                         .text_base()
                                         .line_height(px(24.))
-                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(format!("Anarlog {label}")),
                                 )
                                 .child(
@@ -1770,11 +1770,7 @@ impl ProductPane {
                                 div()
                                     .text_base()
                                     .line_height(px(24.))
-                                    .font_weight(if is_pro && highlight_pro {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        crate::ui::theme::MEDIUM
-                                    })
+                                    .font(crate::ui::theme::heading_font())
                                     .child(crate::i18n::t(tier.name, cx)),
                             )
                             .when(is_current, |view| {
@@ -1986,7 +1982,7 @@ impl ProductPane {
                     .child(
                         div()
                             .text_color(colors.foreground)
-                            .font_weight(crate::ui::theme::MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .child(crate::i18n::t("Missing a referral reward?", cx)),
                     )
                     .child(crate::i18n::t(
@@ -2060,7 +2056,7 @@ impl ProductPane {
                         div()
                             .text_xl()
                             .line_height(px(28.))
-                            .font_weight(crate::ui::theme::MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .child(crate::i18n::t("Refer friends, get a month free", cx)),
                     )
                     .child(div().text_sm().line_height(px(22.75)).text_color(muted).child(
@@ -2180,7 +2176,7 @@ impl ProductPane {
                     .justify_between()
                     .child(
                         div()
-                            .font_weight(crate::ui::theme::MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .child(crate::i18n::t("Your referrals", cx)),
                     )
                     .child(

@@ -1863,7 +1863,7 @@ impl SharedNoteView {
                     .mb_2()
                     .text_sm()
                     .line_height(px(20.))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .child("Attachments"),
             )
             .when_some(error, |section, error| {
@@ -2795,7 +2795,7 @@ fn unavailable(
                     div()
                         .text_sm()
                         .line_height(px(20.))
-                        .font_weight(crate::ui::theme::MEDIUM)
+                        .font(crate::ui::theme::heading_font())
                         .child(title),
                 )
                 .child(

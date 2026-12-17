@@ -2,8 +2,8 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use desktop_runtime::Result;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Focusable, FontWeight,
-    KeyDownEvent, Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Focusable, KeyDownEvent,
+    Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -1628,7 +1628,7 @@ pub(super) fn confirm_dialog(
                     .child(
                         div()
                             .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(title.into()),
                     )
                     .when(!description.is_empty(), |view| {
@@ -2027,7 +2027,7 @@ impl TeamsView {
                 div()
                     .truncate()
                     .text_sm()
-                    .font_weight(MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .child(workspace.name.to_string())
             })
             .when(busy == Some(Busy::Rename), |view| {
@@ -2612,7 +2612,7 @@ impl TeamsView {
                             div()
                                 .text_sm()
                                 .line_height(px(20.))
-                                .font_weight(MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .child(i18n::t("Domains", cx)),
                         )
                         .child(
@@ -2725,7 +2725,7 @@ impl TeamsView {
             cell()
                 .text_xs()
                 .line_height(px(16.))
-                .font_weight(MEDIUM)
+                .font(crate::ui::theme::heading_font())
                 .child(i18n::t(label, cx))
         };
         let transfer_disabled = panel.ownership.as_ref().is_none_or(|value| value.is_err())
@@ -3149,7 +3149,7 @@ impl TeamsView {
             div()
                 .text_sm()
                 .line_height(px(20.))
-                .font_weight(MEDIUM)
+                .font(crate::ui::theme::heading_font())
                 .child(i18n::t(label, cx))
         };
         let note = |text: &'static str, cx: &App| {

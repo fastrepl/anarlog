@@ -220,7 +220,7 @@ impl WorkspaceView {
                         .child(
                             div()
                                 .line_height(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font(crate::ui::theme::heading_font())
                                 .child(title),
                         )
                         .child(

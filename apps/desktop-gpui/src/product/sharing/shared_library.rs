@@ -1,5 +1,5 @@
 use desktop_runtime::{RuntimeHandle, SaveDocument, ServiceError};
-use gpui::{Context, Entity, FontWeight, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use super::{SharingCloud, popover::icon};
@@ -395,7 +395,7 @@ impl Render for SharedLibrary {
                                     div()
                                         .text_lg()
                                         .line_height(px(18.))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(resource.title.to_string()),
                                 )
                                 .child(

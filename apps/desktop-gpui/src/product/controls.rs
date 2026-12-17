@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, KeyDownEvent,
     MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div, point,
     prelude::*, px, svg,
 };
@@ -22,7 +22,7 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .truncate()
         .text_size(TITLE_SIZE)
         .line_height(px(20.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font(crate::ui::theme::heading_font())
         .child(title)
 }
 
@@ -33,7 +33,7 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .a11y_heading(title.clone(), 2)
         .text_size(px(13.))
         .line_height(px(20.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font(crate::ui::theme::heading_font())
         .opacity(0.62)
         .child(title)
 }

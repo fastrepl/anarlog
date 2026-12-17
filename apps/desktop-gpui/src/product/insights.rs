@@ -444,7 +444,7 @@ fn heading(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_sm()
         .line_height(px(20.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .child(text.into())
 }
 
@@ -557,7 +557,7 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                             div()
                                 .text_base()
                                 .line_height(px(24.))
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .child(title),
                         )
                         .child(
@@ -1006,7 +1006,7 @@ impl InsightsView {
                                             .text_center()
                                             .text_lg()
                                             .line_height(px(18.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .font(crate::ui::theme::heading_font())
                                             .child(i18n::t(badge.name, cx)),
                                     )
                                     .child(

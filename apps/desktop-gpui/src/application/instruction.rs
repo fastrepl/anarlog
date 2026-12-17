@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use desktop_runtime::deeplink::DeepLink;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, Focusable, FontWeight,
-    Hsla, MouseButton, Pixels, SharedString, Subscription, TextRun, WeakEntity, Window, div, img,
+    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, Focusable, Hsla,
+    MouseButton, Pixels, SharedString, Subscription, TextRun, WeakEntity, Window, div, img,
     linear_color_stop, linear_gradient, prelude::*, px, svg,
 };
 use reqwest::Url;
@@ -14,7 +14,7 @@ use crate::{
     product::{account, cloud::host::Handoff},
     ui::{
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, monospace_font, radius, system_font, theme},
+        theme::{MEDIUM, Theme, heading_font, monospace_font, radius, system_font, theme},
     },
 };
 
@@ -31,15 +31,10 @@ enum Wrap {
 fn lines(
     text: &str,
     size: Pixels,
-    weight: FontWeight,
+    font: gpui::Font,
     wrap: Wrap,
     window: &Window,
-    cx: &App,
 ) -> Vec<SharedString> {
-    let font = gpui::Font {
-        weight,
-        ..gpui::font(system_font(cx))
-    };
     let width_of = |line: &str| {
         let run = TextRun {
             len: line.len(),
@@ -352,9 +347,18 @@ impl Instruction {
                 }))
                 .child(
                     div().flex().flex_col().items_center().children(
-                        lines(prompt.text, px(12.), MEDIUM, Wrap::Greedy, window, cx)
-                            .into_iter()
-                            .map(|line| div().underline().child(line)),
+                        lines(
+                            prompt.text,
+                            px(12.),
+                            gpui::Font {
+                                weight: MEDIUM,
+                                ..gpui::font(system_font(cx))
+                            },
+                            Wrap::Greedy,
+                            window,
+                        )
+                        .into_iter()
+                        .map(|line| div().underline().child(line)),
                     ),
                 )
                 .into_any_element();
@@ -426,10 +430,9 @@ impl Instruction {
                     lines(
                         helper.text,
                         px(12.),
-                        FontWeight::NORMAL,
+                        gpui::font(system_font(cx)),
                         Wrap::Pretty,
                         window,
-                        cx,
                     ),
                     20.,
                 )
@@ -669,10 +672,9 @@ impl Render for Instruction {
                                             lines(
                                                 &title,
                                                 px(22.),
-                                                FontWeight::SEMIBOLD,
+                                                heading_font(),
                                                 Wrap::Balance,
                                                 window,
-                                                cx,
                                             ),
                                             25.3,
                                         )
@@ -680,17 +682,16 @@ impl Render for Instruction {
                                         .a11y_heading(title.clone(), 1)
                                         .a11y_language(title_locale)
                                         .text_size(px(22.))
-                                        .font_weight(FontWeight::SEMIBOLD),
+                                        .font(heading_font()),
                                     )
                                     .child(
                                         text_block(
                                             lines(
                                                 description.text,
                                                 px(14.),
-                                                FontWeight::NORMAL,
+                                                gpui::font(system_font(cx)),
                                                 Wrap::Pretty,
                                                 window,
-                                                cx,
                                             ),
                                             24.,
                                         )

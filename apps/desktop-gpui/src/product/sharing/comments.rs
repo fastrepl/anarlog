@@ -753,13 +753,16 @@ impl Render for CommentsPopover {
                     .justify_between()
                     .border_b_1()
                     .border_color(colors.border.opacity(0.6))
-                    .child(div().text_sm().font_weight(crate::ui::theme::MEDIUM).child(
-                        if count == 0 {
-                            SharedString::from("Comments")
-                        } else {
-                            SharedString::from(format!("Comments ({count})"))
-                        },
-                    ))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font(crate::ui::theme::heading_font())
+                            .child(if count == 0 {
+                                SharedString::from("Comments")
+                            } else {
+                                SharedString::from(format!("Comments ({count})"))
+                            }),
+                    )
                     .child(
                         div()
                             .flex()

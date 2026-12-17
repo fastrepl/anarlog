@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, FontWeight, Render, SharedString, Window,
-    anchored, deferred, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, EventEmitter, Render, SharedString, Window, anchored,
+    deferred, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -285,7 +285,7 @@ fn label(text: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
         .line_height(px(20.))
-        .font_weight(crate::ui::theme::MEDIUM)
+        .font(crate::ui::theme::heading_font())
         .child(text.into())
 }
 
@@ -303,7 +303,7 @@ impl Render for ResourceShareDialog {
                 div()
                     .text_base()
                     .line_height(px(24.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font(crate::ui::theme::heading_font())
                     .child(i18n::tf(
                         "Share {title}",
                         &[("title", self.title.as_ref())],

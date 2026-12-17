@@ -581,7 +581,7 @@ impl PreferencesView {
                     .mb_3()
                     .text_sm()
                     .line_height(px(20.))
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .child(additional_spoken.text),
             )
             .child(div().relative().child(field).children(options))
@@ -2663,7 +2663,7 @@ impl PreferencesView {
                                         .a11y_text(empty_title.text)
                                         .a11y_language(empty_title.locale)
                                         .text_sm()
-                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .font(crate::ui::theme::heading_font())
                                         .child(empty_title.text),
                                 )
                                 .child(

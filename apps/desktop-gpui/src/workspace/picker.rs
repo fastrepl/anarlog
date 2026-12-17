@@ -515,7 +515,7 @@ impl NotePicker {
                                 .flex()
                                 .text_size(px(12.))
                                 .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .text_color(muted)
                                 .children(tracked(&heading.text.to_uppercase(), 12., window, cx)),
                         )

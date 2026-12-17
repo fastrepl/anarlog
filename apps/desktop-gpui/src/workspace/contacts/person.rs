@@ -913,7 +913,7 @@ impl Contacts {
                         .gap_3()
                         .child(
                             text_sm(div())
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .text_color(colors.muted_foreground)
                                 .child(crate::i18n::t("Organization", cx)),
                         )
@@ -993,7 +993,7 @@ impl Contacts {
             .child(
                 text_sm(div())
                     .mb_1()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font(crate::ui::theme::heading_font())
                     .text_color(red(900))
                     .child(if many {
                         "Duplicate Contacts Found"
@@ -1377,7 +1377,7 @@ impl Contacts {
                         )
                         .child(
                             div()
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .child(crate::i18n::t("Connect a CRM", cx)),
                         )
                         .child(
@@ -1417,7 +1417,7 @@ impl Contacts {
                     .gap_1()
                     .child(
                         text_sm(div())
-                            .font_weight(crate::ui::theme::MEDIUM)
+                            .font(crate::ui::theme::heading_font())
                             .text_color(colors.muted_foreground)
                             .child(crate::i18n::t("Related Notes", cx)),
                     )
@@ -1656,7 +1656,7 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
         .child(
             div().mb_3().flex().items_center().gap_2().child(
                 text_sm(div())
-                    .font_weight(crate::ui::theme::MEDIUM)
+                    .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
                     .child(crate::i18n::t("Summary", cx)),
             ),

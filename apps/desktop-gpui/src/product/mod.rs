@@ -813,7 +813,7 @@ impl ProductPane {
                                 .pb_1()
                                 .text_size(px(11.))
                                 .line_height(px(16.5))
-                                .font_weight(crate::ui::theme::MEDIUM)
+                                .font(crate::ui::theme::heading_font())
                                 .text_color(muted.opacity(0.6))
                                 .child(group_label.text.to_uppercase()),
                         )
@@ -1133,7 +1133,7 @@ impl ProductPane {
                 .pb_1()
                 .text_xs()
                 .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
+                .font(crate::ui::theme::heading_font())
                 .text_color(colors.muted_foreground)
                 .child(crate::i18n::t(label, cx))
         };
@@ -1206,7 +1206,7 @@ impl ProductPane {
                         div()
                             .text_size(px(13.))
                             .line_height(px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font(crate::ui::theme::heading_font())
                             .child(title.text),
                     )
                     .child(controls::description(

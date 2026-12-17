@@ -444,7 +444,7 @@ impl Render for DeviceApproval {
                     div()
                         .text_lg()
                         .line_height(px(28.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font(crate::ui::theme::heading_font())
                         .child(title),
                 )
                 .child(body)

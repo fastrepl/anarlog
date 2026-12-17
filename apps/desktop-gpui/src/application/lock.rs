@@ -781,7 +781,7 @@ fn screen_for_locale(
                         .mt_5()
                         .text_size(px(18.))
                         .line_height(px(28.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font(crate::ui::theme::heading_font())
                         .child(title),
                 )
                 .child(

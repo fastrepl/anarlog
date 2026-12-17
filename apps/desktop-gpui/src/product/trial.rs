@@ -5,8 +5,8 @@ use anlg_desktop_identity::webview_storage::{
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, Render, SharedString,
-    Window, div, prelude::*, px,
+    Context, EventEmitter, FocusHandle, Hsla, KeyDownEvent, Render, SharedString, Window, div,
+    prelude::*, px,
 };
 use serde_json::json;
 
@@ -793,7 +793,7 @@ impl Render for TrialDialogs {
                                         .child(
                                             div()
                                                 .line_height(px(20.))
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .font(crate::ui::theme::heading_font())
                                                 .child(SharedString::from(title)),
                                         )
                                         .child(
