@@ -76,7 +76,16 @@ fn main() -> anyhow::Result<()> {
         }
     };
     #[cfg(target_os = "macos")]
-    let Some(_instance) = desktop_gpui::platform::macos_instance::claim(&storage)? else {
+    let Some(_instance) =
+        desktop_gpui::platform::macos_instance::claim(&storage.database_dir, package::channel())
+            .inspect_err(|error| {
+                rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_title("Anarlog can't open your notes yet")
+                    .set_description(error.to_string())
+                    .show();
+            })?
+    else {
         if !urls.is_empty() {
             anyhow::bail!("Anarlog is already running; open the link through macOS instead");
         }
