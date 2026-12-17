@@ -2096,14 +2096,11 @@ impl TeamsView {
         let members = self.render_members(panel, caps, primary, &ownership, colors, window, cx);
         let admin = self.render_admin(panel, caps, window, colors, cx);
         let advanced = (primary && caps.manage_members).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(self.advanced_toggle(colors, cx))
-                .when(self.advanced, |view| {
-                    view.child(self.render_auto_join(panel, caps, colors, cx))
-                })
+            controls::disclosure_section(
+                self.advanced_toggle(colors, cx),
+                self.advanced
+                    .then(|| self.render_auto_join(panel, caps, colors, cx)),
+            )
         });
         let footer = div()
             .min_w_0()
@@ -2163,9 +2160,12 @@ impl TeamsView {
                         .child(error.clone())
                 }))
                 .children(billing)
-                .child(members)
-                .children(admin)
-                .children(advanced)
+                .child(
+                    div()
+                        .child(members)
+                        .children(admin.map(|view| view.mt_8()))
+                        .children(advanced),
+                )
                 .child(footer),
         )
     }
