@@ -1709,6 +1709,19 @@ impl PreferencesView {
                     }),
             )
             .child(
+                section(i18n::t_resolved("Summary", cx)).child(self.switch_row(
+                    "auto_summarize_meetings",
+                    i18n::t_resolved("Summarize meetings automatically", cx),
+                    Some(i18n::t(
+                        "Applies to recordings and imported audio or transcripts. You can still generate summaries manually.",
+                        cx,
+                    )),
+                    true,
+                    &colors,
+                    cx,
+                )),
+            )
+            .child(
                 div()
                     .child(section_title(i18n::t_resolved("Audio", cx)).mb_4())
                     .child(div().flex().flex_col().gap_4().child(self.microphone_row(
