@@ -422,8 +422,8 @@ pub fn overlay(
             let close = chat.clone();
             let state = chat.read(cx);
             let dark = is_dark(window);
-            let measured = state.panel_height.clone();
-            let height = measured.get();
+            let measured = state.panel_bounds.clone();
+            let height = f32::from(measured.get().size.height);
             let reveal = state
                 .revealed_at
                 .filter(|at| height > 0. && at.elapsed() < REVEAL)
@@ -455,12 +455,9 @@ pub fn overlay(
                 )])
                 .child(chat.clone())
                 .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), _, _| measured.set(f32::from(bounds.size.height)),
-                    )
-                    .absolute()
-                    .inset_0(),
+                    canvas(|_, _, _| (), move |bounds, (), _, _| measured.set(bounds))
+                        .absolute()
+                        .inset_0(),
                 );
             let panel = match reveal {
                 Some(generation) => {
@@ -671,12 +668,13 @@ impl ChatView {
                 f32::from(window.viewport_size().height),
             )
         } else {
+            let size = self.panel_bounds.get().size;
             (
-                f32::from(window.viewport_size().width) - 48.,
-                self.panel_height.get(),
+                f32::from(size.width) - 2. * button - 24.,
+                f32::from(size.height),
             )
         };
-        let width = available_width.min(288.);
+        let width = available_width.clamp(PILL, 288.);
         let rows = if self.groups.is_empty() {
             2.
         } else {
@@ -752,9 +750,13 @@ impl ChatView {
             .bg(colors.app_floating_panel.opacity(progress))
             .shadow(vec![shadow(6., 16., 0.16 * progress)])
             .when(open, |panel| {
-                panel.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                panel.on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                     this.set_history_open(false, cx);
-                    cx.stop_propagation();
+                    if this.mode == ChatMode::FloatingOpen
+                        && !this.panel_bounds.get().contains(&event.position)
+                    {
+                        cx.stop_propagation();
+                    }
                 }))
             })
             .child(

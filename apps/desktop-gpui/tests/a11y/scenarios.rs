@@ -1422,8 +1422,13 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
     use desktop_gpui::chat::state::ChatEvent;
 
     let app = Harness::start();
-    for mode in [ChatEvent::Open, ChatEvent::OpenRightPanel] {
-        app.chat(|chat, window, cx| chat.event(mode, window, cx));
+    app.open(Route::Task("github_issue:acme/app#42".into()));
+    for (mode, width) in [(ChatEvent::Open, 500.), (ChatEvent::OpenRightPanel, 910.)] {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(width), gpui::px(600.)));
+            window.bounds_changed(cx);
+            chat.event(mode, window, cx);
+        });
         let tree = app.tree();
         let trigger = tree
             .find(Role::Button, "Chat history")
@@ -1439,6 +1444,7 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
             .bounds()
             .unwrap();
         assert_eq!((header.x0, header.y0), (trigger.x0, trigger.y0));
+        assert!(header.x1 <= f64::from(width));
         app.key_press("escape");
         let tree = app.tree();
         assert_eq!(
@@ -1450,16 +1456,22 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
         app.click(center(trigger));
         assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
         app.click(center(trigger));
+        let tree = app.tree();
+        let action = if mode == ChatEvent::Open {
+            "Open in right panel"
+        } else {
+            "Close chat"
+        };
         app.click(center(
-            app.tree()
-                .find(Role::MultilineTextInput, "Chat draft")
-                .raw()
-                .bounds()
-                .unwrap(),
+            tree.find(Role::Button, action).raw().bounds().unwrap(),
         ));
         let tree = app.tree();
-        tree.find(Role::Complementary, "Chat");
         assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+        if mode == ChatEvent::Open {
+            tree.find(Role::Button, "Float chat");
+        } else {
+            assert!(tree.try_find(Role::Complementary, "Chat").is_none());
+        }
     }
 }
 
