@@ -3859,6 +3859,63 @@ async fn speaker_creation_and_participant_assignment_commit_together() {
 }
 
 #[tokio::test]
+async fn deleting_the_last_word_keeps_its_speaker_for_later_capture() {
+    let fixture = Fixture::new().await;
+    fixture
+        .sql(
+            "INSERT INTO humans (id, name) VALUES ('human', 'Ada')",
+            vec![],
+        )
+        .await;
+    fixture.delta("op", delta("a", "hello", 0)).await;
+    fixture
+        .store
+        .assign(SpeakerAssignment {
+            transcript_id: fixture.transcript.clone(),
+            anchor: "a".into(),
+            human_id: "human".into(),
+            scope: SpeakerScope::All {
+                channel: 0,
+                speaker_index: 2,
+            },
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let snapshot = || {
+        fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+    };
+    let first = snapshot().await.unwrap().words.remove(0);
+    fixture
+        .store
+        .edit_word(fixture.transcript.clone(), first, None)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let empty = snapshot().await.unwrap();
+    assert!(empty.words.is_empty());
+    assert_eq!(empty.hints.len(), 1);
+    assert!(empty.hints[0]["word_id"].is_null());
+    fixture.delta("next", delta("b", "again", 500)).await;
+    let rendered = fixture
+        .store
+        .load(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rendered.segments[0].speaker_label, "Ada");
+    assert_eq!(rendered.transcripts[0].hints[0]["word_id"], "b");
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn speaker_assignment_is_anchor_scoped_and_survives_provider_correction() {
     let fixture = Fixture::new().await;
     fixture

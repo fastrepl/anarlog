@@ -1765,16 +1765,13 @@ pub(super) fn remove_word_hints<'a>(
                         index
                     }
                 });
-                let Some(anchor) = anchors.get(&(channel, index)).copied().or(fallback) else {
-                    continue;
-                };
                 if !value["scope"].is_object() {
                     value["scope"] = json!("speaker");
                     value["channel"] = json!(channel);
                     value["speaker_index"] = json!(index);
                     hint["value"] = Value::String(value.to_string());
                 }
-                hint["word_id"] = json!(anchor);
+                hint["word_id"] = json!(anchors.get(&(channel, index)).copied().or(fallback));
             }
             _ => {}
         }

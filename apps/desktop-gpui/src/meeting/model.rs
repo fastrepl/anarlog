@@ -101,6 +101,17 @@ impl Transcript {
             }
             let mut value = hint_value(hint)?;
             if value["scope"] != "segment" {
+                if hint["word_id"].is_null()
+                    && value["scope"] == "speaker"
+                    && let Some(word) = delta.new_words.iter().find(|word| {
+                        value["channel"] == word.channel
+                            && (value["speaker_index"].is_null()
+                                || value["speaker_index"].as_i64()
+                                    == word.speaker_index.map(i64::from))
+                    })
+                {
+                    hint["word_id"] = json!(word.id);
+                }
                 continue;
             }
             let Some(ids) = value["word_ids"].as_array() else {
