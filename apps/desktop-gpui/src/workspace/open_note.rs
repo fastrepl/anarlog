@@ -3262,6 +3262,7 @@ impl NoteView {
             .a11y_language(views_label.locale)
             .flex()
             .min_w_0()
+            .overflow_x_scroll()
             .h(px(28.))
             .p(px(2.))
             .gap(px(2.))
