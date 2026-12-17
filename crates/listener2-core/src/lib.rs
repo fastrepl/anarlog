@@ -145,6 +145,7 @@ pub fn suggest_providers_for_languages_live(languages: &[anlg_language::Language
         AdapterKind::ElevenLabs,
         AdapterKind::DashScope,
         AdapterKind::Mistral,
+        AdapterKind::ZoomScribe,
         AdapterKind::Meta,
         AdapterKind::Xai,
         AdapterKind::Nari,
@@ -185,6 +186,7 @@ pub fn suggest_providers_for_languages_batch(languages: &[anlg_language::Languag
         AdapterKind::ElevenLabs,
         AdapterKind::DashScope,
         AdapterKind::Mistral,
+        AdapterKind::ZoomScribe,
         AdapterKind::Meta,
         AdapterKind::Cohere,
         AdapterKind::AwsTranscribe,
@@ -226,6 +228,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zoom_recommendations_only_include_supported_multilingual_languages() {
+        for suggest in [
+            suggest_providers_for_languages_live,
+            suggest_providers_for_languages_batch,
+        ] {
+            for (code, supported) in [
+                ("ko", true),
+                ("zh-CN", true),
+                ("ru", false),
+                ("zh-HK", false),
+            ] {
+                let providers = suggest(&[code.parse().unwrap()]);
+                assert_eq!(
+                    providers.iter().any(|id| id == "zoom_scribe"),
+                    supported,
+                    "{code}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn batch_language_support_by_provider_and_model() {
         let cases: &[(&str, &str, &[&str], bool)] = &[
             ("soniqo", "soniqo-parakeet-batch", &["fr"], true),
@@ -233,6 +257,13 @@ mod tests {
             ("soniqo", "soniqo-omnilingual", &["fr"], true),
             ("anarlog", "cloud", &["fr"], true),
             ("mistral", "voxtral-mini-2602", &["de-DE", "en-US"], true),
+            (
+                "zoom_scribe",
+                "zoom-scribe-multilingual",
+                &["de-DE", "ko-KR"],
+                true,
+            ),
+            ("zoom_scribe", "zoom-scribe-en", &["zh"], false),
             ("hyprnote", "cloud", &["ko"], true),
         ];
 
