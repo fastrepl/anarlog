@@ -1,0 +1,50 @@
+{
+  "models": {
+    "heading": "Voice and Intelligence",
+    "anchor": "each have an **Add model** button beside the page title",
+    "alt": "Voice has Add model for dictation and meetings. Intelligence has Add model for summaries and chat.",
+    "still": "pages",
+    "height": 640,
+    "width": 930,
+    "crop": [411, 0, 899, 205],
+    "panels": {
+      "pages": [
+        ["voice", { "left": 74, "top": 73 }],
+        ["intelligence", { "left": 196, "top": 355 }]
+      ]
+    }
+  },
+  "bottom-bar": {
+    "heading": "New and Record in the bottom bar",
+    "anchor": "The bar at the bottom of **Home** now leads",
+    "alt": "The bottom bar starts with New on Home, Record in a note and Stop while recording.",
+    "still": "steps",
+    "height": 640,
+    "width": 1080,
+    "crop": [0, 1067, 990, 133],
+    "panels": {
+      "steps": [
+        ["new", { "crop": [0, 1055, 990, 133], "left": 146, "top": 57 }],
+        ["record", { "left": 242, "top": 247 }],
+        ["stop", { "left": 338, "top": 437 }]
+      ]
+    }
+  },
+  "restart": {
+    "heading": "A moment to cancel a restart",
+    "anchor": "Clicking **Restart** on a downloaded update now counts down first",
+    "alt": "The Restart button counts down from three seconds. A second click cancels the restart.",
+    "still": "three",
+    "height": 432,
+    "width": 845,
+    "crop": [1156, 1071, 380, 90],
+    "beats": [
+      ["three", 900],
+      ["two", 1000],
+      ["one", 650, { "click": [325, 222] }],
+      ["cancelled", 1000],
+      ["ready", 1300, { "click": [325, 222] }],
+      ["three", 100]
+    ]
+  }
+}

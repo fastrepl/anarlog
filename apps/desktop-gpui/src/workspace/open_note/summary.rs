@@ -133,20 +133,24 @@ pub(super) fn load_model(runtime: &RuntimeHandle) -> Result<desktop_runtime::Rep
     let runtime_for_read = runtime.clone();
     runtime.service(move |_| async move {
         let settings = crate::meeting::config::preferences(&runtime_for_read).await?;
-        let provider = settings.text("current_llm_provider");
-        let hosted = matches!(provider.as_str(), "anarlog" | "hyprnote");
-        let base_url =
-            settings.provider(crate::meeting::config::ProviderKind::Llm, &provider)["base_url"]
-                .as_str()
-                .unwrap_or_default();
-        Ok(ModelState {
-            configured: settings.value("intelligence_disabled") != &Value::Bool(true)
-                && !provider.is_empty()
-                && !settings.text("current_llm_model").is_empty(),
-            hosted,
-            local: crate::meeting::provider::is_local_provider(&provider, base_url),
-        })
+        Ok(model_state(&settings))
     })
+}
+
+fn model_state(settings: &crate::meeting::config::Preferences) -> ModelState {
+    let provider = settings.text("current_llm_provider");
+    let hosted = matches!(provider.as_str(), "anarlog" | "hyprnote");
+    let base_url =
+        settings.provider(crate::meeting::config::ProviderKind::Llm, &provider)["base_url"]
+            .as_str()
+            .unwrap_or_default();
+    ModelState {
+        configured: settings.value("intelligence_disabled") != &Value::Bool(true)
+            && !provider.is_empty()
+            && !settings.text("current_llm_model").is_empty(),
+        hosted,
+        local: crate::meeting::provider::is_local_provider(&provider, base_url),
+    }
 }
 
 fn eligible(words: usize, characters: usize) -> std::result::Result<(), &'static str> {
@@ -207,7 +211,11 @@ pub(super) async fn auto_summary(
     if_empty: bool,
     pro: bool,
 ) -> Result<AutoSummary> {
-    let model = load_model(runtime)?.receive().await?;
+    let settings = crate::meeting::config::preferences(runtime).await?;
+    if settings.value("auto_summarize_meetings") == &Value::Bool(false) {
+        return Ok(AutoSummary::Skip);
+    }
+    let model = model_state(&settings);
     if !model.configured || (model.hosted && !pro) {
         return Ok(AutoSummary::Skip);
     }
@@ -4549,6 +4557,90 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("summary jobs did not settle");
+    }
+
+    #[gpui::test]
+    fn automatic_summary_preference_gates_recordings_and_imports_but_not_manual_runs(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::product::settings;
+        use futures::executor::block_on;
+
+        for enabled in [true, false] {
+            let (_dir, runtime, jobs, events) = summary_fixture(cx, |_| {
+                vec![
+                    Script::Text("# First summary"),
+                    Script::Text("# Imported summary"),
+                    Script::Text("# Manual summary"),
+                ]
+            });
+            let session = SessionId("s1".into());
+            let key = "auto_summarize_meetings";
+            let rows = block_on(settings::read(&runtime).unwrap().receive()).unwrap();
+            let base = settings::decode(&rows).unwrap().remove(key).unwrap();
+            assert_eq!(base.value, json!(true));
+            if !enabled {
+                block_on(
+                    settings::save(&runtime, key.into(), base, json!(false))
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap();
+            }
+
+            for if_empty in [true, false] {
+                cx.update(|cx| {
+                    if if_empty {
+                        let uploads = crate::meeting::upload::Uploads::global(cx);
+                        uploads.update(cx, |uploads, cx| {
+                            uploads.capture_transcribed(session.clone(), cx)
+                        });
+                        jobs.update(cx, |jobs, cx| {
+                            jobs.claim_auto_summary(runtime.clone(), session.clone(), cx)
+                        });
+                    } else {
+                        jobs.update(cx, |jobs, cx| {
+                            jobs.dispatch(
+                                Event::Claim(session.clone(), runtime.clone(), false),
+                                cx,
+                            );
+                        });
+                    }
+                });
+                settle(cx, |cx| {
+                    cx.read(|cx| !jobs.read(cx).slots.contains_key(&session))
+                });
+                let mut events = events.lock().unwrap();
+                if enabled {
+                    assert!(matches!(
+                        events.as_slice(),
+                        [SummaryEvent::AutoStarted(_), SummaryEvent::Completed { .. }]
+                    ));
+                } else {
+                    assert!(events.is_empty());
+                }
+                events.clear();
+            }
+
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    let target = Some(DocumentId("d1".into()));
+                    assert!(jobs.start_manual_for_test(
+                        runtime.clone(),
+                        session.clone(),
+                        target,
+                        cx
+                    ));
+                })
+            });
+            settle(cx, |_| {
+                matches!(
+                    events.lock().unwrap().as_slice(),
+                    [SummaryEvent::Completed { .. }]
+                )
+            });
+            block_on(runtime.shutdown()).unwrap();
+        }
     }
 
     #[gpui::test]
