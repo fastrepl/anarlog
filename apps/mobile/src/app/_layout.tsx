@@ -71,6 +71,7 @@ function AnalyticsLifecycle() {
 
   useEffect(() => {
     const normalizedPathname = pathname.replace(/^\/note\/[^/]+/, "/note/:id");
+    console.warn("[diag] route", normalizedPathname);
     screenAnalytics(normalizedPathname);
     addNavigationBreadcrumb(previousPathRef.current, normalizedPathname);
     previousPathRef.current = normalizedPathname;

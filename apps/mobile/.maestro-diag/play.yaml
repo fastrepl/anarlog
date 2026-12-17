@@ -47,7 +47,11 @@ appId: so.anarlog.mobile.dev
 - assertNotVisible: Play audio
 - tapOn: Back
 - tapOn: "Weekly engineering.*"
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-weekly
 - tapOn: Transcript
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-weekly-transcript
 - tapOn: Play audio
 - assertVisible: Pause audio
 - extendedWaitUntil:

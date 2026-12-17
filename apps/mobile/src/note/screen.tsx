@@ -376,7 +376,7 @@ export function NoteScreen({
                     sessionId: id,
                     relativePath: audio.data.localRelativePath,
                     uri: audio.file.uri,
-                    createdAt: audio.data.createdAt,
+                    key: `${audio.file.uri}:${audio.data.createdAt}`,
                   }
                 : null
             }
@@ -387,6 +387,7 @@ export function NoteScreen({
               ))
             }
             onChange={(index) => {
+              console.warn("[diag] tab", index);
               void flush();
               Keyboard.dismiss();
               setEditorFocused(false);

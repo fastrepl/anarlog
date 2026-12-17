@@ -1,0 +1,23 @@
+appId: so.anarlog.mobile.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Weekly engineering.*"
+    timeout: 90000
+- tapOn: "Weekly engineering.*"
+- waitForAnimationToEnd
+- takeScreenshot: replay-summary
+- tapOn: Transcript
+- assertVisible: ".*Thanks everyone.*"
+- waitForAnimationToEnd
+- takeScreenshot: replay-transcript
+- tapOn: Play audio
+- assertVisible: Pause audio
+- takeScreenshot: replay-first
+- extendedWaitUntil:
+    visible: Play audio
+    timeout: 18000
+- takeScreenshot: replay-finished
+- tapOn: Play audio
+- assertVisible: Pause audio
+- takeScreenshot: replay-second

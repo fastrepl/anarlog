@@ -79,10 +79,12 @@ jobs:
           script: |
             adb shell settings put global hide_error_dialogs 1
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            maestro test apps/mobile/.maestro-diag/replay.yaml --test-output-dir "$RUNNER_TEMP/e2e/replay" || echo replay-failed
             maestro test apps/mobile/.maestro-diag/play.yaml -e MODE=android-light --test-output-dir "$RUNNER_TEMP/e2e/standard" || echo standard-failed
             adb shell cmd uimode night yes
             maestro test apps/mobile/.maestro-diag/play.yaml -e MODE=android-dark --test-output-dir "$RUNNER_TEMP/e2e/dark" || echo dark-failed
             maestro test apps/mobile/.maestro-diag/guard.yaml -e MODE=android --test-output-dir "$RUNNER_TEMP/e2e/guards"
+            adb logcat -d -s ReactNativeJS | grep -F '[diag]' | tail -100 || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

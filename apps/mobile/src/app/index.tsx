@@ -180,7 +180,10 @@ export default function HomeScreen() {
       <View style={styles.header}>
         <UserAvatarButton
           accessibilityLabel="Open settings"
-          onPress={() => router.push("/settings")}
+          onPress={() => {
+            console.warn("[diag] pressed home settings");
+            router.push("/settings");
+          }}
           testID="open-settings"
           user={auth.session?.user ?? null}
         />
