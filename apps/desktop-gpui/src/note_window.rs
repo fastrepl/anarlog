@@ -57,7 +57,7 @@ fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     }
 }
 
-const NOTE_MIN_WIDTH: f32 = 420.;
+pub(crate) const NOTE_MIN_WIDTH: f32 = 420.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 
 impl EventEmitter<EditorEvent> for NoteWindow {}

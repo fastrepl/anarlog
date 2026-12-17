@@ -2666,6 +2666,8 @@ fn note_title(
         resize(cx,1024.);
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
         capture(cx,window,out,"docked-chat");
+        resize(cx,540.);
+        capture(cx,window,out,"chat-overlay");
         resize(cx,820.);
         capture(cx,window,out,"docked-narrow");
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::Close,window,cx));

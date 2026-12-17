@@ -1314,7 +1314,13 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
-    for width in [540., 620., 1024.] {
+    for (width, docked) in [
+        (540., false),
+        (620., false),
+        (1024., true),
+        (540., true),
+        (820., true),
+    ] {
         app.app.update(|cx| {
             app.window
                 .update(cx, |_, window, cx| {
@@ -1349,8 +1355,11 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
                 "{width}: {home:?} {control:?}"
             );
         }
-        if width == 1024. {
+        assert!(more.x1 <= width as f64);
+        if width >= 820. {
             assert!(more.x1 <= bounds(Role::Complementary, "Chat").x0);
+        } else if docked {
+            assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
         }
         if let Some(minimize) = tree.try_find(Role::Button, "Minimize") {
             let buttons = minimize.raw().bounds().unwrap();

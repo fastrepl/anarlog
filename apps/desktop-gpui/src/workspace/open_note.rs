@@ -3262,6 +3262,7 @@ impl NoteView {
             .a11y_language(views_label.locale)
             .flex()
             .min_w_0()
+            .overflow_x_scroll()
             .h(px(28.))
             .p(px(2.))
             .gap(px(2.))
@@ -5983,7 +5984,7 @@ mod tests {
         let mut formatted: Value = serde_json::from_str(&summary_body("Old", "Body")).unwrap();
         formatted["content"][0]["content"] = json!([
             {"type":"text","text":"O","marks":[{"type":"bold"}]},
-            {"type":"text","text":"ld"}
+            {"type":"text","text":"ld\u{00a0}"}
         ]);
         execute(
             &fixture.runtime,

@@ -270,7 +270,19 @@ pub fn reserved_width(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32
         return 0.;
     }
     let total = f32::from(window.viewport_size().width);
-    (total * chat.right_fraction).max(RIGHT_PANEL_MIN_WIDTH)
+    let width = (total * chat.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
+    if !matches!(chat.route, Route::Session(_)) {
+        return width;
+    }
+    let note = if chat.note.is_some() {
+        crate::note_window::NOTE_MIN_WIDTH
+    } else {
+        crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
+    };
+    if total < note + RIGHT_PANEL_MIN_WIDTH {
+        return 0.;
+    }
+    width.min(total - note)
 }
 
 struct ResizeChat;
@@ -337,7 +349,12 @@ pub fn overlay(
     cx: &App,
 ) -> Option<AnyElement> {
     let colors = theme(window);
-    let mode = chat.read(cx).mode;
+    let mode = match chat.read(cx).mode {
+        ChatMode::RightPanelOpen if reserved_width(chat, window, cx) == 0. => {
+            ChatMode::FloatingOpen
+        }
+        mode => mode,
+    };
     let lift = if matches!(route, Route::Home) {
         px(HOME_LIFT)
     } else {
