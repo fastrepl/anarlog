@@ -419,8 +419,10 @@ impl PreferencesView {
                 this.saving.remove(&key);
                 match result {
                     Ok(setting) => {
-                        if let Err(error) =
-                            crate::platform::system_settings::apply(&key, &setting.value, cx)
+                        let latest = this.desired.get(&key) == Some(&value);
+                        if (latest || key != "capture_shared_screens")
+                            && let Err(error) =
+                                crate::platform::system_settings::apply(&key, &setting.value, cx)
                         {
                             this.fail(error, cx);
                         }
@@ -493,7 +495,7 @@ impl PreferencesView {
                         if matches!(key.as_str(), "app_icon" | "theme") {
                             this.apply_dock_icon(cx);
                         }
-                        if this.desired.get(&key) == Some(&value) {
+                        if latest {
                             this.desired.remove(&key);
                         } else {
                             this.flush(key, cx);
@@ -1416,6 +1418,56 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn turning_shared_screens_back_off_before_save_does_not_request_access(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::platform::system_settings::{Effect, Installed, SystemSettings};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct AccessRequested(AtomicBool);
+        impl SystemSettings for AccessRequested {
+            fn apply(&self, effect: Effect) -> desktop_runtime::Result<()> {
+                if effect == Effect::RequestScreenRecording {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let requested = Arc::new(AccessRequested(AtomicBool::new(false)));
+        cx.update(|cx| cx.set_global(Installed(requested.clone())));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+
+        let key = "capture_shared_screens";
+        view.update(cx, |view, cx| {
+            view.set(key, Value::Bool(true), cx);
+            view.set(key, Value::Bool(false), cx);
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        assert!(!requested.0.load(Ordering::SeqCst));
+        assert!(!view.read_with(cx, |view, _| view.flag(key)));
+
+        view.update(cx, |view, cx| view.set(key, Value::Bool(true), cx));
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        assert!(requested.0.load(Ordering::SeqCst));
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
