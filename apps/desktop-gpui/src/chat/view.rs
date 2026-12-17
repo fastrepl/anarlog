@@ -663,22 +663,17 @@ impl ChatView {
             window.request_animation_frame();
         }
         let expanded = open || progress > 0.;
-        let (available_width, available_height) = if self.mode == ChatMode::RightPanelOpen {
-            (
-                self.right_panel_width(window) - 3. * button - 16.,
-                f32::from(window.viewport_size().height),
-            )
+        let available_width = if self.mode == ChatMode::RightPanelOpen {
+            self.right_panel_width(window) - 3. * button - 16.
         } else {
-            let size = self.panel_bounds.get().size;
-            let width = f32::from(size.width);
+            let width = f32::from(self.panel_bounds.get().size.width);
             let actions = if self.entries.is_empty() { 1. } else { 2. };
             let beside_actions = width - actions * button - 24.;
-            let available = if beside_actions >= Self::HISTORY_COMPACT_WIDTH {
+            if beside_actions >= Self::HISTORY_COMPACT_WIDTH {
                 beside_actions
             } else {
                 width - 2. * PANEL_INSET
-            };
-            (available, f32::from(size.height))
+            }
         };
         let width = available_width.clamp(PILL, 288.);
         let rows = if self.groups.is_empty() {
@@ -689,7 +684,8 @@ impl ChatView {
         let list_height = rows * Self::HISTORY_ROW
             + (rows - 1.) * Self::HISTORY_GAP
             + f32::from(floating::MENU_PADDING);
-        let body = list_height.min((available_height - button - 16.).max(Self::HISTORY_ROW));
+        let messages_height = f32::from(self.scroll.handle().bounds().size.height);
+        let body = list_height.min(messages_height.max(Self::HISTORY_ROW));
         let fade = ((progress - 0.35) / 0.65).clamp(0., 1.);
         let label = crate::i18n::t_resolved("Chat history", cx);
         let header = div()

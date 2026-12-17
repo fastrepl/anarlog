@@ -1419,9 +1419,11 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
 
 #[test]
 fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
-    use desktop_gpui::chat::state::ChatEvent;
+    use desktop_gpui::chat::{state::ChatEvent, store};
 
     let app = Harness::start();
+    let group = store::create_group(&app.runtime, "g-roadmap".into(), "Roadmap".into()).unwrap();
+    futures::executor::block_on(group.receive()).unwrap();
     app.open(Route::Task("github_issue:acme/app#42".into()));
     for (mode, width) in [(ChatEvent::Open, 500.), (ChatEvent::OpenRightPanel, 910.)] {
         app.chat(|chat, window, cx| {
@@ -1437,7 +1439,13 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
             .unwrap();
         app.click(center(trigger));
         let tree = app.tree();
-        tree.find(Role::Menu, "Recent chats");
+        let menu = tree
+            .find(Role::Menu, "Recent chats")
+            .raw()
+            .bounds()
+            .unwrap();
+        let messages = tree.find(Role::List, "Messages").raw().bounds().unwrap();
+        assert!(menu.y1 <= messages.y1, "{menu:?} overflows {messages:?}");
         let header = tree
             .find(Role::Button, "Chat history")
             .raw()
