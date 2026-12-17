@@ -76,7 +76,7 @@ fn main() -> anyhow::Result<()> {
         }
     };
     #[cfg(target_os = "macos")]
-    let Some(_instance) = desktop_gpui::platform::macos_instance::claim(&database)? else {
+    let Some(_instance) = desktop_gpui::platform::macos_instance::claim(&storage)? else {
         if !urls.is_empty() {
             anyhow::bail!("Anarlog is already running; open the link through macOS instead");
         }

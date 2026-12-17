@@ -74,7 +74,6 @@ pub fn run_requested_restart() -> std::io::Result<()> {
             {
                 use std::os::unix::process::CommandExt as _;
 
-                // A launchd job may kill the old app's process group when it exits.
                 command.process_group(0);
                 command.env(
                     super::macos_instance::RESTART_PARENT_PID,
