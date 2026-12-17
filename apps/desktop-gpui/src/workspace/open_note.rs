@@ -154,7 +154,9 @@ pub(super) enum RenameState {
         session: SessionId,
         pending_rerun: bool,
     },
-    Failed,
+    Failed {
+        source: Option<DocumentId>,
+    },
 }
 
 impl RenameState {
@@ -163,7 +165,7 @@ impl RenameState {
     }
 
     fn is_failed(&self) -> bool {
-        matches!(self, Self::Failed)
+        matches!(self, Self::Failed { .. })
     }
 
     fn matches(&self, generation: u64, session: &SessionId) -> bool {
@@ -1568,7 +1570,6 @@ impl NoteView {
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
                         this.message = format!(
                             "Could not load the saved title: {error}. Your input is preserved."
                         );
@@ -2070,11 +2071,14 @@ impl NoteView {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
-        let active_summary = self
-            .shown_summary()
-            .map(DocumentId)
-            .filter(|id| self.summary_editors.contains_key(id));
-        self.rename_from(active_summary, cx);
+        let source = match &self.rename_state {
+            RenameState::Failed { source } => source.clone(),
+            _ => self
+                .shown_summary()
+                .map(DocumentId)
+                .filter(|id| self.summary_editors.contains_key(id)),
+        };
+        self.rename_from(source, cx);
     }
 
     fn rename_from(&mut self, source: Option<DocumentId>, cx: &mut Context<Self>) {
@@ -2110,7 +2114,7 @@ impl NoteView {
                 base: session.summary.clone(),
                 title: title.clone(),
             },
-            source,
+            source.clone(),
         );
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
@@ -2157,7 +2161,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
+                        this.rename_state = RenameState::Failed { source };
                         this.message =
                             format!("Title not saved: {error}. Your input is preserved.");
                         cx.emit(NoteEvent::RenameFailed);
@@ -6170,6 +6174,42 @@ mod tests {
                     .is_some_and(|current| current.summary.title.as_ref() == typed)
             })
         });
+    }
+
+    #[gpui::test]
+    fn retrying_a_memo_rename_after_opening_summary_updates_the_stored_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let note = fixture.note.clone();
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER reject_rename BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'busy'); END",
+            vec![],
+        );
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Memos, cx);
+            note.edit_title_draft("New".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        execute(&fixture.runtime, "DROP TRIGGER reject_rename", vec![]);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("summary".into()), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+            })
+        });
+        assert_eq!(
+            first_line_title(&stored_body(&fixture.runtime, "summary")).as_deref(),
+            Some("New")
+        );
     }
 
     #[gpui::test]
