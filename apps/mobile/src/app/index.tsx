@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { RefreshControl, Text, View } from "react-native";
 import Animated, {
@@ -52,6 +52,7 @@ export default function HomeScreen() {
   const styles = useStyles();
   const Colors = useColors();
   const router = useRouter();
+  const navigation = useNavigation();
   const auth = useAuth();
   const { items, isLoading, error, hasMore, loadMore, retry } =
     useTimelineSessions(auth.session?.user.id ?? null);
@@ -181,8 +182,7 @@ export default function HomeScreen() {
         <UserAvatarButton
           accessibilityLabel="Open settings"
           onPress={() => {
-            console.warn("[diag] pressed home settings");
-            router.push("/settings");
+            if (navigation.isFocused()) router.push("/settings");
           }}
           testID="open-settings"
           user={auth.session?.user ?? null}

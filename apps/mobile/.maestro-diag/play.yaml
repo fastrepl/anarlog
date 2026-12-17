@@ -60,3 +60,8 @@ appId: so.anarlog.mobile.dev
 - tapOn: Play audio
 - assertVisible: Pause audio
 - takeScreenshot: ${MODE}-replay
+- tapOn: Back
+- tapOn:
+    id: open-settings
+- assertVisible: Settings
+- takeScreenshot: ${MODE}-settings
