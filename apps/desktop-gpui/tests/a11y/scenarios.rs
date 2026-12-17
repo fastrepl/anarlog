@@ -1444,6 +1444,66 @@ fn the_note_picker_blocks_docked_chat_actions() {
 }
 
 #[test]
+fn the_docked_chat_divider_resizes_from_the_note_title_row() {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let tree = app.tree();
+    let chat = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
+    let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
+    app.hover(start);
+    let motion = |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        })
+    };
+    app.pointer([
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        motion(start - gpui::point(gpui::px(10.), gpui::px(0.))),
+        motion(end),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: end,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ]);
+    let tree = app.tree();
+    let resized = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(resized.x0 < chat.x0 - 40., "{resized:?} was {chat:?}");
+    let history = tree
+        .find(Role::Button, "Chat history")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(history.x0 >= resized.x0 && history.x0 < resized.x0 + 12.);
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));

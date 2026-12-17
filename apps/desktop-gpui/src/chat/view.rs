@@ -270,6 +270,18 @@ pub fn reserved_width(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32
 
 struct ResizeChat;
 
+fn resize_handle(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .left_0()
+        .top_0()
+        .w(px(4.))
+        .h_full()
+        .cursor_col_resize()
+        .on_drag(ResizeChat, |_, _, _, cx| cx.new(|_| gpui::Empty))
+}
+
 pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option<AnyElement> {
     let width = reserved_width(chat, window, cx);
     if width == 0. {
@@ -300,17 +312,7 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
                 }
             })
             .child(chat.clone())
-            .child(
-                div()
-                    .id("chat-right-panel-resize")
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(4.))
-                    .h_full()
-                    .cursor_col_resize()
-                    .on_drag(ResizeChat, |_, _, _, cx| cx.new(|_| gpui::Empty)),
-            )
+            .child(resize_handle("chat-right-panel-resize"))
             .into_any_element(),
     )
 }
@@ -688,12 +690,13 @@ impl ChatView {
             });
         let note_bar =
             right && matches!(self.route, Route::Session(_)) && self.docked_width(window) > 0.;
+        let in_chrome = drag.is_some();
         div()
             .flex()
             .flex_shrink_0()
             .when(note_bar, |view| {
                 view.items_center().when_else(
-                    drag.is_some(),
+                    in_chrome,
                     |view| view.h_full(),
                     |view| view.h(crate::zoom::title_bar_height(cx)),
                 )
@@ -730,6 +733,9 @@ impl ChatView {
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
             )
+            .when(in_chrome, |view| {
+                view.relative().child(resize_handle("chat-title-resize"))
+            })
     }
 
     fn history_menu(&self, right: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
