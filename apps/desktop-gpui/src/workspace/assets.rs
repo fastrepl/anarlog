@@ -17,6 +17,10 @@ const ICONS: &[(&str, &[u8])] = &[
         "SidebarLeftIcon",
         include_bytes!("icons/SidebarLeftIcon.svg"),
     ),
+    (
+        "SidebarRightIcon",
+        include_bytes!("icons/SidebarRightIcon.svg"),
+    ),
     ("PinIcon", include_bytes!("icons/PinIcon.svg")),
     ("UsersIcon", include_bytes!("icons/UsersIcon.svg")),
     ("Folder01Icon", include_bytes!("icons/Folder01Icon.svg")),

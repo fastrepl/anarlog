@@ -538,7 +538,6 @@ impl ChatView {
         let label = crate::i18n::t_resolved(
             match id {
                 "chat-new" => "New chat",
-                "chat-float" => "Float chat",
                 "chat-close" => "Close chat",
                 _ => "Open in right panel",
             },
@@ -548,6 +547,7 @@ impl ChatView {
             .id(id)
             .a11y_button(label.text)
             .a11y_language(label.locale)
+            .tooltip(crate::ui::components::tooltip(label.text))
             .group(id)
             .size(px(size))
             .rounded(radius::FULL)
@@ -583,35 +583,21 @@ impl ChatView {
                     cx,
                 ))
             })
-            .when(right, |actions| {
-                actions
-                    .child(self.toolbar_button(
-                        "chat-float",
-                        "chat/PictureInPictureIcon.svg",
-                        button,
-                        &colors,
-                        |this, window, cx| this.event(ChatEvent::Open, window, cx),
-                        cx,
-                    ))
-                    .child(self.toolbar_button(
-                        "chat-close",
-                        "chat/XIcon.svg",
-                        button,
-                        &colors,
-                        |this, window, cx| this.event(ChatEvent::Close, window, cx),
-                        cx,
-                    ))
-            })
-            .when(!right, |actions| {
-                actions.child(self.toolbar_button(
-                    "chat-right",
-                    "workspace/SidebarLeftIcon.svg",
-                    button,
-                    &colors,
-                    |this, window, cx| this.event(ChatEvent::OpenRightPanel, window, cx),
-                    cx,
-                ))
-            });
+            .child(self.toolbar_button(
+                if right { "chat-close" } else { "chat-right" },
+                "workspace/SidebarRightIcon.svg",
+                button,
+                &colors,
+                move |this, window, cx| {
+                    let event = if right {
+                        ChatEvent::Close
+                    } else {
+                        ChatEvent::OpenRightPanel
+                    };
+                    this.event(event, window, cx);
+                },
+                cx,
+            ));
         div()
             .flex()
             .flex_shrink_0()
@@ -663,11 +649,11 @@ impl ChatView {
             window.request_animation_frame();
         }
         let expanded = open || progress > 0.;
+        let actions = if self.entries.is_empty() { 1. } else { 2. };
         let available_width = if self.mode == ChatMode::RightPanelOpen {
-            self.right_panel_width(window) - 3. * button - 16.
+            self.right_panel_width(window) - actions * button - 16.
         } else {
             let width = f32::from(self.panel_bounds.get().size.width);
-            let actions = if self.entries.is_empty() { 1. } else { 2. };
             let beside_actions = width - actions * button - 24.;
             if beside_actions >= Self::HISTORY_COMPACT_WIDTH {
                 beside_actions
@@ -996,7 +982,7 @@ impl ChatView {
                                     )
                                 };
                                 view.bg(fill)
-                                    .rounded(radius::XL)
+                                    .rounded(radius::WRAPPING_FIELD)
                                     .px_3()
                                     .py_1()
                                     .text_color(text)

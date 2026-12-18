@@ -1411,9 +1411,12 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
     }));
 
     app.press(tree.find(Role::Button, "Open in right panel").id);
-    app.press(app.tree().find(Role::Button, "New chat").id);
     let tree = app.tree();
-    tree.find(Role::Button, "Float chat");
+    tree.find(Role::Button, "Close chat");
+    assert!(tree.try_find(Role::Button, "Float chat").is_none());
+    app.press(tree.find(Role::Button, "New chat").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Close chat");
     assert!(tree.try_find(Role::Button, "New chat").is_none());
 }
 
@@ -1476,7 +1479,8 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
         let tree = app.tree();
         assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
         if mode == ChatEvent::Open {
-            tree.find(Role::Button, "Float chat");
+            tree.find(Role::Button, "Close chat");
+            assert!(tree.try_find(Role::Button, "Float chat").is_none());
         } else {
             assert!(tree.try_find(Role::Complementary, "Chat").is_none());
         }
