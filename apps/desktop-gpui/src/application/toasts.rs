@@ -727,7 +727,7 @@ impl Toasts {
         };
         let bar = div()
             .debug_selector(|| "toast-accent".into())
-            .ml_3()
+            .ml_2()
             .w(px(3.))
             .flex_none()
             .flex()
@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn toast_accent_aligns_with_the_action_label(cx: &mut gpui::TestAppContext) {
+    fn toast_accent_sits_four_pixels_left_of_the_action_label(cx: &mut gpui::TestAppContext) {
         cx.update(crate::ui::theme::UiFonts::init);
         let (_, cx) = cx.add_window_view(|_, cx| {
             let mut toasts = store();
@@ -1074,7 +1074,7 @@ mod tests {
         });
         let accent = cx.debug_bounds("toast-accent").unwrap();
         let label = cx.debug_bounds("toast-action-label").unwrap();
-        assert!((accent.left() - label.left()).abs() <= px(1.));
+        assert!((label.left() - accent.left() - px(4.)).abs() <= px(1.));
     }
 
     #[test]
