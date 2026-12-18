@@ -446,7 +446,7 @@ mod tests {
             .unwrap();
         };
         sql("INSERT INTO sessions (id) VALUES ('fresh'), ('audio'), ('transcript'), ('dismissed'), ('synced');
-            INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'true'), ('dismissed_recording_reminder:dismissed', 'true');
+            INSERT INTO app_settings (id, value_json) VALUES ('dismissed_recording_reminder:dismissed', 'true');
             INSERT INTO transcripts (id, session_id) VALUES ('t', 'transcript');
             INSERT INTO session_attachments (id, session_id, content_type) VALUES ('a', 'synced', 'audio/mp4')");
         let directory = profile.path().join("sessions/audio");
@@ -468,6 +468,10 @@ mod tests {
         };
         assert!(!eligible("fresh"));
         sql("INSERT INTO app_settings (id, value_json) VALUES ('onboarding_needed', 'false')");
+        assert!(eligible("fresh"));
+        sql("INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'false')");
+        assert!(!eligible("fresh"));
+        sql("UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_start_open_note'");
         assert!(eligible("fresh"));
         for id in ["audio", "transcript", "dismissed", "synced", "missing"] {
             assert!(!eligible(id), "{id}");

@@ -51,7 +51,8 @@ impl Prefs<'_> {
     }
 
     pub fn auto_start_open_note(&self) -> bool {
-        self.flag("auto_start_open_note")
+        self.0.is_some()
+            && self.flag("auto_start_open_note")
             && self.allows("notification_detect")
             && self.flag("notification_recording")
             && self.flag("auto_start_scheduled_meetings")
@@ -410,18 +411,18 @@ mod tests {
     }
 
     #[test]
-    fn asking_is_not_permission_to_auto_record_and_policy_can_veto_opt_in() {
+    fn open_note_recording_defaults_on_after_preferences_load_and_respects_vetoes() {
         use serde_json::json;
-        let opted_in = ("auto_start_open_note", json!(true), "Device");
         assert!(!Prefs(None).auto_start_open_note());
-        assert!(Prefs(Some(&snapshot(std::slice::from_ref(&opted_in)))).auto_start_open_note());
+        assert!(Prefs(Some(&snapshot(&[]))).auto_start_open_note());
         for veto in [
+            ("auto_start_open_note", json!(false), "Device"),
             ("notification_disabled", json!(true), "Device"),
             ("notification_detect", json!(false), "Device"),
             ("notification_recording", json!(false), "Device"),
             ("auto_start_scheduled_meetings", json!(false), "Managed"),
         ] {
-            assert!(!Prefs(Some(&snapshot(&[opted_in.clone(), veto]))).auto_start_open_note());
+            assert!(!Prefs(Some(&snapshot(&[veto]))).auto_start_open_note());
         }
     }
 

@@ -339,7 +339,7 @@
       "general",
       "auto_start_open_note"
     ],
-    "default": false
+    "default": true
   },
   "notification_summary_complete": {
     "type": "boolean",

@@ -4217,7 +4217,7 @@ mod attachment_pause_tests {
             let app = start_pause_test_app(cx);
             let capture = install_capture(&app, None, cx);
             block_on(app.runtime.submit(|services| async move {
-                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'true'), ('mic_active_threshold', '1')".into(), vec![])
+                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('mic_active_threshold', '1')".into(), vec![])
                     .await.map_err(crate::meeting::model::failure)
             }).unwrap().receive()).unwrap();
             let window = cx.read(|cx| app.app_entity.read(cx).window);
@@ -4231,13 +4231,14 @@ mod attachment_pause_tests {
             });
             wait_until(
                 cx.executor(),
-                "the open note and automatic recording preference",
+                "the open note and detection threshold",
                 || {
                     cx.executor().advance_clock(Duration::from_millis(50));
                     cx.read(|cx| {
                         let view = app.app_entity.read(cx);
                         view.main_window_active
-                            && view.automation.read(cx).prefs().auto_start_open_note()
+                            && view.automation.read(cx).prefs().detection().threshold
+                                == Duration::from_secs(1)
                             && view.workspace.read(cx).visible_session(cx).as_ref()
                                 == Some(&app.session_id)
                             && lock::note_access(&app.session_id, cx) == lock::NoteAccess::Open
@@ -4285,6 +4286,30 @@ mod attachment_pause_tests {
             );
             assert!(platform.shown.lock().unwrap().is_empty());
             stop_and_settle(&capture);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn opting_out_disarms_the_gauge_and_restores_the_call_prompt(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            block_on(app.runtime.submit(|services| async move {
+                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'false')".into(), vec![])
+                    .await.map_err(crate::meeting::model::failure)
+            }).unwrap().receive()).unwrap();
+            wait_until(cx.executor(), "dismissed recording countdown", || {
+                visual.debug_bounds("record-countdown").is_none()
+            });
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "meet", cx);
+            wait_until(cx.executor(), "ask-only call prompt", || {
+                !platform.shown.lock().unwrap().is_empty()
+            });
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
             block_on(app.runtime.shutdown()).unwrap();
         }
 
