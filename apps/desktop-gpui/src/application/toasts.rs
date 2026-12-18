@@ -681,7 +681,13 @@ fn button(
         .font_weight(MEDIUM)
         .cursor_pointer()
         .a11y_button(label.clone())
-        .child(label);
+        .child(
+            div()
+                .when(primary, |label| {
+                    label.debug_selector(|| "toast-action-label".into())
+                })
+                .child(label),
+        );
     if primary {
         button.text_color(colors.background)
     } else {
@@ -720,6 +726,8 @@ impl Toasts {
             fill.into_any_element()
         };
         let bar = div()
+            .debug_selector(|| "toast-accent".into())
+            .ml_3()
             .w(px(3.))
             .flex_none()
             .flex()
@@ -1049,6 +1057,24 @@ mod tests {
             hidden: false,
             ticker: None,
         }
+    }
+
+    #[gpui::test]
+    fn toast_accent_aligns_with_the_action_label(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (_, cx) = cx.add_window_view(|_, _| {
+            let mut toasts = store();
+            toasts.insert(
+                Toast::info("Note deleted")
+                    .action("Undo", |_, _| {})
+                    .sticky(),
+                Instant::now(),
+            );
+            toasts
+        });
+        let accent = cx.debug_bounds("toast-accent").unwrap();
+        let label = cx.debug_bounds("toast-action-label").unwrap();
+        assert!((accent.left() - label.left()).abs() <= px(1.));
     }
 
     #[test]
