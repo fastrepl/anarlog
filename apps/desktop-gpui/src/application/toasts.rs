@@ -6,12 +6,13 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, App, AppContext, Background, Context, ElementId, Entity, FontWeight,
-    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
+    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
     linear_gradient, prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::ui::a11y::Accessible;
+use crate::ui::components::floating;
 use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
 const SUCCESS: Duration = Duration::from_millis(3_000);
@@ -24,6 +25,8 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: f32 = 320.;
+const CARD_PADDING: Pixels = px(10.);
+const BUTTON_HEIGHT: Pixels = px(28.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -665,7 +668,7 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let button = div()
         .id(id)
-        .min_h(px(28.))
+        .min_h(BUTTON_HEIGHT)
         .min_w_0()
         .px_3()
         .py(px(4.))
@@ -678,7 +681,13 @@ fn button(
         .font_weight(MEDIUM)
         .cursor_pointer()
         .a11y_button(label.clone())
-        .child(label);
+        .child(
+            div()
+                .when(primary, |label| {
+                    label.debug_selector(|| "toast-action-label".into())
+                })
+                .child(label),
+        );
     if primary {
         button.text_color(colors.background)
     } else {
@@ -717,6 +726,8 @@ impl Toasts {
             fill.into_any_element()
         };
         let bar = div()
+            .debug_selector(|| "toast-accent".into())
+            .ml_2()
             .w(px(3.))
             .flex_none()
             .flex()
@@ -873,8 +884,8 @@ impl Toasts {
             .relative()
             .w(if behind { width * scale } else { width })
             .overflow_hidden()
-            .rounded(radius::XL)
-            .border_1()
+            .rounded(BUTTON_HEIGHT / 2. + CARD_PADDING + floating::BORDER)
+            .border(floating::BORDER)
             .border_color(colors.border.opacity(0.7))
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
@@ -895,7 +906,7 @@ impl Toasts {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .px(px(10.))
+                    .px(CARD_PADDING)
                     .py(px(12.))
                     .when(item.has_details(), |header| header.cursor_pointer())
                     .child(bar)
@@ -933,8 +944,8 @@ impl Toasts {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .px(px(10.))
-                        .pb(px(10.))
+                        .px(CARD_PADDING)
+                        .pb(CARD_PADDING)
                         .children(actions),
                 )
             });
@@ -1046,6 +1057,24 @@ mod tests {
             hidden: false,
             ticker: None,
         }
+    }
+
+    #[gpui::test]
+    fn toast_accent_sits_four_pixels_left_of_the_action_label(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let mut toasts = store();
+            toasts.insert(
+                Toast::info("Note deleted")
+                    .action("Undo", |_, _| {})
+                    .sticky(),
+                cx.background_executor().now(),
+            );
+            toasts
+        });
+        let accent = cx.debug_bounds("toast-accent").unwrap();
+        let label = cx.debug_bounds("toast-action-label").unwrap();
+        assert!((label.left() - accent.left() - px(4.)).abs() <= px(1.));
     }
 
     #[test]
