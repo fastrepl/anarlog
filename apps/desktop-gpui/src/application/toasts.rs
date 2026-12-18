@@ -1062,13 +1062,13 @@ mod tests {
     #[gpui::test]
     fn toast_accent_aligns_with_the_action_label(cx: &mut gpui::TestAppContext) {
         cx.update(crate::ui::theme::UiFonts::init);
-        let (_, cx) = cx.add_window_view(|_, _| {
+        let (_, cx) = cx.add_window_view(|_, cx| {
             let mut toasts = store();
             toasts.insert(
                 Toast::info("Note deleted")
                     .action("Undo", |_, _| {})
                     .sticky(),
-                Instant::now(),
+                cx.background_executor().now(),
             );
             toasts
         });
