@@ -114,6 +114,64 @@ pub fn message_dialogs_available() -> bool {
     true
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn reduce_motion() -> bool {
+    use objc2::{
+        class, msg_send,
+        runtime::{AnyObject, Bool},
+    };
+
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduced: Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        reduced.as_bool()
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn reduce_motion() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+
+    let mut enabled = 1i32;
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            Default::default(),
+        )
+    };
+    result.is_ok() && enabled == 0
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn reduce_motion() -> bool {
+    use gtk::{
+        gio::{self, prelude::SettingsExt},
+        prelude::GtkSettingsExt,
+    };
+
+    if gtk::is_initialized_main_thread()
+        && let Some(settings) = gtk::Settings::default()
+    {
+        return !settings.is_gtk_enable_animations();
+    }
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .is_some_and(|schema| {
+            schema.has_key("enable-animations")
+                && !gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, None)
+                    .boolean("enable-animations")
+        })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub(crate) fn reduce_motion() -> bool {
+    false
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod dialog_parents {
     #[cfg(any(target_os = "windows", target_os = "linux"))]

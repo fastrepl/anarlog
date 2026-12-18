@@ -444,8 +444,9 @@ impl ChatView {
         if self.history_open == open {
             return;
         }
-        self.history_transition = (!cx.reduce_motion() && !cx.is_test())
-            .then(|| (cx.background_executor().now(), self.history_progress(cx)));
+        self.history_transition =
+            (!cx.reduce_motion() && !cx.is_test() && !crate::platform::os::reduce_motion())
+                .then(|| (cx.background_executor().now(), self.history_progress(cx)));
         self.history_open = open;
         if open {
             self.refresh_groups(cx);
