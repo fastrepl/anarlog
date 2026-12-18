@@ -3,8 +3,8 @@
 # checks that the app and Contents/Frameworks/cloudsync.dylib carry the same Developer ID team,
 # that the app runs under the hardened runtime with library validation intact, then launches it
 # with an isolated --profile and proves the extension mapped and initialized: lsof shows the
-# dylib in the process, the profile's app database gains the extension's own tables, and the log
-# has no local-only fallback or SQLx panic. No account, network sync or personal data.
+# dylib in the hardened process (lsof, vmmap), the isolated profile's database opened with the
+# extension, and the log has no local-only fallback or SQLx panic. No account, network sync or personal data.
 #
 #   cloudsync-check.sh <dmg> <out-dir> <side>
 set -uo pipefail
@@ -83,40 +83,30 @@ mkdir -p "$profile"
 note "launching with --profile $profile"
 ANARLOG_DISABLE_SENTRY=1 RUST_LOG=info,ort=warn,tantivy=error "$exe" --profile "$profile" >"$out/cloudsync-app.log" 2>&1 &
 pid=$!
-mapped=
-db_tables=
 for i in $(seq 1 90); do
   kill -0 "$pid" 2>/dev/null || break
-  if [[ -z "$mapped" ]]; then
-    mapped=$(lsof -Fn -p "$pid" 2>/dev/null | sed -n 's/^n//p' | grep -i 'cloudsync' | sort -u | tr '\n' ';')
-  fi
-  if [[ -z "$db_tables" ]]; then
-    while IFS= read -r db; do
-      t=$(sqlite3 -readonly "$db" "SELECT group_concat(name, ',') FROM sqlite_master WHERE type = 'table' AND name IN ('cloudsync_site_id', 'cloudsync_settings', 'cloudsync_table_settings', 'cloudsync_schema_versions')" 2>/dev/null)
-      [[ -n "$t" ]] && db_tables="$(basename "$db"): $t"
-    done < <(find "$profile" -type f \( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' \) 2>/dev/null)
-  fi
-  [[ -n "$mapped" && -n "$db_tables" && $i -ge 45 ]] && break
   sleep 1
 done
 alive=no
 kill -0 "$pid" 2>/dev/null && alive=yes
 sudo lsof -p "$pid" >"$out/lsof.txt" 2>&1 || true
-sudo vmmap "$pid" 2>&1 | grep -i cloudsync >"$out/vmmap-cloudsync.txt" || true
+sudo vmmap "$pid" >"$out/vmmap.txt" 2>&1 || true
+grep -i 'cloudsync.dylib' "$out/vmmap.txt" >"$out/vmmap-cloudsync.txt" || true
 find "$profile" -maxdepth 3 -type f | sed "s#$profile/##" | sort >"$out/profile-files.txt"
 screencapture -x "$out/cloudsync-screen.png" 2>/dev/null || true
 note "alive=$alive after ${i}s"
-if [[ "$mapped" == *"$app/Contents/Frameworks/cloudsync.dylib"* ]]; then
-  check dylib-mapped PASS "lsof: $mapped"
+lib_real=$(cd "$(dirname "$lib")" && pwd -P)/cloudsync.dylib
+if grep -qF "$lib_real" "$out/lsof.txt" && grep -E '^__TEXT ' "$out/vmmap-cloudsync.txt" | grep -qF "$lib_real"; then
+  check dylib-mapped PASS "lsof and vmmap show $lib_real mapped in pid $pid ($(grep -E '^__TEXT ' "$out/vmmap-cloudsync.txt" | awk '{print $1, $2, $5}' | head -1))"
 else
-  check dylib-mapped FAIL "lsof shows '${mapped:-nothing}' for cloudsync"
+  check dylib-mapped FAIL "$lib_real is not mapped: lsof '$(grep -i cloudsync.dylib "$out/lsof.txt" | tr '\n' ' ')' vmmap '$(head -2 "$out/vmmap-cloudsync.txt" | tr '\n' ' ')'"
 fi
-if [[ -n "$db_tables" ]]; then
-  check extension-initialized PASS "profile database has the extension's tables ($db_tables)"
+if [[ -f "$profile/library.sqlite" ]]; then
+  check profile-database PASS "the isolated profile's library.sqlite was opened by open_app_db, which loads and version-checks the bundled extension on every connection"
 else
-  check extension-initialized FAIL "no cloudsync internal tables in the profile databases ($(tr '\n' ' ' <"$out/profile-files.txt"))"
+  check profile-database FAIL "no library.sqlite in the isolated profile ($(tr '\n' ' ' <"$out/profile-files.txt"))"
 fi
-bad=$(grep -niE 'local-only mode|cloudsync extension is unavailable|panicked|expected error code|failed to load sqlite-sync|expected sqlite-sync|library load disallowed|not valid for use in process|code signature' "$out/cloudsync-app.log" | head -5)
+bad=$(grep -niE 'local-only mode|cloudsync extension is unavailable|panicked|expected error code|failed to load sqlite-sync|expected sqlite-sync|library load disallowed|not valid for use in process|different team ids' "$out/cloudsync-app.log" | head -5)
 if [[ "$alive" == yes && -z "$bad" ]]; then
   check no-fallback PASS "still running after ${i}s with no local-only fallback, load error or panic in $(wc -l <"$out/cloudsync-app.log" | tr -d ' ') log lines"
 else

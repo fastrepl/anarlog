@@ -737,7 +737,19 @@ if wait_for 'Hide sidebar' 3 note-sidebar; then
   shot_themes note-sidebar
   drag_check sidebar-note-drag main_point
   show_sidebar
+  ax_dump before-widen full
+  read -r edge mid < <(awk -F '\t' '$5 == "Workspace" { print $7+$9+2, $8+80; exit }' "$out/ax-before-widen.tsv")
+  if [[ -n "$edge" ]]; then
+    pointer drag "$edge" "$mid" "$((edge+80))" "$mid" "$steps"
+    sleep 1
+  fi
   drag_check sidebar-top-row-drag sidebar_point
+  ax_dump after-widen full
+  read -r wide mid < <(awk -F '\t' '$5 == "Workspace" { print $7+$9+2, $8+80; exit }' "$out/ax-after-widen.tsv")
+  if [[ -n "$wide" && -n "$edge" ]] && ((wide > edge)); then
+    pointer drag "$wide" "$mid" "$((edge-2))" "$mid" "$steps"
+    sleep 1
+  fi
   show_sidebar
   drag_check sidebar-gutter-drag gutter_point
   show_sidebar
