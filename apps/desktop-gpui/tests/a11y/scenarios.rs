@@ -1371,11 +1371,19 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             );
         }
         assert!(more.x1 <= width as f64);
-        let mut edge = more.x1;
+        if cfg!(target_os = "linux") && width == 820. {
+            for name in ["Minimize", "Maximize", "Close"] {
+                let control = bounds(Role::Button, name);
+                assert!(control.y1 <= home.y0 && control.y1 <= tabs.y0);
+            }
+        } else {
+            assert!(tree.try_find(Role::Button, "Minimize").is_none());
+            assert!(home.y0 < 32.);
+        }
         if width >= 820. {
             let chat = bounds(Role::Complementary, "Chat");
             assert!(more.x1 <= chat.x0);
-            edge = chat.x0;
+            let mut edge = chat.x0;
             for name in ["Chat history", "New chat", "Float chat", "Close chat"] {
                 let control = bounds(Role::Button, name);
                 assert!(
@@ -1400,10 +1408,6 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
         } else if docked {
             assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
         }
-        if let Some(minimize) = tree.try_find(Role::Button, "Minimize") {
-            let buttons = minimize.raw().bounds().unwrap();
-            assert!(buttons.x1 <= home.x0 || buttons.x0 >= edge);
-        }
     }
     let press = |name| app.press(app.tree().find(Role::Button, name).id);
     press("Chat history");
@@ -1414,6 +1418,93 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
     press("Open in right panel");
     press("Close chat");
     assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn the_note_picker_blocks_docked_chat_actions() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let close = app
+        .tree()
+        .find(Role::Button, "Close chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    }]);
+    app.tree().find(Role::Dialog, "Search notes and pages...");
+    app.click(center(close));
+    app.tree().find(Role::Complementary, "Chat");
+}
+
+#[test]
+fn the_docked_chat_divider_resizes_from_the_note_title_row() {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let tree = app.tree();
+    let chat = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
+    let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
+    app.hover(start);
+    let motion = |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        })
+    };
+    app.pointer([
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        motion(start - gpui::point(gpui::px(10.), gpui::px(0.))),
+        motion(end),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: end,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ]);
+    let tree = app.tree();
+    let resized = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(resized.x0 < chat.x0 - 40., "{resized:?} was {chat:?}");
+    let history = tree
+        .find(Role::Button, "Chat history")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(history.x0 >= resized.x0 && history.x0 < resized.x0 + 12.);
 }
 
 #[test]
@@ -3079,17 +3170,17 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
         (
             WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
             all,
-            vec!["Close", "Minimize", "Maximize", "Hide sidebar"],
+            vec!["Close", "Minimize", "Maximize"],
         ),
         (
             WindowButtonLayout::linux_default(),
             all,
-            vec!["Hide sidebar", "Minimize", "Maximize", "Close"],
+            vec!["Minimize", "Maximize", "Close"],
         ),
         (
             WindowButtonLayout::linux_default(),
@@ -3098,12 +3189,21 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
                 maximize: false,
                 ..all
             },
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
     ];
     for (layout, controls, expected) in cases {
         decorate(&app, client, layout, controls);
         assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        let sidebar = bounds("Hide sidebar");
+        assert!(sidebar.y0 >= 32.);
+        for name in expected {
+            let control = bounds(name);
+            assert!(control.y1 <= 32.);
+            assert_eq!(control.x0 < 200., layout.left[0].is_some());
+        }
     }
 }
 
@@ -3155,11 +3255,37 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         gnome,
         WindowControls::default(),
     );
-    assert_eq!(title_row(&app), ["Hide sidebar", "Close"]);
+    assert_eq!(title_row(&app), ["Close"]);
+    let shifted = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(shifted.y0 - toggle.y0, 32.);
     press(beside_toggle, MouseButton::Left);
     assert_eq!(window.borrow().moves, 1);
     press(beside_toggle, MouseButton::Right);
     assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::linux_default(),
+        WindowControls::default(),
+    );
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
+    let restore = app
+        .tree()
+        .find(Role::Button, "Restore")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.click(center(restore));
+    assert!(!window.borrow().maximized);
+    app.tree().find(Role::Button, "Maximize");
 }
 
 #[cfg(target_os = "linux")]

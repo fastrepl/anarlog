@@ -2660,15 +2660,54 @@ fn note_title(
             }).unwrap());
             settle(cx);
         };
+        #[cfg(target_os="linux")]
+        let client = |cx:&mut HeadlessAppContext, enabled| {
+            use desktop_gpui::application::DesktopDecorations;
+            use gpui::{Decorations,WindowButtonLayout};
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(if enabled { Decorations::Client {tiling: Default::default()} } else { Decorations::Server }, WindowButtonLayout::linux_default()));
+                cx.refresh_windows();
+            });
+            settle(cx);
+        };
+        #[cfg(target_os="linux")]
+        client(cx,true);
+        resize(cx,1024.);
+        capture(cx,window,out,"home");
+        #[cfg(target_os="linux")]
+        {
+            client(cx,false);
+            capture(cx,window,out,"server-home");
+            client(cx,true);
+        }
         resize(cx,620.);
         open(cx,window,Route::Session(SessionId("s-critique".into())));
         for name in ["summary","memos","transcript"] {
             capture(cx,window,out,name);
             step(cx);
         }
+        #[cfg(target_os="linux")]
+        {
+            client(cx,false);
+            capture(cx,window,out,"server-summary");
+            client(cx,true);
+        }
         resize(cx,1024.);
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
         capture(cx,window,out,"docked-chat");
+        #[cfg(target_os="windows")]
+        {
+            click(cx,window,30.,16.);
+            capture(cx,window,out,"file-menu");
+            type_text(cx,window,&["escape"]);
+            pointer(cx,window,700.,590.);
+        }
+        #[cfg(target_os="linux")]
+        {
+            client(cx,false);
+            capture(cx,window,out,"server-docked-chat");
+            client(cx,true);
+        }
         chat(cx,window,|chat,_,cx|chat.toggle_history(cx));
         capture(cx,window,out,"chat-history");
         chat(cx,window,|chat,_,cx|chat.toggle_history(cx));
@@ -2676,16 +2715,11 @@ fn note_title(
         capture(cx,window,out,"chat-overlay");
         resize(cx,820.);
         capture(cx,window,out,"docked-narrow");
-        #[cfg(all(target_os="linux",debug_assertions))]
+        #[cfg(target_os="linux")]
         {
-            use desktop_gpui::application::DesktopDecorations;
-            use gpui::{Decorations,WindowButtonLayout};
-            cx.update(|cx| {
-                cx.set_global(DesktopDecorations(Decorations::Client {tiling: Default::default()}, WindowButtonLayout::linux_default()));
-                cx.refresh_windows();
-            });
-            capture(cx,window,out,"docked-client");
-            cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+            client(cx,false);
+            capture(cx,window,out,"server-docked-narrow");
+            client(cx,true);
         }
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::Close,window,cx));
         resize(cx,620.);
@@ -2713,6 +2747,20 @@ fn note_title(
             }).unwrap();
             settle(cx);
             shoot(cx,other,out,"secondary-chat");
+            #[cfg(target_os="linux")]
+            {
+                client(cx,false);
+                shoot(cx,other,out,"server-secondary-chat");
+                client(cx,true);
+            }
+        }
+        resize(cx,1024.);
+        open(cx,window,Route::Settings("app".into()));
+        capture(cx,window,out,"settings");
+        #[cfg(target_os="linux")]
+        {
+            client(cx,false);
+            capture(cx,window,out,"server-settings");
         }
         return;
     }

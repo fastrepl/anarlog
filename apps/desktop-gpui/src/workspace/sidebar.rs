@@ -351,7 +351,7 @@ impl WorkspaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        if !cfg!(target_os = "macos") || !self.has_toolbar() {
+        if !self.has_toolbar() || (!with_control && !cfg!(target_os = "macos")) {
             return None;
         }
         let gutter = if with_control {
@@ -394,19 +394,6 @@ impl WorkspaceView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(
-                !cfg!(target_os = "macos") && !route.custom_sidebar(),
-                |view| {
-                    view.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .pt_1()
-                            .pr_1()
-                            .child(self.new_folder_button(window, cx)),
-                    )
-                },
-            )
             .child(
                 div()
                     .id("navigation-destinations")

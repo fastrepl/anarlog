@@ -154,7 +154,9 @@ pub(super) enum RenameState {
         session: SessionId,
         pending_rerun: bool,
     },
-    Failed,
+    Failed {
+        source: Option<DocumentId>,
+    },
 }
 
 impl RenameState {
@@ -163,7 +165,7 @@ impl RenameState {
     }
 
     fn is_failed(&self) -> bool {
-        matches!(self, Self::Failed)
+        matches!(self, Self::Failed { .. })
     }
 
     fn matches(&self, generation: u64, session: &SessionId) -> bool {
@@ -238,7 +240,6 @@ pub struct NoteView {
     versions: versions::Versions,
     standalone: bool,
     title_bar: Option<AnyView>,
-    pub(super) in_window_chrome: bool,
     find: Entity<FindBar>,
     brief: Option<Arc<brief::Brief>>,
     brief_job: brief::BriefJob,
@@ -871,7 +872,6 @@ impl NoteView {
             versions: Default::default(),
             standalone: false,
             title_bar: None,
-            in_window_chrome: false,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -1568,7 +1568,6 @@ impl NoteView {
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
                         this.message = format!(
                             "Could not load the saved title: {error}. Your input is preserved."
                         );
@@ -2070,11 +2069,14 @@ impl NoteView {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
-        let active_summary = self
-            .shown_summary()
-            .map(DocumentId)
-            .filter(|id| self.summary_editors.contains_key(id));
-        self.rename_from(active_summary, cx);
+        let source = match &self.rename_state {
+            RenameState::Failed { source } => source.clone(),
+            _ => self
+                .shown_summary()
+                .map(DocumentId)
+                .filter(|id| self.summary_editors.contains_key(id)),
+        };
+        self.rename_from(source, cx);
     }
 
     fn rename_from(&mut self, source: Option<DocumentId>, cx: &mut Context<Self>) {
@@ -2110,7 +2112,7 @@ impl NoteView {
                 base: session.summary.clone(),
                 title: title.clone(),
             },
-            source,
+            source.clone(),
         );
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
@@ -2157,7 +2159,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
+                        this.rename_state = RenameState::Failed { source };
                         this.message =
                             format!("Title not saved: {error}. Your input is preserved.");
                         cx.emit(NoteEvent::RenameFailed);
@@ -3221,7 +3223,6 @@ impl NoteView {
         &self,
         tabs: &[NoteTab],
         current: &NoteTab,
-        compact: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -3366,7 +3367,7 @@ impl NoteView {
                         view.aria_expanded(self.picker.is_some())
                     })
                     .h(px(24.))
-                    .px(px(if compact { 5. } else { 10. }))
+                    .px(px(10.))
                     .rounded(radius::FULL)
                     .flex()
                     .when(!active, |view| view.flex_shrink_0())
@@ -3377,19 +3378,13 @@ impl NoteView {
                         active,
                         |view| {
                             let summary_tab = matches!(tab, NoteTab::Summary(_));
-                            view.min_w(px(if compact {
-                                26.
-                            } else if summary_tab {
-                                62.
-                            } else {
-                                40.
-                            }))
-                            .max_w(px(if summary_tab { 224. } else { 160. }))
-                            .gap(px(6.))
-                            .bg(neutral(colors, 0xffffff, 0))
-                            .when(is_dark(colors), |view| view.bg(colors.accent))
-                            .shadow_xs()
-                            .text_color(colors.foreground)
+                            view.min_w(px(if summary_tab { 62. } else { 40. }))
+                                .max_w(px(if summary_tab { 224. } else { 160. }))
+                                .gap(px(6.))
+                                .bg(neutral(colors, 0xffffff, 0))
+                                .when(is_dark(colors), |view| view.bg(colors.accent))
+                                .shadow_xs()
+                                .text_color(colors.foreground)
                         },
                         |view| {
                             view.text_color(colors.muted_foreground.opacity(0.7))
@@ -3399,7 +3394,7 @@ impl NoteView {
                                 })
                         },
                     )
-                    .when(active && recording && !compact, |view| {
+                    .when(active && recording, |view| {
                         let dark = is_dark(colors);
                         view.w(px(102.))
                             .min_w(px(102.))
@@ -3470,7 +3465,7 @@ impl NoteView {
                     })
                     .group(group)
                     .child(tab_icon)
-                    .when(active && !compact, |view| {
+                    .when(active, |view| {
                         view.child(
                             div()
                                 .min_w_0()
@@ -3653,27 +3648,7 @@ impl NoteView {
         cx.notify();
     }
 
-    pub(crate) fn chrome_actions(
-        &mut self,
-        id: &SessionId,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        use crate::application::lock;
-        (self.in_window_chrome
-            && self.session_id() == Some(id)
-            && !self.load_phase.is_opening()
-            && lock::note_access(id, cx) == lock::NoteAccess::Open)
-            .then(|| self.header(compact, window, cx).into_any_element())
-    }
-
-    fn header(
-        &mut self,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3694,8 +3669,8 @@ impl NoteView {
             .flex()
             .min_w_0()
             .when_else(
-                self.in_window_chrome || self.title_bar.is_some(),
-                |header| header.h_full().when(!self.in_window_chrome, |v| v.flex_1()),
+                self.title_bar.is_some(),
+                |header| header.h_full().flex_1(),
                 |header| {
                     header
                         .h(super::sidebar::title_bar_height(cx))
@@ -3713,9 +3688,7 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .when(!self.in_window_chrome, |header| {
-                header.child(crate::platform::windows::title_area())
-            })
+            .child(crate::platform::windows::title_area())
             .child(
                 div()
                     .flex()
@@ -3727,7 +3700,7 @@ impl NoteView {
                                 .flex()
                                 .min_w_0()
                                 .mr_2()
-                                .child(self.view_switcher(&tabs, &current, compact, colors, cx)),
+                                .child(self.view_switcher(&tabs, &current, colors, cx)),
                         )
                     })
                     .when(has_share_comments, |view| {
@@ -3838,11 +3811,7 @@ impl NoteView {
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
-            .top(match self.title_bar {
-                Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
-                None if self.in_window_chrome => px(0.),
-                None => super::sidebar::title_bar_height(cx) / 2. + px(16.),
-            })
+            .top(super::sidebar::title_bar_height(cx) / 2. + px(16.))
             .right(px(8.))
             .w(px(NOTE_MENU_WIDTH))
             .occlude()
@@ -4329,9 +4298,7 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready && !self.in_window_chrome, |view| {
-                view.child(self.header(false, window, cx))
-            })
+            .when(ready, |view| view.child(self.header(window, cx)))
             .when_some(
                 self.title_bar.as_ref().filter(|_| !ready),
                 |view, leading| {
@@ -6170,6 +6137,42 @@ mod tests {
                     .is_some_and(|current| current.summary.title.as_ref() == typed)
             })
         });
+    }
+
+    #[gpui::test]
+    fn retrying_a_memo_rename_after_opening_summary_updates_the_stored_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let note = fixture.note.clone();
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER reject_rename BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'busy'); END",
+            vec![],
+        );
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Memos, cx);
+            note.edit_title_draft("New".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        execute(&fixture.runtime, "DROP TRIGGER reject_rename", vec![]);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("summary".into()), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+            })
+        });
+        assert_eq!(
+            first_line_title(&stored_body(&fixture.runtime, "summary")).as_deref(),
+            Some("New")
+        );
     }
 
     #[gpui::test]

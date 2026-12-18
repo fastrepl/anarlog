@@ -291,254 +291,57 @@ impl ApplicationView {
         true
     }
 
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.product.is_some() || self.closing || self.writers_paused {
-            return None;
-        }
-        Some(self.workspace.update(cx, |workspace, cx| {
-            workspace.toolbar_leading(window, cx).into_any_element()
-        }))
-    }
-
-    pub(super) fn title_bar(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let buttons = window_buttons(window, cx);
-        let draws_title_bar = buttons.is_some();
-        if !DRAWS_MENUS
-            && !draws_title_bar
-            && (self.product.is_some() || !self.workspace.read(cx).has_toolbar())
-        {
-            return None;
-        }
+    pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let colors = theme(window);
-        let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
-        let [start, end] = buttons.unwrap_or_default();
-        let workspace = self.workspace.read(cx);
-        let button_width = |count: usize| match count {
-            0 => 0.,
-            n if cfg!(target_os = "linux") => n as f32 * 30. + 10.,
-            n => n as f32 * 46.,
-        };
-        let chat_view = workspace.chat().clone();
-        let chat = crate::chat::reserved_width(&chat_view, window, cx);
-        let trailing = button_width(end.len());
-        let room = f32::from(window.viewport_size().width)
-            - button_width(start.len())
-            - trailing.max(chat);
-        let compact = room < if DRAWS_MENUS { 550. } else { 360. };
-        let route = workspace.current_route();
-        let note_bar = leading.is_some() && matches!(route, Route::Session(_));
-        let actions = if let Route::Session(id) = route
-            && leading.is_some()
-        {
-            workspace
-                .note()
-                .clone()
-                .update(cx, |note, cx| note.chrome_actions(&id, compact, window, cx))
-        } else {
-            None
-        };
-        let tight_menus = compact && actions.is_some();
-        let drag = |id: &'static str| {
-            let area = div().flex_1().h_full().min_w(px(16.));
-            if !draws_title_bar {
-                return area.into_any_element();
-            }
-            area.id(id)
-                .debug_selector(move || id.into())
-                .on_mouse_down(MouseButton::Left, |event, window, _| {
-                    if event.click_count == 2 {
-                        crate::platform::windows::toggle_maximize(window);
-                    } else {
-                        #[cfg(not(test))]
-                        crate::platform::windows::start_window_move(window);
-                        #[cfg(test)]
-                        let _ = window;
-                    }
-                })
-                .when(
-                    cfg!(target_os = "linux") && window.window_controls().window_menu,
-                    |area| {
-                        area.on_mouse_down(MouseButton::Right, |event, window, _| {
-                            window.show_window_menu(event.position)
-                        })
-                    },
+        let menus = DRAWS_MENUS.then(|| {
+            div()
+                .relative()
+                .ml_2()
+                .flex()
+                .child(
+                    canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
+                        .absolute()
+                        .size_full(),
                 )
-                .into_any_element()
-        };
-        let note_drag = drag("window-drag");
-        let chat_bar = if note_bar && chat_view.read(cx).in_note_chrome(window) {
-            let gap = drag("chat-window-drag");
-            Some(chat_view.update(cx, |view, cx| {
-                view.toolbar(Some(gap), window, cx)
-                    .w(px(chat - trailing))
-                    .border_l_1()
-                    .border_color(colors.border)
-            }))
-        } else {
-            None
-        };
-        let pad_end = end.is_empty() && chat_bar.is_none();
-        let bar = div()
-            .h(px(40.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .when_else(
-                note_bar,
-                |bar| bar.bg(colors.card),
-                |bar| bar.border_b_1().border_color(colors.border),
-            )
-            .font_family(system_font(cx))
-            .text_sm()
-            .line_height(px(20.))
-            .text_color(colors.muted_foreground)
-            .when(!start.is_empty(), |bar| {
-                bar.child(self.window_button_group(start, window, cx))
-            })
-            .when_some(leading, |bar, leading| {
-                bar.child(div().flex_shrink_0().ml_2().child(leading))
-            })
-            .when(DRAWS_MENUS, |bar| {
-                bar.child(
+                .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                    let label = crate::i18n::t_resolved(label, cx);
                     div()
-                        .relative()
-                        .ml_2()
-                        .flex()
-                        .child(
-                            canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
-                                .absolute()
-                                .size_full(),
-                        )
-                        .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
-                            let label = crate::i18n::t_resolved(label, cx);
-                            div()
-                                .id(("application-menu", index))
-                                .a11y_button(label.text)
-                                .a11y_language(label.locale)
-                                .w(px(if tight_menus { 32. } else { 46. }))
-                                .when(tight_menus, |item| item.text_xs())
-                                .h(px(28.))
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .when(self.chrome.menu == Some(index), |view| {
-                                    view.bg(colors.accent).text_color(colors.foreground)
-                                })
-                                .hover(|style| {
-                                    style.bg(colors.accent).text_color(colors.foreground)
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                    window.prevent_default()
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if this.chrome.menu == Some(index) {
-                                        this.close_menu(window, cx);
-                                    } else {
-                                        this.open_menu(index, window, cx);
-                                    }
-                                }))
-                                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                    if *hovered
-                                        && this.chrome.menu.is_some()
-                                        && this.chrome.menu != Some(index)
-                                    {
-                                        this.open_menu(index, window, cx);
-                                    }
-                                }))
-                                .child(label.text)
-                        })),
-                )
-            })
-            .child(note_drag)
-            .children(actions)
-            .children(chat_bar)
-            .when(pad_end, |bar| bar.pr_1())
-            .when(!end.is_empty(), |bar| {
-                bar.child(self.window_button_group(end, window, cx))
-            });
-        Some(bar)
-    }
-
-    fn window_button_group(
-        &self,
-        buttons: Vec<WindowButton>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = theme(window);
-        let maximized = window.is_maximized();
-        let linux = cfg!(target_os = "linux");
-        div()
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .when(linux, |group| group.px_2().gap(px(6.)))
-            .children(buttons.into_iter().map(|button| {
-                let id = match button {
-                    WindowButton::Minimize => "Minimize",
-                    WindowButton::Maximize => "Maximize",
-                    WindowButton::Close => "Close",
-                };
-                let restores = linux && maximized && button == WindowButton::Maximize;
-                let label = crate::i18n::t_resolved(if restores { "Restore" } else { id }, cx);
-                let control = div()
-                    .id(id)
-                    .a11y_button(label.text)
-                    .a11y_language(label.locale)
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(colors.foreground)
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |this, _, window, cx| match button {
-                        WindowButton::Minimize => window.minimize_window(),
-                        WindowButton::Maximize => crate::platform::windows::toggle_maximize(window),
-                        WindowButton::Close => this.close_main(window, cx),
-                    }));
-                if linux {
-                    control
-                        .size(px(24.))
-                        .rounded(radius::FULL)
-                        .hover(|style| style.bg(colors.accent))
-                        .child(symbolic_glyph(button, maximized, colors.muted_foreground))
-                } else {
-                    control
+                        .id(("application-menu", index))
+                        .a11y_button(label.text)
+                        .a11y_language(label.locale)
                         .w(px(46.))
-                        .h_full()
-                        .hover(move |style| {
-                            if button == WindowButton::Close {
-                                style
-                                    .bg(gpui::rgb(0xc42b1c))
-                                    .text_color(gpui::rgb(0xffffff))
+                        .h(px(28.))
+                        .rounded(radius::FULL)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(self.chrome.menu == Some(index), |view| {
+                            view.bg(colors.accent).text_color(colors.foreground)
+                        })
+                        .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.chrome.menu == Some(index) {
+                                this.close_menu(window, cx);
                             } else {
-                                style.bg(colors.accent)
+                                this.open_menu(index, window, cx);
                             }
-                        })
-                        .child(match button {
-                            WindowButton::Minimize => div()
-                                .w(px(10.))
-                                .h(px(1.))
-                                .bg(colors.foreground)
-                                .into_any_element(),
-                            WindowButton::Maximize => div()
-                                .size(px(10.))
-                                .border_1()
-                                .border_color(colors.foreground)
-                                .when(maximized, |view| view.shadow_sm())
-                                .into_any_element(),
-                            WindowButton::Close => div().text_lg().child("×").into_any_element(),
-                        })
-                }
-            }))
+                        }))
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            if *hovered
+                                && this.chrome.menu.is_some()
+                                && this.chrome.menu != Some(index)
+                            {
+                                this.open_menu(index, window, cx);
+                            }
+                        }))
+                        .child(label.text)
+                }))
+                .into_any_element()
+        });
+        window_strip(menus, Self::close_main, window, cx)
     }
 
     pub(super) fn title_menu(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -552,7 +355,7 @@ impl ApplicationView {
                         self.chrome.menu_bar.get().origin.x
                             + self.chrome.menu_bar.get().size.width
                                 * (menu as f32 / MENUS.len() as f32),
-                        px(40.),
+                        px(STRIP_HEIGHT),
                     ))
                     .snap_to_window()
                     .child(
@@ -641,6 +444,140 @@ impl ApplicationView {
             .into_any_element(),
         )
     }
+}
+
+const STRIP_HEIGHT: f32 = 32.;
+
+pub(crate) fn window_strip<T: 'static>(
+    menus: Option<AnyElement>,
+    close: fn(&mut T, &mut Window, &mut Context<T>),
+    window: &Window,
+    cx: &mut Context<T>,
+) -> Option<gpui::Div> {
+    let [start, end] = window_buttons(window, cx)?;
+    if menus.is_none() && start.is_empty() && end.is_empty() {
+        return None;
+    }
+    let colors = theme(window);
+    let drag = div()
+        .id("window-drag")
+        .flex_1()
+        .h_full()
+        .min_w(px(16.))
+        .debug_selector(|| "window-drag".into())
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                crate::platform::windows::toggle_maximize(window);
+            } else {
+                #[cfg(not(test))]
+                crate::platform::windows::start_window_move(window);
+                #[cfg(test)]
+                let _ = window;
+            }
+        })
+        .when(
+            cfg!(target_os = "linux") && window.window_controls().window_menu,
+            |area| {
+                area.on_mouse_down(MouseButton::Right, |event, window, _| {
+                    window.show_window_menu(event.position)
+                })
+            },
+        );
+    Some(
+        div()
+            .h(px(STRIP_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .bg(colors.card)
+            .font_family(system_font(cx))
+            .text_sm()
+            .line_height(px(20.))
+            .text_color(colors.muted_foreground)
+            .when(!start.is_empty(), |bar| {
+                bar.child(window_button_group(close, start, window, cx))
+            })
+            .children(menus)
+            .child(drag)
+            .when(!end.is_empty(), |bar| {
+                bar.child(window_button_group(close, end, window, cx))
+            }),
+    )
+}
+
+fn window_button_group<T: 'static>(
+    close: fn(&mut T, &mut Window, &mut Context<T>),
+    buttons: Vec<WindowButton>,
+    window: &Window,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let colors = theme(window);
+    let maximized = window.is_maximized();
+    let linux = cfg!(target_os = "linux");
+    div()
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .when(linux, |group| group.px_2().gap(px(6.)))
+        .children(buttons.into_iter().map(|button| {
+            let id = match button {
+                WindowButton::Minimize => "Minimize",
+                WindowButton::Maximize => "Maximize",
+                WindowButton::Close => "Close",
+            };
+            let restores = linux && maximized && button == WindowButton::Maximize;
+            let label = crate::i18n::t_resolved(if restores { "Restore" } else { id }, cx);
+            let control = div()
+                .id(id)
+                .a11y_button(label.text)
+                .a11y_language(label.locale)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(colors.foreground)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, window, cx| match button {
+                    WindowButton::Minimize => window.minimize_window(),
+                    WindowButton::Maximize => crate::platform::windows::toggle_maximize(window),
+                    WindowButton::Close => close(this, window, cx),
+                }));
+            if linux {
+                control
+                    .size(px(24.))
+                    .rounded(radius::FULL)
+                    .hover(|style| style.bg(colors.accent))
+                    .child(symbolic_glyph(button, maximized, colors.muted_foreground))
+            } else {
+                control
+                    .w(px(46.))
+                    .h_full()
+                    .hover(move |style| {
+                        if button == WindowButton::Close {
+                            style
+                                .bg(gpui::rgb(0xc42b1c))
+                                .text_color(gpui::rgb(0xffffff))
+                        } else {
+                            style.bg(colors.accent)
+                        }
+                    })
+                    .child(match button {
+                        WindowButton::Minimize => div()
+                            .w(px(10.))
+                            .h(px(1.))
+                            .bg(colors.foreground)
+                            .into_any_element(),
+                        WindowButton::Maximize => div()
+                            .size(px(10.))
+                            .border_1()
+                            .border_color(colors.foreground)
+                            .when(maximized, |view| view.shadow_sm())
+                            .into_any_element(),
+                        WindowButton::Close => div().text_lg().child("×").into_any_element(),
+                    })
+            }
+        }))
 }
 
 fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {

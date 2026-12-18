@@ -1831,7 +1831,7 @@ impl TextInput {
         let target_x = *self.preferred_x.get_or_insert(cur_x);
         if up {
             if cur_flat_ix == 0 {
-                return (!self.editor_keys).then_some((0, false));
+                return None;
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix - 1];
             let (range, _, line) = &self.rows[target_source_ix];
@@ -1843,7 +1843,7 @@ impl TextInput {
             ))
         } else {
             if cur_flat_ix + 1 >= flat.len() {
-                return (!self.editor_keys).then_some((self.buffer.text.len(), false));
+                return None;
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix + 1];
             let (range, _, line) = &self.rows[target_source_ix];
@@ -1871,6 +1871,9 @@ impl TextInput {
         } else {
             (row + 1).min(starts.len() - 1)
         };
+        if target == row {
+            return if up { 0 } else { self.buffer.text.len() };
+        }
         let line = self.buffer.text[starts[target]..]
             .split('\n')
             .next()
@@ -2684,6 +2687,33 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(2, false), (2, true), (1, false)]
         );
+    }
+
+    #[gpui::test]
+    fn shift_arrows_select_to_the_edges_of_a_wrapped_note_title(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let text = "A long title that wraps over several visual rows in a narrow note";
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).breadcrumb().multiline();
+            field.set_text(text.into(), cx);
+            field
+        });
+        cx.simulate_resize(gpui::size(px(180.), px(320.)));
+        cx.update(|window, cx| {
+            window.activate_window();
+            input.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let end = text.len();
+        for (start, key, expected) in [(3, "shift-up", 0..3), (end - 2, "shift-down", end - 2..end)]
+        {
+            input.update(cx, |field, _| field.buffer.move_to(start, false));
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                input.read_with(cx, |field, _| field.buffer.selection()),
+                expected
+            );
+        }
     }
 
     #[gpui::test]

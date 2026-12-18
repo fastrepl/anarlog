@@ -58,8 +58,10 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ runner.os }}-note-header-v3
+          name: ${{ runner.os }}-note-header-v4
           path: ${{ runner.temp }}/notes/*/*.png
           retention-days: 3
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: cargo test --locked --test a11y -- note_actions_stay_in_the_home_row only_a_drag_from_empty_macos_title_bar_space a_standalone_note_window_locks_with_the_app
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --lib -- narrow_docked_note_and_chat_share_a_row_clear_of_window_controls title_bar_drag_clicks_keep_chrome_shortcuts_active_and_unblocking_restores_focus

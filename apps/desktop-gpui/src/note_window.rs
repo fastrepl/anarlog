@@ -582,6 +582,20 @@ impl Render for NoteWindow {
                 .children(crate::platform::windows::window_controls_area(cx))
                 .into_any_element()
         };
+        let body = if cfg!(target_os = "linux")
+            && let Some(strip) =
+                crate::application::chrome::window_strip(None, Self::close, window, cx)
+        {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(strip)
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element()
+        } else {
+            body
+        };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)
     }
 }
