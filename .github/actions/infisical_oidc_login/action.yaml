@@ -1,0 +1,28 @@
+inputs:
+  identity-id:
+    required: true
+outputs:
+  token:
+    value: ${{ steps.login.outputs.token }}
+runs:
+  using: "composite"
+  steps:
+    - id: login
+      shell: bash
+      env:
+        IDENTITY_ID: ${{ inputs.identity-id }}
+      run: |
+        set -euo pipefail
+        : "${IDENTITY_ID:?Missing Infisical machine identity ID}"
+        : "${ACTIONS_ID_TOKEN_REQUEST_URL:?The job needs the id-token: write permission}"
+        oidc_jwt=$(curl --fail --silent --show-error --retry 3 \
+          --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+        echo "::add-mask::$oidc_jwt"
+        token=$(jq -n --arg identityId "$IDENTITY_ID" --arg jwt "$oidc_jwt" '{identityId: $identityId, jwt: $jwt}' \
+          | curl --fail --silent --show-error --retry 3 --retry-all-errors \
+            --header "Content-Type: application/json" --data @- \
+            "https://app.infisical.com/api/v1/auth/oidc-auth/login" \
+          | jq -er '.accessToken')
+        echo "::add-mask::$token"
+        echo "token=$token" >> "$GITHUB_OUTPUT"
