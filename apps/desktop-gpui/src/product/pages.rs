@@ -1563,6 +1563,21 @@ impl PreferencesView {
         let only_me = i18n::t_resolved("Only me", cx);
         let notify = !self.flag("notification_disabled");
         let detect = self.flag("notification_detect");
+        let automatic = self.flag("auto_start_scheduled_meetings");
+        let reminders = detect && notify && self.flag("notification_recording");
+        let countdown_detail = if !automatic {
+            i18n::t("Inactive because automatic recording is disabled.", cx)
+        } else if !reminders {
+            i18n::t(
+                "Inactive because call detection or recording notifications are off.",
+                cx,
+            )
+        } else {
+            i18n::t(
+                "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
+                cx,
+            )
+        };
         let section = |title| div().flex().flex_col().gap_4().child(section_title(title));
         let access = self.dropdown_select(
             "default_meeting_share_access",
@@ -1677,13 +1692,8 @@ impl PreferencesView {
                     .child(self.switch_row(
                         "auto_start_open_note",
                         i18n::t_resolved("Record calls automatically in new notes", cx),
-                        Some(i18n::t(
-                            "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
-                            cx,
-                        )),
-                        self.flag("auto_start_open_note")
-                            || (detect && notify && self.flag("notification_recording")
-                                && self.flag("auto_start_scheduled_meetings")),
+                        Some(countdown_detail),
+                        self.flag("auto_start_open_note") || (reminders && automatic),
                         &colors,
                         cx,
                     ))

@@ -26,6 +26,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "다른 앱에서 마이크를 사용하면 5초 후 녹음이 시작됩니다. 그 전에 취소할 수 있습니다.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "자동 녹음이 비활성화되어 작동하지 않습니다.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "통화 감지 또는 녹음 알림이 꺼져 있어 작동하지 않습니다.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
             ),
@@ -203,6 +211,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "他のアプリがマイクを使用すると、5秒後に録音を開始します。開始前にキャンセルできます。",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "自動録音が無効なため、この機能は動作しません。",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "通話の検出または録音通知がオフのため、この機能は動作しません。",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -385,6 +401,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "Cuando otra aplicación usa el micrófono, tienes 5 segundos para cancelar antes de que empiece la grabación.",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "Inactivo porque la grabación automática está desactivada.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Inactivo porque la detección de llamadas o las notificaciones de grabación están desactivadas.",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -578,6 +602,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Lorsqu’une autre application utilise le micro, vous avez 5 secondes pour annuler avant le début de l’enregistrement.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Inactif car l’enregistrement automatique est désactivé.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Inactif car la détection des appels ou les notifications d’enregistrement sont désactivées.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
             ),
@@ -766,6 +798,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Wenn eine andere App das Mikrofon verwendet, hast du 5 Sekunden Zeit, um die Aufnahme vor dem Start abzubrechen.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Inaktiv, da die automatische Aufnahme deaktiviert ist.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Inaktiv, da die Anruferkennung oder Aufnahmebenachrichtigungen deaktiviert sind.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
             ),
@@ -948,6 +988,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "当其他应用使用麦克风时，你有 5 秒钟的时间在录音开始前取消。",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "自动录音已停用，此功能暂不可用。",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "通话检测或录音通知已关闭，此功能暂不可用。",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "尚未设置转录。请在设置中选择提供商。",
             ),
@@ -1119,6 +1167,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "Quando outro aplicativo usa o microfone, você tem 5 segundos para cancelar antes do início da gravação.",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "Inativo porque a gravação automática está desativada.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Inativo porque a detecção de chamadas ou as notificações de gravação estão desativadas.",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -1309,6 +1365,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Quando un’altra app usa il microfono, hai 5 secondi per annullare prima che inizi la registrazione.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Non attivo perché la registrazione automatica è disabilitata.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Non attivo perché il rilevamento delle chiamate o le notifiche di registrazione sono disattivati.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
             ),
@@ -1497,6 +1561,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Когда другое приложение использует микрофон, у вас есть 5 секунд, чтобы отменить запись до её начала.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Функция недоступна, так как автоматическая запись отключена.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Функция недоступна, так как отключено обнаружение звонков или уведомления о записи.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Расшифровка не настроена. Выберите провайдера в настройках.",
             ),
@@ -1679,6 +1751,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "عندما يستخدم تطبيق آخر الميكروفون، لديك 5 ثوانٍ للإلغاء قبل بدء التسجيل.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "غير نشط لأن التسجيل التلقائي معطّل.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "غير نشط لأن اكتشاف المكالمات أو إشعارات التسجيل معطّلة.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
             ),
@@ -1853,6 +1933,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "Wanneer een andere app de microfoon gebruikt, heb je 5 seconden om te annuleren voordat de opname begint.",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "Niet actief omdat automatisch opnemen is uitgeschakeld.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Niet actief omdat gespreksdetectie of opnamemeldingen zijn uitgeschakeld.",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -2035,6 +2123,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "Gdy inna aplikacja używa mikrofonu, masz 5 sekund na anulowanie nagrywania przed jego rozpoczęciem.",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "Funkcja nieaktywna, ponieważ automatyczne nagrywanie jest wyłączone.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Funkcja nieaktywna, ponieważ wykrywanie połączeń lub powiadomienia o nagrywaniu są wyłączone.",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -2225,6 +2321,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Başka bir uygulama mikrofonu kullandığında kayıt başlamadan önce iptal etmek için 5 saniyeniz olur.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Otomatik kayıt devre dışı olduğu için etkin değil.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Arama algılama veya kayıt bildirimleri kapalı olduğu için etkin değil.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
             ),
@@ -2408,6 +2512,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "Khi ứng dụng khác dùng micrô, bạn có 5 giây để hủy trước khi bắt đầu ghi âm.",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "Không hoạt động vì tính năng tự động ghi âm đã bị tắt.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Không hoạt động vì tính năng phát hiện cuộc gọi hoặc thông báo ghi âm đã bị tắt.",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -2598,6 +2710,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "När en annan app använder mikrofonen har du 5 sekunder på dig att avbryta innan inspelningen börjar.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Inaktiv eftersom automatisk inspelning är avstängd.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Inaktiv eftersom samtalsidentifiering eller inspelningsaviseringar är avstängda.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
             ),
@@ -2783,6 +2903,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Коли інша програма використовує мікрофон, у вас є 5 секунд, щоб скасувати запис до його початку.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Функція неактивна, оскільки автоматичний запис вимкнено.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Функція неактивна, оскільки вимкнено виявлення дзвінків або сповіщення про запис.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
             ),
@@ -2959,6 +3087,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Saat aplikasi lain menggunakan mikrofon, Anda punya 5 detik untuk membatalkan sebelum perekaman dimulai.",
             ),
             (
+                "Inactive because automatic recording is disabled.",
+                "Tidak aktif karena perekaman otomatis dinonaktifkan.",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "Tidak aktif karena deteksi panggilan atau notifikasi perekaman dinonaktifkan.",
+            ),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
             ),
@@ -3133,6 +3269,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "เมื่อแอปอื่นใช้ไมโครโฟน คุณมีเวลา 5 วินาทีในการยกเลิกก่อนเริ่มบันทึกเสียง",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "ไม่ทำงานเนื่องจากปิดการบันทึกอัตโนมัติอยู่",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "ไม่ทำงานเนื่องจากปิดการตรวจจับการโทรหรือการแจ้งเตือนการบันทึกอยู่",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
@@ -3312,6 +3456,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "When another app uses the microphone, you have 5 seconds to cancel before recording starts.",
                 "जब कोई दूसरा ऐप माइक्रोफ़ोन का इस्तेमाल करता है, तो रिकॉर्डिंग शुरू होने से पहले आपके पास रद्द करने के लिए 5 सेकंड होते हैं।",
+            ),
+            (
+                "Inactive because automatic recording is disabled.",
+                "ऑटोमैटिक रिकॉर्डिंग बंद होने के कारण यह सुविधा निष्क्रिय है।",
+            ),
+            (
+                "Inactive because call detection or recording notifications are off.",
+                "कॉल का पता लगाने की सुविधा या रिकॉर्डिंग की सूचनाएँ बंद होने के कारण यह सुविधा निष्क्रिय है।",
             ),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
