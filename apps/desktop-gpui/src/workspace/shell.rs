@@ -98,7 +98,7 @@ pub struct WorkspaceView {
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: bool,
     ready: bool,
-    pub(crate) picker_open: bool,
+    pub(super) picker_open: bool,
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
@@ -452,16 +452,12 @@ impl WorkspaceView {
             }
         });
         let workspace = cx.weak_entity();
-        let title_bar: Option<AnyView> = cfg!(target_os = "macos").then(|| {
-            cx.new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
-                .into()
-        });
-        if let Some(leading) = &title_bar {
-            note.update(cx, |note, _| note.set_title_bar(leading.clone()));
-            folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
-        } else {
-            note.update(cx, |note, _| note.in_window_chrome = true);
-        }
+        let leading: AnyView = cx
+            .new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
+            .into();
+        note.update(cx, |note, _| note.set_title_bar(leading.clone()));
+        folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        let title_bar = Some(leading);
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);

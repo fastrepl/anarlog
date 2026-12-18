@@ -1371,11 +1371,19 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             );
         }
         assert!(more.x1 <= width as f64);
-        let mut edge = more.x1;
+        if cfg!(target_os = "linux") && width == 820. {
+            for name in ["Minimize", "Maximize", "Close"] {
+                let control = bounds(Role::Button, name);
+                assert!(control.y1 <= home.y0 && control.y1 <= tabs.y0);
+            }
+        } else {
+            assert!(tree.try_find(Role::Button, "Minimize").is_none());
+            assert!(home.y0 < 32.);
+        }
         if width >= 820. {
             let chat = bounds(Role::Complementary, "Chat");
             assert!(more.x1 <= chat.x0);
-            edge = chat.x0;
+            let mut edge = chat.x0;
             for name in ["Chat history", "New chat", "Float chat", "Close chat"] {
                 let control = bounds(Role::Button, name);
                 assert!(
@@ -1399,10 +1407,6 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             }
         } else if docked {
             assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
-        }
-        if let Some(minimize) = tree.try_find(Role::Button, "Minimize") {
-            let buttons = minimize.raw().bounds().unwrap();
-            assert!(buttons.x1 <= home.x0 || buttons.x0 >= edge);
         }
     }
     let press = |name| app.press(app.tree().find(Role::Button, name).id);
@@ -3166,17 +3170,17 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
         (
             WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
             all,
-            vec!["Close", "Minimize", "Maximize", "Hide sidebar"],
+            vec!["Close", "Minimize", "Maximize"],
         ),
         (
             WindowButtonLayout::linux_default(),
             all,
-            vec!["Hide sidebar", "Minimize", "Maximize", "Close"],
+            vec!["Minimize", "Maximize", "Close"],
         ),
         (
             WindowButtonLayout::linux_default(),
@@ -3185,12 +3189,26 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
                 maximize: false,
                 ..all
             },
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
     ];
     for (layout, controls, expected) in cases {
         decorate(&app, client, layout, controls);
         assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        let sidebar = bounds("Hide sidebar");
+        assert!(sidebar.y0 >= 32.);
+        let mut previous = None;
+        for name in expected {
+            let control = bounds(name);
+            assert_eq!((control.y0, control.y1, control.width()), (0., 32., 46.));
+            assert_eq!(control.x0 < 200., layout.left[0].is_some());
+            if let Some(edge) = previous {
+                assert_eq!(control.x0, edge);
+            }
+            previous = Some(control.x1);
+        }
     }
 }
 
@@ -3242,11 +3260,40 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         gnome,
         WindowControls::default(),
     );
-    assert_eq!(title_row(&app), ["Hide sidebar", "Close"]);
+    assert_eq!(title_row(&app), ["Close"]);
+    let shifted = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(shifted.y0 - toggle.y0, 32.);
     press(beside_toggle, MouseButton::Left);
     assert_eq!(window.borrow().moves, 1);
     press(beside_toggle, MouseButton::Right);
     assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::linux_default(),
+        WindowControls::default(),
+    );
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
+    let restore = app
+        .tree()
+        .find(Role::Button, "Restore")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.click(center(restore));
+    assert!(!window.borrow().maximized);
+    assert_eq!(
+        app.tree().find(Role::Button, "Maximize").raw().bounds(),
+        Some(restore)
+    );
 }
 
 #[cfg(target_os = "linux")]

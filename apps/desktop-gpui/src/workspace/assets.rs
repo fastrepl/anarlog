@@ -64,6 +64,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowTurnBackwardIcon.svg"),
     ),
     ("Home03Icon", include_bytes!("icons/Home03Icon.svg")),
+    ("WindowMinimize", include_bytes!("icons/WindowMinimize.svg")),
+    ("WindowMaximize", include_bytes!("icons/WindowMaximize.svg")),
+    ("WindowRestore", include_bytes!("icons/WindowRestore.svg")),
+    ("WindowClose", include_bytes!("icons/WindowClose.svg")),
     ("StarIconFilled", include_bytes!("icons/StarIconFilled.svg")),
 ];
 
