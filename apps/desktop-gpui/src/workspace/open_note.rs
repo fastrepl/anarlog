@@ -2419,7 +2419,7 @@ impl NoteView {
         cx.notify();
     }
 
-    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.current.clone() else {
             return;
         };
