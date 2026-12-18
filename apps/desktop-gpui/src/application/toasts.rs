@@ -6,12 +6,13 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, App, AppContext, Background, Context, ElementId, Entity, FontWeight,
-    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
+    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
     linear_gradient, prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::ui::a11y::Accessible;
+use crate::ui::components::floating;
 use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
 const SUCCESS: Duration = Duration::from_millis(3_000);
@@ -24,6 +25,8 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: f32 = 320.;
+const CARD_PADDING: Pixels = px(10.);
+const BUTTON_HEIGHT: Pixels = px(28.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -665,7 +668,7 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let button = div()
         .id(id)
-        .min_h(px(28.))
+        .min_h(BUTTON_HEIGHT)
         .min_w_0()
         .px_3()
         .py(px(4.))
@@ -873,8 +876,8 @@ impl Toasts {
             .relative()
             .w(if behind { width * scale } else { width })
             .overflow_hidden()
-            .rounded(radius::XL)
-            .border_1()
+            .rounded(BUTTON_HEIGHT / 2. + CARD_PADDING + floating::BORDER)
+            .border(floating::BORDER)
             .border_color(colors.border.opacity(0.7))
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
@@ -895,7 +898,7 @@ impl Toasts {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .px(px(10.))
+                    .px(CARD_PADDING)
                     .py(px(12.))
                     .when(item.has_details(), |header| header.cursor_pointer())
                     .child(bar)
@@ -933,8 +936,8 @@ impl Toasts {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .px(px(10.))
-                        .pb(px(10.))
+                        .px(CARD_PADDING)
+                        .pb(CARD_PADDING)
                         .children(actions),
                 )
             });
