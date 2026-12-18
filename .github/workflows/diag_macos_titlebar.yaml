@@ -20,8 +20,8 @@ jobs:
             artifact: anarlog-gpui-stable-macos-silicon
             sha: a28e74ec14952b4fe1ca0ce0f98bbe0bbaa26e49
           - side: candidate
-            run: "50358993436"
-            artifact: anarlog-gpui-staging-macos-silicon
+            run: "50378798634"
+            artifact: anarlog-gpui-stable-macos-silicon
             sha: cc93df09f32c6d8ab1542e78c6d41283e4a92f7e
     runs-on: macos-26
     timeout-minutes: 60
