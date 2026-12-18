@@ -1,6 +1,6 @@
 # Diagnostic only (diag/macos-titlebar-verify): drives the title-bar rows of installed macOS builds
 # from release runs (fastrepl/anarlog#8785 and its reland, #8818's Settings header, #8878's drag
-# anchor) with ANAR-96's checks. Publishes nothing.
+# anchor) with ANAR-96's checks, after ANAR-151's signed CloudSync gate. Publishes nothing.
 name: diag_macos_titlebar
 on:
   push:
@@ -16,13 +16,13 @@ jobs:
       matrix:
         include:
           - side: control
-            run: "49761433620"
+            run: "50042681410"
             artifact: anarlog-gpui-stable-macos-silicon
-            sha: f0b80f1177f4ec9e3293d766126b0d1812601989
-          - side: candidate
-            run: "50024105082"
-            artifact: anarlog-gpui-staging-macos-silicon
             sha: a28e74ec14952b4fe1ca0ce0f98bbe0bbaa26e49
+          - side: candidate
+            run: "50358993436"
+            artifact: anarlog-gpui-staging-macos-silicon
+            sha: cc93df09f32c6d8ab1542e78c6d41283e4a92f7e
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -50,7 +50,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           echo "run $RUN $ARTIFACT -> $SHA" > "$RUNNER_TEMP/out/build.txt"
           echo "EXPECT_SHAS=${SHA:0:7}" >>"$GITHUB_ENV"
-      - run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" build/apps/desktop-gpui/tests/screens "$SIDE"
+      - run: bash .diag/.github/diag/macos/cloudsync-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "$SIDE"
+      - if: ${{ !cancelled() }}
+        run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" build/apps/desktop-gpui/tests/screens "$SIDE"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
