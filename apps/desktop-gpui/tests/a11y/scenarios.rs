@@ -1454,8 +1454,8 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
             .raw()
             .bounds()
             .unwrap();
-        assert_eq!((header.x0, header.y0), (trigger.x0, trigger.y0));
-        assert!(header.x1 <= f64::from(width));
+        assert_eq!(header, trigger);
+        assert!(menu.x1 <= f64::from(width));
         app.key_press("escape");
         let tree = app.tree();
         assert_eq!(

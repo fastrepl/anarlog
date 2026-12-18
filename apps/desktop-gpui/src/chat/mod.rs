@@ -431,7 +431,7 @@ impl ChatView {
 
     fn history_progress(&self, cx: &gpui::App) -> f32 {
         let target = if self.history_open { 1. } else { 0. };
-        let Some((start, from)) = self.history_transition else {
+        let Some((start, from)) = self.history_transition.filter(|_| !cx.reduce_motion()) else {
             return target;
         };
         let elapsed = cx.background_executor().now() - start;
@@ -1789,7 +1789,7 @@ mod tests {
                     .painted_quads()
                     .into_iter()
                     .find(|quad| {
-                        quad.background == gpui::rgb(0xdbeafe).into()
+                        quad.background == gpui::rgb(0xffedbb).into()
                             && quad.corner_radii.top_left.as_f32() > 0.
                     })
                     .expect("painted user message")
