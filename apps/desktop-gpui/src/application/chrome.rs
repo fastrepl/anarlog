@@ -455,9 +455,6 @@ pub(crate) fn window_strip<T: 'static>(
     cx: &mut Context<T>,
 ) -> Option<gpui::Div> {
     let [start, end] = window_buttons(window, cx)?;
-    if menus.is_none() && start.is_empty() && end.is_empty() {
-        return None;
-    }
     let colors = theme(window);
     let drag = div()
         .id("window-drag")

@@ -3294,6 +3294,21 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         app.tree().find(Role::Button, "Maximize").raw().bounds(),
         Some(restore)
     );
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::parse(":").unwrap(),
+        WindowControls::default(),
+    );
+    assert!(title_row(&app).is_empty());
+    let moves = window.borrow().moves;
+    press(beside_toggle, MouseButton::Left);
+    assert_eq!(window.borrow().moves, moves + 1);
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
 }
 
 #[cfg(target_os = "linux")]
