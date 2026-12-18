@@ -1,0 +1,99 @@
+---
+meta_title: "US CLOUD Act vs EU Data Residency for AI Meeting Notetakers"
+display_title: "Does EU Data Residency Protect AI Meeting Notes From the US CLOUD Act?"
+meta_description: "An EU server alone can't put meeting notes beyond US legal orders. Compare four vendors, apply GDPR Article 48 and test who can retrieve a transcript."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-18"
+---
+
+**No. EU data residency alone does not put AI meeting notes beyond the reach of the US CLOUD Act.** A covered provider subject to US jurisdiction can be required to produce records it controls even if the only copy sits in Frankfurt. That takes valid legal process. A US address doesn't give the government a login to your workspace.
+
+Try this question in your next procurement call: "Our last employee with access to the meeting has left. Can your support team recover what was said?"
+
+A yes might save the project. It also tells your data protection officer (DPO) something the region selector couldn't: someone outside your organization may be able to retrieve the conversation. Ask the engineer on the call to walk through the recovery, including whose permission and whose keys it takes.
+
+## What's the difference between EU data residency and data sovereignty?
+
+**Residency** describes where a service stores specified data. Some contracts also cover processing. **Sovereignty** asks who can exercise authority over that data, under which laws, and with what technical means. A [March 2026 Hacker News comment by Shyaamal11](https://news.ycombinator.com/item?id=47235837) drew that distinction in a [debate about national sovereignty policies](https://news.ycombinator.com/item?id=47152252).
+
+For a notetaker, follow one sentence. Suppose a director says, "We're closing the Lyon office in May." The speech service hears it. A transcript preserves it. A summary might turn it into "Prepare Lyon closure notices." Delete the recording and the most sensitive fact is still searchable.
+
+Two practical objections came up in public discussions in 2026:
+
+- **Which copy is in Europe?** In a November [discussion about email](https://news.ycombinator.com/item?id=50615481), [robin_reala pointed to Fastmail's residency terms](https://news.ycombinator.com/item?id=50633705). [Fastmail documents](https://www.fastmail.help/hc/en-us/articles/16796454162063-Choosing-your-data-residency) an Amsterdam primary with a US replica, plus US backups, logs and debugging systems. That's an email example, not evidence about any notetaker. Ask where the search index and the copy used for disaster recovery live.
+- **Who can grant access?** [Inuvika's December 15 post](https://x.com/InuvikaInc/status/2132709907765883051) raised the issue of a US-controlled management plane for virtual desktops hosted in Europe. The equivalent question for meeting notes: can an administrator abroad give a support engineer permission to export the Lyon transcript without anyone in your organization approving it?
+
+## Why can a US order reach a transcript on an EU server?
+
+[18 U.S.C. § 2713](https://www.law.cornell.edu/uscode/text/18/2713) makes location irrelevant to a covered provider's obligations under the Stored Communications Act. The test for the requested material is whether it falls within the provider's "possession, custody, or control." The provision covers preservation and backup as well as disclosure.
+
+Start with the entity receiving the demand. Is it subject to US jurisdiction? Does it provide an electronic communication service or a remote computing service? What records does it control? [Section 2703](https://www.law.cornell.edu/uscode/text/18/2703) distinguishes communication contents from other customer records when specifying the process required. Section 2713 doesn't turn every software company incorporated in the US into a custodian of everything its software touches.
+
+A support team's inability to open a transcript is useful evidence, but it doesn't settle legal control. Find out whether another team at the same company can authorize access or retrieve a copy from a subcontractor.
+
+At the [French Senate's public procurement hearing on June 10, 2025](https://www.senat.fr/actualite/commande-publique-audition-de-microsoft-5344.html), Senator Dany Wattebled put the guarantee question to Anton Carniaux, Microsoft France's director of public and legal affairs. Could he swear that French citizens' data entrusted to Microsoft through the public purchasing body UGAP would never be handed over under a US order without explicit French approval?
+
+[Carniaux's answer under oath](https://www.senat.fr/compte-rendu-commissions/20250609/ce_commande_publique.html#par70) was that he could not guarantee it. He added that it had never happened in the circumstances described. The distinction matters: the testimony establishes a limit on the promise Microsoft could make, not a history of disclosures.
+
+## Does GDPR Article 48 let an EU processor comply with a US order?
+
+**The order alone isn't enough.** [Escouade raised the distinction](https://x.com/EscouadeIA/status/2133254784887205913) on December 16 between safeguards for an international transfer and the reach of a foreign authority. For a DPO, sending a transcript to a contracted model provider and handing it to an investigator are two separate decisions.
+
+[GDPR Article 48](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32016R0679#art_48) says a third-country judgment or administrative decision requiring disclosure can only be recognized or enforced on the basis of an international agreement in force between that country and the EU or a member state. A mutual legal assistance treaty (MLAT) is one example. Article 48 also expressly preserves other grounds for transfer under Chapter V.
+
+The final [EDPB Guidelines 02/2024 on Article 48](https://www.edpb.europa.eu/documents/guideline/guidelines-022024-on-article-48-gdpr_en) explain how to assess a direct response from an EU controller or processor to a foreign authority. Document **both** answers:
+
+1. **Article 6:** What legal basis permits processing the personal data for this disclosure?
+2. **Chapter V:** What ground permits transferring it to this authority outside the EU?
+
+An agreement can supply both, depending on its terms. Without one, other bases and transfer grounds may be available in specific circumstances, including narrow Article 49 derogations. Neither "the US order settles it" nor "no MLAT means no transfer is ever possible" captures the guidance.
+
+Ask counsel to walk through a demand for the Lyon transcript. Would the recipient direct the authority to a treaty channel? Who would challenge an overbroad request, and when could the customer be notified? Get that procedure alongside the data processing agreement (DPA). This is a procurement guide, not advice on responding to a particular order.
+
+## What does EU residency cover at Granola, Read AI, Fireflies and Zoom?
+
+These are the vendors' published descriptions as of December 18, 2026. The last column is what I'd ask before relying on them, not a claim that the vendor retains a particular copy.
+
+| Product | What the vendor documents | What to verify for your tenant |
+| --- | --- | --- |
+| [Granola](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) | Granola stores data in the US on AWS. It also caches notes on the device. Its FAQ lists no EU residency option. | If EU storage is mandatory, can you approve a service with a US copy at all? |
+| [Read AI](https://www.read.ai/post/read-ai-brings-international-data-processing-and-storage-to-global-customers) | Its February 2 announcement covers EU storage of recordings, transcripts and summaries, plus regional meeting processing and AI workflows including Ask Read. | Is the EU deployment active for your workspace? Who can restore a meeting from backup? |
+| [Fireflies](https://fireflies.ai/blog/fireflies-private-storage) | Enterprise Private Storage lets you select a region or bring your own S3 or Google Cloud Storage bucket. Fireflies says transcription and summarization still run in the US. | Which operations can Fireflies perform with the permissions you grant on that bucket? |
+| [Zoom EU Infrastructure](https://media.zoom.com/download/assets/zoom-eu-infrastructure-fact-sheet.pdf/3d23251255a811f0bc811651fbd1a193) | The April fact sheet describes in-region AI Companion processing for eligible EU-hosted accounts. Section VI lists exceptions, including support and security, and US processing of certain meeting identifiers. | Which exceptions apply when an employee sends a support ticket about a missing summary? |
+
+If your specification says "transcribe speech in the EU," Read AI's regional offer addresses that requirement on paper. Moving the Fireflies bucket alone doesn't. If it says "no external provider can retrieve the transcript," neither a processing region nor a bucket address answers it.
+
+## Which architectures actually remove vendor custody?
+
+French DPO [Laurent de Cavel](https://www.dpo-partage.fr/mistral-vs-chatgpt-le-faux-debat-de-la-souverainete-numerique/) questions the premise that choosing a European model settles whether to entrust sensitive material to an outside service. For teams procuring EU sovereign AI meeting transcription, the useful distinction is **which party you want to exclude**.
+
+- **Exclude the storage operator from reading notes.** Encrypt before upload and keep decryption keys exclusively with the customer. The operator may still hold account records and ciphertext. Check whether a separate cloud model received the plaintext first.
+- **Exclude the notetaker vendor from inference.** Send requests directly to a provider you contract with. That provider sees the inputs. Review its corporate jurisdiction, infrastructure, support access and retention separately.
+- **Exclude outside AI providers altogether.** Capture, transcribe, summarize and search on equipment you operate. Keep backups under the same controls. A conferencing platform's own recording or recap can still create an independent copy.
+
+## How does Anarlog handle CLOUD Act exposure?
+
+We build Anarlog at Fastrepl, Inc., a US corporation. Our cloud services operate in the United States. **We don't offer a certified EU cloud SKU.** Instead, you can configure the desktop app so Fastrepl never receives the Lyon conversation. Here's who could recover it in [two configurations for EU teams](/eu/).
+
+**Local-Only.** Anarlog's built-in speech recognition runs on Apple Silicon Macs only. Pair it with a local language model running in Ollama or LM Studio for summaries. Anarlog keeps the authoritative meeting record in local SQLite. Recordings, if retained, are separate files. Markdown is an export. If you lose the Mac, recovery depends on your own backups. Fastrepl has no transcript to restore.
+
+**EU bring your own key (BYOK).** For example, keep speech recognition on the Mac but send the transcript directly to a model provider under EU jurisdiction that your team has approved. Fastrepl doesn't relay that request. The provider receives the Lyon sentence, even though it never gets the audio. [Check each model endpoint](/blog/byok-ai-notetaker/) and its fallback routes. An API key identifies your account, not the jurisdiction of the service.
+
+For either configuration, stay signed out and use [MDM to deploy `managed_settings.json`](https://docs.anarlog.so/enterprise/managed-deployment). Set `telemetry_consent`, `crash_reporting_consent` and `cloud_sync_enabled` to `false` and lock the approved provider choices. Those three switches don't disable every route out. The [EU deployment packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) explains why sharing and Cloud API & Connectors need separate attention if users sign in. Keep hosted features and web search out of the test.
+
+## What should a DPO and security lead check before signing the DPA?
+
+Run a mock meeting with a made-up office closure. Give the DPO the contract and the engineer a clean device. Ask them to produce one record of the test:
+
+1. **Capture:** List every recipient of audio, transcript, prompt and recap. Include the meeting platform and any automatic email delivery.
+2. **Failure:** Make the approved model unavailable. Does the app stop, queue the request locally or send it to a different endpoint? Compare the observed destinations with the subprocessor list.
+3. **Recovery:** Remove the test user's access. Ask the vendor who could restore the transcript, what approval they would need and where that action would be logged.
+4. **Deletion:** Delete the meeting and search for the office name. Request the expiry schedule for indexes, replicas and backups. A blank search result only verifies what the user can see.
+5. **Disclosure:** For each copy, name the legal entity that could produce it and attach its government-request procedure. Flag any unknowns for counsel.
+
+Use the [security review checklist](/blog/ai-notetaker-security-review/) to collect evidence, the [GDPR notetaker guide](/blog/gdpr-compliant-ai-notetaker/) for the wider procurement review and the [on-device transcription guide](/blog/gdpr-compliant-transcription-on-device/) for notice and retention duties.
+
+Before approving a pilot, put one sentence in the decision record: **"If we lose access tomorrow, these are the parties that can still recover what we said."** Fill in the names. If the answer is "only us," make sure someone on your team has actually restored the backup.
