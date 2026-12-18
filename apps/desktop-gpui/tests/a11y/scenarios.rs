@@ -3199,10 +3199,15 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
         let sidebar = bounds("Hide sidebar");
         assert!(sidebar.y0 >= 32.);
+        let mut previous = None;
         for name in expected {
             let control = bounds(name);
-            assert!(control.y1 <= 32.);
+            assert_eq!((control.y0, control.y1, control.width()), (0., 32., 46.));
             assert_eq!(control.x0 < 200., layout.left[0].is_some());
+            if let Some(edge) = previous {
+                assert_eq!(control.x0, edge);
+            }
+            previous = Some(control.x1);
         }
     }
 }
@@ -3285,7 +3290,10 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         .unwrap();
     app.click(center(restore));
     assert!(!window.borrow().maximized);
-    app.tree().find(Role::Button, "Maximize");
+    assert_eq!(
+        app.tree().find(Role::Button, "Maximize").raw().bounds(),
+        Some(restore)
+    );
 }
 
 #[cfg(target_os = "linux")]

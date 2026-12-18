@@ -90,6 +90,9 @@ pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayou
 #[cfg(debug_assertions)]
 impl gpui::Global for DesktopDecorations {}
 
+pub struct CaptureMaximized;
+impl gpui::Global for CaptureMaximized {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,

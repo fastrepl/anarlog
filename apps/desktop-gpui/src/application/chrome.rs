@@ -1,9 +1,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Decorations, FocusHandle, Hsla, KeyDownEvent, Keystroke,
-    MouseButton, PathBuilder, Pixels, Subscription, Window, WindowButton, WindowButtonLayout,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Decorations, FocusHandle, KeyDownEvent, Keystroke,
+    MouseButton, Pixels, Subscription, Window, WindowButton, WindowButtonLayout, anchored, canvas,
+    deferred, div, point, prelude::*, px, svg,
 };
 
 use super::ApplicationView;
@@ -512,71 +512,53 @@ fn window_button_group<T: 'static>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let colors = theme(window);
-    let maximized = window.is_maximized();
-    let linux = cfg!(target_os = "linux");
+    let maximized = window.is_maximized() || cx.has_global::<super::CaptureMaximized>();
     div()
         .h_full()
         .flex_shrink_0()
         .flex()
         .items_center()
-        .when(linux, |group| group.px_2().gap(px(6.)))
         .children(buttons.into_iter().map(|button| {
-            let id = match button {
-                WindowButton::Minimize => "Minimize",
-                WindowButton::Maximize => "Maximize",
-                WindowButton::Close => "Close",
+            let (id, icon) = match button {
+                WindowButton::Minimize => ("Minimize", "workspace/WindowMinimize.svg"),
+                WindowButton::Maximize if maximized => ("Restore", "workspace/WindowRestore.svg"),
+                WindowButton::Maximize => ("Maximize", "workspace/WindowMaximize.svg"),
+                WindowButton::Close => ("Close", "workspace/WindowClose.svg"),
             };
-            let restores = linux && maximized && button == WindowButton::Maximize;
-            let label = crate::i18n::t_resolved(if restores { "Restore" } else { id }, cx);
-            let control = div()
+            let label = crate::i18n::t_resolved(id, cx);
+            div()
                 .id(id)
+                .group(id)
                 .a11y_button(label.text)
                 .a11y_language(label.locale)
+                .w(px(46.))
+                .h_full()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(colors.foreground)
+                .hover(move |style| {
+                    style.bg(if button == WindowButton::Close {
+                        gpui::rgb(0xc42b1c).into()
+                    } else {
+                        colors.accent
+                    })
+                })
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |this, _, window, cx| match button {
                     WindowButton::Minimize => window.minimize_window(),
                     WindowButton::Maximize => crate::platform::windows::toggle_maximize(window),
                     WindowButton::Close => close(this, window, cx),
-                }));
-            if linux {
-                control
-                    .size(px(24.))
-                    .rounded(radius::FULL)
-                    .hover(|style| style.bg(colors.accent))
-                    .child(symbolic_glyph(button, maximized, colors.muted_foreground))
-            } else {
-                control
-                    .w(px(46.))
-                    .h_full()
-                    .hover(move |style| {
-                        if button == WindowButton::Close {
-                            style
-                                .bg(gpui::rgb(0xc42b1c))
-                                .text_color(gpui::rgb(0xffffff))
-                        } else {
-                            style.bg(colors.accent)
-                        }
-                    })
-                    .child(match button {
-                        WindowButton::Minimize => div()
-                            .w(px(10.))
-                            .h(px(1.))
-                            .bg(colors.foreground)
-                            .into_any_element(),
-                        WindowButton::Maximize => div()
-                            .size(px(10.))
-                            .border_1()
-                            .border_color(colors.foreground)
-                            .when(maximized, |view| view.shadow_sm())
-                            .into_any_element(),
-                        WindowButton::Close => div().text_lg().child("×").into_any_element(),
-                    })
-            }
+                }))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(12.))
+                        .text_color(colors.foreground)
+                        .when(button == WindowButton::Close, |icon| {
+                            icon.group_hover(id, |style| style.text_color(gpui::rgb(0xffffff)))
+                        }),
+                )
         }))
 }
 
@@ -614,46 +596,6 @@ fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {
             })
             .collect()
     }))
-}
-
-fn symbolic_glyph(button: WindowButton, maximized: bool, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let strokes: &[(&[(f32, f32)], bool)] = match button {
-                WindowButton::Minimize => &[(&[(4.5, 11.5), (11.5, 11.5)], false)],
-                WindowButton::Maximize if maximized => &[
-                    (&[(4.5, 6.5), (9.5, 6.5), (9.5, 11.5), (4.5, 11.5)], true),
-                    (
-                        &[(6.5, 6.5), (6.5, 4.5), (11.5, 4.5), (11.5, 9.5), (9.5, 9.5)],
-                        false,
-                    ),
-                ],
-                WindowButton::Maximize => {
-                    &[(&[(4.5, 4.5), (11.5, 4.5), (11.5, 11.5), (4.5, 11.5)], true)]
-                }
-                WindowButton::Close => &[
-                    (&[(4.5, 4.5), (11.5, 11.5)], false),
-                    (&[(11.5, 4.5), (4.5, 11.5)], false),
-                ],
-            };
-            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
-            let mut path = PathBuilder::stroke(px(1.5));
-            for (points, closed) in strokes {
-                path.move_to(at(points[0]));
-                for &next in &points[1..] {
-                    path.line_to(at(next));
-                }
-                if *closed {
-                    path.close();
-                }
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(16.))
 }
 
 #[cfg(test)]

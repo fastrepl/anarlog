@@ -2695,6 +2695,19 @@ fn note_title(
         resize(cx,1024.);
         chat(cx,window,|chat,window,cx|chat.event(ChatEvent::OpenRightPanel,window,cx));
         capture(cx,window,out,"docked-chat");
+        #[cfg(any(target_os="linux",target_os="windows"))]
+        {
+            use desktop_gpui::application::CaptureMaximized;
+            cx.update(|cx| {cx.set_global(CaptureMaximized); cx.refresh_windows();});
+            settle(cx);
+            capture(cx,window,out,"caption-restore");
+            cx.update(|cx| {cx.remove_global::<CaptureMaximized>(); cx.refresh_windows();});
+            pointer(cx,window,1001.,16.);
+            settle(cx);
+            capture(cx,window,out,"caption-hover");
+            pointer(cx,window,700.,590.);
+            settle(cx);
+        }
         #[cfg(target_os="windows")]
         {
             click(cx,window,30.,16.);
