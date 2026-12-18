@@ -49,14 +49,15 @@ fi
 # 6. Service CLIs: Vercel, Cloudflare, Supabase, Sentry, PostHog, Linear and Notion. Each
 #    wrapper in ~/.local/bin reads only its own CLI's tokens from Infisical char dev:/agents
 #    and execs the real binary, so no token lands on disk or reaches another tool's process.
-#    Supabase is the binary setup-devtools.sh installs; PostHog targets the Anarlog project.
+#    Supabase is the binary setup-devtools.sh installs. PostHog reads anarlog dev:/posthog
+#    instead, because Anarlog's analytics live in their own project on PostHog's EU cloud.
 service_clis="$HOME/.local/opt/service-clis"
 declare -A service_cli_keys=(
   [vercel]="VERCEL_TOKEN"
   [wrangler]="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID"
   [supabase]="SUPABASE_ACCESS_TOKEN"
   [sentry-cli]="SENTRY_AUTH_TOKEN SENTRY_ORG"
-  [posthog-cli]="POSTHOG_CLI_API_KEY"
+  [posthog-cli]="POSTHOG_CLI_API_KEY POSTHOG_CLI_PROJECT_ID"
   [linear]="LINEAR_API_KEY"
   [ntn]="NOTION_API_TOKEN"
 )
@@ -72,15 +73,19 @@ for cli in "${!service_cli_keys[@]}"; do
 done
 for cli in "${!service_cli_keys[@]}"; do
   test -x "${service_cli_paths[$cli]}"
-  project_line=""
-  [ "$cli" = posthog-cli ] && project_line="export POSTHOG_CLI_PROJECT_ID=113410"
+  secret_source="--path=/agents --projectId=10fe4b8f-57b2-4cb5-824d-05f15086299c"
+  host_line=""
+  if [ "$cli" = posthog-cli ]; then
+    secret_source="--path=/posthog --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf"
+    host_line="export POSTHOG_CLI_HOST=https://eu.posthog.com"
+  fi
   rm -f "$HOME/.local/bin/$cli"
   cat >"$HOME/.local/bin/$cli" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-${project_line}
+${host_line}
 for key in ${service_cli_keys[$cli]}; do
-  value="\$(infisical secrets get "\$key" --plain --silent --env=dev --path=/agents --projectId=10fe4b8f-57b2-4cb5-824d-05f15086299c)"
+  value="\$(infisical secrets get "\$key" --plain --silent --env=dev ${secret_source})"
   export "\$key=\$value"
 done
 exec $(printf '%q' "${service_cli_paths[$cli]}") "\$@"
