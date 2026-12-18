@@ -1770,20 +1770,18 @@ mod tests {
         cx.update(|cx| cx.set_corner_smoothing(crate::ui::theme::radius::SMOOTHING));
         let (chat, cx) = cx
             .add_window_view(|_, cx| ChatView::new(runtime.clone(), WeakEntity::new_invalid(), cx));
-        chat.update(cx, |chat, cx| {
-            chat.mode = ChatMode::RightPanelOpen;
-            chat.entries.push(Entry::new(ChatMessage {
-                id: "question".into(),
-                user: true,
-                parts: vec![Display::Text(
-                    "Who owns the QA matrix for this release?".into(),
-                )],
-                created_at: None,
-                refs: Vec::new(),
-            }));
-            cx.notify();
-        });
-        let mut bubble = |width| {
+        let mut bubble = |text: &str, width| {
+            chat.update(cx, |chat, cx| {
+                chat.mode = ChatMode::RightPanelOpen;
+                chat.entries = vec![Entry::new(ChatMessage {
+                    id: "question".into(),
+                    user: true,
+                    parts: vec![Display::Text(text.into())],
+                    created_at: None,
+                    refs: Vec::new(),
+                })];
+                cx.notify();
+            });
             cx.simulate_resize(size(px(width), px(400.)));
             cx.update(|window, cx| {
                 window.draw(cx).clear(cx);
@@ -1797,15 +1795,22 @@ mod tests {
                     .expect("painted user message")
             })
         };
-        let single = bubble(640.);
-        let wrapped = bubble(240.);
-        assert_eq!(
-            single.corner_radii.top_left.as_f32() * 2.,
-            single.bounds.size.height.as_f32()
-        );
-        assert!(wrapped.bounds.size.height > single.bounds.size.height);
-        assert!(wrapped.corner_radii.top_left.as_f32() * 2. < wrapped.bounds.size.height.as_f32());
-        assert!(wrapped.corner_smoothing > 0.);
+        for text in [
+            "Who owns the QA matrix for this release?",
+            "#### Who owns the QA matrix?",
+        ] {
+            let single = bubble(text, 640.);
+            let wrapped = bubble(text, 240.);
+            assert_eq!(
+                single.corner_radii.top_left.as_f32() * 2.,
+                single.bounds.size.height.as_f32()
+            );
+            assert!(wrapped.bounds.size.height > single.bounds.size.height);
+            assert!(
+                wrapped.corner_radii.top_left.as_f32() * 2. < wrapped.bounds.size.height.as_f32()
+            );
+            assert!(wrapped.corner_smoothing > 0.);
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

@@ -26,6 +26,7 @@ use crate::{
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
 const FIELD_HEIGHT: f32 = 40.;
+const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
 const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
@@ -982,7 +983,7 @@ impl ChatView {
                                     )
                                 };
                                 view.bg(fill)
-                                    .rounded(radius::WRAPPING_FIELD)
+                                    .rounded(px(SINGLE_LINE_BUBBLE_MAX_HEIGHT / 2.))
                                     .px_3()
                                     .py_1()
                                     .text_color(text)
