@@ -1656,15 +1656,30 @@ mod tests {
                         let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
                         let mut conn = pool.acquire().await.unwrap();
                         if set_device {
+                            sqlx::query(
+                                "INSERT INTO folders (id, path) VALUES ('clients', 'Clients')",
+                            )
+                            .execute(&mut *conn)
+                            .await
+                            .unwrap();
                             anlg_db_app::set_note_home_default(&mut conn, &device)
                                 .await
                                 .unwrap();
+                            anlg_db_app::set_note_home_folder_rule(
+                                &mut conn,
+                                "Clients",
+                                Some(&device),
+                            )
+                            .await
+                            .unwrap();
                         }
-                        Ok(
-                            anlg_db_app::resolve_note_home(&mut conn, Default::default())
-                                .await
-                                .unwrap(),
-                        )
+                        let in_clients = anlg_db_app::NewNoteOrigin {
+                            folder_path: Some("Clients"),
+                            ..Default::default()
+                        };
+                        Ok(anlg_db_app::resolve_note_home(&mut conn, in_clients)
+                            .await
+                            .unwrap())
                     })
                     .unwrap()
                     .receive(),
@@ -1718,6 +1733,25 @@ mod tests {
         window.press(picker().unwrap());
         let personal = window.draw_tree().find(Role::ListBoxOption, "Personal").id;
         window.press(personal);
+        block_until("new notes back in Personal", || {
+            window
+                .draw_tree()
+                .all()
+                .into_iter()
+                .any(|node| node.role() == Role::ComboBox && node.value() == Some("Personal"))
+        });
+        let folders = window
+            .draw_tree()
+            .all()
+            .into_iter()
+            .find(|node| node.label() == "Folders" && node.expanded().is_some())
+            .unwrap()
+            .id;
+        window.press(folders);
+        block_until("the folder rule", || picker().is_some());
+        window.press(picker().unwrap());
+        let not_set = window.draw_tree().find(Role::ListBoxOption, "Not set").id;
+        window.press(not_set);
         block_until("the section to go once nothing is kept here", || {
             window
                 .draw_tree()
