@@ -4243,7 +4243,7 @@ impl ProviderView {
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
-            .rounded(radius::LG)
+            .rounded(if open { OPEN_CARD_RADIUS } else { radius::FULL })
             .border_2()
             .border_color(if sub_needs_reauth || sub_cleanup_required {
                 colors.destructive.opacity(0.5)
@@ -4437,6 +4437,8 @@ impl ProviderView {
 }
 
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+
+const OPEN_CARD_RADIUS: gpui::Pixels = px(32.);
 
 fn primary_pill_button(
     id: impl Into<gpui::ElementId>,
