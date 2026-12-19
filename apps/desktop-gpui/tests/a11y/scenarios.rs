@@ -431,6 +431,77 @@ fn an_open_folder_lists_a_note_moved_into_it() {
 }
 
 #[test]
+fn an_open_folder_catches_up_after_a_refresh_meets_a_full_queue() {
+    let app = Harness::start();
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    let mut changes = futures::executor::block_on(
+        app.runtime
+            .watch_changes(
+                "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions".into(),
+                vec![],
+            )
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    while changes.snapshots.borrow_and_update().sequence == 0 {
+        futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    }
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let blocker = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    let mut queued = Vec::new();
+    while let Ok(reply) = app.runtime.submit(|_| async { Ok(()) }) {
+        queued.push(reply);
+    }
+    app.settle();
+    release.send(()).unwrap();
+    futures::executor::block_on(blocker.receive()).unwrap();
+    for reply in queued {
+        futures::executor::block_on(reply.receive()).unwrap();
+    }
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
 fn note_find_does_not_take_focus_from_new_folder() {
     let app = Harness::start();
     let note = Route::Session(SessionId("s-sync".into()));

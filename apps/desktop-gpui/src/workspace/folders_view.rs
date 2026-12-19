@@ -69,8 +69,9 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     notes: std::collections::HashMap<Arc<str>, FolderNotes>,
-    note_limits: std::collections::HashMap<Arc<str>, (usize, u64)>,
-    note_reads: u64,
+    note_limits: std::collections::HashMap<Arc<str>, usize>,
+    stale_notes: std::collections::HashSet<Arc<str>>,
+    reading_notes: bool,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     selected: Option<Arc<str>>,
@@ -132,7 +133,8 @@ impl FoldersView {
             library: Arc::default(),
             notes: Default::default(),
             note_limits: Default::default(),
-            note_reads: 0,
+            stale_notes: Default::default(),
+            reading_notes: false,
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             selected: None,
@@ -219,38 +221,77 @@ impl FoldersView {
                     return;
                 }
                 let open = this.note_limits.keys().cloned().collect::<Vec<_>>();
-                for path in open {
-                    this.read_notes(path, cx);
-                }
+                this.refresh_notes(open, cx);
             },
         );
     }
 
-    fn read_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let Some((limit, read)) = self.note_limits.get_mut(&path) else {
+    fn refresh_notes(&mut self, paths: impl IntoIterator<Item = Arc<str>>, cx: &mut Context<Self>) {
+        const READ_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+        const READ_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+        self.stale_notes.extend(paths);
+        if self.reading_notes || self.stale_notes.is_empty() {
             return;
-        };
-        self.note_reads += 1;
-        *read = self.note_reads;
-        let (limit, read) = (*limit, *read);
-        let reply = self.runtime.read_rows(
-            folders::FOLDER_NOTES_SQL.into(),
-            vec![path.to_string().into(), (limit + 1).into()],
-        );
+        }
+        self.reading_notes = true;
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let rows = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.note_limits.get(&path).map(|(_, latest)| *latest) != Some(read) {
-                    return;
-                }
-                match rows {
-                    Ok(rows) => {
-                        this.notes.insert(path, folders::decode_notes(&rows, limit));
+            let mut retry: Option<std::time::Duration> = None;
+            loop {
+                let Ok(Some((path, limit))) = this.update(cx, |this, _| {
+                    this.stale_notes
+                        .retain(|path| this.note_limits.contains_key(path));
+                    let next = this.stale_notes.iter().next().cloned();
+                    match next {
+                        Some(path) => {
+                            this.stale_notes.remove(&path);
+                            let limit = this.note_limits[&path];
+                            Some((path, limit))
+                        }
+                        None => {
+                            this.reading_notes = false;
+                            None
+                        }
                     }
-                    Err(error) => this.message = format!("Could not load folders: {error}"),
+                }) else {
+                    break;
+                };
+                let rows = async {
+                    runtime
+                        .read_rows(
+                            folders::FOLDER_NOTES_SQL.into(),
+                            vec![path.to_string().into(), (limit + 1).into()],
+                        )?
+                        .receive()
+                        .await
                 }
-                cx.notify();
-            });
+                .await;
+                let failed = this.update(cx, |this, cx| match rows {
+                    Ok(rows) => {
+                        if this.note_limits.get(&path) == Some(&limit) {
+                            this.notes.insert(path, folders::decode_notes(&rows, limit));
+                            cx.notify();
+                        }
+                        None
+                    }
+                    Err(error) => {
+                        this.stale_notes.insert(path);
+                        Some(error)
+                    }
+                });
+                match failed {
+                    Ok(None) => retry = None,
+                    Ok(Some(desktop_runtime::ServiceError::Closed)) | Err(_) => break,
+                    Ok(Some(error)) => {
+                        let delay =
+                            retry.map_or(READ_RETRY, |delay| (delay * 2).min(READ_RETRY_MAX));
+                        retry = Some(delay);
+                        tracing::warn!(%error, ?delay, "folder notes could not be read");
+                        cx.background_executor().timer(delay).await;
+                    }
+                }
+            }
         })
         .detach();
     }
@@ -264,19 +305,20 @@ impl FoldersView {
             .collect::<std::collections::HashSet<_>>();
         self.note_limits.retain(|path, _| open.contains(path));
         self.notes.retain(|path, _| open.contains(path));
-        for path in open {
-            if !self.note_limits.contains_key(&path) {
-                self.note_limits
-                    .insert(path.clone(), (folders::NOTE_PAGE, 0));
-                self.read_notes(path, cx);
-            }
+        let opened = open
+            .into_iter()
+            .filter(|path| !self.note_limits.contains_key(path))
+            .collect::<Vec<_>>();
+        for path in &opened {
+            self.note_limits.insert(path.clone(), folders::NOTE_PAGE);
         }
+        self.refresh_notes(opened, cx);
     }
 
     fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        if let Some((limit, _)) = self.note_limits.get_mut(&path) {
+        if let Some(limit) = self.note_limits.get_mut(&path) {
             *limit += folders::NOTE_PAGE;
-            self.read_notes(path, cx);
+            self.refresh_notes([path], cx);
         }
     }
 
