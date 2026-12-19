@@ -392,6 +392,45 @@ fn a_folder_note_blocked_by_unsaved_edits_does_not_keep_the_sidebar_for_a_later_
 }
 
 #[test]
+fn an_open_folder_lists_a_note_moved_into_it() {
+    let app = Harness::start();
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
 fn note_find_does_not_take_focus_from_new_folder() {
     let app = Harness::start();
     let note = Route::Session(SessionId("s-sync".into()));

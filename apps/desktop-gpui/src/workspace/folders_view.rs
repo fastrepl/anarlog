@@ -69,7 +69,8 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     notes: std::collections::HashMap<Arc<str>, FolderNotes>,
-    note_pages: std::collections::HashMap<Arc<str>, Vec<(CancellationToken, Option<FolderNotes>)>>,
+    note_limits: std::collections::HashMap<Arc<str>, (usize, u64)>,
+    note_reads: u64,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     selected: Option<Arc<str>>,
@@ -130,7 +131,8 @@ impl FoldersView {
             runtime,
             library: Arc::default(),
             notes: Default::default(),
-            note_pages: Default::default(),
+            note_limits: Default::default(),
+            note_reads: 0,
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             selected: None,
@@ -205,63 +207,52 @@ impl FoldersView {
                 cx.notify();
             },
         );
-    }
-
-    fn watch_page(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let cancel = self.cancel.child_token();
-        let pages = self.note_pages.entry(path.clone()).or_default();
-        let page = pages.len();
-        pages.push((cancel.clone(), None));
-        self.collect_pages(&path);
-        list::watch_with(
+        list::watch_changes(
             &self.runtime,
-            folders::FOLDER_NOTES_SQL,
-            vec![
-                path.to_string().into(),
-                (folders::NOTE_PAGE + 1).into(),
-                (page * folders::NOTE_PAGE).into(),
-            ],
-            cancel,
+            folders::NOTES_CHANGES_SQL,
+            self.cancel.clone(),
             cx,
-            move |this, rows, cx| {
-                match rows {
-                    Ok(rows) => {
-                        if let Some(slot) = this
-                            .note_pages
-                            .get_mut(&path)
-                            .and_then(|pages| pages.get_mut(page))
-                        {
-                            slot.1 = Some(folders::decode_notes(&rows, folders::NOTE_PAGE));
-                        }
-                        this.collect_pages(&path);
-                    }
-                    Err(error) => this.message = format!("Could not load folders: {error}"),
+            |this, changed, cx| {
+                if let Err(error) = changed {
+                    this.message = format!("Could not load folders: {error}");
+                    cx.notify();
+                    return;
                 }
-                cx.notify();
+                let open = this.note_limits.keys().cloned().collect::<Vec<_>>();
+                for path in open {
+                    this.read_notes(path, cx);
+                }
             },
         );
     }
 
-    fn collect_pages(&mut self, path: &Arc<str>) {
-        let Some(pages) = self.note_pages.get(path) else {
+    fn read_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+        let Some((limit, read)) = self.note_limits.get_mut(&path) else {
             return;
         };
-        let loaded = pages
-            .iter()
-            .map_while(|(_, page)| page.as_ref())
-            .collect::<Vec<_>>();
-        let Some(last) = loaded.last() else {
-            return;
-        };
-        let mut seen = std::collections::HashSet::new();
-        let notes = loaded
-            .iter()
-            .flat_map(|page| page.notes.iter())
-            .filter(|(id, _)| seen.insert(id.clone()))
-            .cloned()
-            .collect();
-        let more = loaded.len() == pages.len() && last.more;
-        self.notes.insert(path.clone(), FolderNotes { notes, more });
+        self.note_reads += 1;
+        *read = self.note_reads;
+        let (limit, read) = (*limit, *read);
+        let reply = self.runtime.read_rows(
+            folders::FOLDER_NOTES_SQL.into(),
+            vec![path.to_string().into(), (limit + 1).into()],
+        );
+        cx.spawn(async move |this, cx| {
+            let rows = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.note_limits.get(&path).map(|(_, latest)| *latest) != Some(read) {
+                    return;
+                }
+                match rows {
+                    Ok(rows) => {
+                        this.notes.insert(path, folders::decode_notes(&rows, limit));
+                    }
+                    Err(error) => this.message = format!("Could not load folders: {error}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn sync_note_watches(&mut self, cx: &mut Context<Self>) {
@@ -271,27 +262,21 @@ impl FoldersView {
             .filter(|path| self.library.paths.contains(*path))
             .cloned()
             .collect::<std::collections::HashSet<_>>();
-        self.note_pages.retain(|path, pages| {
-            let keep = open.contains(path);
-            if !keep {
-                for (cancel, _) in pages.iter() {
-                    cancel.cancel();
-                }
-            }
-            keep
-        });
-        self.notes
-            .retain(|path, _| self.library.paths.contains(path));
+        self.note_limits.retain(|path, _| open.contains(path));
+        self.notes.retain(|path, _| open.contains(path));
         for path in open {
-            if !self.note_pages.contains_key(&path) {
-                self.watch_page(path, cx);
+            if !self.note_limits.contains_key(&path) {
+                self.note_limits
+                    .insert(path.clone(), (folders::NOTE_PAGE, 0));
+                self.read_notes(path, cx);
             }
         }
     }
 
     fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        if self.notes.get(&path).is_some_and(|notes| notes.more) {
-            self.watch_page(path, cx);
+        if let Some((limit, _)) = self.note_limits.get_mut(&path) {
+            *limit += folders::NOTE_PAGE;
+            self.read_notes(path, cx);
         }
     }
 

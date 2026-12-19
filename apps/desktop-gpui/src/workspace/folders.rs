@@ -468,7 +468,9 @@ pub const NOTE_PAGE: usize = 50;
 
 pub const FOLDER_NOTES_SQL: &str = "SELECT id, title FROM sessions
     WHERE deleted_at IS NULL AND folder_path = ?1
-    ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3";
+    ORDER BY created_at DESC, id DESC LIMIT ?2";
+
+pub const NOTES_CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FolderNotes {
@@ -939,14 +941,11 @@ mod tests {
             )
             .await
             .unwrap();
-            let page = |folder: &str, page: usize| {
-                let rows = query(
-                    FOLDER_NOTES_SQL,
-                    vec![json!(folder), json!(NOTE_PAGE + 1), json!(page * NOTE_PAGE)],
-                );
-                async move { decode_notes(&rows.await.unwrap(), NOTE_PAGE) }
+            let page = |folder: &str, limit: usize| {
+                let rows = query(FOLDER_NOTES_SQL, vec![json!(folder), json!(limit + 1)]);
+                async move { decode_notes(&rows.await.unwrap(), limit) }
             };
-            let archive = page("Archive", 0).await;
+            let archive = page("Archive", NOTE_PAGE).await;
             assert_eq!(
                 archive
                     .notes
@@ -956,16 +955,10 @@ mod tests {
                 ["old-b", "old-a"]
             );
             assert!(!archive.more);
-            let mut busy = std::collections::HashSet::new();
-            for index in 0.. {
-                let next = page("Busy", index).await;
-                assert!(next.notes.len() <= NOTE_PAGE);
-                busy.extend(next.notes.into_iter().map(|(id, _)| id));
-                if !next.more {
-                    break;
-                }
-            }
-            assert_eq!(busy.len(), 5001);
+            let busy = page("Busy", NOTE_PAGE).await;
+            assert_eq!((busy.notes.len(), busy.more), (NOTE_PAGE, true));
+            let busy = page("Busy", 5001).await;
+            assert_eq!((busy.notes.len(), busy.more), (5001, false));
             runtime.shutdown().await.unwrap();
         });
     }
