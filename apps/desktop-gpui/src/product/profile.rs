@@ -243,12 +243,35 @@ impl ProfileCard {
                     .and_then(|row| row.try_get::<Option<String>, _>(key).ok().flatten())
                     .unwrap_or_default()
             };
-            if !edited
-                && stored
+            if !edited {
+                if stored
                     .as_ref()
                     .is_some_and(|row| row.try_get::<bool, _>("live").unwrap_or(false))
-            {
-                return Ok(());
+                {
+                    return Ok(human_id);
+                }
+                let marked: Option<String> = sqlx::query_scalar(
+                    "SELECT value_json FROM app_settings WHERE id = 'self_human_id'",
+                )
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(failure)?;
+                if let Some(marked) = marked
+                    .as_deref()
+                    .and_then(crate::meeting::speaker::parse_self_human_id)
+                    .filter(|marked| marked.as_str() != human_id.as_ref())
+                {
+                    let live: Option<i64> = sqlx::query_scalar(
+                        "SELECT 1 FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    )
+                    .bind(&marked)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failure)?;
+                    if live.is_some() {
+                        return Ok(Arc::from(marked));
+                    }
+                }
             }
             let name = match &stored {
                 Some(_) if !edited => column("name"),
@@ -275,7 +298,7 @@ impl ProfileCard {
             .await
             .map_err(failure)?;
             tx.commit().await.map_err(failure)?;
-            Ok(())
+            Ok(human_id)
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -284,11 +307,13 @@ impl ProfileCard {
             };
             crate::log_err!(result.as_ref());
             let _ = this.update(cx, |this, cx| {
-                if result.is_ok() {
-                    this.exists = true;
-                    this.save = Save::Saved;
+                if let Ok(target) = result {
+                    if target == id {
+                        this.exists = true;
+                        this.save = Save::Saved;
+                    }
                     if std::mem::take(&mut this.open_after_save) && !this.dirty {
-                        cx.emit(OpenOwnContact(id));
+                        cx.emit(OpenOwnContact(target));
                     }
                 } else {
                     this.open_after_save = false;
@@ -618,6 +643,20 @@ mod tests {
         assert_eq!(restored[0]["job_title"], "Engineer");
         assert_eq!(restored[0]["deleted_at"], Value::Null);
 
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "INSERT INTO humans (id, name) VALUES ('x', 'Sam'); INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '\"x\"')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
         let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("late".into(), None)), cx));
         let _subscription = cx.update(|cx| {
             let recorded = opened.clone();
@@ -662,6 +701,53 @@ mod tests {
         );
         assert_eq!(synced[0]["name"], "Grace");
         assert_eq!(synced[0]["updated_at"], "2026-03-01T00:00:00.000Z");
+
+        let count = "SELECT COUNT(*) AS count FROM humans";
+        let before = super::tests::rows(&runtime, count);
+        let card = cx.new(|cx| {
+            ProfileCard::new(
+                runtime.clone(),
+                Some(("solo".into(), Some("solo@example.com".into()))),
+                cx,
+            )
+        });
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the solo profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the marked contact", || {
+            opened.borrow().len() == 5
+        });
+        assert_eq!(opened.borrow()[4], Arc::<str>::from("x"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE humans SET deleted_at = '2026-04-01T00:00:00.000Z' WHERE id = 'x'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the new owner card", || {
+            opened.borrow().len() == 6
+        });
+        assert_eq!(opened.borrow()[5], Arc::<str>::from("solo"));
+        let solo = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'solo'");
+        assert_eq!(solo[0]["email"], "solo@example.com");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
