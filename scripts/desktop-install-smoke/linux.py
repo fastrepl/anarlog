@@ -37,6 +37,16 @@ def drag_title_bar(app, out):
     driver = Driver(app.pid)
     lines = []
     moved = False
+    try:
+        moved = drag_spots(driver, lines)
+    except xa11y.XA11yError as error:
+        lines.append(f"error: {error!r}")
+    lines.append("moved" if moved else "did not move")
+    with open(os.path.join(out, "title-bar-drag.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def drag_spots(driver, lines):
     for fraction, offset in ((0.45, 16), (0.45, 24), (0.6, 16), (0.3, 16)):
         before = driver.window()
         x, y = int(before.x + before.width * fraction), before.y + offset
@@ -52,15 +62,12 @@ def drag_title_bar(app, out):
         time.sleep(0.9)
         after = driver.window()
         lines.append(f"pressed ({x},{y}) and dragged by (144,96): {before} -> {after}")
-        moved = (after.x, after.y) != (before.x, before.y) and (
+        if (after.x, after.y) != (before.x, before.y) and (
             after.width,
             after.height,
-        ) == (before.width, before.height)
-        if moved:
-            break
-    lines.append("moved" if moved else "did not move")
-    with open(os.path.join(out, "title-bar-drag.txt"), "w") as f:
-        f.write("\n".join(lines) + "\n")
+        ) == (before.width, before.height):
+            return True
+    return False
 
 
 def screenshot(out, name):
