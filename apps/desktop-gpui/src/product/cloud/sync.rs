@@ -1934,18 +1934,13 @@ impl Sync {
             .await?;
         let id = uuid(text(&result, "requestId")?)?;
         if result["status"] == "denied" {
-            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_DENIED))
-                .ok_or_else(|| self.superseded(owner))?
-                .map_err(failure)?;
+            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_DENIED))?;
             core.auth.store.remove(slot).await?;
             return Err(failure(APPROVAL_DENIED));
         }
         let sealed = result["status"] == "sealed";
         let approver = result["approverPublicKey"].as_str();
-        let shown = self
-            .attempt(owner, &commitment, EnrollEvent::Respond(approver, sealed))
-            .ok_or_else(|| self.superseded(owner))?
-            .map_err(failure)?;
+        let shown = self.attempt(owner, &commitment, EnrollEvent::Respond(approver, sealed))?;
         let Some(approver) = approver else {
             return Err(failure(APPROVAL));
         };
@@ -1965,7 +1960,7 @@ impl Sync {
                 {
                     Ok(_) => {}
                     Err(ServiceError::Conflict) => {
-                        self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
+                        self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED))?;
                         return Err(failure(APPROVAL_INTERRUPTED));
                     }
                     Err(_) => return Err(failure(APPROVAL)),
@@ -1979,10 +1974,10 @@ impl Sync {
                 approver,
                 &nonce,
             ) else {
-                self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
+                self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED))?;
                 return Err(failure(APPROVAL_INTERRUPTED));
             };
-            self.attempt(owner, &commitment, EnrollEvent::Reveal(&code));
+            self.attempt(owner, &commitment, EnrollEvent::Reveal(&code))?;
             return Err(failure(APPROVAL));
         }
         if !sealed || shown != Some(true) {
@@ -1990,15 +1985,13 @@ impl Sync {
         }
         let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
             .map_err(|_| failure("Invalid sealed enrollment"))?;
-        self.attempt(owner, &commitment, EnrollEvent::Finish)
-            .ok_or_else(|| self.superseded(owner))?
-            .map_err(failure)?;
+        self.attempt(owner, &commitment, EnrollEvent::Finish)?;
         let Ok(recovery) = key.open_approved_recovery_key(owner, id, approver, &package) else {
-            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
+            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED))?;
             return Err(failure(APPROVAL_INTERRUPTED));
         };
         if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
-            self.attempt(owner, &commitment, EnrollEvent::Resume);
+            self.attempt(owner, &commitment, EnrollEvent::Resume).ok();
             return Err(error);
         }
         core.api(
@@ -2019,23 +2012,18 @@ impl Sync {
         Ok(())
     }
 
-    fn attempt(
-        &self,
-        owner: &str,
-        commitment: &str,
-        event: EnrollEvent,
-    ) -> Option<std::result::Result<Option<bool>, &'static str>> {
-        self.lock_enrollment()
+    fn attempt(&self, owner: &str, commitment: &str, event: EnrollEvent) -> Result<Option<bool>> {
+        let applied = self
+            .lock_enrollment()
             .as_mut()
             .filter(|enrollment| enrollment.account == owner && enrollment.commitment == commitment)
             .map(|enrollment| {
                 let applied = enrollment.apply(event);
                 applied.map(|()| enrollment.code().map(|(_, confirmed)| confirmed))
-            })
-    }
-
-    fn superseded(&self, owner: &str) -> ServiceError {
-        failure(self.enrollment_stopped(owner).unwrap_or(APPROVAL))
+            });
+        applied
+            .unwrap_or_else(|| Err(self.enrollment_stopped(owner).unwrap_or(APPROVAL)))
+            .map_err(failure)
     }
 
     pub async fn state(&self, core: &Core, services: &Services) -> Result<SyncState> {
