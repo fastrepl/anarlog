@@ -1334,13 +1334,28 @@ struct Run {
     retranscribe: bool,
 }
 
+enum Slot {
+    Running(Run),
+    Deleting,
+}
+
+enum JobEvent {
+    Start(Run, Phase),
+    Fail(SharedString),
+    Update(u64, Update),
+    Finish(u64, Result<()>),
+    Stop,
+    ClearFailed,
+    Delete,
+    Deleted,
+}
+
 /// Every session's upload, transcription and deletion state, shared by the note's transcript,
 /// header and menus.
 #[derive(Default)]
 pub struct Uploads {
     jobs: HashMap<SessionId, Job>,
-    runs: HashMap<SessionId, Run>,
-    deleting: HashSet<SessionId>,
+    slots: HashMap<SessionId, Slot>,
     /// Summaries to generate after a transcript landed, by whether only an empty summary is
     /// replaced (shipping's `queueAutoEnhanceIfSummaryEmpty`).
     summaries: HashMap<SessionId, bool>,
@@ -1398,11 +1413,11 @@ impl Uploads {
 
     /// Shipping's `running_batch` session mode.
     pub fn running(&self, session: &SessionId) -> bool {
-        matches!(self.jobs.get(session), Some(Job::Running { .. }))
+        matches!(self.slots.get(session), Some(Slot::Running(_)))
     }
 
     pub fn deleting(&self, session: &SessionId) -> bool {
-        self.deleting.contains(session)
+        matches!(self.slots.get(session), Some(Slot::Deleting))
     }
 
     /// Takes the session's pending summary once; `Some(true)` keeps a summary with content.
@@ -1422,18 +1437,71 @@ impl Uploads {
 
     /// Shipping's `stopTranscription`: the transcript returns to what it showed before.
     pub fn stop(&mut self, session: &SessionId, cx: &mut Context<Self>) {
-        if let Some(run) = self.runs.remove(session) {
-            run.cancellation.cancel();
-            self.jobs.remove(session);
-            cx.notify();
-        }
+        self.transition(session, JobEvent::Stop, cx);
     }
 
     pub fn clear_failed(&mut self, session: &SessionId, cx: &mut Context<Self>) {
-        if matches!(self.jobs.get(session), Some(Job::Failed(_))) {
-            self.jobs.remove(session);
-            cx.notify();
+        self.transition(session, JobEvent::ClearFailed, cx);
+    }
+
+    fn transition(&mut self, session: &SessionId, event: JobEvent, cx: &mut Context<Self>) -> bool {
+        match (self.slots.get(session), event) {
+            (None, JobEvent::Start(run, phase)) => {
+                self.slots.insert(session.clone(), Slot::Running(run));
+                let percentage = 0.;
+                self.jobs
+                    .insert(session.clone(), Job::Running { phase, percentage });
+            }
+            (None, JobEvent::Fail(message)) => {
+                self.jobs.insert(session.clone(), Job::Failed(message));
+            }
+            (None, JobEvent::Delete) => {
+                self.slots.insert(session.clone(), Slot::Deleting);
+            }
+            (Some(Slot::Deleting), JobEvent::Deleted) => {
+                self.slots.remove(session);
+            }
+            (Some(Slot::Running(run)), JobEvent::Stop) => {
+                run.cancellation.cancel();
+                self.slots.remove(session);
+                self.jobs.remove(session);
+            }
+            (Some(Slot::Running(run)), JobEvent::Update(id, update)) if run.id == id => {
+                if let Some(Job::Running { phase, percentage }) = self.jobs.get_mut(session) {
+                    match update {
+                        Update::Phase(next) => (*phase, *percentage) = (next, 0.),
+                        Update::Progress(next) => *percentage = next.clamp(0., 1.),
+                        Update::AudioChanged | Update::Warning(_) => {}
+                    }
+                }
+            }
+            (Some(Slot::Running(run)), JobEvent::Finish(id, result)) if run.id == id => {
+                self.jobs.remove(session);
+                match result {
+                    Ok(()) => self.transcribed(session.clone(), true, cx),
+                    Err(ServiceError::Cancelled) => {}
+                    Err(error) => {
+                        let message = SharedString::from(message(&error));
+                        if run.retranscribe {
+                            toasts::show(
+                                toasts::Toast::error("Re-transcription failed")
+                                    .id(format!("transcript-regenerate-failed-{}", session.0))
+                                    .description(message.clone()),
+                                cx,
+                            );
+                        }
+                        self.jobs.insert(session.clone(), Job::Failed(message));
+                    }
+                }
+                self.slots.remove(session);
+            }
+            (_, JobEvent::ClearFailed) if matches!(self.job(session), Some(Job::Failed(_))) => {
+                self.jobs.remove(session);
+            }
+            _ => return false,
         }
+        cx.notify();
+        true
     }
 
     pub fn upload_audio(
@@ -1620,43 +1688,40 @@ impl Uploads {
         + Send
         + 'static,
     ) {
-        if self.running(&session) || self.deleting(&session) {
-            return;
-        }
         let host = match Host::new(runtime, &session, cx) {
             Ok(host) => host,
             Err(error) => {
-                self.jobs
-                    .insert(session, Job::Failed(error.to_string().into()));
-                cx.notify();
+                self.transition(&session, JobEvent::Fail(error.to_string().into()), cx);
                 return;
             }
         };
         self.next_run += 1;
         let id = self.next_run;
         let cancellation = CancellationToken::new();
-        self.runs.insert(
-            session.clone(),
-            Run {
-                id,
-                cancellation: cancellation.clone(),
-                retranscribe,
-            },
-        );
-        self.jobs.insert(
-            session.clone(),
-            Job::Running {
-                phase,
-                percentage: 0.,
-            },
-        );
-        cx.notify();
+        let run = Run {
+            id,
+            cancellation: cancellation.clone(),
+            retranscribe,
+        };
+        if !self.transition(&session, JobEvent::Start(run, phase), cx) {
+            return;
+        }
         let (updates, mut received) = mpsc::unbounded();
         let job_session = session.clone();
         let reply = runtime.service(move |_| work(host, job_session, updates, cancellation));
         cx.spawn(async move |this, cx| {
             while let Some(update) = received.next().await {
-                let _ = this.update(cx, |this, cx| this.apply(&session, id, update, cx));
+                let _ = this.update(cx, |this, cx| match update {
+                    Update::AudioChanged => cx.emit(UploadEvent::AudioChanged(session.clone())),
+                    Update::Warning(description) => toasts::show(
+                        toasts::Toast::warning("Using a batch transcription provider")
+                            .description(description),
+                        cx,
+                    ),
+                    Update::Phase(_) | Update::Progress(_) => {
+                        this.transition(&session, JobEvent::Update(id, update), cx);
+                    }
+                });
             }
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1667,74 +1732,9 @@ impl Uploads {
         .detach();
     }
 
-    fn current(&self, session: &SessionId, id: u64) -> bool {
-        self.runs.get(session).is_some_and(|run| run.id == id)
-    }
-
-    fn apply(&mut self, session: &SessionId, id: u64, update: Update, cx: &mut Context<Self>) {
-        match update {
-            Update::AudioChanged => {
-                cx.emit(UploadEvent::AudioChanged(session.clone()));
-                return;
-            }
-            Update::Warning(description) => {
-                toasts::show(
-                    toasts::Toast::warning("Using a batch transcription provider")
-                        .description(description),
-                    cx,
-                );
-                return;
-            }
-            _ => {}
-        }
-        if !self.current(session, id) {
-            return;
-        }
-        if let Some(Job::Running { phase, percentage }) = self.jobs.get_mut(session) {
-            match update {
-                Update::Phase(next) => {
-                    *phase = next;
-                    *percentage = 0.;
-                }
-                Update::Progress(next) => *percentage = next.clamp(0., 1.),
-                Update::AudioChanged | Update::Warning(_) => {}
-            }
-            cx.notify();
-        }
-    }
-
     fn finish(&mut self, session: &SessionId, id: u64, result: Result<()>, cx: &mut Context<Self>) {
         cx.emit(UploadEvent::AudioChanged(session.clone()));
-        if !self.current(session, id) {
-            return;
-        }
-        let retranscribe = self
-            .runs
-            .remove(session)
-            .is_some_and(|run| run.retranscribe);
-        match result {
-            Ok(()) => {
-                self.jobs.remove(session);
-                self.transcribed(session.clone(), true, cx);
-            }
-            Err(ServiceError::Cancelled) => {
-                self.jobs.remove(session);
-            }
-            Err(error) => {
-                let message = message(&error);
-                if retranscribe {
-                    toasts::show(
-                        toasts::Toast::error("Re-transcription failed")
-                            .id(format!("transcript-regenerate-failed-{}", session.0))
-                            .description(message.clone()),
-                        cx,
-                    );
-                }
-                self.jobs
-                    .insert(session.clone(), Job::Failed(message.into()));
-            }
-        }
-        cx.notify();
+        self.transition(session, JobEvent::Finish(id, result), cx);
     }
 
     fn import_transcript(
@@ -1782,20 +1782,18 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        if self.deleting(&session) || self.running(&session) {
-            return;
-        }
         let Ok(host) = Host::new(runtime, &session, cx) else {
             return;
         };
+        if !self.transition(&session, JobEvent::Delete, cx) {
+            return;
+        }
         if let Some(services) = cx.try_global::<MeetingServices>() {
             let playing = services.playback.snapshot().path;
             if playing.as_ref().and_then(|path| path.parent()) == Some(host.directory.as_path()) {
                 let _ = services.playback.send(Command::Stop);
             }
         }
-        self.deleting.insert(session.clone());
-        cx.notify();
         let id = session.clone();
         let reply = runtime.service(move |_| async move {
             let _lease = host.activities.acquire(id.clone())?;
@@ -1807,9 +1805,8 @@ impl Uploads {
                 let _ = reply.receive().await;
             }
             let _ = this.update(cx, |this, cx| {
-                this.deleting.remove(&session);
+                this.transition(&session, JobEvent::Deleted, cx);
                 cx.emit(UploadEvent::AudioChanged(session));
-                cx.notify();
             });
         })
         .detach();
@@ -3172,5 +3169,294 @@ mod tests {
             cx.update(|cx| uploads.update(cx, |uploads, _| uploads.claim_summary(&session))),
             None
         );
+    }
+
+    #[gpui::test]
+    fn job_transitions_follow_the_slot_table(cx: &mut gpui::TestAppContext) {
+        let session = SessionId("table".into());
+        let run = |id| Run {
+            id,
+            cancellation: CancellationToken::new(),
+            retranscribe: false,
+        };
+        let running = |phase, percentage| Some(Job::Running { phase, percentage });
+        let failed = |message: &str| Some(Job::Failed(message.to_owned().into()));
+        let (idle, busy, deleting) = ("idle", "running", "deleting");
+        let cases = vec![
+            (
+                "idle",
+                JobEvent::Start(run(2), Phase::Transcribing),
+                true,
+                running(Phase::Transcribing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "idle",
+                JobEvent::Fail("no host".into()),
+                true,
+                failed("no host"),
+                idle,
+                None,
+            ),
+            (
+                "idle",
+                JobEvent::Update(1, Update::Progress(0.5)),
+                false,
+                None,
+                idle,
+                None,
+            ),
+            ("idle", JobEvent::Finish(1, Ok(())), false, None, idle, None),
+            ("idle", JobEvent::Stop, false, None, idle, None),
+            ("idle", JobEvent::ClearFailed, false, None, idle, None),
+            ("idle", JobEvent::Delete, true, None, deleting, None),
+            ("idle", JobEvent::Deleted, false, None, idle, None),
+            (
+                "running",
+                JobEvent::Start(run(2), Phase::Transcribing),
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Fail("no host".into()),
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Update(1, Update::Phase(Phase::Transcribing)),
+                true,
+                running(Phase::Transcribing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Update(1, Update::Progress(1.5)),
+                true,
+                running(Phase::Importing, 1.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Update(2, Update::Progress(0.5)),
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Finish(1, Ok(())),
+                true,
+                None,
+                idle,
+                Some(true),
+            ),
+            (
+                "running",
+                JobEvent::Finish(1, Err(ServiceError::Cancelled)),
+                true,
+                None,
+                idle,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Finish(1, Err(failure("provider error"))),
+                true,
+                failed("provider error"),
+                idle,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Finish(2, Ok(())),
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            ("running", JobEvent::Stop, true, None, idle, None),
+            (
+                "running",
+                JobEvent::ClearFailed,
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Delete,
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "running",
+                JobEvent::Deleted,
+                false,
+                running(Phase::Importing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "deleting",
+                JobEvent::Start(run(2), Phase::Transcribing),
+                false,
+                None,
+                deleting,
+                None,
+            ),
+            (
+                "deleting",
+                JobEvent::Fail("no host".into()),
+                false,
+                None,
+                deleting,
+                None,
+            ),
+            (
+                "deleting",
+                JobEvent::Finish(1, Ok(())),
+                false,
+                None,
+                deleting,
+                None,
+            ),
+            ("deleting", JobEvent::Stop, false, None, deleting, None),
+            (
+                "deleting",
+                JobEvent::Update(1, Update::Progress(0.5)),
+                false,
+                None,
+                deleting,
+                None,
+            ),
+            (
+                "deleting",
+                JobEvent::ClearFailed,
+                false,
+                None,
+                deleting,
+                None,
+            ),
+            ("deleting", JobEvent::Delete, false, None, deleting, None),
+            ("deleting", JobEvent::Deleted, true, None, idle, None),
+            (
+                "failed",
+                JobEvent::Start(run(2), Phase::Transcribing),
+                true,
+                running(Phase::Transcribing, 0.),
+                busy,
+                None,
+            ),
+            (
+                "failed",
+                JobEvent::Fail("no host".into()),
+                true,
+                failed("no host"),
+                idle,
+                None,
+            ),
+            (
+                "failed",
+                JobEvent::Update(1, Update::Progress(0.5)),
+                false,
+                failed("provider error"),
+                idle,
+                None,
+            ),
+            (
+                "failed",
+                JobEvent::Stop,
+                false,
+                failed("provider error"),
+                idle,
+                None,
+            ),
+            ("failed", JobEvent::ClearFailed, true, None, idle, None),
+            (
+                "failed",
+                JobEvent::Delete,
+                true,
+                failed("provider error"),
+                deleting,
+                None,
+            ),
+            (
+                "failed",
+                JobEvent::Deleted,
+                false,
+                failed("provider error"),
+                idle,
+                None,
+            ),
+        ];
+        for (from, event, accepted, job, slot, summary) in cases {
+            let label = format!(
+                "{from} + {}",
+                match &event {
+                    JobEvent::Start(..) => "start",
+                    JobEvent::Fail(_) => "fail",
+                    JobEvent::Update(..) => "update",
+                    JobEvent::Finish(..) => "finish",
+                    JobEvent::Stop => "stop",
+                    JobEvent::ClearFailed => "clear failed",
+                    JobEvent::Delete => "delete",
+                    JobEvent::Deleted => "deleted",
+                }
+            );
+            let uploads = cx.new(|_| Uploads::default());
+            let cancellation = CancellationToken::new();
+            let (result, after) = uploads.update(cx, |uploads, cx| {
+                let first = run(1);
+                match from {
+                    "running" => {
+                        let first = Run {
+                            cancellation: cancellation.clone(),
+                            ..first
+                        };
+                        uploads.transition(&session, JobEvent::Start(first, Phase::Importing), cx)
+                    }
+                    "deleting" => uploads.transition(&session, JobEvent::Delete, cx),
+                    "failed" => {
+                        uploads.transition(&session, JobEvent::Fail("provider error".into()), cx)
+                    }
+                    _ => true,
+                };
+                let stopping = matches!(event, JobEvent::Stop);
+                let result = uploads.transition(&session, event, cx);
+                let after = match (uploads.running(&session), uploads.deleting(&session)) {
+                    (true, false) => busy,
+                    (false, true) => deleting,
+                    (false, false) => idle,
+                    (true, true) => "both",
+                };
+                assert_eq!(
+                    cancellation.is_cancelled(),
+                    stopping && from == "running",
+                    "{label}"
+                );
+                assert_eq!(uploads.claim_summary(&session), summary, "{label}");
+                (result, after)
+            });
+            assert_eq!(result, accepted, "{label}");
+            assert_eq!(
+                uploads.read_with(cx, |uploads, _| uploads.job(&session).cloned()),
+                job,
+                "{label}"
+            );
+            assert_eq!(after, slot, "{label}");
+        }
     }
 }
