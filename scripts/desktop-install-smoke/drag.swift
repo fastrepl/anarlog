@@ -10,7 +10,7 @@ func point(_ index: Int) -> CGPoint {
 
 func post(_ type: CGEventType, _ at: CGPoint) {
   CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
-  .post(tap: .cghidEventTap)
+    .post(tap: .cghidEventTap)
 }
 
 let from = point(1)
