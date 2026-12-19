@@ -4918,7 +4918,7 @@ where
         return writer(kind, provider.to_owned(), String::new())
             .await
             .map_err(|_| {
-                failure("Settings no longer use this API key, but it is still in the system keyring. Press Remove key to try again.")
+                failure("Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again.")
             });
     }
     let previous = reader(kind, provider.to_owned())
@@ -4932,11 +4932,23 @@ where
     if apply().await.is_ok() {
         return Ok(());
     }
-    let current = reader(kind, provider.to_owned()).await.ok().flatten();
-    if current.as_deref() != Some(secret.as_str()) {
-        return Err(failure(
-            "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it.",
-        ));
+    match reader(kind, provider.to_owned()).await {
+        Err(_) => {
+            return Err(failure(
+                "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again.",
+            ));
+        }
+        Ok(None) => {
+            return Err(failure(
+                "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again.",
+            ));
+        }
+        Ok(Some(current)) if current != secret => {
+            return Err(failure(
+                "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it.",
+            ));
+        }
+        Ok(Some(_)) => {}
     }
     match writer(kind, provider.to_owned(), previous.unwrap_or_default()).await {
         Ok(()) => Err(failure(
@@ -7730,13 +7742,22 @@ mod tests {
     #[test]
     fn inline_key_save_never_overwrites_a_newer_key_and_reports_a_failed_restore() {
         type Store = Arc<std::sync::Mutex<Option<String>>>;
-        let keyring = |store: &Store, fail_after: Option<usize>| {
+        let keyring = |store: &Store, fail_after: Option<usize>, reads_before_failing: usize| {
             let reads = store.clone();
             let writes = store.clone();
             let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let read_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let reader: crate::meeting::config::SecretResolver = Arc::new(move |_, _| {
+                let readable = read_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    < reads_before_failing;
                 let value = reads.lock().unwrap().clone();
-                Box::pin(async move { Ok(value) })
+                Box::pin(async move {
+                    if readable {
+                        Ok(value)
+                    } else {
+                        Err(failure("keyring locked"))
+                    }
+                })
             });
             let writer: crate::meeting::subscription::SecretWriter =
                 Arc::new(move |_, _, value: String| {
@@ -7751,8 +7772,8 @@ mod tests {
                 });
             (reader, writer)
         };
-        let run = |store: &Store, fail_after, apply: Box<dyn FnOnce() -> Result<()>>| {
-            let (reader, writer) = keyring(store, fail_after);
+        let run = |store: &Store, fail_after, reads, apply: Box<dyn FnOnce() -> Result<()>>| {
+            let (reader, writer) = keyring(store, fail_after, reads);
             futures::executor::block_on(store_inline_key(
                 ProviderKind::Llm,
                 "openai",
@@ -7769,6 +7790,7 @@ mod tests {
         let error = run(
             &store,
             None,
+            usize::MAX,
             Box::new(move || {
                 *newer.lock().unwrap() = Some("sk-newer".into());
                 Err(failure("stale"))
@@ -7780,12 +7802,42 @@ mod tests {
         assert!(error.contains("another API key was saved"), "{error}");
 
         let store: Store = Arc::new(std::sync::Mutex::new(None));
-        let error = run(&store, Some(1), Box::new(|| Err(failure("stale"))))
-            .unwrap_err()
-            .to_string();
+        let error = run(
+            &store,
+            Some(1),
+            usize::MAX,
+            Box::new(|| Err(failure("stale"))),
+        )
+        .unwrap_err()
+        .to_string();
         assert_eq!(store.lock().unwrap().as_deref(), Some("sk-new"));
         assert!(error.contains("settings did not update"), "{error}");
         assert!(!error.contains("sk-"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let error = run(&store, None, 1, Box::new(|| Err(failure("stale"))))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-new"));
+        assert!(error.contains("couldn't be checked"), "{error}");
+        assert!(!error.contains("another API key"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let cleared = store.clone();
+        let error = run(
+            &store,
+            None,
+            usize::MAX,
+            Box::new(move || {
+                *cleared.lock().unwrap() = None;
+                Err(failure("stale"))
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), None);
+        assert!(error.contains("no longer in the system keyring"), "{error}");
+        assert!(!error.contains("another API key"), "{error}");
     }
 
     #[gpui::test]
@@ -7876,6 +7928,65 @@ mod tests {
             stored_key(&fixture, "openai").as_deref(),
             Some("sk-new-synthetic")
         );
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "deepseek"), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn inline_key_remove_that_cannot_delete_keeps_remove_available(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:deepseek",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "deepseek".into(),
+            "sk-old-synthetic".into(),
+        ))
+        .unwrap();
+        let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut services = fixture.services.clone();
+        let write = fixture.services.secret_write.clone();
+        let gate = locked.clone();
+        services.secret_write = Arc::new(move |kind, provider, value: String| {
+            if value.is_empty() && gate.load(std::sync::atomic::Ordering::SeqCst) {
+                return Box::pin(async { Err(failure("keyring locked")) });
+            }
+            write(kind, provider, value)
+        });
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-remove-deepseek");
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the key change settled", || {
+                view.read_with(cx, |view, _| {
+                    view.operation.is_none() && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "deepseek").as_deref(),
+            Some("sk-old-synthetic")
+        );
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("can still use it"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_some());
+
+        locked.store(false, std::sync::atomic::Ordering::SeqCst);
         click(cx, "provider-remove-deepseek");
         settled(cx);
         assert_eq!(stored_key(&fixture, "deepseek"), None);
