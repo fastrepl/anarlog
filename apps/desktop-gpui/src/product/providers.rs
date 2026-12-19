@@ -706,6 +706,9 @@ pub struct ProviderView {
     antigravity: antigravity::Card,
     oauth_endpoints: OAuthEndpoints,
     chatgpt_callback_port: u16,
+    chatgpt_accounts: Vec<(String, String)>,
+    chatgpt_active: Option<String>,
+    chatgpt_connect_account: Option<Option<String>>,
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
@@ -896,6 +899,9 @@ impl ProviderView {
             antigravity: Default::default(),
             oauth_endpoints: OAuthEndpoints::default(),
             chatgpt_callback_port: 0,
+            chatgpt_accounts: Vec::new(),
+            chatgpt_active: None,
+            chatgpt_connect_account: None,
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
@@ -1162,7 +1168,29 @@ impl ProviderView {
                 };
                 sub_states.insert(provider_id, state);
             }
-            Ok((snapshot, sub_states))
+            let chatgpt_accounts = secret_reader(
+                ProviderKind::Llm,
+                subscription::chatgpt_plan::REGISTRATION_SLOT.to_owned(),
+            )
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| subscription::chatgpt_plan::Registration::parse(&raw))
+            .map(|registration| {
+                registration
+                    .accounts
+                    .iter()
+                    .map(|account| (account.client_id.clone(), account.label().to_owned()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+            let chatgpt_active = secret_reader(ProviderKind::Llm, "chatgpt".to_owned())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| subscription::parse(&raw))
+                .and_then(|credential| credential.client_id);
+            Ok((snapshot, sub_states, (chatgpt_accounts, chatgpt_active)))
         };
         let reply = self.services.runtime.service(move |services| async move {
             tokio::select! {
@@ -1185,7 +1213,9 @@ impl ProviderView {
                 this.on_device = Some(status);
                 this.on_device_loading = false;
                 match result {
-                    Ok((snapshot, sub_states)) => {
+                    Ok((snapshot, sub_states, (chatgpt_accounts, chatgpt_active))) => {
+                        this.chatgpt_accounts = chatgpt_accounts;
+                        this.chatgpt_active = chatgpt_active;
                         let card_dirty = this.has_unsaved_card_edits(cx);
                         let choice_dirty =
                             this.dirty_choice || this.model.read(cx).buffer.marked.is_some();
@@ -2302,7 +2332,16 @@ impl ProviderView {
         self.restore_card(cx);
     }
 
+    fn start_chatgpt_connect(&mut self, account: Option<String>, cx: &mut Context<Self>) {
+        self.chatgpt_connect_account = Some(account);
+        self.start_subscription_connect("chatgpt", cx);
+    }
+
     fn start_subscription_connect(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        let chatgpt_account = self
+            .chatgpt_connect_account
+            .take()
+            .unwrap_or_else(|| self.chatgpt_active.clone());
         if self.has_pending_subscription_save() {
             return;
         }
@@ -2413,6 +2452,7 @@ impl ProviderView {
         cx.notify();
 
         if provider_id == "chatgpt" {
+            let account = chatgpt_account;
             let port = self.chatgpt_callback_port;
             let bind_cancel = cancel.clone();
             let plan_services = self.services.clone();
@@ -2433,7 +2473,11 @@ impl ProviderView {
                                 .into(),
                         )
                     })?;
-                    let session = subscription::chatgpt_plan::start(&registration, server.port());
+                    let account = account
+                        .as_deref()
+                        .and_then(|client_id| registration.account(client_id));
+                    let session =
+                        subscription::chatgpt_plan::start(&registration, account, server.port());
                     Ok((server, session))
                 });
             cx.spawn(async move |this, cx| {
@@ -3413,6 +3457,15 @@ impl ProviderView {
             .filter(|active| active.provider_id == id);
         let is_current = self.provider() == id;
         let can_mutate = self.operation.is_none() && !self.has_pending_subscription_save();
+        let chatgpt_label = (id == "chatgpt")
+            .then_some(self.chatgpt_active.as_deref())
+            .flatten()
+            .and_then(|active| {
+                self.chatgpt_accounts
+                    .iter()
+                    .find(|(client_id, _)| client_id == active)
+            })
+            .map(|(_, label)| label.clone());
 
         div()
             .flex()
@@ -3423,6 +3476,37 @@ impl ProviderView {
                 view.child(self.render_connect_flow(flow, colors, cx))
             })
             .when(active_flow.is_none(), |view| match state {
+                SubscriptionStatus::Disconnected if id == "chatgpt" && !self.chatgpt_accounts.is_empty() => view.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .children(self.chatgpt_accounts.iter().enumerate().map(
+                            |(index, (client_id, label))| {
+                                let client_id = client_id.clone();
+                                outline_pill_button_with_icon(
+                                    SharedString::from(format!("subscription-connect-{id}-{index}")),
+                                    provider_logo(info, 12., colors),
+                                    format!("Continue as {label}"),
+                                    !self.has_pending_subscription_save(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_chatgpt_connect(Some(client_id.clone()), cx);
+                                    }))),
+                                )
+                            },
+                        ))
+                        .child(outline_pill_button(
+                            SharedString::from(format!("subscription-connect-{id}-new")),
+                            "Use another account",
+                            !self.has_pending_subscription_save(),
+                            colors,
+                            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                this.start_chatgpt_connect(None, cx);
+                            }))),
+                        )),
+                ),
                 SubscriptionStatus::Disconnected => view.child(
                     div().flex().items_center().gap_2().child(
                         outline_pill_button_with_icon(
@@ -3507,7 +3591,10 @@ impl ProviderView {
                                     div()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Connected with your {name} subscription.")),
+                                        .child(match &chatgpt_label {
+                                            Some(label) => format!("Connected as {label}."),
+                                            None => format!("Connected with your {name} subscription."),
+                                        }),
                                 ),
                         )
                         .child(
@@ -3535,6 +3622,17 @@ impl ProviderView {
                                         this.start_subscription_connect(id, cx);
                                     }))),
                                 ))
+                                .when(chatgpt_label.is_some(), |row| {
+                                    row.child(outline_pill_button(
+                                        SharedString::from(format!("subscription-switch-{id}")),
+                                        "Use another account",
+                                        can_mutate,
+                                        colors,
+                                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                            this.start_chatgpt_connect(None, cx);
+                                        }))),
+                                    ))
+                                })
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
                                     "Disconnect",
@@ -7701,6 +7799,16 @@ mod tests {
         assert_eq!(parsed_chatgpt.access, "chatgpt-live-access");
         assert_eq!(parsed_chatgpt.account_id.as_deref(), Some("acct_gpui"));
         assert_eq!(parsed_chatgpt.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(
+            fixture.view.read_with(cx, |view, _| (
+                view.chatgpt_accounts.clone(),
+                view.chatgpt_active.clone()
+            )),
+            (
+                vec![("oaiapp_test".to_owned(), "your ChatGPT account".to_owned())],
+                Some("oaiapp_test".to_owned())
+            )
+        );
 
         fixture.view.update(cx, |view, cx| {
             view.draft = Some("chatgpt");

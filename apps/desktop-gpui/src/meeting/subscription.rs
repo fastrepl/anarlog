@@ -4720,12 +4720,16 @@ mod tests {
         }
 
         async fn mount_token(&self, id_token: &str, scope: &str) {
+            self.mount_token_for("oaiapp_test", id_token, scope).await;
+        }
+
+        async fn mount_token_for(&self, client_id: &str, id_token: &str, scope: &str) {
             self.server.reset().await;
             chatgpt_plan::test_support::mount_openid(&self.server).await;
             Mock::given(method("POST"))
                 .and(path("/api/accounts/oauth/token"))
                 .and(body_string_contains("grant_type=authorization_code"))
-                .and(body_string_contains("client_id=oaiapp_test"))
+                .and(body_string_contains(format!("client_id={client_id}")))
                 .and(body_string_contains(
                     "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
                 ))
@@ -4777,7 +4781,7 @@ mod tests {
         let fixture = PlanFixture::new().await;
         let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
         assert!(registration.host_id.starts_with("urn:uuid:"));
-        let session = chatgpt_plan::start(&registration, 4321);
+        let session = chatgpt_plan::start(&registration, None, 4321);
         assert!(session.url.contains("client_id=dynamic_agent_client"));
         assert!(session.url.contains("agent_name_hint=Anarlog"));
         assert!(session.url.contains("chatgpt.tokens.use.direct"));
@@ -4808,10 +4812,11 @@ mod tests {
         assert!(chatgpt_plan::is_plan_credential(&credential));
         let saved = fixture.registration();
         assert_eq!(saved.host_id, registration.host_id);
-        assert_eq!(saved.client_id.as_deref(), Some("oaiapp_test"));
-        assert_eq!(saved.email.as_deref(), Some("person@example.com"));
+        let account = saved.account("oaiapp_test").unwrap();
+        assert_eq!(account.subject, "user-sub");
+        assert_eq!(account.email.as_deref(), Some("person@example.com"));
 
-        let returning = chatgpt_plan::start(&saved, 5432);
+        let returning = chatgpt_plan::start(&saved, Some(account), 5432);
         assert!(returning.url.contains("client_id=oaiapp_test"));
         assert!(returning.url.contains("id_token_hint="));
         assert!(!returning.url.contains("agent_name_hint"));
@@ -4824,10 +4829,12 @@ mod tests {
         let fixture = PlanFixture::new().await;
         let registration = chatgpt_plan::Registration {
             host_id: "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
-            client_id: Some("oaiapp_test".into()),
-            subject: Some("user-sub".into()),
-            email: Some("person@example.com".into()),
-            id_token: Some("old-id-token".into()),
+            accounts: vec![chatgpt_plan::Account {
+                client_id: "oaiapp_test".into(),
+                subject: "user-sub".into(),
+                email: Some("person@example.com".into()),
+                id_token: Some("old-id-token".into()),
+            }],
         };
         fixture.secrets.lock().unwrap().insert(
             (ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()),
@@ -4896,9 +4903,133 @@ mod tests {
                 .unwrap()
         );
         let kept = fixture.registration();
-        assert_eq!(kept.client_id.as_deref(), Some("oaiapp_test"));
         assert_eq!(kept.host_id, registration.host_id);
-        assert_eq!(kept.id_token, None);
+        let account = kept.account("oaiapp_test").unwrap();
+        assert_eq!(account.subject, "user-sub");
+        assert_eq!(account.id_token, None);
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_switches_accounts_without_mixing_registrations() {
+        let fixture = PlanFixture::new().await;
+        let first = chatgpt_plan::Account {
+            client_id: "oaiapp_first".into(),
+            subject: "first-sub".into(),
+            email: Some("first@example.com".into()),
+            id_token: Some("first-id-token".into()),
+        };
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()),
+            serde_json::to_string(&chatgpt_plan::Registration {
+                host_id: "urn:uuid:00000000-0000-4000-8000-000000000001".into(),
+                accounts: vec![first.clone()],
+            })
+            .unwrap(),
+        );
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "chatgpt".into()),
+            serialize(&Credential {
+                kind: "oauth".into(),
+                refresh: "first-refresh".into(),
+                access: "first-access".into(),
+                expires: u64::MAX,
+                account_id: Some("first-sub".into()),
+                reauth_required: None,
+                client_id: Some("oaiapp_first".into()),
+            })
+            .unwrap(),
+        );
+        let full = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        let picked = chatgpt_plan::start(&registration, registration.account("oaiapp_first"), 4321);
+        assert!(picked.url.contains("client_id=oaiapp_first"));
+        assert!(picked.url.contains("id_token_hint=first-id-token"));
+        let nonce = picked.plan.as_ref().unwrap().nonce.clone();
+        let mut wrong_account = fixture.claims(&nonce);
+        wrong_account["aud"] = json!("oaiapp_first");
+        wrong_account["sub"] = json!("second-sub");
+        fixture
+            .mount_token_for("oaiapp_first", &fixture.id_token(wrong_account), full)
+            .await;
+        let callback = format!(
+            "http://127.0.0.1:4321/auth/callback?code=plan-code&state={}",
+            picked.state
+        );
+        let refused = complete_chatgpt_plan_connect(
+            &fixture.services,
+            &picked,
+            &callback,
+            &fixture.endpoints,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("different ChatGPT account"), "{refused}");
+        assert_eq!(fixture.registration().accounts, vec![first.clone()]);
+
+        let added = chatgpt_plan::start(&fixture.registration(), None, 4321);
+        assert!(added.url.contains("client_id=dynamic_agent_client"));
+        let nonce = added.plan.as_ref().unwrap().nonce.clone();
+        let mut second = fixture.claims(&nonce);
+        second["sub"] = json!("second-sub");
+        second["email"] = json!("second@example.com");
+        fixture.mount_token(&fixture.id_token(second), full).await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_string_contains("token=first-refresh"))
+            .and(body_string_contains("client_id=oaiapp_first"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        let credential = fixture.connect(&added).await.unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(credential.account_id.as_deref(), Some("second-sub"));
+        let saved = fixture.registration();
+        assert_eq!(saved.account("oaiapp_first"), Some(&first));
+        let second = saved.account("oaiapp_test").unwrap();
+        assert_eq!(
+            (second.subject.as_str(), second.label()),
+            ("second-sub", "second@example.com")
+        );
+
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "chatgpt".into()),
+            serialize(&credential).unwrap(),
+        );
+        let back = chatgpt_plan::start(&saved, saved.account("oaiapp_first"), 4321);
+        assert!(back.url.contains("client_id=oaiapp_first"));
+        assert!(back.url.contains("login_hint=first%40example.com"));
+        assert!(!back.url.contains("agent_name_hint"));
+        let mut first_again = fixture.claims(&back.plan.as_ref().unwrap().nonce);
+        first_again["aud"] = json!("oaiapp_first");
+        first_again["sub"] = json!("first-sub");
+        first_again["email"] = json!("first@example.com");
+        fixture
+            .mount_token_for("oaiapp_first", &fixture.id_token(first_again), full)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_string_contains("token=plan-refresh"))
+            .and(body_string_contains("client_id=oaiapp_test"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        let callback = format!(
+            "http://127.0.0.1:4321/auth/callback?code=plan-code&state={}",
+            back.state
+        );
+        let switched_back =
+            complete_chatgpt_plan_connect(&fixture.services, &back, &callback, &fixture.endpoints)
+                .await
+                .unwrap();
+        assert_eq!(switched_back.client_id.as_deref(), Some("oaiapp_first"));
+        assert_eq!(switched_back.account_id.as_deref(), Some("first-sub"));
+        assert_eq!(fixture.registration().accounts.len(), 2);
 
         fixture.runtime.shutdown().await.unwrap();
     }

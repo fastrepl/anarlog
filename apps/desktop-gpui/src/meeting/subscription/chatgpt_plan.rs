@@ -33,18 +33,29 @@ const REVOKE_ATTEMPTS: u32 = 3;
 pub struct Registration {
     #[serde(rename = "hostId")]
     pub host_id: String,
-    #[serde(rename = "clientId", default, skip_serializing_if = "Option::is_none")]
-    pub client_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subject: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<Account>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    pub subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(rename = "idToken", default, skip_serializing_if = "Option::is_none")]
     pub id_token: Option<String>,
 }
 
+impl Account {
+    pub fn label(&self) -> &str {
+        self.email.as_deref().unwrap_or("your ChatGPT account")
+    }
+}
+
 impl Registration {
-    fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         serde_json::from_str::<Self>(raw.trim())
             .ok()
             .filter(|registration| registration.host_id.starts_with("urn:uuid:"))
@@ -53,15 +64,14 @@ impl Registration {
     fn new_host() -> Self {
         Self {
             host_id: format!("urn:uuid:{}", uuid::Uuid::new_v4()),
-            ..Self::default()
+            accounts: Vec::new(),
         }
     }
 
-    fn host_only(&self) -> Self {
-        Self {
-            host_id: self.host_id.clone(),
-            ..Self::default()
-        }
+    pub fn account(&self, client_id: &str) -> Option<&Account> {
+        self.accounts
+            .iter()
+            .find(|account| account.client_id == client_id)
     }
 }
 
@@ -70,6 +80,7 @@ pub struct PlanRequest {
     pub nonce: String,
     pub redirect_uri: String,
     pub client_id: Option<String>,
+    pub subject: Option<String>,
 }
 
 pub fn is_plan_credential(credential: &Credential) -> bool {
@@ -94,14 +105,20 @@ pub async fn registration(services: &ProviderServices) -> Result<Registration> {
     Ok(registration)
 }
 
-pub fn start(registration: &Registration, port: u16) -> CodeConnectSession {
+pub fn start(
+    registration: &Registration,
+    account: Option<&Account>,
+    port: u16,
+) -> CodeConnectSession {
     let pkce = create_pkce();
     let state = random_url_token(32);
     let nonce = random_url_token(32);
     let redirect_uri = format!("http://127.0.0.1:{port}/auth/callback");
-    let client_id = registration.client_id.as_deref();
     let mut params = vec![
-        ("client_id", client_id.unwrap_or(DYNAMIC_CLIENT)),
+        (
+            "client_id",
+            account.map_or(DYNAMIC_CLIENT, |account| account.client_id.as_str()),
+        ),
         ("ext_agent_host_id", registration.host_id.as_str()),
         ("response_type", "code"),
         ("redirect_uri", redirect_uri.as_str()),
@@ -112,14 +129,15 @@ pub fn start(registration: &Registration, port: u16) -> CodeConnectSession {
         ("code_challenge_method", "S256"),
         ("code_challenge", pkce.challenge.as_str()),
     ];
-    if client_id.is_none() {
-        params.push(("agent_name_hint", AGENT_NAME));
-    } else {
-        if let Some(hint) = registration.id_token.as_deref() {
-            params.push(("id_token_hint", hint));
-        }
-        if let Some(email) = registration.email.as_deref() {
-            params.push(("login_hint", email));
+    match account {
+        None => params.push(("agent_name_hint", AGENT_NAME)),
+        Some(account) => {
+            if let Some(hint) = account.id_token.as_deref() {
+                params.push(("id_token_hint", hint));
+            }
+            if let Some(email) = account.email.as_deref() {
+                params.push(("login_hint", email));
+            }
         }
     }
     let url = format!("{AUTHORIZE_URL}?{}", encode_authorize_query(&params));
@@ -131,7 +149,8 @@ pub fn start(registration: &Registration, port: u16) -> CodeConnectSession {
         plan: Some(PlanRequest {
             nonce,
             redirect_uri,
-            client_id: registration.client_id.clone(),
+            client_id: account.map(|account| account.client_id.clone()),
+            subject: account.map(|account| account.subject.clone()),
         }),
     }
 }
@@ -186,29 +205,37 @@ pub async fn complete(
     let id_token = string_field(&body, "id_token")
         .ok_or_else(|| failure("ChatGPT didn't confirm your account. Try connecting again."))?;
     let identity = verify_id_token(id_token, &client_id, &plan.nonce, endpoints).await?;
-    let current = registration(services).await?;
-    if plan.client_id.is_some()
-        && current
-            .subject
-            .as_deref()
-            .is_some_and(|subject| subject != identity.subject)
+    if plan
+        .subject
+        .as_deref()
+        .is_some_and(|subject| subject != identity.subject)
     {
-        write_registration(services, &current.host_only()).await?;
         return Err(failure(
-            "That's a different ChatGPT account than the one Anarlog was set up with. Connect again to set up Anarlog for this account.",
+            "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it.",
         ));
     }
-    write_registration(
-        services,
-        &Registration {
-            host_id: current.host_id,
-            client_id: Some(client_id.clone()),
-            subject: Some(identity.subject.clone()),
-            email: identity.email,
-            id_token: Some(id_token.to_owned()),
-        },
-    )
-    .await?;
+    let mut current = registration(services).await?;
+    current
+        .accounts
+        .retain(|account| account.client_id != client_id && account.subject != identity.subject);
+    current.accounts.push(Account {
+        client_id: client_id.clone(),
+        subject: identity.subject.clone(),
+        email: identity.email,
+        id_token: Some(id_token.to_owned()),
+    });
+    write_registration(services, &current).await?;
+    let replaced = (services.secret)(ProviderKind::Llm, "chatgpt".into())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| super::parse(&raw))
+        .filter(|previous| {
+            is_plan_credential(previous) && previous.client_id.as_deref() != Some(&client_id)
+        });
+    if let Some(previous) = replaced {
+        revoke(&previous, endpoints).await;
+    }
     let expires_in = body["expires_in"].as_u64().unwrap_or(3600);
     Ok(Credential {
         kind: "oauth".into(),
@@ -358,19 +385,17 @@ pub async fn sign_out(
     credential: Option<&Credential>,
     endpoints: &OAuthEndpoints,
 ) -> Result<bool> {
-    let revoked = match credential.filter(|credential| is_plan_credential(credential)) {
-        Some(credential) => revoke(credential, endpoints).await,
-        None => true,
+    let Some(credential) = credential.filter(|credential| is_plan_credential(credential)) else {
+        return Ok(true);
     };
-    let current = registration(services).await?;
-    write_registration(
-        services,
-        &Registration {
-            id_token: None,
-            ..current
-        },
-    )
-    .await?;
+    let revoked = revoke(credential, endpoints).await;
+    let mut current = registration(services).await?;
+    for account in &mut current.accounts {
+        if Some(account.client_id.as_str()) == credential.client_id.as_deref() {
+            account.id_token = None;
+        }
+    }
+    write_registration(services, &current).await?;
     Ok(revoked)
 }
 
