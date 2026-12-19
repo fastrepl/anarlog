@@ -1201,6 +1201,33 @@ pub fn open_event_in(
     })
 }
 
+async fn file_event_note(
+    runtime: &RuntimeHandle,
+    session: Option<SessionId>,
+    event: Arc<str>,
+    viewer: Option<Arc<str>>,
+    folder: Arc<str>,
+    create: bool,
+) -> Result<SessionId> {
+    let filed = session.is_some();
+    let id = match session {
+        Some(id) => id,
+        None => {
+            if create {
+                super::folders::create(runtime, folder.clone())?
+                    .receive()
+                    .await?;
+            }
+            open_event_in(runtime, event, viewer, Some(folder.clone()))?
+                .receive()
+                .await?
+        }
+    };
+    super::folder_picker::move_notes(runtime, vec![id.clone()].into(), folder, create && filed)
+        .await?;
+    Ok(id)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Popover {
     Item(NaiveDate, Arc<str>),
@@ -1757,25 +1784,7 @@ impl CalendarView {
         let event = item.id.clone();
         let viewer = self.viewer.clone();
         cx.spawn(async move |this, cx| {
-            let result = async {
-                let filed = session.is_some();
-                let id = match session {
-                    Some(id) => id,
-                    None => {
-                        if create {
-                            super::folders::create(&runtime, folder.clone())?
-                                .receive()
-                                .await?;
-                        }
-                        open_event_in(&runtime, event, viewer, Some(folder.clone()))?
-                            .receive()
-                            .await?
-                    }
-                };
-                super::folder_picker::move_notes(&runtime, vec![id].into(), folder, create && filed)
-                    .await
-            }
-            .await;
+            let result = file_event_note(&runtime, session, event, viewer, folder, create).await;
             let _ = this.update(cx, |this, cx| {
                 this.filing = false;
                 if let Err(error) = result {
@@ -3560,7 +3569,8 @@ mod tests {
                 ('standup','t2','standups','Standup','2026-11-16T11:00:00Z','2026-11-16T11:15:00Z',''),
                 ('retro','t3','standups','Retro','2026-11-16T15:00:00Z','2026-11-16T16:00:00Z','retros'),
                 ('planning','t4','standups','Planning','2026-11-16T17:00:00Z','2026-11-16T18:00:00Z',''),
-                ('sync','t5','standups','Sync','2026-11-16T19:00:00Z','2026-11-16T20:00:00Z','syncs')",
+                ('sync','t5','standups','Sync','2026-11-16T19:00:00Z','2026-11-16T20:00:00Z','syncs'),
+                ('kickoff','t6','standups','Kickoff','2026-11-16T21:00:00Z','2026-11-16T22:00:00Z','')",
             r#"INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders','[{"series_id":"retros","folder_path":"Clients"},{"series_id":"syncs","folder_path":"Clients/Old"}]')"#,
             "INSERT INTO app_settings(id,value_json) SELECT 'note_home_default',value_json FROM app_settings WHERE id='device_home_workspace_id'",
             "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
@@ -3647,6 +3657,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&*note(filed.0.to_string()).await, "personal:Clients:");
+        let fresh = file_event_note(
+            &runtime,
+            None,
+            "kickoff".into(),
+            None,
+            "Clients/New".into(),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(&*note(fresh.0.to_string()).await, "personal:Clients/New:");
 
         let loose = created("").await;
         let attachment = loose.clone();
