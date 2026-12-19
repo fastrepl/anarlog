@@ -360,13 +360,11 @@ fn failure(error: impl ToString) -> desktop_runtime::ServiceError {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use desktop_runtime::RuntimeHandle;
-    use gpui::TestAppContext;
+    use desktop_runtime::{RuntimeHandle, SessionId};
     use serde_json::json;
 
     use super::*;
+    use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
 
     fn account(pro: bool) -> account::Account {
         account::Account {
@@ -381,6 +379,22 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    fn sql(runtime: &RuntimeHandle, query: &'static str, params: Vec<serde_json::Value>) {
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(query.into(), params)
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
     }
 
     fn workspace_of(runtime: &RuntimeHandle, session: &str) -> (String, String) {
@@ -409,139 +423,108 @@ mod tests {
         (text("workspace_id"), text("device"))
     }
 
-    #[gpui::test]
-    fn keeping_a_note_on_this_device_asks_first_and_moves_it(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
+    fn start(directory: &tempfile::TempDir, title: &str) -> (RuntimeHandle, SessionId) {
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
         let open =
-            futures::executor::block_on(runtime.create_note("Therapy".into()).unwrap().receive())
+            futures::executor::block_on(runtime.create_note(title.into()).unwrap().receive())
                 .unwrap();
-        let session = open.summary.id.clone();
-        cx.update(|cx| {
-            crate::ui::theme::UiFonts::init(cx);
-            account::set(account(false), cx);
-        });
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| note.open(session.clone(), cx));
-        let settle = |cx: &mut gpui::VisualTestContext, done: &dyn Fn(&NoteView) -> bool| {
-            for _ in 0..400 {
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                cx.run_until_parked();
-                if note.read_with(cx, |note, _| done(note)) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("the note never settled");
-        };
-        settle(cx, &|note| note.details.home == Home::Personal);
-        let home_item = |cx: &mut gpui::VisualTestContext| {
-            note.read_with(cx, |note, cx| {
-                note.home_menu_item(cx)
-                    .map(|item| (item.label, item.disabled))
-            })
-        };
-        assert_eq!(home_item(cx), None);
+        (runtime, open.summary.id)
+    }
 
-        cx.update(|_, cx| account::set(account(true), cx));
-        assert_eq!(home_item(cx), Some(("Keep on this computer", false)));
-        note.update(cx, |note, cx| note.choose_home(cx));
+    fn open(runtime: &RuntimeHandle, session: &SessionId, pro: bool) -> TestA11yWindow<NoteView> {
+        let view_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(800.), px(600.)),
+            move |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                account::set(account(pro), cx);
+            },
+            move |window, cx| NoteView::new(view_runtime, window, cx),
+        );
+        let session = session.clone();
+        window.update_view(|note, _, cx| note.open(session, cx));
+        window
+    }
+
+    fn settle(window: &TestA11yWindow<NoteView>, home: Home) {
+        block_until("the note's home", || {
+            window.draw_tree();
+            window.update_view(|note, _, _| note.details.home == home)
+        });
+    }
+
+    fn home_item(window: &TestA11yWindow<NoteView>) -> Option<(&'static str, bool)> {
+        window.update_view(|note, _, cx| {
+            note.home_menu_item(cx)
+                .map(|item| (item.label, item.disabled))
+        })
+    }
+
+    fn set_pro(window: &TestA11yWindow<NoteView>, pro: bool) {
+        window.app.update(|cx| account::set(account(pro), cx));
+    }
+
+    #[test]
+    fn keeping_a_note_on_this_device_asks_first_and_moves_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, session) = start(&directory, "Therapy");
+        let window = open(&runtime, &session, false);
+        settle(&window, Home::Personal);
+        assert_eq!(home_item(&window), None);
+
+        set_pro(&window, true);
+        assert_eq!(home_item(&window), Some(("Keep on this computer", false)));
+        window.update_view(|note, _, cx| note.choose_home(cx));
         let (before, device) = workspace_of(&runtime, &session.0);
         assert_ne!(before, device);
-        assert!(note.read_with(cx, |note, _| note.home.confirm));
+        assert!(window.update_view(|note, _, _| note.home.confirm));
 
-        note.update(cx, |note, cx| note.move_home(Home::Device, cx));
-        settle(cx, &|note| note.details.home == Home::Device);
+        window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
+        settle(&window, Home::Device);
         assert_eq!(workspace_of(&runtime, &session.0), (device.clone(), device));
-        assert_eq!(home_item(cx), Some(("Move to Personal", false)));
+        assert_eq!(home_item(&window), Some(("Move to Personal", false)));
 
-        cx.update(|_, cx| account::set(account(false), cx));
-        assert_eq!(home_item(cx), Some(("Move to Personal", false)));
-        note.update(cx, |note, cx| note.choose_home(cx));
-        settle(cx, &|note| note.details.home == Home::Personal);
+        set_pro(&window, false);
+        assert_eq!(home_item(&window), Some(("Move to Personal", false)));
+        window.update_view(|note, _, cx| note.choose_home(cx));
+        settle(&window, Home::Personal);
         assert_eq!(workspace_of(&runtime, &session.0).0, before);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn a_backed_up_note_waits_for_its_cloud_copies_and_can_stay(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
+    #[test]
+    fn a_backed_up_note_waits_for_its_cloud_copies_and_can_stay() {
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let open =
-            futures::executor::block_on(runtime.create_note("Recording".into()).unwrap().receive())
-                .unwrap();
-        let session = open.summary.id.clone();
+        let (runtime, session) = start(&directory, "Recording");
         let personal = workspace_of(&runtime, &session.0).0;
-        for (sql, params) in [
-            (
-                "INSERT INTO session_attachments (
-                   id, workspace_id, session_id, sha256, size_bytes,
-                   cloud_sync_enabled, cloud_object_key
-                 ) VALUES ('audio', ?, ?, ?, 1, 1, 'objects/audio')",
-                vec![json!(personal), json!(session.0), json!("a".repeat(64))],
-            ),
-            (
-                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
-                 VALUES ('audio', ?, 'audio.wav')",
-                vec![json!(session.0)],
-            ),
-        ] {
-            futures::executor::block_on(
-                runtime
-                    .submit(move |services| async move {
-                        services
-                            .executor
-                            .execute(sql.into(), params)
-                            .await
-                            .map_err(failure)
-                    })
-                    .unwrap()
-                    .receive(),
-            )
-            .unwrap();
-        }
-        cx.update(|cx| {
-            crate::ui::theme::UiFonts::init(cx);
-            account::set(account(true), cx);
-        });
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| note.open(session.clone(), cx));
-        let settle = |cx: &mut gpui::VisualTestContext, home: Home| {
-            for _ in 0..400 {
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                cx.run_until_parked();
-                if note.read_with(cx, |note, _| note.details.home == home) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("the note never settled");
-        };
-        settle(cx, Home::Personal);
+        sql(
+            &runtime,
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes,
+               cloud_sync_enabled, cloud_object_key
+             ) VALUES ('audio', ?, ?, ?, 1, 1, 'objects/audio')",
+            vec![json!(personal), json!(session.0), json!("a".repeat(64))],
+        );
+        sql(
+            &runtime,
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+             VALUES ('audio', ?, 'audio.wav')",
+            vec![json!(session.0)],
+        );
+        let window = open(&runtime, &session, true);
+        settle(&window, Home::Personal);
 
-        note.update(cx, |note, cx| note.move_home(Home::Device, cx));
-        settle(cx, Home::Moving);
+        window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
+        settle(&window, Home::Moving);
         assert_eq!(workspace_of(&runtime, &session.0).0, personal);
-        let item = note.read_with(cx, |note, cx| {
-            note.home_menu_item(cx)
-                .map(|item| (item.label, item.disabled))
-        });
-        assert_eq!(item, Some(("Keep in Personal", false)));
+        assert_eq!(home_item(&window), Some(("Keep in Personal", false)));
 
-        note.update(cx, |note, cx| note.choose_home(cx));
-        settle(cx, Home::Personal);
+        window.update_view(|note, _, cx| note.choose_home(cx));
+        settle(&window, Home::Personal);
         assert_eq!(workspace_of(&runtime, &session.0).0, personal);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
