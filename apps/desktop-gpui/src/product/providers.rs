@@ -6189,18 +6189,35 @@ impl ProviderView {
             .map(|info| {
                 let mut models = self.models(info.id, cx);
                 let kept = if info.id == current_provider {
-                    Some(current_model.clone())
+                    Some((
+                        current_model.clone(),
+                        self.saved_from_catalog
+                            .get(&(self.kind, info.id.to_owned()))
+                            .copied()
+                            .unwrap_or(false),
+                    ))
                 } else {
                     self.remembered
                         .get(&(self.kind, info.id.to_owned()))
-                        .map(|(model, _)| model.clone())
+                        .cloned()
                 };
-                if let Some(kept) = kept.filter(|kept| {
+                if let Some((kept, from_catalog)) = kept.filter(|(kept, _)| {
                     !kept.trim().is_empty() && !models.iter().any(|(id, ..)| id == kept)
                 }) {
                     let label = super::provider_models::catalog_label(self.kind, info.id, &kept)
                         .unwrap_or_else(|| kept.clone());
-                    models.insert(0, (kept, label, None));
+                    let unlisted = from_catalog
+                        && self
+                            .openrouter_listed(info.id, &self.discovery_signature(info.id, cx))
+                            .is_some();
+                    models.insert(
+                        0,
+                        (
+                            kept,
+                            label,
+                            unlisted.then(|| crate::i18n::t_shared("Not listed for your key", cx)),
+                        ),
+                    );
                 }
                 if !query.is_empty() && !info.name.to_lowercase().contains(&query) {
                     models.retain(|(id, label, _)| {
@@ -7422,10 +7439,30 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:openrouter",
+                    json!({"type": "llm", "base_url": "", "api_key": "sk-or-v1-fixture"}),
+                ),
+                (
+                    "ai_provider:stt:openrouter",
+                    json!({"type": "stt", "base_url": "", "api_key": "sk-or-v1-fixture"}),
+                ),
+            ],
+        );
+        fixture
+            .view
+            .update(cx, |view, cx| view.reload(ReloadRestore::None, cx));
         fixture.settle(cx);
         for kind in [ProviderKind::Llm, ProviderKind::Stt] {
             fixture.view.update(cx, |view, cx| {
                 view.select_kind(kind, cx);
+                let offered = |view: &ProviderView, model: &str, cx: &gpui::App| {
+                    view.picker_options(cx)
+                        .contains(&(openrouter::PROVIDER, model.to_owned()))
+                };
                 let listing =
                     |view: &mut ProviderView, loaded: bool, cx: &mut Context<ProviderView>| {
                         let signature = view.discovery_signature(openrouter::PROVIDER, cx);
@@ -7461,8 +7498,10 @@ mod tests {
                     view.next_model(openrouter::PROVIDER, cx),
                     "vendor/private-model"
                 );
+                assert!(offered(view, "vendor/private-model", cx));
+                remember(view, "catalog/listed-model", true);
+                assert!(!offered(view, "catalog/listed-model", cx));
                 if kind == ProviderKind::Stt {
-                    remember(view, "openai/whisper-large-v3", true);
                     assert_eq!(view.next_model(openrouter::PROVIDER, cx), "");
                 }
             });
