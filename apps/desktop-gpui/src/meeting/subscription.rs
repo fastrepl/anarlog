@@ -5323,21 +5323,26 @@ mod tests {
                 complete_chatgpt_plan_connect(&services, &session, &callback, &endpoints).await
             }
         });
-        for _ in 0..200 {
-            let exchanged = fixture
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !fixture
                 .server
                 .received_requests()
                 .await
                 .unwrap_or_default()
                 .iter()
-                .any(|request| request.url.path() == "/jwks");
-            if exchanged {
-                break;
+                .any(|request| request.url.path() == "/jwks")
+            {
+                tokio::task::yield_now().await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(!connecting.is_finished());
+        })
+        .await
+        .unwrap();
+        let mut connecting = connecting;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut connecting)
+                .await
+                .is_err()
+        );
         assert!(fixture.registration().accounts.is_empty());
         drop(held);
         let credential = connecting.await.unwrap().unwrap();
