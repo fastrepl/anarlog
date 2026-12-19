@@ -9319,6 +9319,14 @@ async fn a_chatgpt_plan_connection_summarizes_and_answers_chat_with_local_tools(
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
     assert_eq!(output["call_id"], "call_plan");
+    let meetings: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+    assert!(meetings.get("error").is_none(), "{meetings}");
+    assert!(
+        meetings["meetings"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "{meetings}"
+    );
     drop(chat);
     drop(views);
     fixture.close().await;
