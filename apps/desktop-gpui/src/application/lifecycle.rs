@@ -6243,6 +6243,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_accepted_quit_hides_windows_at_once_and_a_stopped_one_shows_them_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        cx.update(|cx| {
+            note.update(cx, |note, cx| {
+                note.edit_title_draft("Unsaved title".into(), cx)
+            });
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.meeting_live());
+            assert!(app.closing);
+            assert!(
+                app.lifecycle.quit_hidden,
+                "an accepted quit hides its windows before the drain finishes"
+            );
+        });
+        wait_until(cx, |cx| cx.read(|cx| !fixture.app_entity.read(cx).closing));
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.drained, "an unsaved title must stop the quit");
+            assert!(
+                !app.lifecycle.quit_hidden,
+                "a stopped quit must show its windows again"
+            );
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn quit_right_after_typing_drains_instead_of_refusing_on_a_stale_dirty_flag(
         cx: &mut gpui::TestAppContext,
     ) {
