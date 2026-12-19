@@ -144,6 +144,7 @@ const {
   completeMobileAttachmentUpload,
   mobileAttachmentDeleteRefsKey,
   mobileAttachmentUploadStore,
+  reconcileMobileAttachmentUploads,
 } = await import("./upload-store.ts");
 const {
   activateMobileAttachmentUploads,
@@ -689,4 +690,26 @@ test("deactivating the upload runner cancels an in-flight upload without finaliz
     runner.stop();
     globalThis.attachmentUploadTestRuntime = null;
   }
+});
+
+test("reconcile never queues an upload for a note kept on this device", async () => {
+  resetDatabase();
+  seedAttachment({ sessionId: "personal-note" });
+  seedAttachment({ sessionId: "device-note" });
+  db.exec(`
+    UPDATE sessions SET workspace_id = 'device-home' WHERE id = 'device-note';
+    UPDATE session_attachments SET workspace_id = 'device-home' WHERE session_id = 'device-note';
+    INSERT INTO app_settings (id, value_json) VALUES ('device_home_workspace_id', '"device-home"');
+  `);
+
+  assert.equal(await reconcileMobileAttachmentUploads(), 1);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT session_id FROM attachment_transfer_jobs WHERE direction = 'upload'",
+      )
+      .all()
+      .map((row) => row.session_id),
+    ["personal-note"],
+  );
 });

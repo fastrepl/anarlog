@@ -132,6 +132,10 @@ export async function reconcileMobileAttachmentUploads(): Promise<number> {
       AND attachment.deleted_at IS NULL
       AND attachment.cloud_sync_enabled = 1
       AND attachment.cloud_object_key = ''
+      AND attachment.workspace_id IS NOT (
+        SELECT json_extract(value_json, '$') FROM app_settings
+        WHERE id = 'device_home_workspace_id'
+      )
       AND attachment.size_bytes > 0
       AND attachment.size_bytes <= 536870912
       AND length(attachment.sha256) = 64
