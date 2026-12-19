@@ -1265,7 +1265,10 @@ where
     let Some(pause) = pause(cx)? else {
         return Ok(InstallOutcome::Deferred(update));
     };
-    pause.await?;
+    match pause.await {
+        Err(ServiceError::Busy) => return Ok(InstallOutcome::Deferred(update)),
+        paused => paused?,
+    }
     let offered = check().await?;
     if offered.is_none_or(|offered| &offered != expected) {
         return Ok(InstallOutcome::Withdrawn);
@@ -6755,6 +6758,55 @@ mod tests {
             stored_title(&fixture.runtime, &fixture.session_id),
             "Main draft"
         );
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn an_update_install_waits_for_an_unsaved_title_and_keeps_the_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let detached = detached_note(&fixture, cx);
+        cx.update(|cx| {
+            detached.update(cx, |note, cx| {
+                note.edit_title_draft("Detached draft".into(), cx)
+            })
+        });
+        let app = fixture.app_entity.downgrade();
+        let outcome = Arc::new(std::sync::Mutex::new(None));
+        let result = outcome.clone();
+        cx.spawn(async move |mut cx| {
+            let outcome = install_if_still_offered(
+                &"1.5.0",
+                "bytes",
+                &mut cx,
+                || async { Ok(Some("1.5.0")) },
+                |cx| {
+                    app.update(cx, |this, cx| {
+                        this.can_install_now(cx).then(|| this.pause_writers(cx))
+                    })
+                    .map_err(|_| ServiceError::Closed)
+                },
+                |cx| {
+                    app.update(cx, |this, cx| this.can_install_now(cx))
+                        .map_err(|_| ServiceError::Closed)
+                },
+                |_| async { panic!("an unsaved title must defer the install") },
+            )
+            .await;
+            *result.lock().unwrap() = Some(outcome);
+        })
+        .detach();
+        wait_until(cx, |_| outcome.lock().unwrap().is_some());
+        assert_eq!(
+            outcome.lock().unwrap().take().unwrap().unwrap(),
+            InstallOutcome::Deferred("bytes")
+        );
+        assert!(cx.read(|cx| detached.read(cx).has_unsaved_title(cx)));
         let _ = cx.update(|cx| {
             let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
