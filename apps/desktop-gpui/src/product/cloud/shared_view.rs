@@ -395,6 +395,30 @@ struct WebEditBaseMarker {
     confirmed_cleared_through: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CachedWebEditBase {
+    Absent,
+    Provisional,
+    Confirmed,
+    ConfirmedCleared,
+}
+
+impl WebEditBaseMarker {
+    fn base_at(self, rev: i64, has_base: bool, clean_ack: Option<i64>) -> CachedWebEditBase {
+        let confirmed_cleared =
+            self.confirmed_cleared_through >= rev || clean_ack.is_some_and(|ack| ack >= rev);
+        if self.provisional_revision == Some(rev) && !confirmed_cleared {
+            CachedWebEditBase::Provisional
+        } else if has_base {
+            CachedWebEditBase::Confirmed
+        } else if confirmed_cleared {
+            CachedWebEditBase::ConfirmedCleared
+        } else {
+            CachedWebEditBase::Absent
+        }
+    }
+}
+
 fn provisional_web_edit_base_key(account: &str, share_id: &str) -> String {
     format!("{PROVISIONAL_WEB_EDIT_BASE_PREFIX}{account}.{share_id}")
 }
@@ -987,9 +1011,7 @@ enum CacheSnapshotTransition {
 struct ExistingCacheSnapshot {
     content_revision: i64,
     access_version: i64,
-    has_web_edit_base: bool,
-    web_edit_base_provisional: bool,
-    web_edit_base_confirmed_cleared: bool,
+    web_edit_base: CachedWebEditBase,
 }
 
 fn decide_cache_snapshot_transition(
@@ -1008,27 +1030,15 @@ fn decide_cache_snapshot_transition(
     if existing.content_revision == incoming_content_revision
         && existing.access_version <= incoming_access_version
     {
-        let web_edit_base = if existing.web_edit_base_provisional {
-            if incoming_has_web_edit_base {
-                match source {
-                    SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
-                    SnapshotSource::List => WebEditBaseRefresh::VerifyViaLockedRead,
-                }
-            } else {
-                WebEditBaseRefresh::Clear
-            }
-        } else if !existing.has_web_edit_base
-            && incoming_has_web_edit_base
-            && !existing.web_edit_base_confirmed_cleared
-        {
-            match source {
+        let web_edit_base = match (existing.web_edit_base, incoming_has_web_edit_base) {
+            (CachedWebEditBase::Provisional | CachedWebEditBase::Absent, true) => match source {
                 SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
                 SnapshotSource::List => WebEditBaseRefresh::VerifyViaLockedRead,
+            },
+            (CachedWebEditBase::Provisional | CachedWebEditBase::Confirmed, false) => {
+                WebEditBaseRefresh::Clear
             }
-        } else if existing.has_web_edit_base && !incoming_has_web_edit_base {
-            WebEditBaseRefresh::Clear
-        } else {
-            WebEditBaseRefresh::Keep
+            _ => WebEditBaseRefresh::Keep,
         };
         return CacheSnapshotTransition::RefreshMetadata { web_edit_base };
     }
@@ -1119,21 +1129,11 @@ async fn cache_snapshot_with_source(
         let access_ver = existing.try_get::<i64, _>("access_version").unwrap_or(0);
         let has_base = existing
             .try_get::<bool, _>("has_web_edit_base")
-            .or_else(|_| {
-                existing
-                    .try_get::<i64, _>("has_web_edit_base")
-                    .map(|value| value != 0)
-            })
             .unwrap_or(false);
-        let confirmed_cleared = marker.confirmed_cleared_through >= rev
-            || acknowledged_clean_rev.is_some_and(|ack| ack >= rev);
         ExistingCacheSnapshot {
             content_revision: rev,
             access_version: access_ver,
-            has_web_edit_base: has_base,
-            web_edit_base_provisional: marker.provisional_revision == Some(rev)
-                && !confirmed_cleared,
-            web_edit_base_confirmed_cleared: confirmed_cleared,
+            web_edit_base: marker.base_at(rev, has_base, acknowledged_clean_rev),
         }
     });
 
@@ -1373,4 +1373,294 @@ async fn cache_snapshot_with_source(
 
     tx.commit().await.map_err(unwritable)?;
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::{Profile, RuntimeHandle};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+    const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+    fn marker(
+        provisional_revision: Option<i64>,
+        confirmed_cleared_through: i64,
+    ) -> WebEditBaseMarker {
+        WebEditBaseMarker {
+            provisional_revision,
+            confirmed_cleared_through,
+        }
+    }
+
+    fn existing(web_edit_base: CachedWebEditBase) -> Option<ExistingCacheSnapshot> {
+        Some(ExistingCacheSnapshot {
+            content_revision: 3,
+            access_version: 1,
+            web_edit_base,
+        })
+    }
+
+    fn refresh(transition: CacheSnapshotTransition) -> &'static str {
+        match transition {
+            CacheSnapshotTransition::Insert => "insert",
+            CacheSnapshotTransition::AdvanceContent => "advance",
+            CacheSnapshotTransition::IgnoreStale => "ignore",
+            CacheSnapshotTransition::RefreshMetadata { web_edit_base } => match web_edit_base {
+                WebEditBaseRefresh::Keep => "keep",
+                WebEditBaseRefresh::Clear => "clear",
+                WebEditBaseRefresh::SetFromAuthoritative => "set",
+                WebEditBaseRefresh::VerifyViaLockedRead => "verify",
+            },
+        }
+    }
+
+    #[test]
+    fn web_edit_base_state_from_columns_and_marker() {
+        use CachedWebEditBase::*;
+        let cases = [
+            (marker(None, 0), false, None, Absent),
+            (marker(None, 0), true, None, Confirmed),
+            (marker(Some(3), 0), false, None, Provisional),
+            (marker(Some(3), 0), true, None, Provisional),
+            (marker(Some(2), 0), false, None, Absent),
+            (marker(None, 3), false, None, ConfirmedCleared),
+            (marker(None, 2), false, None, Absent),
+            (marker(None, 0), false, Some(3), ConfirmedCleared),
+            (marker(None, 0), false, Some(2), Absent),
+            (marker(Some(3), 3), false, None, ConfirmedCleared),
+            (marker(Some(3), 0), false, Some(3), ConfirmedCleared),
+            (marker(Some(3), 3), true, None, Confirmed),
+            (marker(None, 3), true, Some(3), Confirmed),
+        ];
+        for (marker, has_base, clean_ack, expected) in cases {
+            assert_eq!(
+                marker.base_at(3, has_base, clean_ack),
+                expected,
+                "{marker:?} base={has_base} ack={clean_ack:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn same_revision_refresh_transitions_follow_cached_web_edit_base() {
+        use CachedWebEditBase::*;
+        use SnapshotSource::*;
+        let cases = [
+            (Absent, true, List, "verify"),
+            (Absent, true, LockedByIdRead, "set"),
+            (Absent, false, List, "keep"),
+            (Provisional, true, List, "verify"),
+            (Provisional, true, LockedByIdRead, "set"),
+            (Provisional, false, List, "clear"),
+            (Confirmed, true, List, "keep"),
+            (Confirmed, false, List, "clear"),
+            (Confirmed, false, LockedByIdRead, "clear"),
+            (ConfirmedCleared, true, List, "keep"),
+            (ConfirmedCleared, true, LockedByIdRead, "keep"),
+            (ConfirmedCleared, false, List, "keep"),
+        ];
+        for (base, incoming, source, expected) in cases {
+            assert_eq!(
+                refresh(decide_cache_snapshot_transition(
+                    existing(base),
+                    3,
+                    1,
+                    incoming,
+                    source
+                )),
+                expected,
+                "{base:?} incoming={incoming}"
+            );
+        }
+        assert_eq!(
+            refresh(decide_cache_snapshot_transition(None, 3, 1, true, List)),
+            "insert"
+        );
+        assert_eq!(
+            refresh(decide_cache_snapshot_transition(
+                existing(Confirmed),
+                4,
+                1,
+                false,
+                List
+            )),
+            "advance"
+        );
+        assert_eq!(
+            refresh(decide_cache_snapshot_transition(
+                existing(Provisional),
+                2,
+                1,
+                true,
+                LockedByIdRead
+            )),
+            "ignore"
+        );
+        assert_eq!(
+            refresh(decide_cache_snapshot_transition(
+                existing(Provisional),
+                3,
+                0,
+                true,
+                LockedByIdRead
+            )),
+            "ignore"
+        );
+    }
+
+    fn snapshot(manage_access: bool, with_base: bool) -> Value {
+        let mut row = json!({
+            "share_id": SHARE,
+            "workspace_id": ACCOUNT,
+            "session_id": "session-1",
+            "schema_version": 1,
+            "content_revision": 3,
+            "title": "Web Title",
+            "body_json": {"type": "doc", "content": [{"type": "paragraph"}]},
+            "attachments_json": [],
+            "capability": "editor",
+            "manage_access": manage_access,
+            "access_version": 1,
+            "web_editable": true,
+            "published_at": "2026-07-21T12:00:00Z"
+        });
+        if with_base {
+            row["web_edit_base_content_revision"] = json!(2);
+            row["web_edit_base_title"] = json!("Base Title");
+            row["web_edit_base_body_json"] =
+                json!({"type": "doc", "content": [{"type": "paragraph"}]});
+        }
+        row
+    }
+
+    async fn start_runtime(directory: &tempfile::TempDir) -> RuntimeHandle {
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("shared_view.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+    }
+
+    async fn apply(
+        runtime: &RuntimeHandle,
+        row: Value,
+        source: SnapshotSource,
+    ) -> (CacheSnapshotOutcome, Option<i64>, WebEditBaseMarker) {
+        runtime
+            .service(move |services| async move {
+                let pool = services.db.pool();
+                let outcome = cache_snapshot_with_source(pool, ACCOUNT, &row, source)
+                    .await
+                    .unwrap();
+                let base: Option<i64> = sqlx::query_scalar(
+                    "SELECT web_edit_base_content_revision FROM shared_session_cache
+                     WHERE viewer_user_id = ? AND share_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                let mut conn = pool.acquire().await.unwrap();
+                let marker = read_web_edit_base_marker_tx(&mut conn, ACCOUNT, SHARE)
+                    .await
+                    .unwrap();
+                Ok((outcome, base, marker))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+
+    async fn mark_provisional(runtime: &RuntimeHandle) {
+        runtime
+            .service(|services| async move {
+                let mut conn = services.db.pool().acquire().await.unwrap();
+                mark_provisional_web_edit_base_tx(&mut conn, ACCOUNT, SHARE, 3)
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn provisional_base_is_verified_by_locked_read_and_owner_clear_is_not_resurrected() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = start_runtime(&directory).await;
+
+        apply(&runtime, snapshot(false, false), SnapshotSource::List).await;
+        mark_provisional(&runtime).await;
+
+        let (outcome, base, _) = apply(&runtime, snapshot(true, true), SnapshotSource::List).await;
+        assert_eq!(outcome, CacheSnapshotOutcome::VerifyLegacyWebEditBase);
+        assert_eq!(base, None);
+
+        let (outcome, base, marker_after) = apply(
+            &runtime,
+            snapshot(true, true),
+            SnapshotSource::LockedByIdRead,
+        )
+        .await;
+        assert_eq!(outcome, CacheSnapshotOutcome::Applied);
+        assert_eq!(base, Some(2));
+        assert_eq!(marker_after.provisional_revision, None);
+
+        let (outcome, base, marker_after) =
+            apply(&runtime, snapshot(true, false), SnapshotSource::List).await;
+        assert_eq!(outcome, CacheSnapshotOutcome::Applied);
+        assert_eq!(base, None);
+        assert_eq!(marker_after, marker(None, 3));
+
+        for source in [SnapshotSource::List, SnapshotSource::LockedByIdRead] {
+            let (outcome, base, _) = apply(&runtime, snapshot(true, true), source).await;
+            assert_eq!(outcome, CacheSnapshotOutcome::Applied);
+            assert_eq!(base, None);
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clean_acknowledgement_wins_over_a_provisional_base_at_the_same_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = start_runtime(&directory).await;
+
+        apply(&runtime, snapshot(false, false), SnapshotSource::List).await;
+        mark_provisional(&runtime).await;
+        runtime
+            .service(|services| async move {
+                sqlx::query(
+                    "INSERT INTO session_share_sync_state
+                       (viewer_user_id, share_id, session_id, acknowledged_content_revision,
+                        baseline_source_hash, status)
+                     VALUES (?, ?, 'session-1', 3, ?, 'clean')",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE)
+                .bind("0".repeat(64))
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let (outcome, base, marker_after) =
+            apply(&runtime, snapshot(true, true), SnapshotSource::List).await;
+        assert_eq!(outcome, CacheSnapshotOutcome::Applied);
+        assert_eq!(base, None);
+        assert_eq!(marker_after.provisional_revision, None);
+        runtime.shutdown().await.unwrap();
+    }
 }
