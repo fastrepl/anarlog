@@ -15,7 +15,7 @@ Anarlog separates local desktop execution, AI inference, server-side meeting cap
 
 Every Anarlog plan can keep meeting capture, transcription, summarization, and note storage completely on your machine or inside your own VPC without sending audio or text to Fastrepl's hosted AI gateways:
 
-- **On-device transcription:** Select **Soniqo** (`Parakeet Streaming` or `Parakeet Batch`), **Apple Speech** (macOS 26), or **On-device file** (whisper.cpp `.bin`) on Apple Silicon Macs under **Settings → Voice**.
+- **On-device transcription:** Select **Soniqo** (`Parakeet Streaming` or `Parakeet Batch`), **Apple Speech** (macOS 26), or **Whisper** with your own whisper.cpp `.bin` on Apple Silicon Macs under **Settings → Voice**.
 - **VPC transcription:** Configure **Custom** (or Deepgram's **Advanced** base URL) for a self-hosted Deepgram-compatible server, **NVIDIA Speech NIM** on your own NIM deployment, or **Amazon Bedrock** through an OpenAI-compatible gateway exposing `/audio/transcriptions`.
 - **Local or VPC Intelligence:** Connect **Ollama**, **LM Studio**, **Unsloth**, or an OpenAI-compatible internal LLM endpoint under **Settings → Intelligence**.
 - **Fleet lockdown:** Combine local/VPC models with [Managed deployment and MDM](/enterprise/managed-deployment) to lock `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`, and your internal transcription endpoint with `current_stt_provider: "custom"` and `ai_provider:stt:custom` (Anarlog Desktop 2.0.4 or later).
