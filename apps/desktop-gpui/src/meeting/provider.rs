@@ -234,7 +234,7 @@ impl ProviderAdapter for HttpProvider {
                 format!("{base}/responses"),
                 json!({
                     "model": model, "stream": true, "store": false,
-                    "instructions": systems, "input": responses_messages(&request.messages),
+                    "instructions": systems, "input": responses_messages(&request.messages, plan.then_some(PLAN_TOOL_NAMESPACE)),
                 }),
             ),
             Protocol::Anthropic => (
@@ -252,10 +252,17 @@ impl ProviderAdapter for HttpProvider {
                 }),
             ),
         };
-        if request.tools_allowed && !plan {
+        if request.tools_allowed {
             body["tools"] = match protocol {
                 Protocol::OpenAi => json!(tools.iter().map(|tool| json!({"type": "function", "function": tool})).collect::<Vec<_>>()),
-                Protocol::Responses => json!(tools.iter().map(|tool| json!({"type":"function", "name":tool["name"], "description":tool["description"], "parameters":tool["parameters"], "strict":false})).collect::<Vec<_>>()),
+                Protocol::Responses => {
+                    let functions = tools.iter().map(|tool| json!({"type":"function", "name":tool["name"], "description":tool["description"], "parameters":tool["parameters"], "strict":false})).collect::<Vec<_>>();
+                    if plan {
+                        json!([{"type": "namespace", "name": PLAN_TOOL_NAMESPACE, "description": "Read and update the user's local Anarlog meetings and notes.", "tools": functions}])
+                    } else {
+                        json!(functions)
+                    }
+                }
                 Protocol::Anthropic => json!(tools.iter().map(|tool| json!({"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]})).collect::<Vec<_>>()),
                 Protocol::Google => json!([{"functionDeclarations": tools.iter().map(google_schema).collect::<Vec<_>>()}]),
             };
@@ -747,14 +754,20 @@ fn openai_messages(messages: &[Message]) -> Vec<Value> {
     result
 }
 
-fn responses_messages(messages: &[Message]) -> Vec<Value> {
+const PLAN_TOOL_NAMESPACE: &str = "anarlog";
+
+fn responses_messages(messages: &[Message], namespace: Option<&str>) -> Vec<Value> {
     let mut result = Vec::new();
     for message in messages.iter().filter(|m| m.role != Role::System) {
         for part in &message.parts {
             match part {
                 Part::Text { text } => result.push(json!({"role":message.role,"content":[{"type":if message.role == Role::Assistant { "output_text" } else { "input_text" },"text":text}]})),
                 Part::Tool { call_id, name, input, output, .. } => {
-                    result.push(json!({"type":"function_call","call_id":call_id,"name":name,"arguments":input.to_string()}));
+                    let mut call = json!({"type":"function_call","call_id":call_id,"name":name,"arguments":input.to_string()});
+                    if let Some(namespace) = namespace {
+                        call["namespace"] = json!(namespace);
+                    }
+                    result.push(call);
                     result.push(json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()}));
                 }
                 Part::Reasoning { .. } => {}
@@ -1407,7 +1420,35 @@ mod tests {
             assert!(!sent.headers.contains_key(name), "{name}");
         }
         let body: Value = serde_json::from_slice(&sent.body).unwrap();
-        assert!(body.get("tools").is_none());
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&body["tools"][0]["type"], &body["tools"][0]["name"]),
+            (&json!("namespace"), &json!("anarlog"))
+        );
+        assert!(
+            body["tools"][0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool["type"] == "function")
+        );
+        let echoed = responses_messages(
+            &[Message {
+                id: "m2".into(),
+                role: Role::Assistant,
+                parts: vec![Part::Tool {
+                    call_id: "call_1".into(),
+                    name: "list_meetings".into(),
+                    state: "output-available".into(),
+                    input: json!({}),
+                    output: json!({"meetings": []}),
+                    error: None,
+                }],
+            }],
+            Some("anarlog"),
+        );
+        assert_eq!(echoed[0]["namespace"], "anarlog");
+        assert_eq!(echoed[1]["type"], "function_call_output");
 
         let limited = MockServer::start().await;
         Mock::given(method("POST"))

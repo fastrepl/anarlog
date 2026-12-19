@@ -9161,3 +9161,158 @@ async fn startup_recovery_finalizes_already_repaired_inherited_transcript_on_ret
     );
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_chatgpt_plan_connection_summarizes_and_answers_chat_with_local_tools() {
+    use wiremock::matchers::{body_string_contains, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let fixture = Fixture::new().await;
+    let server = MockServer::start().await;
+    fixture
+        .setting("current_llm_provider", json!("chatgpt"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("gpt-plan"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:llm:chatgpt",
+            json!({"base_url": format!("{}/v1", server.uri())}),
+        )
+        .await;
+    let credential = super::subscription::serialize(&super::subscription::Credential {
+        kind: "oauth".into(),
+        refresh: "plan-refresh".into(),
+        access: "plan-access".into(),
+        expires: u64::MAX,
+        account_id: Some("user-sub".into()),
+        reauth_required: None,
+        client_id: Some("oaiapp_test".into()),
+    })
+    .unwrap();
+    let mut services = fixture.providers(&server.uri());
+    services.secret = Arc::new(move |_, slot| {
+        let credential = credential.clone();
+        Box::pin(async move { Ok((slot == "chatgpt").then_some(credential)) })
+    });
+    let stream = |events: &[Value]| {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(
+                events
+                    .iter()
+                    .map(|event| format!("data: {event}\n\n"))
+                    .collect::<String>(),
+            )
+    };
+    let views = services.ai_services(Arc::new(|_| false)).unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(header("authorization", "Bearer plan-access"))
+        .respond_with(stream(&[
+            json!({"type": "response.output_text.delta", "delta": "## Plan summary"}),
+            json!({"type": "response.completed", "response": {}}),
+        ]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (summary, context) = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap()
+        .summary
+        .unwrap();
+    views
+        .ai
+        .summarize(summary, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    let summarized = &server.received_requests().await.unwrap()[0];
+    let body: Value = serde_json::from_slice(&summarized.body).unwrap();
+    assert_eq!(
+        (&body["store"], &body["stream"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(!summarized.headers.contains_key("originator"));
+    server.reset().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(body_string_contains("function_call_output"))
+        .respond_with(stream(&[
+            json!({"type": "response.output_text.delta", "delta": "One meeting so far."}),
+            json!({"type": "response.completed", "response": {}}),
+        ]))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(body_string_contains(r#""type":"namespace""#))
+        .respond_with(stream(&[
+            json!({"type": "response.output_item.added", "output_index": 0, "item": {
+                "type": "function_call", "call_id": "call_plan", "name": "list_meetings",
+                "namespace": "anarlog", "arguments": "{}"
+            }}),
+            json!({"type": "response.completed", "response": {}}),
+        ]))
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let context = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap();
+    let chat = views
+        .ai
+        .chat(fixture.session.clone(), context.group)
+        .unwrap();
+    let reply = chat
+        .send(
+            Message {
+                id: "plan-user".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "How many meetings do I have?".into(),
+                }],
+            },
+            context.history,
+            None,
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        reply
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Text { text } if text == "One meeting so far."))
+    );
+    let followup = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+        .find(|body| body.to_string().contains("function_call_output"))
+        .unwrap();
+    let call = followup["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call")
+        .unwrap();
+    assert_eq!(
+        (&call["name"], &call["namespace"], &call["call_id"]),
+        (
+            &json!("list_meetings"),
+            &json!("anarlog"),
+            &json!("call_plan")
+        )
+    );
+    drop(chat);
+    drop(views);
+    fixture.close().await;
+}
