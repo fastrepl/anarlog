@@ -187,8 +187,8 @@ export function ConnectFlow({
       detectClosedAuthWindow: true,
     });
 
-    send({ type: "start", release: () => nango.clear() });
     void auth.then(finishWithSuccess).catch(finishWithAuthError);
+    return () => nango.clear();
   };
 
   const startConnectUI = (token: string) => {
@@ -213,26 +213,24 @@ export function ConnectFlow({
       },
     });
 
-    send({ type: "start", release: () => connect.close() });
     connect.setSessionToken(token);
+    return () => connect.close();
   };
 
   const handleConnect = () => {
-    if (flow.status === "connecting") return;
     if (sessionLoading || !connectSessionToken) return;
+
+    let release = () => {};
+    if (!send({ type: "start", release: () => release() })) return;
 
     track("integration_connection_started", {
       integration: search.integration_id,
       mode: effectiveMode,
       flow: search.flow,
     });
-
-    if (skipConnectUI) {
-      startHeadlessAuth(connectSessionToken);
-      return;
-    }
-
-    startConnectUI(connectSessionToken);
+    release = skipConnectUI
+      ? startHeadlessAuth(connectSessionToken)
+      : startConnectUI(connectSessionToken);
   };
 
   const isConnecting = flow.status === "connecting";
