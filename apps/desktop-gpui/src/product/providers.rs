@@ -2325,37 +2325,63 @@ impl ProviderView {
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
-        let reply = self.services.runtime.service(move |_| async move {
-            let known_key = !remove
-                && (!secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider));
-            let has_keyring_key =
-                if !remove && !known_key && needs_keyring_check(kind, provider, &base) {
-                    match secret_reader(kind, provider.to_owned()).await {
-                        Ok(Some(key)) => !key.trim().is_empty(),
-                        Ok(None) => false,
-                        Err(_) => true,
-                    }
-                } else {
-                    false
-                };
-            let has_api_key = known_key || has_keyring_key;
-            let statement =
-                snapshot.provider_statement(kind, provider, &base, has_api_key, wrote_secret)?;
-            if wrote_secret {
-                writer(kind, provider.to_owned(), secret).await?;
-            }
-            runtime
-                .submit(move |services| async move {
-                    services
-                        .executor
-                        .execute_transaction(vec![statement])
+        let reply = if inline {
+            self.services.runtime.service(move |_| async move {
+                let statement =
+                    snapshot.provider_statement(kind, provider, &base, !remove, true)?;
+                let apply = move || async move {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute_transaction(vec![statement])
+                                .await
+                                .map_err(failure)?;
+                            Ok(())
+                        })?
+                        .receive()
                         .await
-                        .map_err(failure)?;
-                    Ok(())
-                })?
-                .receive()
-                .await
-        });
+                };
+                store_inline_key(kind, provider, secret, remove, secret_reader, writer, apply).await
+            })
+        } else {
+            self.services.runtime.service(move |_| async move {
+                let known_key = !remove
+                    && (!secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider));
+                let has_keyring_key =
+                    if !remove && !known_key && needs_keyring_check(kind, provider, &base) {
+                        match secret_reader(kind, provider.to_owned()).await {
+                            Ok(Some(key)) => !key.trim().is_empty(),
+                            Ok(None) => false,
+                            Err(_) => true,
+                        }
+                    } else {
+                        false
+                    };
+                let has_api_key = known_key || has_keyring_key;
+                let statement = snapshot.provider_statement(
+                    kind,
+                    provider,
+                    &base,
+                    has_api_key,
+                    wrote_secret,
+                )?;
+                if wrote_secret {
+                    writer(kind, provider.to_owned(), secret).await?;
+                }
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute_transaction(vec![statement])
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })?
+                    .receive()
+                    .await
+            })
+        };
         self.finish(
             reply,
             Saved::Card {
@@ -2440,9 +2466,13 @@ impl ProviderView {
                         this.reload(ReloadRestore::None, cx);
                     }
                     Err(error) => {
-                        this.status = format!(
-                            "{error}. Draft retained; reload to resolve a concurrent change."
-                        );
+                        this.status = if matches!(part, Saved::Card { inline: true, .. }) {
+                            error.to_string()
+                        } else {
+                            format!(
+                                "{error}. Draft retained; reload to resolve a concurrent change."
+                            )
+                        };
                         if let Saved::Card {
                             provider,
                             wrote_secret: true,
@@ -4866,6 +4896,56 @@ fn stepped(index: Option<usize>, step: isize, len: usize) -> Option<usize> {
         None if step < 0 => last,
         None => 0,
     })
+}
+
+async fn store_inline_key<F, Fut>(
+    kind: ProviderKind,
+    provider: &'static str,
+    secret: String,
+    remove: bool,
+    reader: crate::meeting::config::SecretResolver,
+    writer: crate::meeting::subscription::SecretWriter,
+    apply: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    if remove {
+        apply().await.map_err(|_| {
+            failure("Settings couldn't be updated, so the API key was not removed. Press Remove key to try again.")
+        })?;
+        return writer(kind, provider.to_owned(), String::new())
+            .await
+            .map_err(|_| {
+                failure("Settings no longer use this API key, but it is still in the system keyring. Press Remove key to try again.")
+            });
+    }
+    let previous = reader(kind, provider.to_owned())
+        .await
+        .map_err(|_| failure("Couldn't read the system keyring. Nothing was changed."))?;
+    writer(kind, provider.to_owned(), secret.clone())
+        .await
+        .map_err(|_| {
+            failure("Couldn't save the API key to the system keyring. Nothing was changed.")
+        })?;
+    if apply().await.is_ok() {
+        return Ok(());
+    }
+    let current = reader(kind, provider.to_owned()).await.ok().flatten();
+    if current.as_deref() != Some(secret.as_str()) {
+        return Err(failure(
+            "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it.",
+        ));
+    }
+    match writer(kind, provider.to_owned(), previous.unwrap_or_default()).await {
+        Ok(()) => Err(failure(
+            "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again.",
+        )),
+        Err(_) => Err(failure(
+            "The new API key is in the system keyring, but settings did not update. Press Save to finish.",
+        )),
+    }
 }
 
 fn key_row(info: &ProviderInfo) -> bool {
@@ -7615,6 +7695,162 @@ mod tests {
             assert!(view.address_open);
             assert_eq!(view.base.read(cx).buffer.text, "http://127.0.0.1:8/v1");
         });
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[test]
+    fn inline_key_save_never_overwrites_a_newer_key_and_reports_a_failed_restore() {
+        type Store = Arc<std::sync::Mutex<Option<String>>>;
+        let keyring = |store: &Store, fail_after: Option<usize>| {
+            let reads = store.clone();
+            let writes = store.clone();
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let reader: crate::meeting::config::SecretResolver = Arc::new(move |_, _| {
+                let value = reads.lock().unwrap().clone();
+                Box::pin(async move { Ok(value) })
+            });
+            let writer: crate::meeting::subscription::SecretWriter =
+                Arc::new(move |_, _, value: String| {
+                    let writes = Some(count.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+                        .filter(|written| fail_after.is_none_or(|limit| *written < limit))
+                        .map(|_| writes.clone());
+                    Box::pin(async move {
+                        let store = writes.ok_or_else(|| failure("keyring unavailable"))?;
+                        *store.lock().unwrap() = (!value.is_empty()).then_some(value);
+                        Ok(())
+                    })
+                });
+            (reader, writer)
+        };
+        let run = |store: &Store, fail_after, apply: Box<dyn FnOnce() -> Result<()>>| {
+            let (reader, writer) = keyring(store, fail_after);
+            futures::executor::block_on(store_inline_key(
+                ProviderKind::Llm,
+                "openai",
+                "sk-new".into(),
+                false,
+                reader,
+                writer,
+                move || async move { apply() },
+            ))
+        };
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let newer = store.clone();
+        let error = run(
+            &store,
+            None,
+            Box::new(move || {
+                *newer.lock().unwrap() = Some("sk-newer".into());
+                Err(failure("stale"))
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-newer"));
+        assert!(error.contains("another API key was saved"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(None));
+        let error = run(&store, Some(1), Box::new(|| Err(failure("stale"))))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-new"));
+        assert!(error.contains("settings did not update"), "{error}");
+        assert!(!error.contains("sk-"), "{error}");
+    }
+
+    #[gpui::test]
+    fn inline_key_changes_keep_the_keyring_when_settings_are_stale(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:deepseek",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "deepseek".into(),
+            "sk-old-synthetic".into(),
+        ))
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-remove-deepseek");
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the key change settled", || {
+                view.read_with(cx, |view, _| {
+                    view.operation.is_none() && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+
+        let stale = |view: &mut ProviderView, key: &str| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                key.into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        };
+        view.update(cx, |view, _| stale(view, "ai_provider:llm:deepseek"));
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "deepseek").as_deref(),
+            Some("sk-old-synthetic")
+        );
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("was not removed"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_some());
+
+        view.update(cx, |view, _| {
+            view.snapshot
+                .as_mut()
+                .unwrap()
+                .values
+                .remove("ai_provider:llm:openai");
+        });
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:openai",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        click(cx, "provider-key-openai");
+        cx.simulate_input("sk-new-synthetic");
+        cx.simulate_keystrokes("enter");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "openai"), None);
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("was not saved"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.keys[&(ProviderKind::Llm, "openai")]
+                    .read(cx)
+                    .buffer
+                    .text,
+                "sk-new-synthetic"
+            );
+        });
+        assert!(cx.debug_bounds("provider-save-openai").is_some());
+
+        cx.simulate_keystrokes("enter");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "openai").as_deref(),
+            Some("sk-new-synthetic")
+        );
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "deepseek"), None);
         drop(view);
         fixture.shutdown();
     }
