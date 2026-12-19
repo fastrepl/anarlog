@@ -10,13 +10,14 @@ use crate::{
 };
 
 const ACCOUNTS_SQL: &str = "SELECT account, MIN(provider) AS provider,
-       COALESCE(MAX(identity), MIN(NULLIF(source, '')), MIN(provider)) AS label,
+       COALESCE(MAX(identity), MIN(NULLIF(source, '')), MIN(NULLIF(fallback, '')), MIN(provider))
+         AS label,
        (SELECT home_workspace_id FROM note_home_rules
         WHERE match_kind = 'calendar_account' AND match_value = account) AS home
      FROM (
        SELECT calendars.provider || ':' || CASE calendars.provider
            WHEN 'apple' THEN calendars.source ELSE calendars.connection_id END AS account,
-         calendars.provider, calendars.source,
+         calendars.provider, calendars.source, '' AS fallback,
          NULLIF(json_extract(owner.value_json, '$.account_identity'), '') AS identity
        FROM calendars
        LEFT JOIN app_settings AS owner
@@ -25,17 +26,35 @@ const ACCOUNTS_SQL: &str = "SELECT account, MIN(provider) AS provider,
        WHERE calendars.deleted_at IS NULL AND calendars.enabled = 1
          AND CASE calendars.provider WHEN 'apple' THEN calendars.source
            ELSE calendars.connection_id END <> ''
+       UNION ALL
+       SELECT rule.match_value, substr(rule.match_value, 1, instr(rule.match_value, ':') - 1),
+         CASE WHEN rule.match_value LIKE 'apple:%' THEN substr(rule.match_value, 7) ELSE '' END,
+         rule.match_value,
+         NULLIF(json_extract(owner.value_json, '$.account_identity'), '')
+       FROM note_home_rules AS rule
+       LEFT JOIN app_settings AS owner
+         ON owner.id = 'calendar_connection_owner:' || rule.match_value
+       WHERE rule.match_kind = 'calendar_account'
      )
      GROUP BY account ORDER BY label, account";
 
-const CALENDARS_SQL: &str = "SELECT id,
-       provider || ':' || CASE provider WHEN 'apple' THEN source ELSE connection_id END AS account,
-       COALESCE(NULLIF(name, ''), id) AS name,
-       (SELECT home_workspace_id FROM note_home_rules
-        WHERE match_kind = 'calendar' AND match_value = calendars.id) AS home
-     FROM calendars
-     WHERE deleted_at IS NULL AND enabled = 1
-       AND CASE provider WHEN 'apple' THEN source ELSE connection_id END <> ''
+const CALENDARS_SQL: &str = "SELECT id, account, name, home, active FROM (
+       SELECT id,
+         provider || ':' || CASE provider WHEN 'apple' THEN source ELSE connection_id END
+           AS account,
+         COALESCE(NULLIF(name, ''), id) AS name,
+         (SELECT home_workspace_id FROM note_home_rules
+          WHERE match_kind = 'calendar' AND match_value = calendars.id) AS home,
+         deleted_at IS NULL AND enabled = 1 AS active
+       FROM calendars
+       WHERE CASE provider WHEN 'apple' THEN source ELSE connection_id END <> ''
+       UNION ALL
+       SELECT match_value, '', match_value, home_workspace_id, 0
+       FROM note_home_rules
+       WHERE match_kind = 'calendar'
+         AND NOT EXISTS(SELECT 1 FROM calendars WHERE calendars.id = match_value)
+     )
+     WHERE active OR home IS NOT NULL
      ORDER BY name, id";
 
 const FOLDERS_SQL: &str = "SELECT path,
@@ -64,6 +83,7 @@ struct Calendar {
     account: Arc<str>,
     name: Arc<str>,
     home: Option<Home>,
+    active: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +183,7 @@ impl NoteHomesView {
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(failure)?;
-            let calendars: Vec<(String, String, String, Option<String>)> =
+            let calendars: Vec<(String, String, String, Option<String>, bool)> =
                 sqlx::query_as(CALENDARS_SQL)
                     .fetch_all(&mut *conn)
                     .await
@@ -194,11 +214,12 @@ impl NoteHomesView {
                     .collect(),
                 calendars: calendars
                     .into_iter()
-                    .map(|(id, account, name, rule)| Calendar {
+                    .map(|(id, account, name, rule, active)| Calendar {
                         id: id.into(),
                         account: account.into(),
                         name: name.into(),
                         home: rule.as_deref().and_then(home),
+                        active,
                     })
                     .collect(),
                 folders: folders
@@ -289,6 +310,28 @@ impl NoteHomesView {
             });
         }));
         cx.notify();
+    }
+
+    fn calendar_row(
+        &self,
+        calendar: &Calendar,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme(window);
+        controls::setting_row(
+            SharedString::from(calendar.name.to_string()),
+            (!calendar.active).then(|| i18n::t_shared("Disabled or removed calendar", cx)),
+            true,
+            self.picker(
+                Menu::Calendar(calendar.id.clone()),
+                calendar.home,
+                Some("Same as account"),
+                window,
+                cx,
+            ),
+            &colors,
+        )
     }
 
     fn home_label(home: Option<Home>, unset: &'static str, cx: &gpui::App) -> SharedString {
@@ -414,21 +457,7 @@ impl Render for NoteHomesView {
                     .calendars
                     .iter()
                     .filter(|calendar| calendar.account == account.key)
-                    .map(|calendar| {
-                        controls::setting_row(
-                            SharedString::from(calendar.name.to_string()),
-                            None,
-                            true,
-                            self.picker(
-                                Menu::Calendar(calendar.id.clone()),
-                                calendar.home,
-                                Some("Same as account"),
-                                window,
-                                cx,
-                            ),
-                            &colors,
-                        )
-                    })
+                    .map(|calendar| self.calendar_row(calendar, window, cx))
                     .collect::<Vec<_>>();
                 div()
                     .flex()
@@ -451,6 +480,19 @@ impl Render for NoteHomesView {
                         view.child(controls::nested(&colors).children(calendars))
                     })
             }))
+            .children(
+                settings
+                    .calendars
+                    .iter()
+                    .filter(|calendar| {
+                        !settings
+                            .accounts
+                            .iter()
+                            .any(|account| account.key == calendar.account)
+                    })
+                    .map(|calendar| self.calendar_row(calendar, window, cx))
+                    .collect::<Vec<_>>(),
+            )
             .when(!settings.folders.is_empty(), |view| {
                 let open = self.folders_open;
                 view.child(controls::disclosure_section(
@@ -558,6 +600,80 @@ mod tests {
                        "label": "ada@example.com", "home": null}),
                 json!({"account": "apple:iCloud", "provider": "apple",
                        "label": "iCloud", "home": "device-home"}),
+            ]
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn rules_stay_listed_after_their_calendar_is_disabled_or_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| -> Vec<Value> {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql(
+            "INSERT INTO calendars (id, provider, connection_id, source, name, enabled, deleted_at) VALUES
+               ('work', 'google', 'conn-1', '', 'Work', 1, NULL),
+               ('standups', 'google', 'conn-1', '', 'Standups', 0, NULL),
+               ('family', 'apple', 'apple', 'iCloud', 'Family', 1, '2026-12-01T00:00:00Z'),
+               ('quiet', 'google', 'conn-1', '', 'Quiet', 0, NULL)",
+        );
+        sql(
+            "INSERT INTO note_home_rules (id, match_kind, match_value, home_workspace_id) VALUES
+               ('a', 'calendar_account', 'apple:iCloud', 'device-home'),
+               ('b', 'calendar_account', 'outlook:conn-9', 'device-home'),
+               ('c', 'calendar', 'standups', 'device-home'),
+               ('d', 'calendar', 'family', 'device-home'),
+               ('e', 'calendar', 'gone', 'device-home')",
+        );
+
+        assert_eq!(
+            sql(ACCOUNTS_SQL)
+                .iter()
+                .map(|row| (
+                    row["account"].clone(),
+                    row["label"].clone(),
+                    row["home"].clone()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (json!("google:conn-1"), json!("google"), json!(null)),
+                (json!("apple:iCloud"), json!("iCloud"), json!("device-home")),
+                (
+                    json!("outlook:conn-9"),
+                    json!("outlook:conn-9"),
+                    json!("device-home")
+                ),
+            ]
+        );
+        assert_eq!(
+            sql(CALENDARS_SQL),
+            [
+                json!({"id": "family", "account": "apple:iCloud", "name": "Family",
+                       "home": "device-home", "active": 0}),
+                json!({"id": "standups", "account": "google:conn-1", "name": "Standups",
+                       "home": "device-home", "active": 0}),
+                json!({"id": "work", "account": "google:conn-1", "name": "Work",
+                       "home": null, "active": 1}),
+                json!({"id": "gone", "account": "", "name": "gone",
+                       "home": "device-home", "active": 0}),
             ]
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
