@@ -14,6 +14,7 @@ pub mod foundation;
 pub mod hooks;
 pub mod host;
 pub mod icons;
+pub mod litellm;
 pub mod live;
 pub mod model;
 pub mod persistence;

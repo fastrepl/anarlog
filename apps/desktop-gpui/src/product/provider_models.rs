@@ -88,11 +88,13 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
                 | "scaleway"
                 | "lmstudio"
                 | "unsloth"
+                | "litellm"
                 | "custom"
         ),
         ProviderKind::Stt => matches!(
             provider,
-            "deepgram"
+            "litellm"
+                | "deepgram"
                 | "soniox"
                 | "elevenlabs"
                 | "openai"
@@ -481,21 +483,16 @@ pub async fn fetch_models(
                 }
                 fetch_ollama_models_within(REQUEST_TIMEOUT, trimmed_base, &headers).await
             }
-            "custom" => {
-                let Some(url) =
-                    crate::meeting::provider::openai_compat_endpoint(base_url, "models")
-                else {
+            "custom" | "litellm" => {
+                let Some(body) = get_gateway_models(base_url, trimmed_key).await else {
                     return Vec::new();
                 };
-                let mut headers = Vec::new();
-                let auth = trimmed_key.map(|key| format!("Bearer {key}"));
-                if let Some(auth) = auth.as_deref() {
-                    headers.push(("authorization", auth));
-                }
-                let Some(body) = get_json(&url, &headers).await else {
-                    return Vec::new();
+                let filter = if provider == "litellm" {
+                    is_litellm_chat_item
+                } else {
+                    is_custom_chat_item
                 };
-                parse_openai_like_models(&body, Some(is_custom_chat_item))
+                parse_openai_like_models(&body, Some(filter))
             }
             _ => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
@@ -520,8 +517,25 @@ pub async fn fetch_models(
                 parse_openai_like_models(&body, filter)
             }
         },
+        ProviderKind::Stt if provider == "litellm" => {
+            let Some(body) = get_gateway_models(base_url, trimmed_key).await else {
+                return Vec::new();
+            };
+            parse_openai_like_models(&body, Some(is_litellm_transcription_item))
+        }
         ProviderKind::Stt => fetch_stt_models(provider, trimmed_base, trimmed_key).await,
     }
+}
+
+async fn get_gateway_models(base_url: &str, key: Option<&str>) -> Option<Value> {
+    let url = crate::meeting::provider::openai_compat_endpoint(base_url, "models")?;
+    let auth = key.map(|key| format!("Bearer {key}"));
+    let headers: Vec<(&'static str, &str)> = auth
+        .as_deref()
+        .map(|auth| ("authorization", auth))
+        .into_iter()
+        .collect();
+    get_json(&url, &headers).await
 }
 
 async fn fetch_stt_models(
@@ -1224,6 +1238,14 @@ fn is_custom_chat_item(_id: &str, item: &Value) -> bool {
         }
     }
     true
+}
+
+fn is_litellm_chat_item(id: &str, item: &Value) -> bool {
+    !id.contains('*') && matches!(item["mode"].as_str(), None | Some("chat" | "responses"))
+}
+
+fn is_litellm_transcription_item(id: &str, item: &Value) -> bool {
+    !id.contains('*') && item["mode"].as_str() == Some("audio_transcription")
 }
 
 fn is_together_chat_item(id: &str, item: &Value) -> bool {
@@ -2808,6 +2830,58 @@ mod tests {
         assert_eq!(
             ids,
             ["flux-general-multi", "flux-general-en", "nova-3-medical"]
+        );
+    }
+
+    #[tokio::test]
+    async fn litellm_lists_the_keys_chat_aliases_for_intelligence_and_transcription_aliases_for_voice()
+     {
+        let server = MockServer::start().await;
+        let models = serde_json::json!({
+            "data": [
+                { "id": "team-summary", "object": "model", "mode": "chat" },
+                { "id": "team-embed", "object": "model", "mode": "embedding" },
+                { "id": "team-transcribe", "object": "model", "mode": "audio_transcription" },
+                { "id": "openai/*", "object": "model", "mode": "chat" },
+                { "id": "legacy-alias", "object": "model" }
+            ]
+        });
+        Mock::given(method("GET"))
+            .and(path("/litellm/v1/models"))
+            .and(header("authorization", "Bearer sk-virtual-fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(models))
+            .mount(&server)
+            .await;
+        let base = format!("{}/litellm/v1", server.uri());
+        let ids = |entries: Vec<ModelEntry>| {
+            entries
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        };
+
+        let chat = fetch_models(
+            ProviderKind::Llm,
+            "litellm",
+            &base,
+            Some("sk-virtual-fixture"),
+            None,
+        )
+        .await;
+        assert_eq!(ids(chat), ["team-summary", "legacy-alias"]);
+        let voice = fetch_models(
+            ProviderKind::Stt,
+            "litellm",
+            &base,
+            Some("sk-virtual-fixture"),
+            None,
+        )
+        .await;
+        assert_eq!(ids(voice), ["team-transcribe"]);
+        assert!(
+            fetch_models(ProviderKind::Llm, "litellm", &base, None, None)
+                .await
+                .is_empty()
         );
     }
 }
