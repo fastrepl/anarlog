@@ -1,3 +1,4 @@
+pub mod chatgpt_plan;
 pub mod loopback;
 
 use std::{
@@ -77,6 +78,8 @@ pub struct Credential {
         skip_serializing_if = "Option::is_none"
     )]
     pub reauth_required: Option<String>,
+    #[serde(rename = "clientId", default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +106,7 @@ impl Credential {
             access: String::new(),
             expires: 0,
             reauth_required: Some(reason),
+            client_id: None,
             ..self
         }
     }
@@ -120,6 +124,7 @@ pub struct CodeConnectSession {
     pub verifier: String,
     pub state: String,
     pub expires_at_ms: u64,
+    pub plan: Option<chatgpt_plan::PlanRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +140,7 @@ pub struct DeviceConnectSession {
 pub struct ParsedAuthorization {
     pub code: String,
     pub state: Option<String>,
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +158,9 @@ pub struct OAuthEndpoints {
     pub copilot_session_token_url: String,
     pub grok_device_code_url: String,
     pub grok_token_url: String,
+    pub chatgpt_plan_token_url: String,
+    pub chatgpt_plan_discovery_url: String,
+    pub chatgpt_plan_issuer: String,
     pub strict_verification_hosts: bool,
 }
 
@@ -165,6 +174,9 @@ impl Default for OAuthEndpoints {
             copilot_session_token_url: COPILOT_SESSION_TOKEN_URL.into(),
             grok_device_code_url: GROK_DEVICE_CODE_URL.into(),
             grok_token_url: GROK_TOKEN_URL.into(),
+            chatgpt_plan_token_url: chatgpt_plan::TOKEN_URL.into(),
+            chatgpt_plan_discovery_url: chatgpt_plan::DISCOVERY_URL.into(),
+            chatgpt_plan_issuer: chatgpt_plan::ISSUER.into(),
             strict_verification_hosts: true,
         }
     }
@@ -306,6 +318,7 @@ pub fn start_claude_connect() -> CodeConnectSession {
         verifier: pkce.verifier,
         state,
         expires_at_ms: now_ms().saturating_add(15 * 60_000),
+        plan: None,
     }
 }
 
@@ -317,6 +330,7 @@ pub fn start_chatgpt_connect() -> CodeConnectSession {
         verifier: pkce.verifier,
         state,
         expires_at_ms: now_ms().saturating_add(15 * 60_000),
+        plan: None,
     }
 }
 
@@ -332,6 +346,7 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
     if let Ok(url) = url::Url::parse(trimmed) {
         let mut code = None;
         let mut state = None;
+        let mut client_id = None;
         for (key, value) in url.query_pairs() {
             let value = value.trim();
             if value.is_empty() {
@@ -340,11 +355,16 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
             match key.as_ref() {
                 "code" if code.is_none() => code = Some(value.to_owned()),
                 "state" if state.is_none() => state = Some(value.to_owned()),
+                "client_id" if client_id.is_none() => client_id = Some(value.to_owned()),
                 _ => {}
             }
         }
         if let Some(code) = code {
-            return Ok(ParsedAuthorization { code, state });
+            return Ok(ParsedAuthorization {
+                code,
+                state,
+                client_id,
+            });
         }
     }
 
@@ -357,12 +377,14 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
         return Ok(ParsedAuthorization {
             code: code.to_owned(),
             state: (!state.is_empty()).then(|| state.to_owned()),
+            client_id: None,
         });
     }
 
     Ok(ParsedAuthorization {
         code: trimmed.to_owned(),
         state: None,
+        client_id: None,
     })
 }
 
@@ -483,6 +505,11 @@ pub async fn complete_code_connect_with_endpoints(
     {
         return Err(failure("This sign-in expired. Try connecting again."));
     }
+    if session.plan.is_some() {
+        return Err(failure(
+            "This sign-in needs Anarlog's ChatGPT plan connection.",
+        ));
+    }
     let client = oauth_client()?;
     let request = match provider {
         "claude" => client
@@ -518,6 +545,22 @@ pub async fn complete_code_connect_with_endpoints(
     );
     let (status, body) = send_json_request(request, &fallback).await?;
     credential_from_token_response(&body, status, &fallback, None)
+}
+
+pub async fn complete_chatgpt_plan_connect(
+    services: &ProviderServices,
+    session: &CodeConnectSession,
+    raw_input: &str,
+    endpoints: &OAuthEndpoints,
+) -> Result<Credential> {
+    if now_ms() >= session.expires_at_ms {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    let parsed = parse_authorization_input(raw_input)?;
+    if parsed.state.as_deref() != Some(session.state.as_str()) {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    chatgpt_plan::complete(services, session, parsed, endpoints).await
 }
 
 pub async fn start_device_connect(provider: &str) -> Result<DeviceConnectSession> {
@@ -753,6 +796,7 @@ async fn exchange_copilot_session_token(
         expires,
         account_id: previous_account_id,
         reauth_required: None,
+        client_id: None,
     })
 }
 
@@ -1535,14 +1579,17 @@ async fn refresh_stored_credential(
                 "client_id": CLAUDE_CLIENT_ID,
                 "refresh_token": credential.refresh,
             })),
-        "chatgpt" => client
-            .post(&endpoints.chatgpt_token_url)
-            .header("Accept", "application/json")
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", CHATGPT_CLIENT_ID),
-                ("refresh_token", credential.refresh.as_str()),
-            ]),
+        "chatgpt" => match chatgpt_plan::refresh_request(&client, endpoints, &credential) {
+            Some(request) => request,
+            None => client
+                .post(&endpoints.chatgpt_token_url)
+                .header("Accept", "application/json")
+                .form(&[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", CHATGPT_CLIENT_ID),
+                    ("refresh_token", credential.refresh.as_str()),
+                ]),
+        },
         "grok" => client
             .post(&endpoints.grok_token_url)
             .header("Accept", "application/json")
@@ -1614,6 +1661,7 @@ async fn refresh_stored_credential(
             expires,
             account_id: credential.account_id,
             reauth_required: None,
+            client_id: None,
         }
     } else {
         credential_from_token_response(
@@ -1748,11 +1796,16 @@ fn credential_from_token_response(
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| access.to_owned());
     let expires_in = body["expires_in"].as_u64().unwrap_or(3600);
-    let account_id = string_field(body, "id_token")
-        .and_then(parse_chatgpt_account_id)
-        .or_else(|| parse_chatgpt_account_id(access))
-        .or_else(|| string_field(body, "account_id").map(str::to_owned))
-        .or_else(|| previous.and_then(|prev| prev.account_id.clone()));
+    let client_id = previous.and_then(|prev| prev.client_id.clone());
+    let account_id = if client_id.is_some() {
+        previous.and_then(|prev| prev.account_id.clone())
+    } else {
+        string_field(body, "id_token")
+            .and_then(parse_chatgpt_account_id)
+            .or_else(|| parse_chatgpt_account_id(access))
+            .or_else(|| string_field(body, "account_id").map(str::to_owned))
+            .or_else(|| previous.and_then(|prev| prev.account_id.clone()))
+    };
     Ok(Credential {
         kind: "oauth".into(),
         refresh,
@@ -1760,6 +1813,7 @@ fn credential_from_token_response(
         expires: now_ms().saturating_add(expires_in.saturating_mul(1000)),
         account_id,
         reauth_required: None,
+        client_id,
     })
 }
 
@@ -1948,6 +2002,9 @@ mod tests {
             copilot_session_token_url: format!("{base}/copilot_internal/v2/token"),
             grok_device_code_url: format!("{base}/oauth2/device/code"),
             grok_token_url: format!("{base}/oauth2/token"),
+            chatgpt_plan_token_url: format!("{base}/api/accounts/oauth/token"),
+            chatgpt_plan_discovery_url: format!("{base}/.well-known/openid-configuration"),
+            chatgpt_plan_issuer: base.clone(),
             strict_verification_hosts: false,
         }
     }
@@ -1962,6 +2019,7 @@ mod tests {
             expires,
             account_id: None,
             reauth_required: reauth.map(str::to_owned),
+            client_id: None,
         };
         let skew_edge = now + REFRESH_SKEW_MS;
         for (case, expected) in [
@@ -2049,6 +2107,7 @@ mod tests {
             ParsedAuthorization {
                 code: "abc123".into(),
                 state: Some("xyz".into()),
+                client_id: None,
             }
         );
         assert_eq!(
@@ -2057,6 +2116,7 @@ mod tests {
             ParsedAuthorization {
                 code: "codex-1".into(),
                 state: Some("s1".into()),
+                client_id: None,
             }
         );
         assert!(parse_authorization_input("  ").is_err());
@@ -2089,6 +2149,7 @@ mod tests {
             verifier: "claude-verifier".into(),
             state: "expected-claude-state".into(),
             expires_at_ms: now_ms() + 60_000,
+            plan: None,
         };
         assert!(
             complete_code_connect_with_endpoints(
@@ -2158,6 +2219,7 @@ mod tests {
             verifier: "chatgpt-verifier".into(),
             state: "cgpt-state".into(),
             expires_at_ms: now_ms() + 60_000,
+            plan: None,
         };
         let chatgpt_cred = complete_code_connect_with_endpoints(
             "chatgpt",
@@ -2342,6 +2404,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -2436,6 +2499,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets.lock().unwrap().insert(
@@ -2478,6 +2542,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -2556,6 +2621,7 @@ mod tests {
             expires: now_ms() + 60_000,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2665,6 +2731,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_old".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2832,6 +2899,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_new".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2974,6 +3042,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let current_cred = serialize(&Credential {
@@ -2983,6 +3052,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_current".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let expired_cred = serialize(&Credential {
@@ -2992,6 +3062,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -3204,6 +3275,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_corrupt".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         (services.secret_write)(ProviderKind::Llm, "chatgpt".into(), large_prior)
@@ -3232,6 +3304,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_recovered".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         commit_subscription_credential(
@@ -3335,6 +3408,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_a".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let account_b = serialize(&Credential {
@@ -3344,6 +3418,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_b".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -3551,6 +3626,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_live".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let legacy_doc = json!({
@@ -3808,6 +3884,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets.lock().unwrap().insert(
@@ -3939,6 +4016,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let replacement_cred = serialize(&Credential {
@@ -3948,6 +4026,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_new".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let legacy_doc = json!({
@@ -4215,6 +4294,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -4315,6 +4395,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap()
     }
@@ -4522,6 +4603,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -4605,5 +4687,238 @@ mod tests {
             assert!(!sent.contains("private_code_123"), "{sent}");
             assert!(!sent.contains("private message"), "{sent}");
         }
+    }
+
+    struct PlanFixture {
+        server: MockServer,
+        endpoints: OAuthEndpoints,
+        runtime: desktop_runtime::RuntimeHandle,
+        secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>>,
+        services: ProviderServices,
+        _directory: tempfile::TempDir,
+    }
+
+    impl PlanFixture {
+        async fn new() -> Self {
+            let server = MockServer::start().await;
+            let endpoints = mock_endpoints(&server);
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: directory.path().join("library.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let secrets = Arc::new(Mutex::new(HashMap::new()));
+            let services = memory_services(&runtime, &secrets);
+            let fixture = Self {
+                server,
+                endpoints,
+                runtime,
+                secrets,
+                services,
+                _directory: directory,
+            };
+            chatgpt_plan::test_support::mount_openid(&fixture.server).await;
+            fixture
+        }
+
+        fn id_token(&self, claims: Value) -> String {
+            chatgpt_plan::test_support::id_token(claims)
+        }
+
+        fn claims(&self, nonce: &str) -> Value {
+            json!({
+                "iss": self.server.uri(),
+                "aud": "oaiapp_test",
+                "exp": now_ms() / 1000 + 600,
+                "sub": "user-sub",
+                "email": "person@example.com",
+                "nonce": nonce,
+            })
+        }
+
+        async fn mount_token(&self, id_token: &str, scope: &str) {
+            self.server.reset().await;
+            chatgpt_plan::test_support::mount_openid(&self.server).await;
+            Mock::given(method("POST"))
+                .and(path("/api/accounts/oauth/token"))
+                .and(body_string_contains("grant_type=authorization_code"))
+                .and(body_string_contains("client_id=oaiapp_test"))
+                .and(body_string_contains(
+                    "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "plan-access",
+                    "refresh_token": "plan-refresh",
+                    "id_token": id_token,
+                    "scope": scope,
+                    "expires_in": 3600
+                })))
+                .mount(&self.server)
+                .await;
+        }
+
+        async fn connect(&self, session: &CodeConnectSession) -> Result<Credential> {
+            let port = session
+                .plan
+                .as_ref()
+                .unwrap()
+                .redirect_uri
+                .split(':')
+                .nth(2)
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap()
+                .to_owned();
+            let callback = format!(
+                "http://127.0.0.1:{port}/auth/callback?code=plan-code&state={}&client_id=oaiapp_test",
+                session.state
+            );
+            complete_chatgpt_plan_connect(&self.services, session, &callback, &self.endpoints).await
+        }
+
+        fn registration(&self) -> chatgpt_plan::Registration {
+            serde_json::from_str(
+                self.secrets
+                    .lock()
+                    .unwrap()
+                    .get(&(ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()))
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_sign_in_keeps_issued_client_and_rejects_unverified_results() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        assert!(registration.host_id.starts_with("urn:uuid:"));
+        let session = chatgpt_plan::start(&registration, 4321);
+        assert!(session.url.contains("client_id=dynamic_agent_client"));
+        assert!(session.url.contains("agent_name_hint=Anarlog"));
+        assert!(session.url.contains("chatgpt.tokens.use.direct"));
+        let nonce = session.plan.as_ref().unwrap().nonce.clone();
+
+        let mut tampered = fixture.id_token(fixture.claims(&nonce));
+        tampered.replace_range(tampered.len() - 4.., "AAAA");
+        let wrong_nonce = fixture.id_token(fixture.claims("other-nonce"));
+        let full = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+        for (id_token, scope) in [
+            (tampered.as_str(), full),
+            (wrong_nonce.as_str(), full),
+            (
+                &fixture.id_token(fixture.claims(&nonce)) as &str,
+                "openid profile email offline_access",
+            ),
+        ] {
+            fixture.mount_token(id_token, scope).await;
+            assert!(fixture.connect(&session).await.is_err());
+        }
+
+        fixture
+            .mount_token(&fixture.id_token(fixture.claims(&nonce)), full)
+            .await;
+        let credential = fixture.connect(&session).await.unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(credential.account_id.as_deref(), Some("user-sub"));
+        assert!(chatgpt_plan::is_plan_credential(&credential));
+        let saved = fixture.registration();
+        assert_eq!(saved.host_id, registration.host_id);
+        assert_eq!(saved.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(saved.email.as_deref(), Some("person@example.com"));
+
+        let returning = chatgpt_plan::start(&saved, 5432);
+        assert!(returning.url.contains("client_id=oaiapp_test"));
+        assert!(returning.url.contains("id_token_hint="));
+        assert!(!returning.url.contains("agent_name_hint"));
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_refresh_and_sign_out_use_the_issued_client() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::Registration {
+            host_id: "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+            client_id: Some("oaiapp_test".into()),
+            subject: Some("user-sub".into()),
+            email: Some("person@example.com".into()),
+            id_token: Some("old-id-token".into()),
+        };
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()),
+            serde_json::to_string(&registration).unwrap(),
+        );
+        let expired = Credential {
+            kind: "oauth".into(),
+            refresh: "plan-refresh-1".into(),
+            access: "plan-access-1".into(),
+            expires: 1,
+            account_id: Some("user-sub".into()),
+            reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
+        };
+        Mock::given(method("POST"))
+            .and(path("/api/accounts/oauth/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .and(body_string_contains("client_id=oaiapp_test"))
+            .and(body_string_contains("refresh_token=plan-refresh-1"))
+            .and(body_string_contains(
+                "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "plan-access-2",
+                "refresh_token": "plan-refresh-2",
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&fixture.server)
+            .await;
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "chatgpt".into()),
+            serialize(&expired).unwrap(),
+        );
+        let resolved = resolve_with_endpoints(
+            &fixture.services,
+            "chatgpt",
+            serialize(&expired).unwrap(),
+            &fixture.endpoints,
+        )
+        .await
+        .unwrap();
+        let refreshed = parse(&resolved).unwrap();
+        assert_eq!(refreshed.access, "plan-access-2");
+        assert_eq!(refreshed.refresh, "plan-refresh-2");
+        assert_eq!(refreshed.client_id.as_deref(), Some("oaiapp_test"));
+
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_string_contains("token=plan-refresh-2"))
+            .and(body_string_contains("token_type_hint=refresh_token"))
+            .and(body_string_contains("client_id=oaiapp_test"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        assert!(
+            chatgpt_plan::sign_out(&fixture.services, Some(&refreshed), &fixture.endpoints)
+                .await
+                .unwrap()
+        );
+        let kept = fixture.registration();
+        assert_eq!(kept.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(kept.host_id, registration.host_id);
+        assert_eq!(kept.id_token, None);
+
+        fixture.runtime.shutdown().await.unwrap();
     }
 }

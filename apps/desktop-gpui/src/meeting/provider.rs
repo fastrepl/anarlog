@@ -184,7 +184,13 @@ impl ProviderAdapter for HttpProvider {
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>> {
         let protocol = self.protocol;
         let subscription = super::subscription::parse(&self.connection.api_key);
-        let base = if self.connection.provider == "chatgpt" && subscription.is_some() {
+        let plan = self.connection.provider == "chatgpt"
+            && subscription
+                .as_ref()
+                .is_some_and(super::subscription::chatgpt_plan::is_plan_credential);
+        let base = if plan {
+            super::subscription::chatgpt_plan::inference_base(&self.connection.base_url)
+        } else if self.connection.provider == "chatgpt" && subscription.is_some() {
             super::subscription::chatgpt_codex_url(
                 self.connection.base_url.trim().trim_end_matches('/'),
             )
@@ -246,7 +252,7 @@ impl ProviderAdapter for HttpProvider {
                 }),
             ),
         };
-        if request.tools_allowed {
+        if request.tools_allowed && !plan {
             body["tools"] = match protocol {
                 Protocol::OpenAi => json!(tools.iter().map(|tool| json!({"type": "function", "function": tool})).collect::<Vec<_>>()),
                 Protocol::Responses => json!(tools.iter().map(|tool| json!({"type":"function", "name":tool["name"], "description":tool["description"], "parameters":tool["parameters"], "strict":false})).collect::<Vec<_>>()),
@@ -296,6 +302,7 @@ impl ProviderAdapter for HttpProvider {
             }
         }
         if self.connection.provider == "chatgpt"
+            && !plan
             && let Some(subscription) = subscription.as_ref()
         {
             builder = builder
@@ -369,6 +376,7 @@ impl ProviderAdapter for HttpProvider {
                         result.map_err(|_| failure("Provider connection timed out."))?,
                 };
                 let delay = match &result {
+                    Ok(response) if plan && response.status().as_u16() == 429 => None,
                     Ok(response) => retry_delay(response.status(), response.headers(), retries),
                     Err(error) if retryable_send_error(error) => Some(backoff(retries)),
                     Err(_) => None,
@@ -386,6 +394,12 @@ impl ProviderAdapter for HttpProvider {
             };
             if !response.status().is_success() {
                 let code = response.status().as_u16();
+                if plan {
+                    let body = response.json::<Value>().await.unwrap_or_default();
+                    return Err(super::subscription::chatgpt_plan::request_error(
+                        code, &body,
+                    ));
+                }
                 if matches!(code, 401 | 403)
                     && let Some(provider) = subscription_provider.as_deref()
                 {
@@ -1309,6 +1323,108 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_requests_use_the_public_responses_api_without_codex_headers() {
+        use wiremock::matchers::{body_partial_json, header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let plan = super::super::subscription::serialize(&super::super::subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "plan-refresh".into(),
+            access: "plan-access".into(),
+            expires: u64::MAX,
+            account_id: Some("user-sub".into()),
+            reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
+        })
+        .unwrap();
+        let provider = |server: &MockServer| {
+            HttpProvider::new(Connection {
+                provider: "chatgpt".into(),
+                model: "gpt-test".into(),
+                base_url: format!("{}/v1", server.uri()),
+                api_key: plan.clone(),
+                self_human_id: None,
+            })
+            .unwrap()
+        };
+        let request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![
+                Message {
+                    id: "m0".into(),
+                    role: Role::System,
+                    parts: vec![Part::Text {
+                        text: "Be brief.".into(),
+                    }],
+                },
+                Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                },
+            ],
+            tools_allowed: true,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .and(header("authorization", "Bearer plan-access"))
+            .and(body_partial_json(json!({
+                "model": "gpt-test", "store": false, "stream": true, "instructions": "Be brief.",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n",
+                        "data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut stream = provider(&server).stream(request()).await.unwrap();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
+        let sent = &server.received_requests().await.unwrap()[0];
+        for name in [
+            "originator",
+            "chatgpt-account-id",
+            "openai-beta",
+            "session_id",
+        ] {
+            assert!(!sent.headers.contains_key(name), "{name}");
+        }
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert!(body.get("tools").is_none());
+
+        let limited = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(ResponseTemplate::new(429).set_body_json(json!({
+                "error": {"code": "subscription_sharing_usage_limit_exceeded"}
+            })))
+            .mount(&limited)
+            .await;
+        let error = provider(&limited)
+            .stream(request())
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("chatgpt.com/settings/usage"), "{error}");
+        assert_eq!(limited.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

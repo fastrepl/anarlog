@@ -90,6 +90,7 @@ ractor = "0.15.10"
 regex = "1.12"
 reqwest = "0.13"
 rodio = { version = "0.22", features = ["tracing"] }
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 sentry = "=0.42.0"
 serde = "1"
 serde_json = "1"
@@ -189,6 +190,7 @@ regex = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream", "form"] }
 rfd = { version = "=0.16.0", default-features = false, features = ["common-controls-v6", "xdg-portal", "wayland", "async-std"] }
 rodio = { workspace = true }
+rsa = { workspace = true }
 same-file = "1"
 sentry = { workspace = true, features = ["tracing"] }
 serde = { workspace = true, features = ["derive", "rc"] }
