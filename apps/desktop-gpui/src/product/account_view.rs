@@ -490,11 +490,14 @@ impl ProductPane {
             .as_ref()
             .map(|user| (user.id.clone(), user.email.clone()))
             .or_else(|| self.scope.account_id.clone().map(|id| (id, None)));
-        if self
-            .profile
-            .as_ref()
-            .is_none_or(|(current, _, _)| *current != user)
+        let key = user.as_ref().map(|(id, _)| id.clone());
+        if let Some((current, card, _)) = &self.profile
+            && *current == key
         {
+            if let Some((_, Some(email))) = &user {
+                card.update(cx, |card, _| card.set_account_email(email));
+            }
+        } else {
             if let Some((_, card, _)) = &self.profile {
                 card.update(cx, |card, cx| card.flush(cx));
             }
@@ -504,7 +507,7 @@ impl ProductPane {
             let open = cx.subscribe(&card, |_, _, event: &super::profile::OpenOwnContact, cx| {
                 cx.emit(super::OpenContact(event.0.clone()))
             });
-            self.profile = Some((user, card, [observer, open]));
+            self.profile = Some((key, card, [observer, open]));
         }
         self.profile.as_ref().map(|(_, card, _)| card.clone())
     }

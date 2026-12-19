@@ -116,7 +116,7 @@ impl ProfileCard {
                     }
                 };
                 let human = execute(
-                    "SELECT name, email, CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.avatarDataUrl') END AS avatar FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    "SELECT name, email, CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.avatarDataUrl') END AS avatar, deleted_at IS NULL AS live FROM humans WHERE id = ?",
                     vec![json!(id)],
                 )
                 .await
@@ -147,7 +147,7 @@ impl ProfileCard {
                     this.photo = Some(text("avatar"))
                         .filter(|avatar| !avatar.is_empty())
                         .map(SharedString::from);
-                    this.exists = human.is_some();
+                    this.exists = human.as_ref().is_some_and(|row| row["live"] == 1);
                     this.human_id = Some(id.into());
                     this.load = Load::Ready;
                     this.loading = false;
@@ -169,6 +169,12 @@ impl ProfileCard {
             .find(|value| !value.is_empty())
             .unwrap_or_default()
             .to_owned()
+    }
+
+    pub fn set_account_email(&mut self, email: &str) {
+        if !self.exists && self.email.is_empty() {
+            self.email = email.to_owned();
+        }
     }
 
     pub fn photo(&self) -> Option<&SharedString> {
@@ -310,7 +316,7 @@ pub fn avatar(label: &str, photo: Option<&SharedString>, size: f32, colors: &The
         ))
 }
 
-pub type ProfileKey = Option<(Arc<str>, Option<Arc<str>>)>;
+pub type ProfileKey = Option<Arc<str>>;
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -580,8 +586,9 @@ mod tests {
         });
         let restored = super::tests::rows(
             &runtime,
-            "SELECT memo, job_title, deleted_at FROM humans WHERE id = 'me'",
+            "SELECT name, memo, job_title, deleted_at FROM humans WHERE id = 'me'",
         );
+        assert_eq!(restored[0]["name"], "Ada");
         assert_eq!(restored[0]["memo"], "Met again in Berlin");
         assert_eq!(restored[0]["job_title"], "Engineer");
         assert_eq!(restored[0]["deleted_at"], Value::Null);
