@@ -328,12 +328,11 @@ pub fn capture_operational_error_with_status_and_code(
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
-    if !telemetry_enabled() {
-        return;
-    }
     let event = event.into();
     #[cfg(test)]
-    TRACKED.with(|tracked| tracked.borrow_mut().push(event.clone()));
+    if telemetry_enabled() {
+        TRACKED.with(|tracked| tracked.borrow_mut().push(event.clone()));
+    }
     analytics::track(event, props);
 }
 
