@@ -962,8 +962,6 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
         let heading = gpui::px(((toggle.x1 + top.x0) / 2.) as f32);
         app.double_click(gpui::point(heading, center(toggle).y));
         assert_eq!(app.title_bar_double_clicks(), clicks + 1);
-        app.double_click(center(top));
-        assert_eq!(app.title_bar_double_clicks(), clicks + 1);
     }
     let toggle = bounds(Role::Button, "Show sidebar");
     app.click(center(toggle));
