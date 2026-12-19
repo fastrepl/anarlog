@@ -266,6 +266,7 @@ struct Snapshot {
     legacy: Value,
     managed: std::collections::BTreeSet<String>,
     intelligence_off: bool,
+    keyed: std::collections::BTreeSet<String>,
 }
 
 fn failure(message: impl ToString) -> ServiceError {
@@ -365,6 +366,33 @@ impl Snapshot {
         self.provider_api_key(kind, provider).is_some()
     }
 
+    async fn keyed_providers(
+        &self,
+        secret_reader: &crate::meeting::config::SecretResolver,
+    ) -> std::collections::BTreeSet<String> {
+        let mut keyed = std::collections::BTreeSet::new();
+        for kind in [ProviderKind::Stt, ProviderKind::Llm] {
+            for info in catalog(kind) {
+                if info.built_in
+                    || info.subscription
+                    || !info.shows_api_key()
+                    || self.provider_config_value(kind, info.id).is_none()
+                {
+                    continue;
+                }
+                let has_key = self.has_stored_api_key(kind, info.id)
+                    || matches!(
+                        secret_reader(kind, info.id.to_owned()).await,
+                        Ok(Some(key)) if !key.trim().is_empty()
+                    );
+                if has_key {
+                    keyed.insert(format!("ai_provider:{}:{}", kind.key(), info.id));
+                }
+            }
+        }
+        keyed
+    }
+
     fn statements(
         &self,
         kind: ProviderKind,
@@ -372,6 +400,18 @@ impl Snapshot {
         model: &str,
         base: &str,
         has_api_key: bool,
+    ) -> Result<Vec<TransactionStatement>> {
+        self.statements_with_effort(kind, provider, model, base, has_api_key, "default")
+    }
+
+    fn statements_with_effort(
+        &self,
+        kind: ProviderKind,
+        provider: &str,
+        model: &str,
+        base: &str,
+        has_api_key: bool,
+        effort: &str,
     ) -> Result<Vec<TransactionStatement>> {
         if provider.is_empty()
             || provider.len() > 128
@@ -401,7 +441,7 @@ impl Snapshot {
             values.push((key, config));
         }
         if kind == ProviderKind::Llm {
-            values.push(("current_llm_reasoning_effort".into(), json!("default")));
+            values.push(("current_llm_reasoning_effort".into(), json!(effort)));
         }
         Ok(values
             .into_iter()
@@ -545,10 +585,6 @@ fn catalog(kind: ProviderKind) -> &'static [ProviderInfo] {
     }
 }
 
-fn folded(kind: ProviderKind, id: &str) -> bool {
-    kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
-}
-
 fn missing_field(
     kind: ProviderKind,
     provider: &str,
@@ -582,6 +618,7 @@ enum Saved {
     Card {
         provider: &'static str,
         wrote_secret: bool,
+        inline: bool,
     },
     Effort,
 }
@@ -688,11 +725,21 @@ pub struct ProviderView {
     saved_from_catalog: std::collections::HashMap<(ProviderKind, String), bool>,
     queued: bool,
     model: Entity<TextInput>,
+    picker_search: Entity<TextInput>,
     search: Entity<TextInput>,
-    menu: bool,
+    picker_scroll: gpui::ScrollHandle,
+    picker_group: Option<&'static str>,
+    picker_pinned: bool,
+    picker_follow: bool,
+    picker_highlight: Option<(&'static str, String)>,
+    effort_highlight: Option<&'static str>,
+    effort_for: Option<(&'static str, String)>,
+    pending_effort: Option<&'static str>,
     model_menu: bool,
     manual_model: bool,
-    effort_menu: bool,
+    keys: std::collections::HashMap<(ProviderKind, &'static str), Entity<TextInput>>,
+    submitted_keys: std::collections::HashMap<(ProviderKind, &'static str), String>,
+    address_open: bool,
     expanded: Option<&'static str>,
     adding: Option<&'static str>,
     base: Entity<TextInput>,
@@ -755,14 +802,15 @@ impl ProviderView {
             self.kind = kind;
             self.expanded = None;
             self.adding = None;
+            self.search
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
         }
-        self.menu = false;
         self.model_menu = false;
+        self.effort_for = None;
         self.manual_model = false;
-        self.effort_menu = false;
         self.refresh_on_device(cx);
         self.refresh_model_catalog(cx);
         if kind == ProviderKind::Llm {
@@ -805,13 +853,37 @@ impl ProviderView {
                 .inline()
                 .label(crate::i18n::t("Model", cx))
         });
-        let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search providers...", cx), cx).inline());
+        let picker_search =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Search models", cx), cx).inline());
+        let search = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Search providers...", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Search providers...", cx))
+        });
+        let mut keys = std::collections::HashMap::new();
+        for kind in [ProviderKind::Stt, ProviderKind::Llm] {
+            for info in catalog(kind).iter().filter(|info| inline_key(info)) {
+                let placeholder = key_placeholder(info.id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| crate::i18n::t("API key", cx).to_owned());
+                let label = format!("{} {}", info.name, crate::i18n::t("API key", cx));
+                let input = cx.new(|cx| {
+                    TextInput::new(placeholder, cx)
+                        .inline()
+                        .secret()
+                        .label(label)
+                });
+                keys.insert((kind, info.id), input);
+            }
+        }
         let base = cx.new(|cx| {
-            TextInput::new(crate::i18n::t("Base URL", cx), cx).label(crate::i18n::t("Base URL", cx))
+            TextInput::new(crate::i18n::t("Base URL", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Base URL", cx))
         });
         let secret = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Enter your API key", cx), cx)
+                .inline()
                 .secret()
                 .label(crate::i18n::t("API Key", cx))
         });
@@ -845,7 +917,30 @@ impl ProviderView {
                 InputEvent::Rejected => {}
             }));
         }
+        subscriptions.push(
+            cx.subscribe(
+                &picker_search,
+                |this, input, event: &InputEvent, cx| match event {
+                    InputEvent::Submitted => this.submit_picker(cx),
+                    InputEvent::Changed | InputEvent::Rejected => {
+                        this.effort_for = None;
+                        this.picker_group = None;
+                        this.picker_highlight = None;
+                        this.picker_follow = false;
+                        this.picker_pinned &= input.read(cx).buffer.text.is_empty();
+                        cx.notify();
+                    }
+                },
+            ),
+        );
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
+        for (&(kind, provider), input) in &keys {
+            subscriptions.push(cx.subscribe(input, move |this, _, event, cx| match event {
+                InputEvent::Changed => cx.notify(),
+                InputEvent::Submitted if this.kind == kind => this.save_key(provider, cx),
+                InputEvent::Submitted | InputEvent::Rejected => {}
+            }));
+        }
         subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let model_ph = crate::i18n::t("Select a model", cx);
             let model_label = crate::i18n::t("Model", cx);
@@ -853,9 +948,14 @@ impl ProviderView {
                 input.set_placeholder(model_ph);
                 input.set_label(model_label);
             });
-            let search_ph = crate::i18n::t("Search providers...", cx);
-            this.search
+            let search_ph = crate::i18n::t("Search models", cx);
+            this.picker_search
                 .update(cx, |input, _| input.set_placeholder(search_ph));
+            let providers_ph = crate::i18n::t("Search providers...", cx);
+            this.search.update(cx, |input, _| {
+                input.set_placeholder(providers_ph);
+                input.set_label(providers_ph);
+            });
             let base_ph = crate::i18n::t("Base URL", cx);
             this.base.update(cx, |input, _| {
                 input.set_placeholder(base_ph);
@@ -881,12 +981,23 @@ impl ProviderView {
             saved_from_catalog: std::collections::HashMap::new(),
             queued: false,
             model,
+            picker_search,
             search,
-            menu: false,
+            picker_scroll: gpui::ScrollHandle::new(),
+            picker_group: None,
+            picker_pinned: false,
+            picker_follow: false,
+            picker_highlight: None,
+            effort_highlight: None,
+            effort_for: None,
+            pending_effort: None,
             model_menu: false,
             manual_model: false,
-            effort_menu: false,
+            keys,
+            submitted_keys: Default::default(),
+            address_open: false,
             expanded: None,
+
             adding: None,
             base,
             secret,
@@ -999,6 +1110,7 @@ impl ProviderView {
     pub fn has_unsaved_besides_adding(&self, cx: &gpui::App) -> bool {
         self.dirty_choice
             || (self.adding.is_none() && self.has_unsaved_card_typing(cx))
+            || self.typed_key(cx)
             || self.queued
             || self.operation == Some(Operation::Saving)
             || self.has_pending_subscription_save()
@@ -1111,10 +1223,16 @@ impl ProviderView {
                         legacy,
                         managed,
                         intelligence_off,
+                        keyed: Default::default(),
                     })
                 })?
                 .receive()
                 .await?;
+            let snapshot = Snapshot {
+                keyed: snapshot.keyed_providers(&secret_reader).await,
+                ..snapshot
+            };
+
             let active_llm = snapshot.choice("current_llm_provider");
             let mut sub_states = std::collections::HashMap::new();
             for provider_id in SUBSCRIPTION_PROVIDERS {
@@ -1314,14 +1432,6 @@ impl ProviderView {
                     .map(|info| info.base_url.to_owned())
             })
             .unwrap_or_default()
-    }
-
-    fn configured(&self, provider: &str) -> bool {
-        self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .values
-                .contains_key(&format!("ai_provider:{}:{provider}", self.kind.key()))
-        })
     }
 
     fn restore(&mut self, cx: &mut Context<Self>) {
@@ -1587,7 +1697,6 @@ impl ProviderView {
     }
 
     fn pick_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        self.menu = false;
         let current = self.current("provider");
         if provider == current && self.operation.is_none() {
             self.replace_pending_pick(cx);
@@ -2116,6 +2225,7 @@ impl ProviderView {
             self.saved_from_catalog
                 .insert((self.kind, provider.clone()), false);
         }
+        let effort = self.pending_effort.take().unwrap_or("default");
         let base = self.stored_base(&provider);
         let kind = self.kind;
         let secret_reader = self.services.secret.clone();
@@ -2133,7 +2243,15 @@ impl ProviderView {
                 false
             };
             let has_api_key = stored_row_key || has_keyring_key;
-            let statements = snapshot.statements(kind, &provider, &model, &base, has_api_key)?;
+            let statements = snapshot.statements_with_effort(
+                kind,
+                &provider,
+                &model,
+                &base,
+                has_api_key,
+                effort,
+            )?;
+
             runtime
                 .submit(move |services| async move {
                     services
@@ -2161,7 +2279,7 @@ impl ProviderView {
     }
 
     fn save_provider(&mut self, cx: &mut Context<Self>) {
-        let (Some(snapshot), Some(provider)) = (self.snapshot.clone(), self.expanded) else {
+        let Some(provider) = self.expanded.filter(|_| self.snapshot.is_some()) else {
             return;
         };
         if self.busy(cx) {
@@ -2176,53 +2294,106 @@ impl ProviderView {
             cx.notify();
             return;
         }
+        self.store_provider(provider, base, secret, false, false, cx);
+    }
+
+    fn store_provider(
+        &mut self,
+        provider: &'static str,
+        base: String,
+        secret: String,
+        remove: bool,
+        inline: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            return;
+        };
+        if self.busy(cx) {
+            return;
+        }
         if !secret.is_ascii() || secret.contains(['\r', '\n']) || secret.len() > 8192 {
             self.status = "Enter an ASCII API key.".into();
             cx.notify();
             return;
         }
-        let wrote_secret = !secret.is_empty();
+        let wrote_secret = remove || !secret.is_empty();
         let kind = self.kind;
+        if inline && !remove {
+            self.submitted_keys.insert((kind, provider), secret.clone());
+        }
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
-        let reply = self.services.runtime.service(move |_| async move {
-            let known_key =
-                !secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider);
-            let has_keyring_key = if !known_key && needs_keyring_check(kind, provider, &base) {
-                match secret_reader(kind, provider.to_owned()).await {
-                    Ok(Some(key)) => !key.trim().is_empty(),
-                    Ok(None) => false,
-                    Err(_) => true,
-                }
-            } else {
-                false
-            };
-            let has_api_key = known_key || has_keyring_key;
-            let statement =
-                snapshot.provider_statement(kind, provider, &base, has_api_key, wrote_secret)?;
-            if !secret.is_empty() {
-                writer(kind, provider.to_owned(), secret).await?;
-            }
-            runtime
-                .submit(move |services| async move {
-                    services
-                        .executor
-                        .execute_transaction(vec![statement])
+        let reply = if inline {
+            self.services.runtime.service(move |_| async move {
+                let statement =
+                    snapshot.provider_statement(kind, provider, &base, !remove, true)?;
+                let apply = move || async move {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute_transaction(vec![statement])
+                                .await
+                                .map_err(failure)?;
+                            Ok(())
+                        })?
+                        .receive()
                         .await
-                        .map_err(failure)?;
-                    Ok(())
-                })?
-                .receive()
-                .await
-        });
+                };
+                store_inline_key(kind, provider, secret, remove, secret_reader, writer, apply).await
+            })
+        } else {
+            self.services.runtime.service(move |_| async move {
+                let known_key = !remove
+                    && (!secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider));
+                let has_keyring_key =
+                    if !remove && !known_key && needs_keyring_check(kind, provider, &base) {
+                        match secret_reader(kind, provider.to_owned()).await {
+                            Ok(Some(key)) => !key.trim().is_empty(),
+                            Ok(None) => false,
+                            Err(_) => true,
+                        }
+                    } else {
+                        false
+                    };
+                let has_api_key = known_key || has_keyring_key;
+                let statement = snapshot.provider_statement(
+                    kind,
+                    provider,
+                    &base,
+                    has_api_key,
+                    wrote_secret,
+                )?;
+                if wrote_secret {
+                    writer(kind, provider.to_owned(), secret).await?;
+                }
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute_transaction(vec![statement])
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })?
+                    .receive()
+                    .await
+            })
+        };
         self.finish(
             reply,
             Saved::Card {
                 provider,
                 wrote_secret,
+                inline,
             },
-            "Provider saved. API keys are stored in the system keyring.",
+            if remove {
+                "API key removed."
+            } else {
+                "Provider saved. API keys are stored in the system keyring."
+            },
             cx,
         );
     }
@@ -2249,19 +2420,28 @@ impl ProviderView {
                         if this.generation == generation {
                             match part {
                                 Saved::Choice => this.dirty_choice = false,
-                                Saved::Card { .. } => {
+                                Saved::Card { inline: false, .. } => {
                                     this.dirty_card = false;
                                     this.secret
                                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                                 }
+                                Saved::Card { inline: true, .. } => {}
                                 Saved::Effort => {}
                             }
                         }
                         if let Saved::Card {
                             provider,
                             wrote_secret,
+                            ..
                         } = part
                         {
+                            let sent = this.submitted_keys.remove(&(this.kind, provider));
+                            if let Some(input) = this.keys.get(&(this.kind, provider)).cloned()
+                                && let Some(sent) = sent
+                                && input.read(cx).buffer.text.trim() == sent
+                            {
+                                input.update(cx, |input, cx| input.set_text(String::new(), cx));
+                            }
                             if this.adding == Some(provider) {
                                 this.adding = None;
                             }
@@ -2286,10 +2466,29 @@ impl ProviderView {
                         this.reload(ReloadRestore::None, cx);
                     }
                     Err(error) => {
-                        this.status = format!(
-                            "{error}. Draft retained; reload to resolve a concurrent change."
-                        );
-                        this.drain_pending_work(cx);
+                        this.status = if matches!(part, Saved::Card { inline: true, .. }) {
+                            error.to_string()
+                        } else {
+                            format!(
+                                "{error}. Draft retained; reload to resolve a concurrent change."
+                            )
+                        };
+                        if let Saved::Card {
+                            provider,
+                            wrote_secret: true,
+                            inline: true,
+                        } = part
+                        {
+                            this.submitted_keys.remove(&(this.kind, provider));
+                            let rev = this
+                                .secret_revisions
+                                .entry((this.kind, provider.to_owned()))
+                                .or_insert(0);
+                            *rev = rev.wrapping_add(1);
+                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        } else {
+                            this.drain_pending_work(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -2319,6 +2518,16 @@ impl ProviderView {
         }
     }
 
+    fn reconnect_from_banner(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        self.expand_card_for_subscription(provider_id, cx);
+        if self.subscription_card_visible_and_expanded(provider_id, cx) {
+            let name = subscription::provider_display_name(provider_id);
+            self.search
+                .update(cx, |input, cx| input.set_text(name.into(), cx));
+        }
+        self.reconnect_subscription(provider_id, cx);
+    }
+
     fn abandon_chatgpt_grant(&mut self, encoded: String, cx: &mut Context<Self>) {
         let Some(credential) = subscription::parse(&encoded) else {
             return;
@@ -2345,15 +2554,15 @@ impl ProviderView {
     }
 
     fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
-        let query_empty = self.search.read(cx).buffer.text.trim().is_empty();
-        let target = subscription_card_host(provider_id, query_empty);
-        if self.expanded == Some(target)
+        let target = subscription_card_host(provider_id, true);
+        if (self.expanded == Some(target) && !self.address_open)
             || self.has_unsaved_card_edits(cx)
             || self.operation.is_some()
         {
             return;
         }
         self.expanded = Some(target);
+        self.address_open = false;
         self.restore_card(cx);
     }
 
@@ -3309,55 +3518,16 @@ impl ProviderView {
         cx.notify();
     }
 
-    fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
-        if info.built_in {
-            return false;
-        }
-        if !query.is_empty() {
-            return info.name.to_lowercase().contains(query) || info.id.contains(query);
-        }
-        if folded(self.kind, info.id) {
-            return false;
-        }
-        let twin = (self.kind == ProviderKind::Llm)
-            .then(|| subscription::subscription_twin_id(info.id))
-            .flatten();
-        let subscription_id = if info.subscription {
-            Some(info.id)
-        } else {
-            twin
-        };
-        let subscribed = subscription_id
-            .is_some_and(|id| self.subscription_state(id) != SubscriptionStatus::Disconnected);
-        let current = self.provider();
-        let in_use = |id: &str| {
-            current == id
-                || self
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
-        };
-        self.expanded == Some(info.id) || in_use(info.id) || twin.is_some_and(in_use) || subscribed
-    }
-
-    pub fn addable(&self) -> Vec<&'static ProviderInfo> {
-        catalog(self.kind)
-            .iter()
-            .filter(|info| !info.built_in && !folded(self.kind, info.id) && !self.listed(info, ""))
-            .collect()
-    }
-
-    pub fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+    fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
         self.drop_draft(cx);
         if self.has_unsaved_card_edits(cx) {
             self.status = "Press Return to save the provider, or clear the API key field.".into();
             cx.notify();
             return;
         }
-        self.search
-            .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.adding = Some(provider);
         self.expanded = Some(provider);
+        self.address_open = true;
         self.status.clear();
         self.restore_card(cx);
         cx.notify();
@@ -3391,20 +3561,20 @@ impl ProviderView {
     fn subscription_card_visible_and_expanded(
         &self,
         provider_id: &'static str,
-        cx: &gpui::App,
+        _cx: &gpui::App,
     ) -> bool {
         let Some(expanded_id) = self.expanded else {
             return false;
         };
         if expanded_id != provider_id
-            && subscription::subscription_twin_id(expanded_id) != Some(provider_id)
+            && (self.address_open
+                || subscription::subscription_twin_id(expanded_id) != Some(provider_id))
         {
             return false;
         }
-        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         catalog(self.kind)
             .iter()
-            .any(|info| info.id == expanded_id && self.listed(info, &query))
+            .any(|info| info.id == expanded_id && !info.built_in)
     }
 
     fn render_reauth_banner(
@@ -3485,8 +3655,7 @@ impl ProviderView {
                         can_start_reconnect,
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.expand_card_for_subscription(provider_id, cx);
-                            this.reconnect_subscription(provider_id, cx);
+                            this.reconnect_from_banner(provider_id, cx)
                         }))),
                     )),
             )
@@ -4257,223 +4426,434 @@ impl ProviderView {
         }
     }
 
-    fn provider_menu(&self, colors: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let current = self.provider();
-        controls::menu_panel(colors).child(
-            div()
-                .id("provider-options")
-                .max_h(px(300.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .children(
-                    catalog(self.kind)
-                        .iter()
-                        .filter(|info| {
-                            !folded(self.kind, info.id)
-                                || self.subscription_visible_in_menu(info.id, &current)
-                        })
-                        .map(|info| {
-                            let locked = self.kind == ProviderKind::Llm
-                                && info.id == "anarlog"
-                                && !super::account::is_paid(cx);
-                            let unavailable = self.provider_unavailable_reason(self.kind, info);
-                            let needs_download = unavailable.is_none()
-                                && is_local_stt_provider(self.kind, info.id)
-                                && info.id != "local_file"
-                                && !provider_catalog::stt_models(info.id)
-                                    .iter()
-                                    .any(|model| self.is_local_model_installed(model));
-                            let enabled = !locked && unavailable.is_none();
-                            let id = info.id;
-                            let note: Option<String> = if locked {
-                                Some(
-                                    crate::i18n::t("Upgrade to Pro to use this provider.", cx)
-                                        .into(),
-                                )
-                            } else if let Some(reason) = unavailable {
-                                Some(reason)
-                            } else if needs_download {
-                                Some(crate::i18n::t("Pick a model to download.", cx).into())
-                            } else if self.kind == ProviderKind::Stt {
-                                provider_catalog::stt_description(id).map(str::to_owned)
-                            } else {
-                                None
-                            };
-                            controls::select_item(
-                                SharedString::from(format!("provider-option-{id}")),
-                                match note.as_deref() {
-                                    Some(note) => format!("{}, {note}", info.name).into(),
-                                    None => info.name.into(),
-                                },
-                                id == current,
-                                colors,
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .size(px(20.))
-                                                    .flex_shrink_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(provider_logo(info, 12., colors)),
-                                            )
-                                            .child(info.name),
-                                    )
-                                    .when_some(note, |view, note| {
-                                        view.child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .line_height(px(16.))
-                                                .text_color(colors.muted_foreground)
-                                                .child(note),
-                                        )
-                                    }),
-                            )
-                            .when(locked, |view| {
-                                view.text_color(colors.muted_foreground).cursor_default()
-                            })
-                            .when(!enabled && !locked, |view| {
-                                view.opacity(0.5).cursor_default()
-                            })
-                            .a11y_disabled(!enabled)
-                            .when(enabled, |view| {
-                                view.on_click(
-                                    cx.listener(move |this, _, _, cx| this.pick_provider(id, cx)),
-                                )
-                            })
-                        }),
-                ),
-        )
+    fn connected(&self, info: &ProviderInfo) -> bool {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return false;
+        };
+        snapshot.provider_config_value(self.kind, info.id).is_some()
+            && if info.needs_api_key {
+                snapshot
+                    .keyed
+                    .contains(&format!("ai_provider:{}:{}", self.kind.key(), info.id))
+            } else {
+                !self.stored_base(info.id).is_empty()
+            }
     }
 
-    fn card(
+    fn address_visible(&self, info: &ProviderInfo) -> bool {
+        self.expanded == Some(info.id)
+            && (self.address_open
+                || self.adding == Some(info.id)
+                || (self.kind == ProviderKind::Llm
+                    && subscription::subscription_twin_id(info.id).is_none())
+                || self.kind == ProviderKind::Stt)
+    }
+
+    fn subscription_visible(&self, info: &ProviderInfo) -> bool {
+        let host = subscription_card_host(info.id, true);
+        self.expanded == Some(host) && (host == info.id || !self.address_open)
+    }
+
+    fn toggle_address(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        if self.expanded == Some(provider) && !self.address_open && self.adding.is_none() {
+            let twin_open = self.kind == ProviderKind::Llm
+                && subscription::subscription_twin_id(provider).is_some();
+            if twin_open {
+                self.address_open = true;
+                self.restore_card(cx);
+                cx.notify();
+                return;
+            }
+        }
+        self.toggle_card(provider, cx);
+        self.address_open = self.expanded == Some(provider);
+        cx.notify();
+    }
+
+    fn toggle_subscription(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        let host = subscription_card_host(provider, true);
+        if host != provider && self.expanded == Some(host) && self.address_open {
+            if self.has_unsaved_card_edits(cx) {
+                self.status =
+                    "Press Return to save the provider, or clear the API key field.".into();
+            } else {
+                self.address_open = false;
+            }
+            cx.notify();
+            return;
+        }
+        let before = self.expanded;
+        self.toggle_card(host, cx);
+        if self.expanded != before {
+            self.address_open = false;
+        }
+        cx.notify();
+    }
+
+    fn save_key(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        let Some(input) = self.keys.get(&(self.kind, provider)).cloned() else {
+            return;
+        };
+        let secret = input.read(cx).buffer.text.trim().to_owned();
+        if secret.is_empty() || self.card_managed(provider) {
+            return;
+        }
+        let base = self.stored_base(provider);
+        self.store_provider(provider, base, secret, false, true, cx);
+    }
+
+    fn remove_key(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        if self.card_managed(provider) {
+            return;
+        }
+        let base = self.stored_base(provider);
+        self.store_provider(provider, base, String::new(), true, true, cx);
+    }
+
+    fn typed_key(&self, cx: &gpui::App) -> bool {
+        self.keys.iter().any(|((kind, _), input)| {
+            let input = input.read(cx);
+            *kind == self.kind && (!input.buffer.text.is_empty() || input.buffer.marked.is_some())
+        })
+    }
+
+    fn row_listed(&self, info: &ProviderInfo, query: &str, cx: &gpui::App) -> bool {
+        query.is_empty()
+            || info.name.to_lowercase().contains(query)
+            || info.id.contains(query)
+            || self.adding == Some(info.id)
+            || self.expanded == Some(info.id)
+            || self
+                .subscription_connect
+                .as_ref()
+                .is_some_and(|flow| flow.provider_id == info.id)
+            || self.keys.get(&(self.kind, info.id)).is_some_and(|input| {
+                let input = input.read(cx);
+                !input.buffer.text.is_empty() || input.buffer.marked.is_some()
+            })
+    }
+
+    fn key_rows(&self) -> Vec<&'static ProviderInfo> {
+        let (mut connected, rest): (Vec<_>, Vec<_>) = catalog(self.kind)
+            .iter()
+            .filter(|info| key_row(info))
+            .partition(|info| self.connected(info));
+        connected.extend(rest);
+        connected
+    }
+
+    fn key_row_view(
+        &self,
+        info: &'static ProviderInfo,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = info.id;
+        let connected = self.connected(info);
+        let managed = self.card_managed(id);
+        let inline = inline_key(info);
+        let open = self.address_visible(info);
+        let saving = self.operation == Some(Operation::Saving);
+        let typed = self
+            .keys
+            .get(&(self.kind, id))
+            .is_some_and(|input| !input.read(cx).buffer.text.trim().is_empty());
+        let drafted = self.keys.get(&(self.kind, id)).is_some_and(|input| {
+            let input = input.read(cx);
+            !input.buffer.text.is_empty() || input.buffer.marked.is_some()
+        });
+        let detail: Option<SharedString> = if managed {
+            None
+        } else if connected && !inline && !info.needs_api_key {
+            Some(host_of(&self.stored_base(id)).into())
+        } else if connected {
+            Some(crate::i18n::t("Key saved", cx).into())
+        } else if id == "scaleway" {
+            Some(
+                match self.kind {
+                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. During and after recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
+                }
+                .into(),
+            )
+        } else if self.kind == ProviderKind::Stt {
+            provider_catalog::stt_description(id).map(SharedString::from)
+        } else {
+            None
+        };
+        let address_button = (!info.base_url.is_empty() && inline && !managed).then(|| {
+            div()
+                .id(SharedString::from(format!("provider-address-{id}")))
+                .debug_selector(move || format!("provider-address-{id}"))
+                .a11y_button(crate::i18n::t("Base URL", cx))
+                .aria_expanded(open)
+                .size(px(28.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius::FULL)
+                .cursor_pointer()
+                .when(open, |view| view.bg(colors.accent))
+                .hover(|style| style.bg(colors.accent))
+                .child(controls::icon(
+                    "product/MoreHorizontalIcon.svg",
+                    14.,
+                    colors.muted_foreground,
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_address(id, cx)))
+        });
+        let control: Option<gpui::AnyElement> = if managed {
+            None
+        } else if inline && connected && !drafted {
+            Some(
+                Button::new(
+                    SharedString::from(format!("provider-remove-{id}")),
+                    ButtonVariant::Outline,
+                    colors,
+                )
+                .label(crate::i18n::t("Remove key", cx))
+                .disabled(saving)
+                .debug_selector(move || format!("provider-remove-{id}"))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, cx)))
+                .into_any_element(),
+            )
+        } else if inline {
+            self.keys.get(&(self.kind, id)).map(|input| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(typed, |view| {
+                        view.child(
+                            Button::new(
+                                SharedString::from(format!("provider-save-{id}")),
+                                ButtonVariant::Primary,
+                                colors,
+                            )
+                            .label(crate::i18n::t("Save", cx))
+                            .disabled(saving)
+                            .debug_selector(move || format!("provider-save-{id}"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_key(id, cx))),
+                        )
+                    })
+                    .child(
+                        field_frame(input, window, colors, cx)
+                            .id(SharedString::from(format!("provider-key-{id}")))
+                            .debug_selector(move || format!("provider-key-{id}"))
+                            .w(px(224.)),
+                    )
+                    .into_any_element()
+            })
+        } else {
+            let adding = self.adding == Some(id);
+            let label = if adding {
+                "Cancel"
+            } else if connected {
+                if open { "Done" } else { "Edit" }
+            } else {
+                "Set up"
+            };
+            Some(
+                Button::new(
+                    SharedString::from(format!("provider-action-{id}")),
+                    ButtonVariant::Outline,
+                    colors,
+                )
+                .label(crate::i18n::t(label, cx))
+                .debug_selector(move || format!("provider-action-{id}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.adding == Some(id) {
+                        this.drop_draft(cx);
+                    } else if this.connected_by_id(id) || this.expanded == Some(id) {
+                        this.toggle_address(id, cx);
+                    } else {
+                        this.add_provider(id, cx);
+                    }
+                }))
+                .into_any_element(),
+            )
+        };
+        div()
+            .id(SharedString::from(format!("provider-card-{id}")))
+            .debug_selector(move || format!("provider-card-{id}"))
+            .a11y_group(gpui::Role::Group, info.name)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .min_h(px(60.))
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(provider_icon(info, connected, colors, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .child(info.name),
+                                    )
+                                    .when_some(info.badge, |view, badge| {
+                                        view.child(row_tag(badge, colors))
+                                    }),
+                            )
+                            .when_some(detail, |view, detail| {
+                                view.child(controls::description(detail, colors))
+                            })
+                            .when(managed, |view| {
+                                view.child(controls::lock_note(
+                                    SharedString::from(format!("lock:provider-{id}")),
+                                    crate::i18n::t_resolved("Set by your IT administrator", cx),
+                                    colors,
+                                ))
+                            }),
+                    )
+                    .children(control)
+                    .children(address_button),
+            )
+            .when(open, |view| {
+                view.child(
+                    div()
+                        .px_4()
+                        .pb_4()
+                        .pl(px(48.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .when(info.needs_base_url || !info.base_url.is_empty(), |view| {
+                            view.child(field(
+                                crate::i18n::t("Base URL", cx),
+                                &self.base,
+                                window,
+                                colors,
+                                cx,
+                            ))
+                        })
+                        .when(info.shows_api_key() && !inline, |view| {
+                            view.child(field(
+                                crate::i18n::t("API Key", cx),
+                                &self.secret,
+                                window,
+                                colors,
+                                cx,
+                            ))
+                        })
+                        .child(controls::description("Press Return to save.", colors))
+                        .when(self.adding == Some(id), |view| {
+                            view.child(
+                                div().flex().justify_end().child(
+                                    Button::new("adding-save", ButtonVariant::Primary, colors)
+                                        .label(crate::i18n::t("Save", cx))
+                                        .debug_selector(|| "adding-save".into())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.save_provider(cx)),
+                                        ),
+                                ),
+                            )
+                        }),
+                )
+            })
+    }
+
+    fn connected_by_id(&self, provider: &str) -> bool {
+        catalog(self.kind)
+            .iter()
+            .find(|info| info.id == provider)
+            .is_some_and(|info| self.connected(info))
+    }
+
+    fn subscription_row(
         &self,
         info: &'static ProviderInfo,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let open = self.expanded == Some(info.id);
-        let twin = (self.kind == ProviderKind::Llm)
-            .then(|| subscription::subscription_twin_id(info.id))
-            .flatten()
-            .and_then(subscription_info);
-        let sub_status = if info.subscription {
-            Some(self.subscription_state(info.id))
-        } else {
-            twin.map(|twin| self.subscription_state(twin.id))
-        };
-        let sub_connected = matches!(
-            sub_status,
-            Some(SubscriptionStatus::Connected | SubscriptionStatus::Outdated)
-        );
-        let sub_needs_reauth = matches!(sub_status, Some(SubscriptionStatus::NeedsReauth(_)));
-        let sub_cleanup_required = matches!(sub_status, Some(SubscriptionStatus::CleanupRequired));
-        let ready = if info.subscription {
-            sub_connected
-        } else {
-            self.configured(info.id) || sub_connected
-        };
         let id = info.id;
+        let open = self.subscription_visible(info);
+        let status = self.subscription_state(id);
+        let connected = !matches!(
+            status,
+            SubscriptionStatus::Disconnected
+                | SubscriptionStatus::CleanupRequired
+                | SubscriptionStatus::NeedsReauth(_)
+        );
+        let tag: Option<(&'static str, bool)> = match status {
+            SubscriptionStatus::NeedsReauth(_) => Some(("Reconnect", true)),
+            SubscriptionStatus::CleanupRequired => Some(("Cleanup required", true)),
+            SubscriptionStatus::Disconnected => None,
+            _ => Some(("Connected", false)),
+        };
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
-            .rounded(if open { OPEN_CARD_RADIUS } else { radius::FULL })
-            .border_2()
-            .border_color(if sub_needs_reauth || sub_cleanup_required {
-                colors.destructive.opacity(0.5)
-            } else {
-                colors.border
-            })
-            .when(!ready, |view| view.border_dashed().corner_smoothing(0.))
-            .bg(colors.muted)
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id(SharedString::from(format!("provider-header-{id}")))
                     .a11y_button(info.name)
                     .aria_expanded(open)
+                    .min_h(px(60.))
                     .px_4()
-                    .py_4()
+                    .py_3()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_card(id, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_subscription(id, cx)))
+                    .child(provider_icon(info, connected, colors, cx))
                     .child(
                         div()
-                            .size(px(16.))
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .child(provider_logo(info, 12., colors)),
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .child(info.name),
+                            )
+                            .when_some(info.badge, |view, badge| view.child(row_tag(badge, colors)))
+                            .when_some(tag, |view, (label, alert)| {
+                                view.child(
+                                    div()
+                                        .px_2()
+                                        .rounded(radius::FULL)
+                                        .border_1()
+                                        .border_color(if alert {
+                                            colors.destructive.opacity(0.5)
+                                        } else {
+                                            colors.border
+                                        })
+                                        .text_xs()
+                                        .text_color(if alert {
+                                            colors.destructive
+                                        } else {
+                                            colors.muted_foreground
+                                        })
+                                        .child(label),
+                                )
+                            }),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(info.name),
-                    )
-                    .when_some(info.badge, |view, badge| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(colors.border)
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(badge),
-                        )
-                    })
-                    .when(sub_needs_reauth, |view| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(colors.destructive.opacity(0.5))
-                                .text_xs()
-                                .text_color(colors.destructive)
-                                .child("Reconnect"),
-                        )
-                    })
-                    .when(sub_cleanup_required && !sub_needs_reauth, |view| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(colors.destructive.opacity(0.5))
-                                .text_xs()
-                                .text_color(colors.destructive)
-                                .child("Cleanup required"),
-                        )
-                    })
-                    .when(sub_connected && !sub_needs_reauth, |view| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(colors.border)
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child("Connected"),
-                        )
-                    })
-                    .child(div().flex_1())
                     .child(controls::icon(
                         if open {
                             "ArrowUp01Icon.svg"
@@ -4481,7 +4861,7 @@ impl ProviderView {
                             "ArrowDown01Icon.svg"
                         },
                         16.,
-                        colors.foreground,
+                        colors.muted_foreground,
                     )),
             )
             .when(open, |view| {
@@ -4489,102 +4869,243 @@ impl ProviderView {
                     div()
                         .px_4()
                         .pb_4()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .when(info.subscription, |view| {
-                            view.child(self.render_subscription_section(info, colors, cx))
-                        })
-                        .when(id == "scaleway", |view| {
-                            view.child(controls::description(
-                                match self.kind {
-                                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. During and after recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
-                                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
-                                },
-                                colors,
-                            ))
-                        })
-                        .when(!info.subscription && self.card_managed(id), |view| {
-                            view.child(controls::lock_note(
-                                SharedString::from(format!("lock:provider-{id}")),
-                                crate::i18n::t_resolved("Set by your IT administrator", cx),
-                                colors,
-                            ))
-                        })
-                        .when(
-                            !info.subscription
-                                && (info.needs_base_url || !info.base_url.is_empty()),
-                            |view| {
-                                view.child(field(crate::i18n::t("Base URL", cx), self.base.clone()))
-                            },
-                        )
-                        .when(!info.subscription && info.shows_api_key(), |view| {
-                            view.child(field(crate::i18n::t("API Key", cx), self.secret.clone()))
-                        })
-                        .when(!info.subscription, |view| {
-                            view.child(controls::description("Press Return to save.", colors))
-                        })
-                        .when(self.adding == Some(id), |view| {
-                            view.child(
-                                div()
-                                    .flex()
-                                    .justify_end()
-                                    .gap_2()
-                                    .child(
-                                        Button::new(
-                                            "adding-cancel",
-                                            ButtonVariant::Outline,
-                                            colors,
-                                        )
-                                        .label(crate::i18n::t("Cancel", cx))
-                                        .debug_selector(|| "adding-cancel".into())
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.drop_draft(cx)),
-                                        ),
-                                    )
-                                    .when(!info.subscription, |view| {
-                                        view.child(
-                                            Button::new(
-                                                "adding-save",
-                                                ButtonVariant::Primary,
-                                                colors,
-                                            )
-                                            .label(crate::i18n::t("Save", cx))
-                                            .debug_selector(|| "adding-save".into())
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.save_provider(cx)
-                                                }),
-                                            ),
-                                        )
-                                    }),
-                            )
-                        })
-                        .when_some(twin, |view, twin_info| {
-                            view.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(div().h(px(1.)).flex_1().bg(colors.border))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child("or"),
-                                    )
-                                    .child(div().h(px(1.)).flex_1().bg(colors.border)),
-                            )
-                            .child(self.render_subscription_section(twin_info, colors, cx))
-                        }),
+                        .pl(px(48.))
+                        .child(self.render_subscription_section(info, colors, cx)),
                 )
             })
     }
 }
 
-type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+type PickerGroup = (
+    &'static ProviderInfo,
+    Vec<(String, String, Option<SharedString>)>,
+    bool,
+);
 
-const OPEN_CARD_RADIUS: gpui::Pixels = px(32.);
+const EFFORTS: [(&str, &str); 4] = [
+    ("default", "Default"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+];
+
+fn stepped(index: Option<usize>, step: isize, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match index {
+        Some(index) => index.saturating_add_signed(step).min(last),
+        None if step < 0 => last,
+        None => 0,
+    })
+}
+
+async fn store_inline_key<F, Fut>(
+    kind: ProviderKind,
+    provider: &'static str,
+    secret: String,
+    remove: bool,
+    reader: crate::meeting::config::SecretResolver,
+    writer: crate::meeting::subscription::SecretWriter,
+    apply: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    if remove {
+        apply().await.map_err(|_| {
+            failure("Settings couldn't be updated, so the API key was not removed. Press Remove key to try again.")
+        })?;
+        return writer(kind, provider.to_owned(), String::new())
+            .await
+            .map_err(|_| {
+                failure("Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again.")
+            });
+    }
+    let previous = reader(kind, provider.to_owned())
+        .await
+        .map_err(|_| failure("Couldn't read the system keyring. Nothing was changed."))?;
+    writer(kind, provider.to_owned(), secret.clone())
+        .await
+        .map_err(|_| {
+            failure("Couldn't save the API key to the system keyring. Nothing was changed.")
+        })?;
+    if apply().await.is_ok() {
+        return Ok(());
+    }
+    match reader(kind, provider.to_owned()).await {
+        Err(_) => {
+            return Err(failure(
+                "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again.",
+            ));
+        }
+        Ok(None) => {
+            return Err(failure(
+                "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again.",
+            ));
+        }
+        Ok(Some(current)) if current != secret => {
+            return Err(failure(
+                "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it.",
+            ));
+        }
+        Ok(Some(_)) => {}
+    }
+    match writer(kind, provider.to_owned(), previous.unwrap_or_default()).await {
+        Ok(()) => Err(failure(
+            "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again.",
+        )),
+        Err(_) => Err(failure(
+            "The new API key is in the system keyring, but settings did not update. Press Save to finish.",
+        )),
+    }
+}
+
+fn key_row(info: &ProviderInfo) -> bool {
+    !info.built_in && !info.subscription
+}
+
+fn inline_key(info: &ProviderInfo) -> bool {
+    key_row(info) && info.needs_api_key && !info.needs_base_url
+}
+
+fn key_placeholder(provider: &str) -> Option<&'static str> {
+    Some(match provider {
+        "openai" | "deepseek" | "moonshot" | "siliconflow" | "dashscope" | "alibaba_cloud" => {
+            "sk-…"
+        }
+        "anthropic" => "sk-ant-…",
+        "google_generative_ai" => "AIza…",
+        "openrouter" => "sk-or-…",
+        "xai" => "xai-…",
+        "groq" => "gsk_…",
+        "cerebras" => "csk-…",
+        "fireworks" => "fw_…",
+        "elevenlabs" => "sk_…",
+        _ => return None,
+    })
+}
+
+fn host_of(base: &str) -> String {
+    reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| {
+            url.host_str().map(|host| match url.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_owned(),
+            })
+        })
+        .unwrap_or_else(|| base.to_owned())
+}
+
+fn success(colors: &Theme) -> gpui::Hsla {
+    if colors.background.l < 0.5 {
+        gpui::rgb(0x34d399).into()
+    } else {
+        gpui::rgb(0x059669).into()
+    }
+}
+
+fn check_badge(size: f32, ring: gpui::Hsla, colors: &Theme) -> Div {
+    div()
+        .absolute()
+        .right(px(-size / 3.))
+        .bottom(px(-size / 3.))
+        .size(px(size))
+        .rounded(radius::FULL)
+        .border_2()
+        .border_color(ring)
+        .bg(success(colors))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(controls::icon(
+            "product/CheckIconBold.svg",
+            size * 0.55,
+            colors.background,
+        ))
+}
+
+fn provider_icon(
+    info: &'static ProviderInfo,
+    connected: bool,
+    colors: &Theme,
+    cx: &gpui::App,
+) -> Div {
+    let id = info.id;
+    div()
+        .relative()
+        .size(px(20.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(provider_logo(info, 16., colors))
+        .when(connected, |view| {
+            view.child(
+                div()
+                    .id(SharedString::from(format!("provider-connected-{id}")))
+                    .debug_selector(move || format!("provider-connected-{id}"))
+                    .a11y_text(crate::i18n::t("Saved", cx))
+                    .absolute()
+                    .inset_0()
+                    .child(check_badge(14., colors.card, colors)),
+            )
+        })
+}
+
+fn selected_logo(info: &ProviderInfo, selected: bool, colors: &Theme) -> Div {
+    div()
+        .relative()
+        .size(px(16.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(provider_logo(info, 14., colors))
+        .when(selected, |view| {
+            view.child(check_badge(12., colors.popover, colors))
+        })
+}
+
+fn row_tag(text: &'static str, colors: &Theme) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(6.))
+        .h(px(20.))
+        .flex()
+        .items_center()
+        .rounded(radius::MD)
+        .bg(colors.muted)
+        .text_xs()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(colors.muted_foreground)
+        .child(text)
+}
+
+fn group(colors: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(radius::GROUP)
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.card)
+}
+
+fn divided<E: IntoElement + Styled>(rows: Vec<E>, colors: &Theme) -> Vec<E> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            if index == 0 {
+                row
+            } else {
+                row.border_t_1().border_color(colors.border)
+            }
+        })
+        .collect()
+}
+
+type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
 
 fn primary_pill_button(
     id: impl Into<gpui::ElementId>,
@@ -4594,8 +5115,11 @@ fn primary_pill_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -4649,8 +5173,11 @@ fn outline_pill_button_inner(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -4685,8 +5212,11 @@ fn ghost_pill_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -4717,8 +5247,11 @@ fn destructive_ghost_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -4741,7 +5274,31 @@ fn destructive_ghost_button(
         })
 }
 
-fn field(label: &'static str, input: Entity<TextInput>) -> Div {
+const FIELD_RADIUS: gpui::Pixels = px(10.);
+
+fn field_frame(input: &Entity<TextInput>, window: &Window, colors: &Theme, cx: &gpui::App) -> Div {
+    let focused = input.focus_handle(cx).is_focused(window);
+    div()
+        .h(px(32.))
+        .px(px(10.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .rounded(FIELD_RADIUS)
+        .border_1()
+        .border_color(if focused { colors.ring } else { colors.input })
+        .bg(colors.background)
+        .text_sm()
+        .child(input.clone())
+}
+
+fn field(
+    label: &'static str,
+    input: &Entity<TextInput>,
+    window: &Window,
+    colors: &Theme,
+    cx: &gpui::App,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -4752,108 +5309,217 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
                 .font_weight(crate::ui::theme::MEDIUM)
                 .child(label),
         )
-        .child(input)
+        .child(field_frame(input, window, colors, cx))
 }
 
 impl ProviderView {
-    fn model_select(
+    fn effort_applies(&self, provider: &str) -> bool {
+        self.kind == ProviderKind::Llm
+            && !provider.is_empty()
+            && !matches!(provider, "anarlog" | "apple_foundation")
+    }
+
+    fn model_efforts(&self, provider: &str, model: &str) -> Vec<(&'static str, &'static str)> {
+        if !self.effort_applies(provider) {
+            return Vec::new();
+        }
+        let catalog = super::catalog_remote::effective();
+        let Some(listed) = catalog.efforts(super::catalog_remote::Kind::Llm, provider, model)
+        else {
+            return EFFORTS.to_vec();
+        };
+        let efforts = EFFORTS
+            .into_iter()
+            .filter(|(value, _)| *value == "default" || listed.iter().any(|effort| effort == value))
+            .collect::<Vec<_>>();
+        if efforts.len() > 1 {
+            efforts
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn needs_model_id(&self, provider: &str, cx: &gpui::App) -> bool {
+        self.kind == ProviderKind::Stt
+            && !is_local_stt_provider(self.kind, provider)
+            && catalog(self.kind)
+                .iter()
+                .any(|info| info.id == provider && !info.built_in)
+            && self.models(provider, cx).is_empty()
+    }
+
+    fn allows_manual(&self, provider: &str, cx: &gpui::App) -> bool {
+        (self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation"))
+            || self.needs_model_id(provider, cx)
+    }
+
+    fn stored_effort(&self) -> &'static str {
+        let stored = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.choice("current_llm_reasoning_effort"))
+            .unwrap_or_default();
+        EFFORTS
+            .iter()
+            .find(|(value, _)| *value == stored)
+            .map_or(EFFORTS[0].0, |(value, _)| value)
+    }
+
+    fn picker_providers(&self) -> Vec<&'static ProviderInfo> {
+        let current = self.provider();
+        let locked = self.provider_locked();
+        catalog(self.kind)
+            .iter()
+            .filter(|info| {
+                if info.id == current {
+                    return true;
+                }
+                if locked {
+                    return false;
+                }
+                if info.built_in {
+                    info.id == "anarlog"
+                        || self.provider_unavailable_reason(self.kind, info).is_none()
+                } else if info.subscription {
+                    self.subscription_visible_in_menu(info.id, &current)
+                } else {
+                    self.connected(info)
+                }
+            })
+            .collect()
+    }
+
+    fn toggle_picker(&mut self, cx: &mut Context<Self>) {
+        self.model_menu = !self.model_menu;
+        self.effort_for = None;
+        self.picker_group = None;
+        self.picker_scroll = gpui::ScrollHandle::new();
+        self.picker_pinned = true;
+        self.picker_follow = false;
+        self.picker_highlight = None;
+        self.effort_highlight = None;
+        if self.model_menu {
+            self.picker_search
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.refresh_on_device(cx);
+            for info in self.picker_providers() {
+                self.ensure_models(info.id.to_owned(), false, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn draft_provider(&mut self, provider: &'static str) {
+        let saved_provider = self.current("provider");
+        let saved = self.current("model");
+        if !saved_provider.is_empty() && !saved.is_empty() {
+            let from_catalog = self
+                .saved_from_catalog
+                .get(&(self.kind, saved_provider.clone()))
+                .copied()
+                .unwrap_or(false);
+            self.remembered
+                .insert((self.kind, saved_provider), (saved, from_catalog));
+        }
+        self.draft = Some(provider);
+        self.dirty_choice = false;
+    }
+
+    fn choose_model(
+        &mut self,
+        provider: &'static str,
+        model: String,
+        effort: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.model_menu = false;
+        self.effort_for = None;
+        let current = self.provider();
+        if provider == current
+            && self.downloading.is_none()
+            && self.operation.is_none()
+            && !self.queued
+            && model == self.current("model")
+            && provider == self.current("provider")
+        {
+            if let Some(effort) = effort.filter(|effort| *effort != self.stored_effort()) {
+                self.save_effort(effort, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if provider != current {
+            if let Some(info) = catalog(self.kind).iter().find(|info| info.id == provider)
+                && let Some(reason) = self.provider_unavailable_reason(self.kind, info)
+            {
+                self.status = reason;
+                cx.notify();
+                return;
+            }
+            self.replace_pending_pick(cx);
+            self.draft_provider(provider);
+        }
+        self.pending_effort = effort.or_else(|| {
+            (provider == self.current("provider") && model == self.current("model"))
+                .then(|| self.stored_effort())
+        });
+        self.pick_model(model, cx);
+    }
+
+    fn enter_model_id(
+        &mut self,
+        provider: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.model_menu = false;
+        self.effort_for = None;
+        self.pending_effort = None;
+        if provider != self.provider() {
+            self.replace_pending_pick(cx);
+            self.draft_provider(provider);
+            self.model
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+        }
+        self.manual_model = true;
+        self.model.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    fn model_source(&self, info: &ProviderInfo, cx: &gpui::App) -> SharedString {
+        let source = if info.id == "anarlog" {
+            "Cloud"
+        } else if info.subscription {
+            "Subscription"
+        } else if info.built_in {
+            "On device"
+        } else if !info.needs_api_key {
+            return host_of(&self.stored_base(info.id)).into();
+        } else {
+            "API key"
+        };
+        crate::i18n::t(source, cx).into()
+    }
+
+    fn model_trigger(
         &self,
         provider: &str,
-        locked: bool,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let models = self.models(provider, cx);
-        let field = div().relative().flex_grow(3.).flex_basis(px(0.)).min_w_0();
+        let locked = self.model_locked();
+        let info = catalog(self.kind).iter().find(|info| info.id == provider);
+        let current = self.model.read(cx).buffer.text.clone();
         let select_model = crate::i18n::t("Select a model", cx);
-        if locked {
-            let current = self.model.read(cx).buffer.text.clone();
-            let own_file = self.kind == ProviderKind::Stt
-                && provider == "local_file"
-                && current == "local-file";
-            let display = own_file
-                .then(|| {
-                    std::path::Path::new(&self.model_file_path())
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                })
-                .flatten()
-                .or_else(|| {
-                    models
-                        .iter()
-                        .find(|(id, ..)| id == &current)
-                        .map(|(_, label, _)| label.clone())
-                })
-                .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
-                .or_else(|| (!current.trim().is_empty()).then(|| current.clone()))
-                .unwrap_or_else(|| select_model.into());
-            let choose_file = own_file.then(|| {
-                let label = crate::i18n::t_resolved("Choose a transcription model", cx);
-                crate::i18n::locale_scope(
-                    "locale:model-file",
-                    label.locale,
-                    controls::outline_button(
-                        "model-file",
-                        label.text,
-                        self.operation.is_none(),
-                        colors,
-                        Some(Box::new(
-                            cx.listener(|this, _, _, cx| this.choose_model_file(cx)),
-                        )),
-                    )
-                    .debug_selector(|| "model-file".into()),
-                )
-            });
-            return field
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    pill(colors)
-                        .id("model-select")
-                        .role(gpui::Role::ComboBox)
-                        .aria_label("Model")
-                        .aria_value(display.clone())
-                        .a11y_disabled(true)
-                        .flex_1()
-                        .min_w_0()
-                        .justify_between()
-                        .opacity(0.5)
-                        .child(div().min_w_0().truncate().child(display))
-                        .child(controls::icon(
-                            "ArrowDown01Icon.svg",
-                            16.,
-                            colors.foreground.opacity(0.5),
-                        )),
-                )
-                .children(choose_file);
-        }
-        if provider.is_empty() {
-            return field.child(
+        if self.allows_manual(provider, cx) && self.manual_model && !locked {
+            return div().w(px(320.)).max_w_full().min_w_0().child(
                 pill(colors)
-                    .justify_between()
-                    .opacity(0.5)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colors.muted_foreground)
-                            .child(select_model),
-                    )
-                    .child(controls::icon(
-                        "ArrowDown01Icon.svg",
-                        16.,
-                        colors.foreground.opacity(0.5),
-                    )),
-            );
-        }
-        let allow_manual =
-            self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation");
-        if models.is_empty() || (allow_manual && self.manual_model) {
-            return field.child(
-                pill(colors)
+                    .h(px(32.))
                     .gap_2()
+                    .when_some(info, |view, info| {
+                        view.child(provider_logo(info, 14., colors))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -4864,31 +5530,26 @@ impl ProviderView {
                             .items_center()
                             .child(self.model.clone()),
                     )
-                    .when(!models.is_empty(), |view| {
-                        view.child(
-                            div()
-                                .id("model-presets")
-                                .a11y_button("Choose from model list")
-                                .cursor_pointer()
-                                .px_1()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .hover(|style| style.text_color(colors.foreground))
-                                .child("List")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.manual_model = false;
-                                    this.model_menu = true;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .id("model-presets")
+                            .debug_selector(|| "model-presets".into())
+                            .a11y_button("Choose from model list")
+                            .cursor_pointer()
+                            .px_1()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .hover(|style| style.text_color(colors.foreground))
+                            .child("List")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.manual_model = false;
+                                this.model_menu = false;
+                                this.toggle_picker(cx);
+                            })),
+                    ),
             );
         }
-        let current = self.model.read(cx).buffer.text.clone();
-        let selected = models
-            .iter()
-            .find(|(id, ..)| id == &current)
-            .map(|(id, label, _)| (id.clone(), label.clone()));
+        let models = self.models(provider, cx);
         let own_file =
             (self.kind == ProviderKind::Stt && provider == "local_file" && current == "local-file")
                 .then(|| {
@@ -4907,8 +5568,13 @@ impl ProviderView {
         });
         let display = downloading
             .map(|model| provider_catalog::stt_model_label(model).to_owned())
-            .or(own_file)
-            .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
+            .or(own_file.clone())
+            .or_else(|| {
+                models
+                    .iter()
+                    .find(|(id, ..)| id == &current)
+                    .map(|(_, label, _)| label.clone())
+            })
             .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
@@ -4916,208 +5582,742 @@ impl ProviderView {
                     ProviderKind::Llm => current.clone(),
                 })
             });
-        let muted = colors.muted_foreground;
-        let recommended = self.kind == ProviderKind::Stt && provider == "anarlog";
-        let menu = self.model_menu.then(|| {
-            controls::menu_panel(colors).child(
-                div()
-                    .id("model-options")
-                    .max_h(px(300.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .when(recommended, |view| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .pt_2()
-                                .pb_1()
-                                .text_size(px(11.))
-                                .font(crate::ui::theme::heading_font())
-                                .text_color(muted)
-                                .child("RECOMMENDED"),
-                        )
-                    })
-                    .children(models.into_iter().map(|(model, label, disabled_reason)| {
-                        let offered =
-                            disabled_reason.is_none() || self.downloads_on_pick(provider, &model);
-                        let is_selected =
-                            selected.as_ref().map(|(id, _)| id.as_str()) == Some(model.as_str());
-                        let click_model = model.clone();
-                        controls::menu_item(
-                            SharedString::from(format!("model-option-{model}")),
-                            label,
-                            disabled_reason,
-                            is_selected,
-                            colors,
-                        )
-                        .a11y_disabled(!offered)
-                        .when(!offered, |view| view.text_color(muted).cursor_default())
-                        .when(offered, |view| {
-                            view.on_click(cx.listener(move |this, _, _, cx| {
-                                this.pick_model(click_model.clone(), cx)
-                            }))
-                        })
-                    }))
-                    .when(allow_manual, |view| {
-                        view.child(
-                            controls::menu_item(
-                                "model-custom",
-                                "Enter custom model ID…",
-                                None,
-                                false,
-                                colors,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model_menu = false;
-                                this.manual_model = true;
-                                cx.notify();
-                            })),
-                        )
-                    }),
+        let effort = (self.effort_applies(provider) && display.is_some())
+            .then(|| self.stored_effort())
+            .filter(|effort| *effort != "default")
+            .and_then(|effort| EFFORTS.iter().find(|(value, _)| *value == effort))
+            .map(|(_, label)| crate::i18n::t(label, cx));
+        let enabled = !locked && self.snapshot.is_some();
+        let open = self.model_menu && enabled;
+        let pinned_file = locked
+            && self.kind == ProviderKind::Stt
+            && provider == "local_file"
+            && current == "local-file";
+        let choose_file = pinned_file.then(|| {
+            let label = crate::i18n::t_resolved("Choose a transcription model", cx);
+            crate::i18n::locale_scope(
+                "locale:model-file",
+                label.locale,
+                controls::outline_button(
+                    "model-file",
+                    label.text,
+                    self.operation.is_none(),
+                    colors,
+                    Some(Box::new(
+                        cx.listener(|this, _, _, cx| this.choose_model_file(cx)),
+                    )),
+                )
+                .debug_selector(|| "model-file".into()),
             )
         });
-        field
+        let value: SharedString = display
+            .clone()
+            .unwrap_or_else(|| select_model.to_owned())
+            .into();
+        let trigger = div()
+            .id("model-select")
+            .debug_selector(|| "model-select".into())
+            .role(gpui::Role::ComboBox)
+            .aria_label(crate::i18n::t("Default model", cx))
+            .aria_value(value.clone())
+            .aria_expanded(open)
+            .a11y_disabled(!enabled)
+            .h(px(32.))
+            .max_w(px(340.))
+            .min_w_0()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(radius::FULL)
+            .border_1()
+            .border_color(colors.input)
+            .bg(if open {
+                colors.accent
+            } else {
+                colors.background
+            })
+            .text_sm()
+            .font_weight(crate::ui::theme::MEDIUM)
+            .when(!enabled, |view| view.opacity(0.5))
+            .when(enabled, |view| {
+                view.cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(cx)))
+            })
+            .when_some(info, |view, info| {
+                view.child(provider_logo(info, 14., colors))
+            })
             .child(
-                pill(colors)
-                    .id("model-select")
-                    .role(gpui::Role::ComboBox)
-                    .aria_label("Model")
-                    .aria_value(display.clone().unwrap_or_else(|| select_model.into()))
-                    .aria_expanded(self.model_menu)
-                    .justify_between()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model_menu = !this.model_menu;
-                        if this.model_menu {
-                            this.refresh_on_device(cx);
-                            this.ensure_models(this.provider(), false, cx);
-                        }
-                        cx.notify();
-                    }))
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(display.is_none(), |view| {
+                        view.text_color(colors.muted_foreground)
+                    })
+                    .child(value),
+            )
+            .when_some(effort, |view, effort| {
+                view.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(colors.muted_foreground)
+                        .child(effort),
+                )
+            })
+            .children(progress.map(|progress| {
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(colors.muted_foreground)
+                    .child(progress)
+            }))
+            .child(controls::icon(
+                "ArrowDown01Icon.svg",
+                14.,
+                colors.muted_foreground,
+            ));
+        let picker = open.then(|| self.model_picker(colors, window, cx));
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(choose_file)
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .child(trigger)
+                    .child(controls::dropdown_focusing(
+                        "model-picker-menu",
+                        picker,
+                        true,
+                        Some(self.picker_search.focus_handle(cx)),
+                        |this: &mut Self| {
+                            this.model_menu = false;
+                            this.effort_for = None;
+                        },
+                        window,
+                        cx,
+                    )),
+            )
+    }
+
+    fn picker_groups(&self, cx: &gpui::App) -> Vec<PickerGroup> {
+        let current_provider = self.provider();
+        let current_model = self.model.read(cx).buffer.text.clone();
+        let query = self
+            .picker_search
+            .read(cx)
+            .buffer
+            .text
+            .trim()
+            .to_lowercase();
+        self.picker_providers()
+            .into_iter()
+            .map(|info| {
+                let mut models = self.models(info.id, cx);
+                let kept = if info.id == current_provider {
+                    Some(current_model.clone())
+                } else {
+                    self.remembered
+                        .get(&(self.kind, info.id.to_owned()))
+                        .map(|(model, _)| model.clone())
+                };
+                if let Some(kept) = kept.filter(|kept| {
+                    !kept.trim().is_empty() && !models.iter().any(|(id, ..)| id == kept)
+                }) {
+                    let label = super::provider_models::catalog_label(self.kind, info.id, &kept)
+                        .unwrap_or_else(|| kept.clone());
+                    models.insert(0, (kept, label, None));
+                }
+                if !query.is_empty() && !info.name.to_lowercase().contains(&query) {
+                    models.retain(|(id, label, _)| {
+                        label.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
+                    });
+                }
+                let manual = query.is_empty() && self.allows_manual(info.id, cx);
+                (info, models, manual)
+            })
+            .filter(|(_, models, manual)| !models.is_empty() || *manual)
+            .collect()
+    }
+
+    fn picker_options(&self, cx: &gpui::App) -> Vec<(&'static str, String)> {
+        let paid = super::account::is_paid(cx);
+        self.picker_groups(cx)
+            .into_iter()
+            .flat_map(|(info, models, _)| {
+                let locked = self.kind == ProviderKind::Llm && info.id == "anarlog" && !paid;
+                models
+                    .into_iter()
+                    .filter(move |(model, _, disabled)| {
+                        !locked && (disabled.is_none() || self.downloads_on_pick(info.id, model))
+                    })
+                    .map(move |(model, ..)| (info.id, model))
+            })
+            .collect()
+    }
+
+    fn picker_active(&self, cx: &gpui::App) -> Option<(&'static str, String)> {
+        let options = self.picker_options(cx);
+        let current = self.provider();
+        let model = self.model.read(cx).buffer.text.clone();
+        self.picker_highlight
+            .clone()
+            .filter(|active| options.contains(active))
+            .or_else(|| {
+                options
+                    .iter()
+                    .find(|(provider, id)| *provider == current && *id == model)
+                    .cloned()
+            })
+            .or_else(|| options.first().cloned())
+    }
+
+    fn effort_active(
+        &self,
+        provider: &'static str,
+        model: &str,
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let efforts = self.model_efforts(provider, model);
+        let selected = (provider == self.provider() && model == self.model.read(cx).buffer.text)
+            .then(|| self.stored_effort());
+        self.effort_highlight
+            .or(selected)
+            .filter(|value| efforts.iter().any(|(effort, _)| effort == value))
+            .or_else(|| efforts.first().map(|(value, _)| *value))
+    }
+
+    fn move_picker_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some((provider, model)) = self.effort_for.clone() {
+            let efforts = self.model_efforts(provider, &model);
+            let index = self
+                .effort_active(provider, &model, cx)
+                .and_then(|active| efforts.iter().position(|(value, _)| *value == active));
+            if let Some(next) = stepped(index, step, efforts.len()) {
+                self.effort_highlight = Some(efforts[next].0);
+            }
+            cx.notify();
+            return;
+        }
+        let options = self.picker_options(cx);
+        let index = self
+            .picker_active(cx)
+            .and_then(|active| options.iter().position(|option| *option == active));
+        if let Some(next) = stepped(index, step, options.len()) {
+            self.picker_highlight = Some(options[next].clone());
+            self.picker_pinned = false;
+            self.picker_follow = true;
+        }
+        cx.notify();
+    }
+
+    fn submit_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some((provider, model)) = self.effort_for.clone() {
+            if let Some(effort) = self.effort_active(provider, &model, cx) {
+                self.choose_model(provider, model, Some(effort), cx);
+            }
+            return;
+        }
+        if let Some((provider, model)) = self.picker_active(cx) {
+            self.choose_model(provider, model, None, cx);
+        }
+    }
+
+    fn open_effort(&mut self, provider: &'static str, model: String, cx: &mut Context<Self>) {
+        self.picker_highlight = Some((provider, model.clone()));
+        self.effort_for = Some((provider, model));
+        self.effort_highlight = None;
+        cx.notify();
+    }
+
+    fn picker_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let searching = !self.picker_search.read(cx).buffer.text.is_empty();
+        match event.keystroke.key.as_str() {
+            "down" => self.move_picker_highlight(1, cx),
+            "up" => self.move_picker_highlight(-1, cx),
+            "right" if self.effort_for.is_none() && !searching => match self.picker_active(cx) {
+                Some((provider, model)) if !self.model_efforts(provider, &model).is_empty() => {
+                    self.open_effort(provider, model, cx)
+                }
+                _ => return,
+            },
+            "left" if self.effort_for.is_some() && !searching => {
+                self.effort_for = None;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn model_picker(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let current_provider = self.provider();
+        let current_model = self.model.read(cx).buffer.text.clone();
+        let paid = super::account::is_paid(cx);
+        let groups = self.picker_groups(cx);
+        let searching = !self.picker_search.read(cx).buffer.text.trim().is_empty();
+        let show_rail = !searching && groups.len() > 1;
+        let highlighted = self.picker_active(cx);
+        let mut items: Vec<gpui::AnyElement> = Vec::new();
+        let mut headers: Vec<(&'static ProviderInfo, usize)> = Vec::new();
+        let mut highlighted_index = None;
+        for (index, (info, models, manual)) in groups.into_iter().enumerate() {
+            let provider = info.id;
+            let locked = self.kind == ProviderKind::Llm && provider == "anarlog" && !paid;
+            let source = self.model_source(info, cx);
+            let shared_source = provider != "anarlog"
+                && !info.subscription
+                && !info.built_in
+                && !info.needs_api_key;
+            headers.push((info, items.len()));
+            items.push(
+                div()
+                    .id(SharedString::from(format!("model-group-{provider}")))
+                    .debug_selector(move || format!("model-group-{provider}"))
+                    .flex_shrink_0()
+                    .when(index > 0, |view| {
+                        view.mt(px(6.))
+                            .pt(px(6.))
+                            .border_t_1()
+                            .border_color(colors.border.opacity(0.6))
+                    })
                     .child(
                         div()
-                            .min_w_0()
+                            .h(px(24.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_xs()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.muted_foreground)
+                            .child(provider_logo(info, 12., colors))
+                            .child(div().flex_1().min_w_0().truncate().child(info.name))
+                            .when(shared_source, |view| {
+                                view.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w(px(160.))
+                                        .truncate()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .child(source.clone()),
+                                )
+                            }),
+                    )
+                    .into_any_element(),
+            );
+            let tail_first = models.iter().enumerate().any(|(index, (_, a, _))| {
+                models[index + 1..].iter().any(|(_, b, _)| {
+                    a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count() >= 16
+                })
+            });
+            for (model, label, disabled_reason) in models {
+                let offered = !locked
+                    && (disabled_reason.is_none() || self.downloads_on_pick(provider, &model));
+                let selected = provider == current_provider && model == current_model;
+                let active = highlighted
+                    .as_ref()
+                    .is_some_and(|(id, active)| *id == provider && *active == model);
+                if active {
+                    highlighted_index = Some(items.len());
+                }
+                let pro =
+                    provider == "anarlog" && (self.kind == ProviderKind::Llm || model == "cloud");
+                let efforts = !self.model_efforts(provider, &model).is_empty();
+                let option = SharedString::from(format!("model-option-{provider}:{model}"));
+                let effort_id = SharedString::from(format!("model-effort-{provider}:{model}"));
+                let click_model = model.clone();
+                let hover_model = model.clone();
+                let effort_model = model.clone();
+                let detail = (label != model).then(|| SharedString::from(model.clone()));
+                let tag = disabled_reason.or_else(|| (!shared_source).then(|| source.clone()));
+                items.push(
+                    div()
+                        .id(option.clone())
+                        .debug_selector(move || option.to_string())
+                        .a11y_option(SharedString::from(label.clone()), selected)
+                        .a11y_disabled(!offered)
+                        .min_h(px(32.))
+                        .py_1()
+                        .px_2()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .rounded(radius::LG)
+                        .text_sm()
+                        .when_some(detail, |view, detail| {
+                            view.tooltip(crate::ui::components::tooltip(detail))
+                        })
+                        .when(active, |view| view.bg(colors.accent))
+                        .when(selected, |view| view.font_weight(crate::ui::theme::MEDIUM))
+                        .when(!offered, |view| view.text_color(colors.muted_foreground))
+                        .when(offered, |view| {
+                            view.cursor_pointer()
+                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    let target = Some((provider, hover_model.clone()));
+                                    if *hovered && this.picker_highlight != target {
+                                        this.picker_highlight = target;
+                                        this.picker_follow = false;
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.choose_model(provider, click_model.clone(), None, cx)
+                                }))
+                        })
+                        .child(selected_logo(info, selected, colors))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .when(active, |view| view.whitespace_normal())
+                                .when(!active && !tail_first, |view| view.truncate())
+                                .when(!active && tail_first, |view| {
+                                    view.overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis_start()
+                                })
+                                .child(label),
+                        )
+                        .when_some(tag, |view, tag| {
+                            view.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(110.))
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(colors.muted_foreground)
+                                    .child(tag),
+                            )
+                        })
+                        .when(pro, |view| view.child(row_tag("Pro", colors)))
+                        .when(efforts, |view| {
+                            view.child(
+                                div()
+                                    .id(effort_id.clone())
+                                    .debug_selector(move || effort_id.to_string())
+                                    .a11y_button(crate::i18n::t("Reasoning effort", cx))
+                                    .size(px(20.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius::MD)
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.muted))
+                                    .child(controls::icon(
+                                        "product/ArrowRight01Icon.svg",
+                                        12.,
+                                        colors.muted_foreground,
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_effort(provider, effort_model.clone(), cx);
+                                    })),
+                            )
+                        })
+                        .into_any_element(),
+                );
+            }
+            if manual {
+                items.push(
+                    div()
+                        .id(SharedString::from(format!("model-custom-{provider}")))
+                        .debug_selector(move || format!("model-custom-{provider}"))
+                        .a11y_button(crate::i18n::t("Enter a model ID…", cx))
+                        .h(px(32.))
+                        .px_2()
+                        .pl(px(32.))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .rounded(radius::LG)
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                        .child(crate::i18n::t("Enter a model ID…", cx))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.enter_model_id(provider, window, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        if self.picker_pinned
+            && let Some((_, index)) = headers.iter().find(|(info, _)| info.id == current_provider)
+        {
+            self.picker_scroll.scroll_to_top_of_item(*index);
+        } else if self.picker_follow
+            && let Some(index) = highlighted_index
+        {
+            self.picker_scroll.scroll_to_item(index);
+        }
+        let rail_active = self.picker_group.or_else(|| {
+            headers
+                .iter()
+                .find(|(info, _)| info.id == current_provider)
+                .map(|(info, _)| info.id)
+        });
+        let rail = show_rail.then(|| {
+            div()
+                .id("model-rail")
+                .debug_selector(|| "model-rail".into())
+                .a11y_group(gpui::Role::Navigation, "Model providers")
+                .w(px(40.))
+                .flex_shrink_0()
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .overflow_y_scroll()
+                .border_r_1()
+                .border_color(colors.border)
+                .children(headers.iter().map(|(info, index)| {
+                    let id = info.id;
+                    let index = *index;
+                    let is_active = rail_active == Some(id);
+                    div()
+                        .id(SharedString::from(format!("model-rail-{id}")))
+                        .debug_selector(move || format!("model-rail-{id}"))
+                        .a11y_button(info.name)
+                        .size(px(28.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::LG)
+                        .cursor_pointer()
+                        .when(is_active, |view| view.bg(colors.accent))
+                        .when(!is_active, |view| {
+                            view.opacity(0.7)
+                                .hover(|style| style.bg(colors.muted).opacity(1.))
+                        })
+                        .child(provider_logo(info, 14., colors))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.effort_for = None;
+                            this.picker_group = Some(id);
+                            this.picker_pinned = false;
+                            this.picker_follow = false;
+                            this.picker_scroll.scroll_to_top_of_item(index);
+                            cx.notify();
+                        }))
+                }))
+        });
+        let search = div()
+            .h(px(36.))
+            .px_3()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(colors.border)
+            .text_sm()
+            .child(controls::icon(
+                "Search01Icon.svg",
+                14.,
+                colors.muted_foreground,
+            ))
+            .child(div().flex_1().min_w_0().child(self.picker_search.clone()));
+        let body = match self.effort_for.clone() {
+            Some((provider, model)) => self.effort_panel(provider, model, colors, cx),
+            None => {
+                let empty = items.is_empty();
+                div()
+                    .id("model-picker-list")
+                    .debug_selector(|| "model-picker-list".into())
+                    .role(gpui::Role::ListBox)
+                    .track_scroll(&self.picker_scroll)
+                    .on_scroll(cx.listener(|this, _, _, _| {
+                        this.picker_pinned = false;
+                        this.picker_follow = false;
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .max_h(px(288.))
+                    .overflow_y_scroll()
+                    .p(px(6.))
+                    .flex()
+                    .flex_col()
+                    .when(empty, |view| {
+                        view.child(
+                            div()
+                                .py_6()
+                                .text_center()
+                                .text_sm()
+                                .text_color(colors.muted_foreground)
+                                .child(crate::i18n::t("No models found.", cx)),
+                        )
+                    })
+                    .children(items)
+            }
+        };
+        div()
+            .id("model-picker")
+            .debug_selector(|| "model-picker".into())
+            .mt_1()
+            .w(px(if show_rail { 360. } else { 320. }))
+            .max_w(window.viewport_size().width - px(32.))
+            .max_h(px(352.))
+            .flex()
+            .items_stretch()
+            .overflow_hidden()
+            .rounded(radius::XL)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.popover)
+            .text_color(colors.popover_foreground)
+            .shadow_md()
+            .occlude()
+            .capture_key_down(
+                cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.picker_key(event, cx)),
+            )
+            .children(rail)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(search)
+                    .child(body),
+            )
+    }
+
+    fn effort_panel(
+        &self,
+        provider: &'static str,
+        model: String,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let info = catalog(self.kind).iter().find(|info| info.id == provider);
+        let selected_model =
+            provider == self.provider() && model == self.model.read(cx).buffer.text;
+        let current = selected_model.then(|| self.stored_effort());
+        let highlighted = self.effort_active(provider, &model, cx);
+        let label = self
+            .models(provider, cx)
+            .into_iter()
+            .find(|(id, ..)| id == &model)
+            .map(|(_, label, _)| label)
+            .unwrap_or_else(|| model.clone());
+        div()
+            .id("model-effort")
+            .debug_selector(|| "model-effort".into())
+            .role(gpui::Role::ListBox)
+            .flex_1()
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("effort-back")
+                    .debug_selector(|| "effort-back".into())
+                    .a11y_button(crate::i18n::t("Back", cx))
+                    .h(px(32.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(radius::LG)
+                    .text_sm()
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .child(
+                        controls::icon(
+                            "product/ArrowRight01Icon.svg",
+                            12.,
+                            colors.muted_foreground,
+                        )
+                        .with_transformation(gpui::Transformation::rotate(
+                            gpui::radians(std::f32::consts::PI),
+                        )),
+                    )
+                    .when_some(info, |view, info| {
+                        view.child(provider_logo(info, 14., colors))
+                    })
+                    .child(div().min_w_0().truncate().child(label))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.effort_for = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .h(px(24.))
+                    .px_2()
+                    .mt(px(6.))
+                    .pt(px(6.))
+                    .border_t_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .child(crate::i18n::t("Reasoning effort", cx)),
+            )
+            .children(
+                self.model_efforts(provider, &model)
+                    .into_iter()
+                    .map(|(value, name)| {
+                        let name = crate::i18n::t_resolved(name, cx);
+                        let selected = current == Some(value);
+                        let active = highlighted == Some(value);
+                        let model = model.clone();
+                        div()
+                            .id(SharedString::from(format!("effort-{value}")))
+                            .debug_selector(move || format!("effort-{value}"))
+                            .a11y_option(name.text, selected)
+                            .a11y_language(name.locale)
+                            .h(px(32.))
+                            .px_2()
+                            .pl(px(32.))
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .when(display.is_none(), |view| {
-                                        view.text_color(colors.muted_foreground)
-                                    })
-                                    .child(display.unwrap_or_else(|| select_model.into())),
-                            )
-                            .children(progress.map(|progress| {
-                                div()
-                                    .flex_shrink_0()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(progress)
-                            })),
-                    )
-                    .child(controls::icon(
-                        "ArrowDown01Icon.svg",
-                        16.,
-                        colors.foreground.opacity(0.5),
-                    )),
-            )
-            .child(controls::dropdown(
-                "model-select-menu",
-                menu,
-                true,
-                |this: &mut Self| this.model_menu = false,
-                window,
-                cx,
-            ))
-    }
-}
-
-impl ProviderView {
-    fn reasoning_effort(
-        &self,
-        colors: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        const EFFORTS: [(&str, &str); 4] = [
-            ("default", "Default"),
-            ("low", "Low"),
-            ("medium", "Medium"),
-            ("high", "High"),
-        ];
-        let stored = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.choice("current_llm_reasoning_effort"))
-            .unwrap_or_default();
-        let current = EFFORTS
-            .iter()
-            .find(|(value, _)| *value == stored)
-            .unwrap_or(&EFFORTS[0]);
-        let enabled = self.snapshot.is_some() && !self.busy(cx);
-        let effort_title = crate::i18n::t_resolved("Reasoning effort", cx);
-        let effort_detail = crate::i18n::t(
-            "How much the model thinks before answering. Default leaves it to the provider.",
-            cx,
-        );
-        controls::setting_row(
-            effort_title.text,
-            Some(effort_detail.into()),
-            true,
-            div()
-                .relative()
-                .w_full()
-                .child(
-                    controls::select_trigger(
-                        "reasoning-effort",
-                        Some(crate::i18n::t(current.1, cx).into()),
-                        "",
-                        enabled,
-                        colors,
-                    )
-                    .aria_label(effort_title.text)
-                    .aria_expanded(self.effort_menu)
-                    .when(enabled, |view| {
-                        view.on_click(cx.listener(|this, _, _, cx| {
-                            this.effort_menu = !this.effort_menu;
-                            cx.notify();
-                        }))
-                    }),
-                )
-                .child(controls::dropdown(
-                    "reasoning-effort-menu",
-                    self.effort_menu.then(|| {
-                        controls::menu_panel(colors).children(EFFORTS.into_iter().map(
-                            |(value, label)| {
-                                let label = crate::i18n::t_resolved(label, cx);
-                                controls::menu_item(
-                                    SharedString::from(format!("effort-{value}")),
-                                    label.text,
-                                    None,
-                                    value == current.0,
-                                    colors,
-                                )
-                                .a11y_language(label.locale)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.effort_menu = false;
-                                        this.save_effort(value, cx);
-                                    },
+                            .rounded(radius::LG)
+                            .text_sm()
+                            .cursor_pointer()
+                            .when(active, |view| view.bg(colors.accent))
+                            .when(selected, |view| view.font_weight(crate::ui::theme::MEDIUM))
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered && this.effort_highlight != Some(value) {
+                                    this.effort_highlight = Some(value);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(div().flex_1().child(name.text))
+                            .when(selected, |view| {
+                                view.child(controls::icon(
+                                    "product/CheckIcon.svg",
+                                    14.,
+                                    colors.foreground,
                                 ))
-                            },
-                        ))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.choose_model(provider, model.clone(), Some(value), cx)
+                            }))
                     }),
-                    false,
-                    |this: &mut Self| this.effort_menu = false,
-                    window,
-                    cx,
-                )),
-            colors,
-        )
-        .a11y_language(effort_title.locale)
+            )
     }
 
     fn save_effort(&mut self, effort: &'static str, cx: &mut Context<Self>) {
@@ -5155,17 +6355,6 @@ impl Render for ProviderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let provider = self.provider();
-        let provider_info = catalog(self.kind).iter().find(|info| info.id == provider);
-        let provider_name = provider_info
-            .map(|info| SharedString::from(info.name))
-            .or_else(|| (!provider.is_empty()).then(|| provider.clone().into()));
-        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        let cards = catalog(self.kind)
-            .iter()
-            .filter(|info| self.listed(info, &query))
-            .collect::<Vec<_>>();
-        let empty = cards.is_empty() && !query.is_empty();
-        let none_added = cards.is_empty() && query.is_empty();
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -5197,7 +6386,39 @@ impl Render for ProviderView {
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.intelligence_off);
         let provider_locked = self.provider_locked();
-        let model_locked = self.model_locked();
+        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
+        let key_rows = self
+            .key_rows()
+            .into_iter()
+            .filter(|info| self.row_listed(info, &query, cx))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|info| self.key_row_view(info, &colors, window, cx))
+            .collect::<Vec<_>>();
+        let subscription_rows = if self.kind == ProviderKind::Llm {
+            catalog(self.kind)
+                .iter()
+                .filter(|info| info.subscription && self.row_listed(info, &query, cx))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|info| self.subscription_row(info, &colors, cx))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
+        let trigger = self.model_trigger(&provider, &colors, window, cx);
+        let section =
+            |title: &'static str, detail: Option<&'static str>, cx: &mut Context<Self>| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(heading(crate::i18n::t(title, cx)))
+                    .when_some(detail, |view, detail| {
+                        view.child(controls::description(crate::i18n::t(detail, cx), &colors))
+                    })
+            };
         div()
             .flex()
             .flex_col()
@@ -5218,107 +6439,44 @@ impl Render for ProviderView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_3()
+                    .child(section("Model", None, cx))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(heading(crate::i18n::t("Model", cx)))
-                            .when(provider_locked, |view| {
-                                view.child(controls::lock_note(
-                                    "lock:model-being-used",
-                                    crate::i18n::t_resolved("Set by your IT administrator", cx),
-                                    &colors,
-                                ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_4()
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex_grow(2.)
-                                    .flex_basis(px(0.))
-                                    .min_w_0()
-                                    .child(
-                                        pill(&colors)
-                                            .id("provider-select")
-                                            .role(gpui::Role::ComboBox)
-                                            .aria_label("Provider")
-                                            .aria_expanded(self.menu && !provider_locked)
-                                            .a11y_disabled(provider_locked)
-                                            .justify_between()
-                                            .when(provider_locked, |view| view.opacity(0.5))
-                                            .when(!provider_locked, |view| {
-                                                view.cursor_pointer().on_click(cx.listener(
-                                                    |this, _, _, cx| {
-                                                        this.menu = !this.menu;
-                                                        if this.menu {
-                                                            this.refresh_on_device(cx);
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                ))
-                                            })
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .when_some(provider_info, |view, info| {
-                                                        view.child(provider_logo(
-                                                            info, 14., &colors,
-                                                        ))
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .when(provider_name.is_none(), |view| {
-                                                                view.text_color(
-                                                                    colors.muted_foreground,
-                                                                )
-                                                            })
-                                                            .child(provider_name.unwrap_or_else(
-                                                                || {
-                                                                    crate::i18n::t(
-                                                                        "Select a provider",
-                                                                        cx,
-                                                                    )
-                                                                    .into()
-                                                                },
-                                                            )),
-                                                    ),
-                                            )
-                                            .child(controls::icon(
-                                                "ArrowDown01Icon.svg",
-                                                16.,
-                                                colors.foreground.opacity(0.5),
-                                            )),
-                                    )
-                                    .child(controls::dropdown(
-                                        "provider-select-menu",
-                                        (self.menu && !provider_locked)
-                                            .then(|| self.provider_menu(&colors, cx)),
-                                        false,
-                                        |this: &mut Self| this.menu = false,
-                                        window,
-                                        cx,
-                                    )),
-                            )
-                            .child(div().text_color(colors.muted_foreground).child("/"))
-                            .child(self.model_select(
-                                &provider,
-                                model_locked,
-                                &colors,
-                                window,
-                                cx,
-                            )),
+                        group(&colors).child(
+                            div()
+                                .min_h(px(60.))
+                                .px_4()
+                                .py_3()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_4()
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .line_height(px(20.))
+                                                .font_weight(crate::ui::theme::MEDIUM)
+                                                .child(crate::i18n::t("Default model", cx)),
+                                        )
+                                        .when(provider_locked, |view| {
+                                            view.child(controls::lock_note(
+                                                "lock:model-being-used",
+                                                crate::i18n::t_resolved(
+                                                    "Set by your IT administrator",
+                                                    cx,
+                                                ),
+                                                &colors,
+                                            ))
+                                        }),
+                                )
+                                .child(trigger),
+                        ),
                     )
                     .when_some(reauth_banner, |view, (provider_id, reason)| {
                         view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
@@ -5326,12 +6484,6 @@ impl Render for ProviderView {
                     .when_some(standalone_flow, |view, flow| {
                         view.child(self.render_connect_flow(flow, &colors, cx))
                     })
-                    .when(
-                        self.kind == ProviderKind::Llm
-                            && !provider.is_empty()
-                            && !matches!(provider.as_str(), "anarlog" | "apple_foundation"),
-                        |view| view.child(self.reasoning_effort(&colors, window, cx)),
-                    )
                     .when(
                         self.kind == ProviderKind::Stt
                             && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
@@ -5351,40 +6503,53 @@ impl Render for ProviderView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .items_start()
                             .justify_between()
-                            .gap_3()
-                            .child(heading(crate::i18n::t("Your own providers", cx)))
+                            .gap_4()
+                            .child(div().flex_1().min_w_0().child(section(
+                                "API keys",
+                                Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
+                                cx,
+                            )))
                             .child(
                                 controls::search_field(
                                     self.search.focus_handle(cx).is_focused(window),
                                     self.search.clone(),
                                     &colors,
                                 )
+                                .id("provider-search")
+                                .debug_selector(|| "provider-search".into())
+                                .flex_shrink_0()
                                 .w(px(224.)),
                             ),
                     )
                     .when(!self.status.is_empty(), |view| {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
-                    .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
-                    .when(none_added, |view| {
+                    .when(no_match, |view| {
                         view.child(controls::description(
-                            "Add a provider with your own API key using Add model.",
+                            crate::i18n::t("No providers found.", cx),
                             &colors,
                         ))
                     })
-                    .when(empty, |view| {
-                        view.child(
-                            div()
-                                .py_8()
-                                .text_center()
-                                .text_sm()
-                                .text_color(colors.muted_foreground)
-                                .child(crate::i18n::t("No providers found.", cx)),
-                        )
+                    .when(!key_rows.is_empty(), |view| {
+                        view.child(group(&colors).children(divided(key_rows, &colors)))
                     }),
             )
+            .when(!subscription_rows.is_empty(), |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(section(
+                            "Subscriptions",
+                            Some("Sign in with a plan you already pay for. Calls count against that plan's limits."),
+                            cx,
+                        ))
+                        .child(group(&colors).children(divided(subscription_rows, &colors))),
+                )
+            })
     }
 }
 
@@ -6264,28 +7429,17 @@ mod tests {
         fixture.shutdown();
     }
 
-    #[gpui::test]
-    fn providers_not_in_use_are_added_from_add_model_and_saved_once_complete(
-        cx: &mut TestAppContext,
-    ) {
-        let fixture = fixture(cx);
-        fixture.pick("deepgram", cx);
+    fn seed(fixture: &Fixture, rows: Vec<(&'static str, Value)>) {
         futures::executor::block_on(
             fixture
                 .runtime
                 .submit(move |services| async move {
-                    for (id, value) in [
-                        (
-                            "legacy_settings_document",
-                            json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}}).to_string(),
-                        ),
-                        ("current_llm_provider", json!("chatgpt").to_string()),
-                    ] {
+                    for (id, value) in rows {
                         services
                             .executor
                             .execute(
                                 "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
-                                vec![json!(id), json!(value)],
+                                vec![json!(id), json!(value.to_string())],
                             )
                             .await
                             .map_err(failure)?;
@@ -6296,75 +7450,830 @@ mod tests {
                 .receive(),
         )
         .unwrap();
+    }
+
+    fn stored_key(fixture: &Fixture, provider: &'static str) -> Option<String> {
+        let secret = fixture.services.secret.clone();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move { secret(ProviderKind::Llm, provider.into()).await })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    fn draw_until(
+        cx: &mut gpui::VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if let Some(bounds) = cx.debug_bounds(selector) {
+                return bounds;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("{selector} never rendered");
+    }
+
+    fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = draw_until(cx, selector);
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn redraw(cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn api_keys_are_typed_saved_and_removed_on_their_rows(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-key-deepseek");
+        assert!(cx.debug_bounds("provider-key-anthropic").is_some());
+        assert!(cx.debug_bounds("provider-connected-deepseek").is_none());
+        assert!(cx.debug_bounds("provider-action-azure_openai").is_some());
+        assert!(cx.debug_bounds("provider-key-azure_openai").is_none());
+
+        click(cx, "provider-key-deepseek");
+        cx.simulate_input("sk-synthetic");
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-save-deepseek").is_some());
+        assert!(view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the key saved", || {
+            view.read_with(cx, |view, _| {
+                view.connected_by_id("deepseek")
+                    && view.operation.is_none()
+                    && view.pending_reload.is_none()
+            })
+        });
+        let stored = stored_key(&fixture, "deepseek");
+        assert_eq!(stored.as_deref(), Some("sk-synthetic"));
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-connected-deepseek").is_some());
+        assert!(cx.debug_bounds("provider-key-deepseek").is_none());
+        assert!(!view.read_with(cx, |view, cx| view.has_unsaved(cx)));
+
+        click(cx, "provider-remove-deepseek");
+        crate::test_support::wait_until(cx.executor(), "the key removed", || {
+            view.read_with(cx, |view, _| {
+                !view.connected_by_id("deepseek")
+                    && view.operation.is_none()
+                    && view.pending_reload.is_none()
+            })
+        });
+        let stored = stored_key(&fixture, "deepseek");
+        assert_eq!(stored, None);
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-connected-deepseek").is_none());
+        assert!(cx.debug_bounds("provider-key-deepseek").is_some());
+
+        click(cx, "provider-action-azure_openai");
+        assert_eq!(
+            view.read_with(cx, |view, _| (view.adding, view.address_open)),
+            (Some("azure_openai"), true)
+        );
+        click(cx, "provider-action-azure_openai");
+        assert_eq!(view.read_with(cx, |view, _| view.adding), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn saving_one_key_keeps_unsaved_key_drafts_elsewhere(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-key-deepseek");
+
+        click(cx, "provider-action-azure_openai");
+        view.update(cx, |view, cx| {
+            view.secret
+                .update(cx, |input, cx| input.set_text("azure-draft".into(), cx))
+        });
+        click(cx, "provider-key-openai");
+        cx.simulate_input("sk-openai-draft");
+        click(cx, "provider-key-deepseek");
+        cx.simulate_input("sk-synthetic");
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the key saved", || {
+            view.read_with(cx, |view, _| {
+                view.connected_by_id("deepseek")
+                    && view.operation.is_none()
+                    && view.pending_reload.is_none()
+            })
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.secret.read(cx).buffer.text, "azure-draft");
+            assert_eq!(
+                view.keys[&(ProviderKind::Llm, "openai")]
+                    .read(cx)
+                    .buffer
+                    .text,
+                "sk-openai-draft"
+            );
+        });
+        assert_eq!(stored_key(&fixture, "openai"), None);
+
+        view.update(cx, |view, cx| {
+            view.keys[&(ProviderKind::Llm, "deepseek")]
+                .update(cx, |input, cx| input.set_text("sk-newer".into(), cx))
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-key-deepseek").is_some());
+        assert!(cx.debug_bounds("provider-save-deepseek").is_some());
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_none());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn provider_search_filters_rows_keeps_drafts_and_reveals_reconnect(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-key-deepseek");
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_some());
+
+        click(cx, "provider-key-deepseek");
+        cx.simulate_input("sk-draft");
+        click(cx, "provider-search");
+        cx.simulate_input("chatgpt");
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_some());
+        assert!(cx.debug_bounds("provider-card-claude").is_none());
+        assert!(cx.debug_bounds("provider-key-openrouter").is_none());
+        assert!(cx.debug_bounds("provider-key-deepseek").is_some());
+
+        view.update(cx, |view, cx| {
+            view.search
+                .update(cx, |input, cx| input.set_text("custom".into(), cx))
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-action-custom").is_some());
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_none());
+
+        view.update(cx, |view, cx| {
+            view.search
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            view.keys[&(ProviderKind::Llm, "deepseek")]
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-key-openrouter").is_some());
+        assert!(cx.debug_bounds("provider-card-claude").is_some());
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.keys[&(ProviderKind::Llm, "deepseek")]
+                .read(cx)
+                .buffer
+                .text
+                .clone()),
+            ""
+        );
+
+        view.update(cx, |view, cx| {
+            view.subscription_states.insert(
+                "claude",
+                SubscriptionStatus::NeedsReauth("Refresh token expired".into()),
+            );
+            view.reconnect_from_banner("claude", cx);
+        });
+        redraw(cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.search.read(cx).buffer.text.clone()),
+            "Claude"
+        );
+        assert!(cx.debug_bounds("provider-card-claude").is_some());
+        assert!(cx.debug_bounds("provider-key-openrouter").is_none());
+        let claude = cx.debug_bounds("provider-card-claude").unwrap();
+        let search = cx.debug_bounds("provider-search").unwrap();
+        assert!(claude.origin.y - search.origin.y < px(400.));
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn saved_chatgpt_controls_and_refused_subscription_switch(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:anthropic",
+                json!({"type": "llm", "base_url": "http://127.0.0.1:9/v1", "api_key": "sk-ant-synthetic"}),
+            )],
+        );
         cx.update(crate::ui::theme::UiFonts::init);
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         cx.simulate_resize(gpui::size(px(900.), px(4000.)));
-        for _ in 0..400 {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-            if cx.debug_bounds("provider-card-deepgram").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-connected-anthropic");
+
+        view.update(cx, |view, cx| {
+            view.subscription_states
+                .insert("chatgpt", SubscriptionStatus::Connected);
+            view.chatgpt_accounts = vec![
+                ("oaiapp_a".into(), "alex@example.com".into()),
+                ("oaiapp_b".into(), "sam@example.com".into()),
+            ];
+            view.chatgpt_active = Some("oaiapp_a".into());
+            cx.notify();
+        });
+        view.update(cx, |view, cx| view.toggle_subscription("chatgpt", cx));
+        redraw(cx);
+        for id in [
+            "subscription-reconnect-chatgpt",
+            "subscription-switch-chatgpt",
+            "subscription-disconnect-chatgpt",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "{id} missing");
         }
-        assert!(cx.debug_bounds("provider-card-deepgram").is_some());
-        assert!(cx.debug_bounds("provider-card-gladia").is_some());
-        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
-
-        let offered = view.read_with(cx, |view, _| {
-            view.addable()
-                .iter()
-                .map(|info| info.id)
-                .collect::<Vec<_>>()
-        });
-        assert!(offered.contains(&"assemblyai"), "{offered:?}");
-        assert!(!offered.contains(&"deepgram"), "{offered:?}");
-
-        view.update(cx, |view, cx| view.add_provider("assemblyai", cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
-        let cancel = cx
-            .debug_bounds("adding-cancel")
-            .expect("the added card's Cancel");
-        cx.simulate_click(cancel.center(), gpui::Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
-
         view.update(cx, |view, cx| {
-            view.add_provider("assemblyai", cx);
-            view.save_provider(cx);
+            view.subscription_states
+                .insert("chatgpt", SubscriptionStatus::Disconnected);
+            cx.notify();
         });
-        assert_eq!(
-            view.read_with(cx, |view, _| (view.adding, view.status.clone())),
-            (Some("assemblyai"), "Enter an API key.".to_owned())
-        );
+        redraw(cx);
+        for id in [
+            "subscription-connect-chatgpt-0",
+            "subscription-connect-chatgpt-1",
+            "subscription-connect-chatgpt-new",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "{id} missing");
+        }
+        view.update(cx, |view, cx| view.toggle_subscription("chatgpt", cx));
+
+        view.update(cx, |view, cx| view.toggle_address("anthropic", cx));
+        redraw(cx);
         view.update(cx, |view, cx| {
-            view.secret
-                .update(cx, |input, cx| input.set_text("key".into(), cx));
-            view.save_provider(cx);
-        });
-        crate::test_support::wait_until(cx.executor(), "the added provider saved", || {
-            view.read_with(cx, |view, _| {
-                view.adding.is_none() && view.operation.is_none() && view.pending_reload.is_none()
+            view.base.update(cx, |input, cx| {
+                input.set_text("http://127.0.0.1:8/v1".into(), cx)
             })
         });
-        assert!(view.read_with(cx, |view, _| view.configured("assemblyai")));
-        view.update(cx, |view, cx| view.toggle_card("assemblyai", cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
+        view.update(cx, |view, cx| {
+            view.toggle_subscription("github_copilot", cx)
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.expanded, Some("anthropic"));
+            assert!(view.address_open);
+            assert_eq!(view.base.read(cx).buffer.text, "http://127.0.0.1:8/v1");
+        });
+        drop(view);
+        fixture.shutdown();
+    }
 
+    #[test]
+    fn inline_key_save_never_overwrites_a_newer_key_and_reports_a_failed_restore() {
+        type Store = Arc<std::sync::Mutex<Option<String>>>;
+        let keyring = |store: &Store, fail_after: Option<usize>, reads_before_failing: usize| {
+            let reads = store.clone();
+            let writes = store.clone();
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let read_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let reader: crate::meeting::config::SecretResolver = Arc::new(move |_, _| {
+                let readable = read_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    < reads_before_failing;
+                let value = reads.lock().unwrap().clone();
+                Box::pin(async move {
+                    if readable {
+                        Ok(value)
+                    } else {
+                        Err(failure("keyring locked"))
+                    }
+                })
+            });
+            let writer: crate::meeting::subscription::SecretWriter =
+                Arc::new(move |_, _, value: String| {
+                    let writes = Some(count.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+                        .filter(|written| fail_after.is_none_or(|limit| *written < limit))
+                        .map(|_| writes.clone());
+                    Box::pin(async move {
+                        let store = writes.ok_or_else(|| failure("keyring unavailable"))?;
+                        *store.lock().unwrap() = (!value.is_empty()).then_some(value);
+                        Ok(())
+                    })
+                });
+            (reader, writer)
+        };
+        let run = |store: &Store, fail_after, reads, apply: Box<dyn FnOnce() -> Result<()>>| {
+            let (reader, writer) = keyring(store, fail_after, reads);
+            futures::executor::block_on(store_inline_key(
+                ProviderKind::Llm,
+                "openai",
+                "sk-new".into(),
+                false,
+                reader,
+                writer,
+                move || async move { apply() },
+            ))
+        };
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let newer = store.clone();
+        let error = run(
+            &store,
+            None,
+            usize::MAX,
+            Box::new(move || {
+                *newer.lock().unwrap() = Some("sk-newer".into());
+                Err(failure("stale"))
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-newer"));
+        assert!(error.contains("another API key was saved"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(None));
+        let error = run(
+            &store,
+            Some(1),
+            usize::MAX,
+            Box::new(|| Err(failure("stale"))),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-new"));
+        assert!(error.contains("settings did not update"), "{error}");
+        assert!(!error.contains("sk-"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let error = run(&store, None, 1, Box::new(|| Err(failure("stale"))))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), Some("sk-new"));
+        assert!(error.contains("couldn't be checked"), "{error}");
+        assert!(!error.contains("another API key"), "{error}");
+
+        let store: Store = Arc::new(std::sync::Mutex::new(Some("sk-old".into())));
+        let cleared = store.clone();
+        let error = run(
+            &store,
+            None,
+            usize::MAX,
+            Box::new(move || {
+                *cleared.lock().unwrap() = None;
+                Err(failure("stale"))
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(store.lock().unwrap().as_deref(), None);
+        assert!(error.contains("no longer in the system keyring"), "{error}");
+        assert!(!error.contains("another API key"), "{error}");
+    }
+
+    #[gpui::test]
+    fn inline_key_changes_keep_the_keyring_when_settings_are_stale(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:deepseek",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "deepseek".into(),
+            "sk-old-synthetic".into(),
+        ))
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
-        for _ in 0..400 {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-            if cx.debug_bounds("provider-card-openai").is_some() {
-                break;
+        draw_until(cx, "provider-remove-deepseek");
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the key change settled", || {
+                view.read_with(cx, |view, _| {
+                    view.operation.is_none() && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+
+        let stale = |view: &mut ProviderView, key: &str| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                key.into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        };
+        view.update(cx, |view, _| stale(view, "ai_provider:llm:deepseek"));
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "deepseek").as_deref(),
+            Some("sk-old-synthetic")
+        );
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("was not removed"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_some());
+
+        view.update(cx, |view, _| {
+            view.snapshot
+                .as_mut()
+                .unwrap()
+                .values
+                .remove("ai_provider:llm:openai");
+        });
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:openai",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        click(cx, "provider-key-openai");
+        cx.simulate_input("sk-new-synthetic");
+        cx.simulate_keystrokes("enter");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "openai"), None);
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("was not saved"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.keys[&(ProviderKind::Llm, "openai")]
+                    .read(cx)
+                    .buffer
+                    .text,
+                "sk-new-synthetic"
+            );
+        });
+        assert!(cx.debug_bounds("provider-save-openai").is_some());
+
+        cx.simulate_keystrokes("enter");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "openai").as_deref(),
+            Some("sk-new-synthetic")
+        );
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "deepseek"), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn inline_key_remove_that_cannot_delete_keeps_remove_available(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:deepseek",
+                json!({"type": "llm", "base_url": "", "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "deepseek".into(),
+            "sk-old-synthetic".into(),
+        ))
+        .unwrap();
+        let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut services = fixture.services.clone();
+        let write = fixture.services.secret_write.clone();
+        let gate = locked.clone();
+        services.secret_write = Arc::new(move |kind, provider, value: String| {
+            if value.is_empty() && gate.load(std::sync::atomic::Ordering::SeqCst) {
+                return Box::pin(async { Err(failure("keyring locked")) });
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(cx.debug_bounds("provider-card-openai").is_some());
-        assert!(cx.debug_bounds("provider-card-anthropic").is_none());
+            write(kind, provider, value)
+        });
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-remove-deepseek");
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the key change settled", || {
+                view.read_with(cx, |view, _| {
+                    view.operation.is_none() && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(
+            stored_key(&fixture, "deepseek").as_deref(),
+            Some("sk-old-synthetic")
+        );
+        let status = view.read_with(cx, |view, _| view.status.clone());
+        assert!(status.contains("can still use it"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_some());
+
+        locked.store(false, std::sync::atomic::Ordering::SeqCst);
+        click(cx, "provider-remove-deepseek");
+        settled(cx);
+        assert_eq!(stored_key(&fixture, "deepseek"), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn default_model_picker_tells_long_similar_model_ids_apart(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let long_a = "team-responses-reasoning-high-2026-12-01";
+        let long_b = "team-responses-reasoning-high-2026-11-15";
+        let server = futures::executor::block_on(async {
+            let server = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/v1/models"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{ "id": long_a }, { "id": long_b }]
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:custom",
+                    json!({"type": "llm", "base_url": format!("{}/v1", server.uri()), "api_key": ""}),
+                ),
+                ("current_llm_provider", json!("custom")),
+                ("current_llm_model", json!("")),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "model-select");
+        click(cx, "model-select");
+        let a = format!("model-option-custom:{long_a}");
+        let b = format!("model-option-custom:{long_b}");
+        let a: &'static str = Box::leak(a.into_boxed_str());
+        let b: &'static str = Box::leak(b.into_boxed_str());
+        draw_until(cx, a);
+
+        cx.simulate_keystrokes("down down");
+        redraw(cx);
+        let idle = cx.debug_bounds(a).unwrap();
+        let active = cx.debug_bounds(b).unwrap();
+        assert!(active.size.height > idle.size.height);
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the long model ID saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(fixture.setting("current_llm_model").unwrap(), long_b);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn default_model_picker_searches_jumps_and_saves_model_with_effort(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let local = "http://127.0.0.1:9/v1";
+        let server = futures::executor::block_on(async {
+            let server = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/v1/models"))
+                .and(wiremock::matchers::header(
+                    "authorization",
+                    "Bearer xai-synthetic",
+                ))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{ "id": "grok-synthetic-1" }, { "id": "grok-synthetic-2" }]
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        let discovered = format!("{}/v1", server.uri());
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:xai",
+                    json!({"type": "llm", "base_url": discovered, "api_key": "xai-synthetic"}),
+                ),
+                (
+                    "ai_provider:llm:anthropic",
+                    json!({"type": "llm", "base_url": local, "api_key": "sk-ant-synthetic"}),
+                ),
+                (
+                    "ai_provider:llm:openai",
+                    json!({"type": "llm", "base_url": local, "api_key": "sk-synthetic"}),
+                ),
+                ("current_llm_provider", json!("openai")),
+                ("current_llm_model", json!("gpt-synthetic")),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-connected-anthropic");
+        assert!(cx.debug_bounds("model-picker").is_none());
+
+        click(cx, "model-select");
+        draw_until(cx, "model-picker");
+        assert!(cx.debug_bounds("model-rail-anthropic").is_some());
+        assert!(cx.debug_bounds("model-rail-openai").is_some());
+        assert!(cx.debug_bounds("model-rail-xai").is_some());
+        assert!(cx.debug_bounds("model-rail-deepseek").is_none());
+        assert!(
+            cx.debug_bounds("model-option-openai:gpt-synthetic")
+                .is_some()
+        );
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.picker_active(cx)),
+            Some(("openai", "gpt-synthetic".to_owned()))
+        );
+        cx.simulate_keystrokes("down");
+        let next = view
+            .read_with(cx, |view, cx| view.picker_active(cx))
+            .unwrap();
+        assert_eq!(next.0, "anthropic");
+        cx.simulate_keystrokes("right");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.effort_for.clone()),
+            Some(next)
+        );
+        cx.simulate_keystrokes("left");
+        assert_eq!(view.read_with(cx, |view, _| view.effort_for.clone()), None);
+        cx.simulate_keystrokes("up");
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.picker_active(cx)),
+            Some(("openai", "gpt-synthetic".to_owned()))
+        );
+
+        click(cx, "model-rail-xai");
+        draw_until(cx, "model-option-xai:grok-synthetic-1");
+        assert!(
+            cx.debug_bounds("model-option-xai:grok-synthetic-2")
+                .is_some()
+        );
+
+        click(cx, "model-rail-anthropic");
+        assert_eq!(
+            view.read_with(cx, |view, _| view.picker_group),
+            Some("anthropic")
+        );
+
+        cx.simulate_input("sonnet");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("model-option-anthropic:claude-sonnet-5-5")
+                .is_some()
+        );
+        assert!(
+            cx.debug_bounds("model-option-anthropic:claude-opus-5-5")
+                .is_none()
+        );
+        assert!(cx.debug_bounds("model-group-openai").is_none());
+
+        click(cx, "model-effort-anthropic:claude-sonnet-5-5");
+        assert!(cx.debug_bounds("effort-high").is_some());
+        assert!(cx.debug_bounds("model-picker-list").is_none());
+        click(cx, "effort-high");
+        crate::test_support::wait_until(cx.executor(), "the model and effort saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert!(!view.read_with(cx, |view, _| view.model_menu));
+        assert_eq!(
+            fixture.setting("current_llm_provider").unwrap(),
+            "anthropic"
+        );
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "claude-sonnet-5-5"
+        );
+        assert_eq!(
+            fixture.setting("current_llm_reasoning_effort").unwrap(),
+            "high"
+        );
+
+        click(cx, "model-select");
+        click(cx, "model-rail-openai");
+        click(cx, "model-option-openai:gpt-synthetic");
+        crate::test_support::wait_until(cx.executor(), "the other provider saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "openai");
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "gpt-synthetic"
+        );
+        assert_eq!(
+            fixture.setting("current_llm_reasoning_effort").unwrap(),
+            "default"
+        );
+
+        click(cx, "model-select");
+        cx.simulate_input("sonnet");
+        redraw(cx);
+        assert!(cx.debug_bounds("model-rail").is_none());
+        view.update(cx, |view, cx| {
+            view.picker_search
+                .update(cx, |input, cx| input.set_text(String::new(), cx))
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("model-rail").is_some());
+        cx.simulate_input("opus 5");
+        redraw(cx);
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the searched model saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(
+            fixture.setting("current_llm_provider").unwrap(),
+            "anthropic"
+        );
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "claude-opus-5-5"
+        );
+
+        click(cx, "model-select");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(cx.debug_bounds("model-picker").is_none());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn default_model_picker_takes_a_model_id_for_a_custom_transcription_endpoint(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        let local = "http://127.0.0.1:9/v1";
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({"type": "stt", "base_url": local, "api_key": "dg-synthetic"}),
+                ),
+                (
+                    "ai_provider:stt:custom",
+                    json!({"type": "stt", "base_url": local, "api_key": ""}),
+                ),
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3-general")),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
+        draw_until(cx, "model-select");
+
+        click(cx, "model-select");
+        draw_until(cx, "model-custom-custom");
+        assert!(cx.debug_bounds("model-option-custom:").is_none());
+        click(cx, "model-custom-custom");
+        cx.simulate_input("whisper-synthetic");
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the custom model ID saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "custom");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "whisper-synthetic"
+        );
         drop(view);
         fixture.shutdown();
     }
@@ -6932,7 +8841,7 @@ mod tests {
                 cx,
             )
         });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
         let transcription = pane.read_with(cx, |pane, _| pane.providers[0].clone());
         let settle = |cx: &mut gpui::VisualTestContext| {
             crate::test_support::wait_until(cx.executor(), "the provider view settle", || {

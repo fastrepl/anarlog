@@ -1124,10 +1124,6 @@ impl ProductPane {
     ) -> Option<gpui::AnyElement> {
         let page = navigation::AiPage::of(self.active)
             .filter(|_| self.add_model && self.service.is_none())?;
-        let providers = self
-            .ai_providers()
-            .map(|view| view.read(cx).addable())
-            .unwrap_or_default();
         let models = self
             .local_models
             .as_ref()
@@ -1145,7 +1141,7 @@ impl ProductPane {
                 .text_color(colors.muted_foreground)
                 .child(crate::i18n::t(label, cx))
         };
-        let entry = |id: String, logo: Option<gpui::AnyElement>, name: SharedString| {
+        let entry = |id: String, name: SharedString| {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
@@ -1160,45 +1156,28 @@ impl ProductPane {
                 .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
-                .children(logo)
                 .child(name)
         };
-        let provider_group = (!providers.is_empty()).then(|| group("Providers", cx));
-        let provider_entries = providers
-            .into_iter()
-            .map(|info| {
-                let id = info.id;
-                entry(
-                    format!("add-model-{id}"),
-                    Some(providers::provider_logo(info, 14., colors)),
-                    info.name.into(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some(view) = this.ai_providers() {
-                        view.update(cx, |view, cx| view.add_provider(id, cx));
-                    }
-                    cx.notify();
-                }))
-            })
-            .collect::<Vec<_>>();
+        let empty = models.is_empty().then(|| {
+            controls::description(
+                crate::i18n::t("No on-device models to add.", cx).to_owned(),
+                colors,
+            )
+        });
         let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
         let model_entries = models
             .into_iter()
             .map(|row| {
                 let id = row.id.clone();
-                entry(
-                    format!("add-model-{id}"),
-                    None,
-                    row.title.to_string().into(),
+                entry(format!("add-model-{id}"), row.title.to_string().into()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.add_model = false;
+                        if let Some((view, _)) = &this.local_models {
+                            view.update(cx, |view, cx| view.add_model(id.clone(), cx));
+                        }
+                        cx.notify();
+                    }),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some((view, _)) = &this.local_models {
-                        view.update(cx, |view, cx| view.add_model(id.clone(), cx));
-                    }
-                    cx.notify();
-                }))
             })
             .collect::<Vec<_>>();
         let dialog = workspace_list::glass_dialog(*colors)
@@ -1230,8 +1209,7 @@ impl ProductPane {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(provider_group)
-                    .children(provider_entries)
+                    .children(empty)
                     .children(model_group)
                     .children(model_entries),
             )
