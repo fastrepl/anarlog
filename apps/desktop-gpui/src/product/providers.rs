@@ -5023,8 +5023,11 @@ fn primary_pill_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -5078,8 +5081,11 @@ fn outline_pill_button_inner(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -5114,8 +5120,11 @@ fn ghost_pill_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -5146,8 +5155,11 @@ fn destructive_ghost_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: gpui::ElementId = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || selector.clone())
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
         .h(px(32.))
@@ -7532,6 +7544,76 @@ mod tests {
         let claude = cx.debug_bounds("provider-card-claude").unwrap();
         let search = cx.debug_bounds("provider-search").unwrap();
         assert!(claude.origin.y - search.origin.y < px(400.));
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn saved_chatgpt_controls_and_refused_subscription_switch(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:anthropic",
+                json!({"type": "llm", "base_url": "http://127.0.0.1:9/v1", "api_key": "sk-ant-synthetic"}),
+            )],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-connected-anthropic");
+
+        view.update(cx, |view, cx| {
+            view.subscription_states
+                .insert("chatgpt", SubscriptionStatus::Connected);
+            view.chatgpt_accounts = vec![
+                ("oaiapp_a".into(), "alex@example.com".into()),
+                ("oaiapp_b".into(), "sam@example.com".into()),
+            ];
+            view.chatgpt_active = Some("oaiapp_a".into());
+            cx.notify();
+        });
+        view.update(cx, |view, cx| view.toggle_subscription("chatgpt", cx));
+        redraw(cx);
+        for id in [
+            "subscription-reconnect-chatgpt",
+            "subscription-switch-chatgpt",
+            "subscription-disconnect-chatgpt",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "{id} missing");
+        }
+        view.update(cx, |view, cx| {
+            view.subscription_states
+                .insert("chatgpt", SubscriptionStatus::Disconnected);
+            cx.notify();
+        });
+        redraw(cx);
+        for id in [
+            "subscription-connect-chatgpt-0",
+            "subscription-connect-chatgpt-1",
+            "subscription-connect-chatgpt-new",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "{id} missing");
+        }
+        view.update(cx, |view, cx| view.toggle_subscription("chatgpt", cx));
+
+        view.update(cx, |view, cx| view.toggle_address("anthropic", cx));
+        redraw(cx);
+        view.update(cx, |view, cx| {
+            view.base.update(cx, |input, cx| {
+                input.set_text("http://127.0.0.1:8/v1".into(), cx)
+            })
+        });
+        view.update(cx, |view, cx| {
+            view.toggle_subscription("github_copilot", cx)
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.expanded, Some("anthropic"));
+            assert!(view.address_open);
+            assert_eq!(view.base.read(cx).buffer.text, "http://127.0.0.1:8/v1");
+        });
         drop(view);
         fixture.shutdown();
     }
