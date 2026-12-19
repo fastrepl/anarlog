@@ -66,8 +66,8 @@ impl ExecutableLock {
         if gate.try_lock().is_err() {
             return Ok(false);
         }
-        drop(self.file.take());
         let file = open_lock_file(&self.path)?;
+        drop(self.file.take());
         if let Err(error) = file.try_lock() {
             self.downgrade_to_shared();
             return match error {
@@ -983,5 +983,20 @@ mod tests {
             });
             assert!(!first_installs && !second_installs);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_upgrade_that_cannot_reopen_the_lock_file_keeps_the_shared_lock() {
+        if !alone("an_upgrade_that_cannot_reopen_the_lock_file_keeps_the_shared_lock") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("exec.lock");
+        let mut lock = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+        fs::remove_file(&lock_path).unwrap();
+        fs::create_dir(&lock_path).unwrap();
+        assert!(lock.try_upgrade_exclusive().is_err());
+        assert!(lock.file.is_some());
     }
 }
