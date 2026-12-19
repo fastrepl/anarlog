@@ -67,7 +67,8 @@ struct Editor {
 pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
-    notes: FolderNotes,
+    notes: std::collections::HashMap<Arc<str>, FolderNotes>,
+    note_watches: std::collections::HashMap<Arc<str>, (usize, CancellationToken)>,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     selected: Option<Arc<str>>,
@@ -127,7 +128,8 @@ impl FoldersView {
         Self {
             runtime,
             library: Arc::default(),
-            notes: FolderNotes::new(),
+            notes: Default::default(),
+            note_watches: Default::default(),
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             selected: None,
@@ -202,19 +204,62 @@ impl FoldersView {
                 cx.notify();
             },
         );
-        list::watch(
+    }
+
+    fn watch_notes(&mut self, path: Arc<str>, limit: usize, cx: &mut Context<Self>) {
+        let cancel = self.cancel.child_token();
+        if let Some((_, previous)) = self
+            .note_watches
+            .insert(path.clone(), (limit, cancel.clone()))
+        {
+            previous.cancel();
+        }
+        list::watch_with(
             &self.runtime,
-            folders::NOTES_SQL,
-            self.cancel.clone(),
+            folders::FOLDER_NOTES_SQL,
+            vec![path.to_string().into(), (limit + 1).into()],
+            cancel,
             cx,
-            |this, rows, cx| {
+            move |this, rows, cx| {
                 match rows {
-                    Ok(rows) => this.notes = folders::decode_notes(&rows),
+                    Ok(rows) => {
+                        this.notes
+                            .insert(path.clone(), folders::decode_notes(&rows, limit));
+                    }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
                 }
                 cx.notify();
             },
         );
+    }
+
+    fn sync_note_watches(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .expanded
+            .iter()
+            .filter(|path| self.library.paths.contains(*path))
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        self.note_watches.retain(|path, (_, cancel)| {
+            let keep = open.contains(path);
+            if !keep {
+                cancel.cancel();
+            }
+            keep
+        });
+        self.notes
+            .retain(|path, _| self.library.paths.contains(path));
+        for path in open {
+            if !self.note_watches.contains_key(&path) {
+                self.watch_notes(path, folders::NOTE_PAGE, cx);
+            }
+        }
+    }
+
+    fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+        let limit =
+            self.note_watches.get(&path).map_or(0, |(limit, _)| *limit) + folders::NOTE_PAGE;
+        self.watch_notes(path, limit, cx);
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -227,6 +272,7 @@ impl FoldersView {
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
             editor.id = self.library.ids.get(&editor.path).cloned();
         }
+        self.sync_note_watches(cx);
         self.follow_route(cx);
         if self.editor.as_ref().is_some_and(|editor| {
             !self.library.paths.contains(&editor.path)
@@ -529,6 +575,7 @@ impl FoldersView {
                             this.expanded
                                 .insert(format!("{renamed}{}", &open[path.len()..]).into());
                         }
+                        this.sync_note_watches(cx);
                         let path = renamed;
                         if this.editor_at(generation).is_some() {
                             this.editor = None;
@@ -714,6 +761,7 @@ impl FoldersView {
                     Ok(()) => {
                         this.expanded
                             .retain(|open| !folders::is_in_folder(open, &path));
+                        this.sync_note_watches(cx);
                         if this.selected.as_ref() == Some(&path) {
                             this.selected = None;
                         }
@@ -744,6 +792,7 @@ impl FoldersView {
         } else {
             self.expanded.remove(&path);
         }
+        self.sync_note_watches(cx);
         cx.notify();
     }
 
@@ -1031,6 +1080,23 @@ impl FoldersView {
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(FoldersEvent::OpenNote(id.clone()))),
+                    )
+                    .into_any_element()
+                }
+                OutlineRow::More { folder, depth } => {
+                    let label = SharedString::from(crate::i18n::t("Show more", cx));
+                    focus_ring(super::nav_item(
+                        SharedString::from(format!("nav-folder-more-{folder}")),
+                        false,
+                        colors,
+                    ))
+                    .a11y_button(label.clone())
+                    .pl(indent(depth))
+                    .text_color(colors.muted_foreground)
+                    .child(div().size(px(16.)).flex_shrink_0())
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.show_more_notes(folder.clone(), cx)),
                     )
                     .into_any_element()
                 }

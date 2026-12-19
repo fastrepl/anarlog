@@ -99,20 +99,24 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.sidebar_folders.reading = Some(id.clone());
-        self.open_session(id, cx);
+        self.open_session(id.clone(), cx);
+        if !matches!(
+            &self.pending,
+            Some(super::shell::Navigate::Open(Route::Session(pending), _)) if *pending == id
+        ) {
+            self.sidebar_folders.reading = None;
+        }
     }
 
     pub(super) fn keep_sidebar_for_folder_note(&mut self, route: &Route) {
         if self
             .sidebar_folders
             .reading
-            .as_ref()
-            .is_some_and(|id| *route == Route::Session(id.clone()))
+            .take()
+            .is_some_and(|id| *route == Route::Session(id))
+            && !self.sidebar.expanded
         {
-            self.sidebar_folders.reading = None;
-            if !self.sidebar.expanded {
-                self.sidebar.toggle();
-            }
+            self.sidebar.toggle();
         }
     }
 

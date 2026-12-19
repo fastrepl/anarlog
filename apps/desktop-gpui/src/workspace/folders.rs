@@ -464,30 +464,31 @@ pub fn folder_tree(
     nodes
 }
 
-pub const NOTES_SQL: &str = "SELECT id, title, folder_path FROM sessions
-    WHERE deleted_at IS NULL AND folder_path != ''
-    ORDER BY created_at DESC, id DESC LIMIT 5000";
+pub const NOTE_PAGE: usize = 50;
 
-pub type FolderNotes = std::collections::HashMap<Arc<str>, Vec<(SessionId, Arc<str>)>>;
+pub const FOLDER_NOTES_SQL: &str = "SELECT id, title FROM sessions
+    WHERE deleted_at IS NULL AND folder_path = ?1
+    ORDER BY created_at DESC, id DESC LIMIT ?2";
 
-pub fn decode_notes(rows: &[Value]) -> FolderNotes {
-    let mut notes = FolderNotes::new();
-    for row in rows {
-        let (Some(id), Some(folder)) = (
-            row["id"].as_str(),
-            row["folder_path"]
-                .as_str()
-                .and_then(|path| normalize_folder_path(path).ok())
-                .filter(|path| !path.is_empty()),
-        ) else {
-            continue;
-        };
-        notes.entry(folder.into()).or_default().push((
-            SessionId(id.into()),
-            row["title"].as_str().unwrap_or_default().into(),
-        ));
-    }
-    notes
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FolderNotes {
+    pub notes: Vec<(SessionId, Arc<str>)>,
+    pub more: bool,
+}
+
+pub fn decode_notes(rows: &[Value], limit: usize) -> FolderNotes {
+    let mut notes = rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                SessionId(row["id"].as_str()?.into()),
+                row["title"].as_str().unwrap_or_default().into(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let more = notes.len() > limit;
+    notes.truncate(limit);
+    FolderNotes { notes, more }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -502,6 +503,10 @@ pub enum OutlineRow {
         title: Arc<str>,
         depth: usize,
     },
+    More {
+        folder: Arc<str>,
+        depth: usize,
+    },
     Empty {
         folder: Arc<str>,
         depth: usize,
@@ -511,7 +516,7 @@ pub enum OutlineRow {
 pub fn outline(
     paths: &[Arc<str>],
     expanded: &std::collections::HashSet<Arc<str>>,
-    notes: &FolderNotes,
+    notes: &std::collections::HashMap<Arc<str>, FolderNotes>,
     flat: bool,
 ) -> Vec<OutlineRow> {
     let nodes = if flat {
@@ -533,17 +538,24 @@ pub fn outline(
     };
     let close = |rows: &mut Vec<OutlineRow>, node: FolderNode| {
         let depth = node.depth + 1;
-        match notes.get(&node.path).filter(|notes| !notes.is_empty()) {
-            Some(notes) => rows.extend(notes.iter().map(|(id, title)| OutlineRow::Note {
-                id: id.clone(),
-                title: title.clone(),
-                depth,
-            })),
-            None if !node.has_children => rows.push(OutlineRow::Empty {
+        let Some(page) = notes.get(&node.path) else {
+            return;
+        };
+        rows.extend(page.notes.iter().map(|(id, title)| OutlineRow::Note {
+            id: id.clone(),
+            title: title.clone(),
+            depth,
+        }));
+        if page.more {
+            rows.push(OutlineRow::More {
                 folder: node.path,
                 depth,
-            }),
-            None => {}
+            });
+        } else if page.notes.is_empty() && !node.has_children {
+            rows.push(OutlineRow::Empty {
+                folder: node.path,
+                depth,
+            });
         }
     };
     let mut rows = Vec::new();
@@ -890,6 +902,66 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_lists_its_notes_even_behind_thousands_of_newer_notes_elsewhere() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let query = |sql: &'static str, params: Vec<Value>| {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+            };
+            query(
+                "INSERT INTO sessions (id, title, folder_path, created_at, deleted_at) VALUES
+                    ('old-a', 'Kickoff', 'Archive', '2020-01-01T00:00:00Z', NULL),
+                    ('old-b', 'Retro', 'Archive', '2020-01-02T00:00:00Z', NULL),
+                    ('old-gone', 'Deleted', 'Archive', '2020-01-03T00:00:00Z', '2020-01-04T00:00:00Z')",
+                vec![],
+            )
+            .await
+            .unwrap();
+            query(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5001)
+                 INSERT INTO sessions (id, title, folder_path, created_at)
+                 SELECT 'busy-' || i, 'Busy', 'Busy', '2026-01-01T00:00:00Z' FROM n",
+                vec![],
+            )
+            .await
+            .unwrap();
+            let page = |folder: &str, limit: usize| {
+                let rows = query(FOLDER_NOTES_SQL, vec![json!(folder), json!(limit + 1)]);
+                async move { decode_notes(&rows.await.unwrap(), limit) }
+            };
+            let archive = page("Archive", NOTE_PAGE).await;
+            assert_eq!(
+                archive
+                    .notes
+                    .iter()
+                    .map(|(id, _)| id.0.as_ref())
+                    .collect::<Vec<_>>(),
+                ["old-b", "old-a"]
+            );
+            assert!(!archive.more);
+            let busy = page("Busy", NOTE_PAGE).await;
+            assert_eq!((busy.notes.len(), busy.more), (NOTE_PAGE, true));
+            let busy = page("Busy", 5001).await;
+            assert_eq!((busy.notes.len(), busy.more), (5001, false));
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
     fn a_deleted_empty_folder_can_be_created_again_without_reusing_its_record() {
         futures::executor::block_on(async {
             let directory = tempfile::tempdir().unwrap();
@@ -1037,14 +1109,27 @@ mod tests {
             json!({"folder_path": "work/Projects", "icon_json": null}),
             json!({"folder_path": "Empty", "icon_json": null}),
         ]);
-        let notes = decode_notes(&[
-            json!({"id": "plan", "title": "Planning", "folder_path": "work"}),
-            json!({"id": "kickoff", "title": "", "folder_path": "work/Projects"}),
-            json!({"id": "loose", "title": "Loose", "folder_path": ""}),
+        let mut notes = std::collections::HashMap::from([
+            (
+                Arc::from("work"),
+                decode_notes(&[json!({"id": "plan", "title": "Planning"})], 1),
+            ),
+            (
+                Arc::from("work/Projects"),
+                decode_notes(
+                    &[
+                        json!({"id": "kickoff", "title": ""}),
+                        json!({"id": "older", "title": "Older"}),
+                    ],
+                    1,
+                ),
+            ),
         ]);
-        let outline = |expanded: &[&str], flat: bool| {
+        let outline = |notes: &std::collections::HashMap<Arc<str>, FolderNotes>,
+                       expanded: &[&str],
+                       flat: bool| {
             let expanded = expanded.iter().map(|path| Arc::from(*path)).collect();
-            outline(&library.paths, &expanded, &notes, flat)
+            outline(&library.paths, &expanded, notes, flat)
                 .into_iter()
                 .map(|row| match row {
                     OutlineRow::Folder { path, depth, .. } => {
@@ -1053,27 +1138,34 @@ mod tests {
                     OutlineRow::Note { id, depth, .. } => {
                         format!("{}- {}", "  ".repeat(depth), id.0)
                     }
+                    OutlineRow::More { depth, .. } => format!("{}(more)", "  ".repeat(depth)),
                     OutlineRow::Empty { depth, .. } => format!("{}(empty)", "  ".repeat(depth)),
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(outline(&[], false), ["Empty", "work"]);
+        assert_eq!(outline(&notes, &[], false), ["Empty", "work"]);
         assert_eq!(
-            outline(&["Empty", "work"], false),
+            outline(&notes, &["Empty", "work"], false),
+            ["Empty", "work", "  work/Projects", "  - plan"]
+        );
+        notes.insert("Empty".into(), decode_notes(&[], 1));
+        assert_eq!(
+            outline(&notes, &["Empty", "work"], false),
             ["Empty", "  (empty)", "work", "  work/Projects", "  - plan"]
         );
         assert_eq!(
-            outline(&["work", "work/Projects"], false),
+            outline(&notes, &["work", "work/Projects"], false),
             [
                 "Empty",
                 "work",
                 "  work/Projects",
                 "    - kickoff",
+                "    (more)",
                 "  - plan"
             ]
         );
         assert_eq!(
-            outline(&["work"], true),
+            outline(&notes, &["work"], true),
             ["Empty", "work", "  - plan", "work/Projects"]
         );
     }

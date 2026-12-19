@@ -311,6 +311,87 @@ fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
 }
 
 #[test]
+fn search_folders_asks_before_deleting_a_folder_before_any_folder_is_open() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    let research = |app: &Harness| {
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .raw()
+            .bounds()
+            .unwrap()
+    };
+    let delete = |app: &Harness| {
+        app.press(app.tree().find(Role::MenuItem, "Delete folder").id);
+        let tree = app.tree();
+        let dialogs = tree.root().items(Role::Dialog);
+        assert_eq!(dialogs.len(), 1);
+        dialogs[0].find(Role::Button, "Delete folder");
+        assert_eq!(current_route(app), Route::Folders);
+    };
+
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    delete(&app);
+    app.keys(&["escape"]);
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.right_click(center(research(&app)));
+    delete(&app);
+    app.press(
+        app.tree().root().items(Role::Dialog)[0]
+            .find(Role::Button, "Cancel")
+            .id,
+    );
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+    assert_eq!(current_route(&app), Route::Folders);
+}
+
+#[test]
+fn a_folder_note_blocked_by_unsaved_edits_does_not_keep_the_sidebar_for_a_later_open() {
+    let app = Harness::start();
+    let set_dirty = |dirty: bool| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |workspace, cx| {
+                        workspace.set_session_dirty(SessionId("s-korean".into()), dirty, cx)
+                    })
+                })
+                .unwrap()
+        });
+        app.settle();
+    };
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    set_dirty(true);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Weekly product sync")
+            .id,
+    );
+    assert_eq!(current_route(&app), Route::Home);
+    set_dirty(false);
+
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+}
+
+#[test]
 fn note_find_does_not_take_focus_from_new_folder() {
     let app = Harness::start();
     let note = Route::Session(SessionId("s-sync".into()));

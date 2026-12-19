@@ -102,7 +102,7 @@ pub struct WorkspaceView {
     pub(super) new_folder_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
-    pending: Option<Navigate>,
+    pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
     dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
