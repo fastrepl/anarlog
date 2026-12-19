@@ -1291,21 +1291,31 @@ pub async fn commit_chatgpt_credential(
         }
         guard = coord.refresh.lock() => guard,
     };
-    let replaced = match parse(&pending.encoded) {
-        Some(new) => chatgpt_plan::replaced(services, &new).await,
+    let new = parse(&pending.encoded);
+    let replaced = match &new {
+        Some(new) => chatgpt_plan::replaced(services, new).await,
         None => Ok(None),
     };
     commit_subscription_credential(services, "chatgpt", pending, cancel).await?;
-    let confirmed = match replaced {
-        Ok(None) => true,
-        Ok(Some(previous)) => chatgpt_plan::sign_out_replaced(&previous, endpoints).await,
+    let previous = match replaced {
+        Ok(None) => return Ok(None),
+        Ok(Some(previous)) => previous,
         Err(error) => {
             tracing::error!(%error, "could not read the previous ChatGPT credential");
-            false
+            return Ok(Some(
+                "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there.".into(),
+            ));
         }
     };
-    Ok((!confirmed).then(|| {
-        "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings.".to_owned()
+    if chatgpt_plan::sign_out_replaced(&previous, endpoints).await {
+        return Ok(None);
+    }
+    let separate_account =
+        previous.account_id.is_some() && previous.account_id != new.and_then(|new| new.account_id);
+    Ok(Some(if separate_account {
+        "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings.".into()
+    } else {
+        "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection.".into()
     }))
 }
 
@@ -5234,6 +5244,106 @@ mod tests {
         assert_eq!(fixture.active().client_id.as_deref(), Some("oaiapp_first"));
         assert_eq!(fixture.registration().accounts.len(), 2);
 
+        let other_workspace = chatgpt_plan::start(&fixture.registration(), None, 4321);
+        let mut same_person = fixture.claims(&other_workspace.plan.as_ref().unwrap().nonce);
+        same_person["sub"] = json!("first-sub");
+        fixture
+            .mount_token(&fixture.id_token(same_person), FULL_PLAN_SCOPE)
+            .await;
+        fixture.mount_revoke(400).await;
+        let workspace = fixture.connect(&other_workspace).await.unwrap();
+        let notice = fixture
+            .save(&fixture.services, &workspace, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("didn't confirm"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        let mut unreadable = fixture.services.clone();
+        unreadable.secret = {
+            let secrets = fixture.secrets.clone();
+            Arc::new(move |kind, provider| {
+                let secrets = secrets.clone();
+                Box::pin(async move {
+                    if provider == "chatgpt" {
+                        return Err(failure("The keychain is locked."));
+                    }
+                    Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned())
+                })
+            })
+        };
+        let notice = fixture
+            .save(&unreadable, &switched_back, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("couldn't check"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        let mut unknown = plan_credential("oaiapp_first", "first-sub", "first-refresh");
+        unknown.account_id = None;
+        fixture.seed(fixture.registration().accounts, &unknown);
+        fixture.mount_revoke(400).await;
+        let notice = fixture
+            .save(&fixture.services, &workspace, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("didn't confirm"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_registration_updates_wait_for_the_credential_lock_but_not_network() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        let session = chatgpt_plan::start(&registration, None, 4321);
+        fixture
+            .mount_token(
+                &fixture.id_token(fixture.claims(&session.plan.as_ref().unwrap().nonce)),
+                FULL_PLAN_SCOPE,
+            )
+            .await;
+        let coord = fixture
+            .services
+            .subscription_coordinator
+            .provider("chatgpt");
+        let held = coord.mutation.lock().await;
+        let connecting = tokio::spawn({
+            let services = fixture.services.clone();
+            let endpoints = fixture.endpoints.clone();
+            let callback = format!(
+                "http://127.0.0.1:4321/auth/callback?code=plan-code&state={}&client_id=oaiapp_test",
+                session.state
+            );
+            async move {
+                complete_chatgpt_plan_connect(&services, &session, &callback, &endpoints).await
+            }
+        });
+        for _ in 0..200 {
+            let exchanged = fixture
+                .server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .iter()
+                .any(|request| request.url.path() == "/jwks");
+            if exchanged {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!connecting.is_finished());
+        assert!(fixture.registration().accounts.is_empty());
+        drop(held);
+        let credential = connecting.await.unwrap().unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert!(fixture.registration().account("oaiapp_test").is_some());
+
         fixture.runtime.shutdown().await.unwrap();
     }
 
@@ -5286,9 +5396,8 @@ mod tests {
             fixture
                 .registration()
                 .account("oaiapp_test")
-                .unwrap()
-                .subject,
-            "second-sub"
+                .map(|account| (account.subject.clone(), account.id_token.clone())),
+            Some(("second-sub".to_owned(), None))
         );
 
         let (session, claims) = new_account(&fixture, "third-sub");
@@ -5337,6 +5446,10 @@ mod tests {
         );
         assert!(fixture.revocations().await.is_empty());
         assert_eq!(fixture.active().refresh, "first-refresh");
+        assert_eq!(
+            fixture.registration().account("oaiapp_first"),
+            Some(&first_account())
+        );
 
         let same_client = plan_credential("oaiapp_first", "first-sub", "unsaved-refresh");
         chatgpt_plan::abandon(&fixture.services, &same_client, &fixture.endpoints).await;

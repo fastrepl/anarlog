@@ -118,6 +118,23 @@ async fn write_registration(
 }
 
 pub async fn registration(services: &ProviderServices) -> Result<Registration> {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let _mutation_lock = coord.mutation.lock().await;
+    stored_registration(services).await
+}
+
+async fn update_registration(
+    services: &ProviderServices,
+    change: impl FnOnce(&mut Registration),
+) -> Result<()> {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let _mutation_lock = coord.mutation.lock().await;
+    let mut current = stored_registration(services).await?;
+    change(&mut current);
+    write_registration(services, &current).await
+}
+
+async fn stored_registration(services: &ProviderServices) -> Result<Registration> {
     let stored = (services.secret)(ProviderKind::Llm, REGISTRATION_SLOT.into()).await?;
     if let Some(registration) = stored.as_deref().and_then(Registration::parse) {
         return Ok(registration);
@@ -253,19 +270,28 @@ pub async fn complete(
             "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {cleanup}"
         )));
     }
-    let saved = async {
-        let mut current = registration(services).await?;
-        current
-            .accounts
-            .retain(|account| account.client_id != client_id);
-        current.accounts.push(Account {
-            client_id: client_id.clone(),
-            subject: identity.subject.clone(),
-            email: identity.email.clone(),
-            id_token: Some(id_token.to_owned()),
-        });
-        write_registration(services, &current).await
-    }
+    let granted = string_field(&body, "scope").unwrap_or_default();
+    let plan_allowed = granted.split_whitespace().any(|scope| scope == PLAN_SCOPE);
+    let saved = update_registration(services, |current| {
+        if plan_allowed {
+            current
+                .accounts
+                .retain(|account| account.client_id != client_id);
+            current.accounts.push(Account {
+                client_id: client_id.clone(),
+                subject: identity.subject.clone(),
+                email: identity.email.clone(),
+                id_token: Some(id_token.to_owned()),
+            });
+        } else if current.account(&client_id).is_none() {
+            current.accounts.push(Account {
+                client_id: client_id.clone(),
+                subject: identity.subject.clone(),
+                email: identity.email.clone(),
+                id_token: None,
+            });
+        }
+    })
     .await;
     if let Err(error) = saved {
         let cleanup = discard(
@@ -278,8 +304,7 @@ pub async fn complete(
         .await;
         return Err(failure(format!("{error} {cleanup}")));
     }
-    let granted = string_field(&body, "scope").unwrap_or_default();
-    if !granted.split_whitespace().any(|scope| scope == PLAN_SCOPE) {
+    if !plan_allowed {
         let cleanup = discard(
             services,
             &client_id,
@@ -525,14 +550,16 @@ pub async fn sign_out(
         return true;
     };
     let revoked = revoke(credential, endpoints).await;
-    if let Some(mut current) = crate::log_err!(registration(services).await) {
-        for account in &mut current.accounts {
-            if Some(account.client_id.as_str()) == credential.client_id.as_deref() {
-                account.id_token = None;
+    crate::log_err!(
+        update_registration(services, |current| {
+            for account in &mut current.accounts {
+                if Some(account.client_id.as_str()) == credential.client_id.as_deref() {
+                    account.id_token = None;
+                }
             }
-        }
-        crate::log_err!(write_registration(services, &current).await);
-    }
+        })
+        .await
+    );
     revoked
 }
 
