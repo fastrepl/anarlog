@@ -3434,6 +3434,7 @@ dependencies = [
  "db-execute",
  "db-sync",
  "desktop-antigravity",
+ "desktop-grok-build",
  "desktop-identity",
  "desktop-runtime",
  "detect",
@@ -3524,6 +3525,20 @@ dependencies = [
  "wiremock",
  "x11rb",
  "zeroize",
+]
+
+[[package]]
+name = "desktop-grok-build"
+version = "0.1.0"
+dependencies = [
+ "desktop-acp",
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
