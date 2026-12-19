@@ -477,13 +477,16 @@ fn an_open_folder_catches_up_after_a_refresh_meets_a_full_queue() {
     .unwrap();
     futures::executor::block_on(changes.snapshots.changed()).unwrap();
     let (release, held) = futures::channel::oneshot::channel::<()>();
+    let (started, blocking) = futures::channel::oneshot::channel::<()>();
     let blocker = app
         .runtime
         .submit(move |_| async move {
+            let _ = started.send(());
             let _ = held.await;
             Ok(())
         })
         .unwrap();
+    futures::executor::block_on(blocking).unwrap();
     let mut queued = Vec::new();
     while let Ok(reply) = app.runtime.submit(|_| async { Ok(()) }) {
         queued.push(reply);
@@ -494,6 +497,69 @@ fn an_open_folder_catches_up_after_a_refresh_meets_a_full_queue() {
     for reply in queued {
         futures::executor::block_on(reply.receive()).unwrap();
     }
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_hold_up_other_folders() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+                         INSERT INTO sessions (id, title, folder_path)
+                         SELECT 's-huge-' || i, replace(hex(zeroblob(200000)), '0', 'x'), 'Huge' FROM n"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let open = |app: &Harness, name: &str| {
+        let id = app.until(name, |tree| {
+            tree.try_find(Role::Navigation, "Workspace")?
+                .try_find(Role::Button, name)
+                .map(|node| node.id)
+        });
+        app.press(id);
+    };
+    open(&app, "Huge");
+    app.settle();
+    open(&app, "Research");
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
     app.until("the moved note in Research", |tree| {
         tree.try_find(Role::Navigation, "Workspace")?
             .try_find(Role::Button, "주간 회의록")

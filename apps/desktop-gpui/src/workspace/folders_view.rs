@@ -275,9 +275,17 @@ impl FoldersView {
                         }
                         None
                     }
-                    Err(error) => {
+                    Err(desktop_runtime::ServiceError::Busy) => {
                         this.stale_notes.insert(path);
-                        Some(error)
+                        Some(desktop_runtime::ServiceError::Busy)
+                    }
+                    Err(desktop_runtime::ServiceError::Closed) => {
+                        Some(desktop_runtime::ServiceError::Closed)
+                    }
+                    Err(error) => {
+                        this.message = format!("Could not load folders: {error}");
+                        cx.notify();
+                        None
                     }
                 });
                 match failed {
