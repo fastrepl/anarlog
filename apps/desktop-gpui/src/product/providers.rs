@@ -5865,6 +5865,10 @@ impl ProviderView {
             let provider = info.id;
             let locked = self.kind == ProviderKind::Llm && provider == "anarlog" && !paid;
             let source = self.model_source(info, cx);
+            let shared_source = provider != "anarlog"
+                && !info.subscription
+                && !info.built_in
+                && !info.needs_api_key;
             headers.push((info, items.len()));
             items.push(
                 div()
@@ -5888,10 +5892,25 @@ impl ProviderView {
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.muted_foreground)
                             .child(provider_logo(info, 12., colors))
-                            .child(div().truncate().child(info.name)),
+                            .child(div().flex_1().min_w_0().truncate().child(info.name))
+                            .when(shared_source, |view| {
+                                view.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w(px(160.))
+                                        .truncate()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .child(source.clone()),
+                                )
+                            }),
                     )
                     .into_any_element(),
             );
+            let tail_first = models.iter().enumerate().any(|(index, (_, a, _))| {
+                models[index + 1..].iter().any(|(_, b, _)| {
+                    a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count() >= 16
+                })
+            });
             for (model, label, disabled_reason) in models {
                 let offered = !locked
                     && (disabled_reason.is_none() || self.downloads_on_pick(provider, &model));
@@ -5910,13 +5929,16 @@ impl ProviderView {
                 let click_model = model.clone();
                 let hover_model = model.clone();
                 let effort_model = model.clone();
+                let detail = (label != model).then(|| SharedString::from(model.clone()));
+                let tag = disabled_reason.or_else(|| (!shared_source).then(|| source.clone()));
                 items.push(
                     div()
                         .id(option.clone())
                         .debug_selector(move || option.to_string())
                         .a11y_option(SharedString::from(label.clone()), selected)
                         .a11y_disabled(!offered)
-                        .h(px(32.))
+                        .min_h(px(32.))
+                        .py_1()
                         .px_2()
                         .flex()
                         .flex_shrink_0()
@@ -5924,6 +5946,9 @@ impl ProviderView {
                         .gap_2()
                         .rounded(radius::LG)
                         .text_sm()
+                        .when_some(detail, |view, detail| {
+                            view.tooltip(crate::ui::components::tooltip(detail))
+                        })
                         .when(active, |view| view.bg(colors.accent))
                         .when(selected, |view| view.font_weight(crate::ui::theme::MEDIUM))
                         .when(!offered, |view| view.text_color(colors.muted_foreground))
@@ -5942,17 +5967,31 @@ impl ProviderView {
                                 }))
                         })
                         .child(selected_logo(info, selected, colors))
-                        .child(div().flex_1().min_w_0().truncate().child(label))
                         .child(
                             div()
-                                .flex_shrink_0()
-                                .max_w(px(110.))
-                                .truncate()
-                                .text_xs()
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(colors.muted_foreground)
-                                .child(disabled_reason.unwrap_or_else(|| source.clone())),
+                                .flex_1()
+                                .min_w_0()
+                                .when(active, |view| view.whitespace_normal())
+                                .when(!active && !tail_first, |view| view.truncate())
+                                .when(!active && tail_first, |view| {
+                                    view.overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis_start()
+                                })
+                                .child(label),
                         )
+                        .when_some(tag, |view, tag| {
+                            view.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(110.))
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(colors.muted_foreground)
+                                    .child(tag),
+                            )
+                        })
                         .when(pro, |view| view.child(row_tag("Pro", colors)))
                         .when(efforts, |view| {
                             view.child(
@@ -7840,6 +7879,62 @@ mod tests {
         click(cx, "provider-remove-deepseek");
         settled(cx);
         assert_eq!(stored_key(&fixture, "deepseek"), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn default_model_picker_tells_long_similar_model_ids_apart(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let long_a = "team-responses-reasoning-high-2026-12-01";
+        let long_b = "team-responses-reasoning-high-2026-11-15";
+        let server = futures::executor::block_on(async {
+            let server = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/v1/models"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{ "id": long_a }, { "id": long_b }]
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:custom",
+                    json!({"type": "llm", "base_url": format!("{}/v1", server.uri()), "api_key": ""}),
+                ),
+                ("current_llm_provider", json!("custom")),
+                ("current_llm_model", json!("")),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "model-select");
+        click(cx, "model-select");
+        let a = format!("model-option-custom:{long_a}");
+        let b = format!("model-option-custom:{long_b}");
+        let a: &'static str = Box::leak(a.into_boxed_str());
+        let b: &'static str = Box::leak(b.into_boxed_str());
+        draw_until(cx, a);
+
+        cx.simulate_keystrokes("down down");
+        redraw(cx);
+        let idle = cx.debug_bounds(a).unwrap();
+        let active = cx.debug_bounds(b).unwrap();
+        assert!(active.size.height > idle.size.height);
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the long model ID saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(fixture.setting("current_llm_model").unwrap(), long_b);
         drop(view);
         fixture.shutdown();
     }
