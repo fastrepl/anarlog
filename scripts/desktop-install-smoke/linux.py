@@ -34,11 +34,10 @@ def wait_for_welcome(app, timeout=90):
 
 
 def drag_title_bar(app, out):
-    driver = Driver(app.pid)
     lines = []
     moved = False
     try:
-        moved = drag_spots(driver, lines)
+        moved = drag_spots(Driver(app.pid), lines)
     except xa11y.XA11yError as error:
         lines.append(f"error: {error!r}")
     lines.append("moved" if moved else "did not move")

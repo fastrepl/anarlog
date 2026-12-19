@@ -86,7 +86,7 @@ if $welcome; then
     fi
   done
   screencapture -x "$out/dragged.png" || true
-  $moved || fail "$problem"
+  $moved || { echo "$problem" >>"$out/title-bar-drag.txt"; fail "$problem"; }
 fi
 kill -0 "$pid" 2>/dev/null || fail "the app exited during the smoke test"
 kill "$pid" 2>/dev/null || true
