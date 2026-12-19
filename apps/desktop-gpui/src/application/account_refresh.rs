@@ -284,12 +284,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
             if identities.has_changed().unwrap_or(false) {
                 continue;
             }
-            if refresh_signals.has_changed().unwrap_or(false) {
-                let signal = *refresh_signals.borrow_and_update();
-                state.reset();
-                run_now = signal.run_immediately;
-                continue;
-            }
 
             let delay = if paused {
                 BASE_INTERVAL
