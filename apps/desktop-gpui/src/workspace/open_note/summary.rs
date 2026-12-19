@@ -1719,6 +1719,8 @@ impl NoteView {
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let failed = crate::i18n::t_resolved("Summary generation failed", cx);
         let retry = crate::i18n::t_resolved("Retry", cx);
+        let reconnect = crate::meeting::subscription::asks_to_reconnect(&error)
+            .then(|| crate::i18n::t_resolved("Open Settings", cx));
         centered()
             .min_h(px(504.))
             .flex()
@@ -1761,33 +1763,52 @@ impl NoteView {
                     ),
             )
             .child(
-                Button::new("summary-retry", ButtonVariant::Primary, &colors)
-                    .label(retry.text)
-                    .a11y_language(retry.locale)
-                    .child(icon(
-                        "editor/RefreshIcon.svg",
-                        16.,
-                        colors.primary_foreground,
-                    ))
-                    .flex_row_reverse()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.is_writers_paused_or_closing()
-                            || SummaryJobs::global(cx).read(cx).is_paused()
-                        {
-                            return;
-                        }
-                        let Some(session) = this
-                            .current
-                            .as_ref()
-                            .map(|session| session.summary.id.clone())
-                        else {
-                            return;
-                        };
-                        let (target, trigger) = SummaryJobs::global(cx)
-                            .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
-                            .unwrap_or((None, SummaryTrigger::Manual));
-                        this.generate_summary_with_trigger(session, target, None, trigger, cx);
-                    })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when_some(reconnect, |row, reconnect| {
+                        row.child(
+                            Button::new("summary-reconnect", ButtonVariant::Outline, &colors)
+                                .text_color(colors.foreground)
+                                .label(reconnect.text)
+                                .a11y_language(reconnect.locale)
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(WorkspaceEvent::Product(ProductRoute::Intelligence))
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("summary-retry", ButtonVariant::Primary, &colors)
+                            .label(retry.text)
+                            .a11y_language(retry.locale)
+                            .child(icon(
+                                "editor/RefreshIcon.svg",
+                                16.,
+                                colors.primary_foreground,
+                            ))
+                            .flex_row_reverse()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.is_writers_paused_or_closing()
+                                    || SummaryJobs::global(cx).read(cx).is_paused()
+                                {
+                                    return;
+                                }
+                                let Some(session) = this
+                                    .current
+                                    .as_ref()
+                                    .map(|session| session.summary.id.clone())
+                                else {
+                                    return;
+                                };
+                                let (target, trigger) = SummaryJobs::global(cx)
+                                    .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
+                                    .unwrap_or((None, SummaryTrigger::Manual));
+                                this.generate_summary_with_trigger(
+                                    session, target, None, trigger, cx,
+                                );
+                            })),
+                    ),
             )
             .into_any_element()
     }

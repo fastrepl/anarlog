@@ -1,7 +1,3 @@
-//! Turns a finished recording into text the way shipping's `useRunBatch` does for dictation:
-//! the selected speech-to-text provider when it can batch the spoken languages, otherwise Pro
-//! cloud transcription or the on-device model. Dictionary terms are the only keywords.
-
 use std::{path::Path, sync::Arc};
 
 use anlg_listener2_core::{BatchEvent, BatchParams, BatchProvider, BatchRuntime, run_batch};
@@ -24,8 +20,6 @@ pub struct Target {
     pub model: String,
     pub base_url: String,
     pub api_key: String,
-    /// Set when the fallback replaced the selected provider: shipping's "Using a batch
-    /// transcription provider" description.
     pub replaced: Option<String>,
 }
 
@@ -44,17 +38,13 @@ impl Target {
     }
 }
 
-/// The selected provider as batch transcription sees it.
 pub struct Selected {
     pub target: Option<Target>,
     pub label: String,
-    /// It can transcribe the spoken languages on this platform.
     pub supported: bool,
-    /// An on-device model this platform cannot run.
     pub unavailable_here: bool,
 }
 
-/// Shipping's batch target choice; `fallback` is Pro cloud or the on-device model.
 pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
     let use_selected = selected.supported
         || fallback
@@ -103,7 +93,6 @@ fn language_provider(provider: &str) -> &str {
     }
 }
 
-/// Settings dictation reads when it starts.
 pub struct Request {
     pub preferences: Preferences,
 }
@@ -127,7 +116,6 @@ impl Request {
     }
 }
 
-/// The live preview connection, when the selected provider resolves.
 pub async fn preview(services: &ProviderServices, request: &Request) -> Option<PreviewConfig> {
     let connection = services
         .connection(&request.preferences, ProviderKind::Stt, false)
@@ -166,7 +154,6 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         is_local(&provider, &model) && !LOCAL_AVAILABLE
     };
     let batch = batch_provider(&provider, &model).ok();
-    // Without a fallback, a choice that needs setup names its fix.
     let mut setup = provider.is_empty().then_some(Setup::Provider);
     let target = match (&batch, unavailable_here) {
         (Some(batch), false) => {
@@ -200,8 +187,6 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     let fallback = if supported {
         None
     } else if setup == Some(Setup::Provider) || provider == "zoom_scribe" {
-        // Without a provider choice, only an engine already on this device that handles the
-        // languages may run, as when Record starts: never Pro cloud, and never a download.
         services
             .ready_on_device(preferences, true)
             .await
@@ -237,7 +222,6 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             None => None,
         }
     };
-    // An on-device model that only needs downloading must not send the audio to Pro cloud.
     if setup == Some(Setup::Model)
         && is_local(&provider, &model)
         && languages_supported
@@ -317,7 +301,6 @@ pub async fn transcribe(
     Ok(text(&output.response))
 }
 
-/// The recording's words in spoken order as one line.
 pub fn text(response: &Response) -> String {
     let mut words: Vec<_> = response
         .results

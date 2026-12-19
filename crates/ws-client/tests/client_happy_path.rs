@@ -224,3 +224,40 @@ async fn rejected_session_never_sends_audio() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn input_eof_then_handle_drop_waits_one_grace() {
+    let (closed_tx, closed_rx) = oneshot::channel::<()>();
+
+    let addr = spawn_ws_server(move |ws_stream| async move {
+        let (_tx, mut rx) = ws_stream.split();
+
+        while let Some(result) = rx.next().await {
+            match result {
+                Ok(Message::Close(_)) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+
+        let _ = closed_tx.send(());
+    })
+    .await;
+
+    let started = std::time::Instant::now();
+    let (_output, handle) = start_test_client(test_client(addr), futures_util::stream::empty())
+        .await
+        .unwrap();
+
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    drop(handle);
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), closed_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= std::time::Duration::from_secs(4) && elapsed < std::time::Duration::from_secs(7),
+        "connection closed after {elapsed:?}, expected one 5 s grace from input EOF"
+    );
+}

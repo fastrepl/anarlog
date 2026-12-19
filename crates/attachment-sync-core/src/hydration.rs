@@ -2705,6 +2705,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_move_queues_the_cloud_delete_once_a_cloud_only_recording_downloads() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let pool = db.pool();
+        anlg_db_app::claim_cloudsync_workspace(pool, "me")
+            .await
+            .unwrap();
+        let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id) VALUES ('note', 'me', 'me');
+             INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes, cloud_sync_enabled, cloud_object_key
+             ) VALUES ('audio', 'me', 'note', ?1, 1, 1, 'objects/audio');
+             INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+               VALUES ('audio', 'note', 'audio.wav', 'absent')",
+        )
+        .bind("a".repeat(64))
+        .execute(pool)
+        .await
+        .unwrap();
+        let open_jobs = || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT direction FROM attachment_transfer_jobs WHERE phase <> 'completed'",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        };
+
+        assert_eq!(
+            anlg_db_app::begin_session_home_move(pool, "note", &device, true)
+                .await
+                .unwrap(),
+            anlg_db_app::HomeMove::Pending
+        );
+        assert_eq!(open_jobs().await, ["download"]);
+
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs SET phase = 'completed';
+             UPDATE attachment_local_state SET availability = 'present'",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        reconcile_transfer_jobs(pool).await.unwrap();
+        assert_eq!(open_jobs().await, ["delete"]);
+        assert_eq!(
+            anlg_db_app::resume_session_home_moves(pool).await.unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
     async fn defer_delete_for_preservation_requeues_failed_download_and_accepts_running() {
         let db = test_db().await;
         let sha = "d".repeat(64);

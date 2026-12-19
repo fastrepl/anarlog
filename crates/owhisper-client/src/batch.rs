@@ -9,7 +9,7 @@ use reqwest_middleware::ClientWithMiddleware;
 use crate::adapter::{BatchSttAdapter, append_provider_param, is_anarlog_proxy};
 use crate::error::Error;
 use crate::http_client::{RequestHeaders, create_client_with_headers};
-use crate::{DeepgramAdapter, ListenClientBuilder, normalize_listen_params};
+use crate::{DeepgramAdapter, normalize_listen_params};
 
 pub struct BatchClientBuilder<A: BatchSttAdapter = DeepgramAdapter> {
     api_base: Option<String>,
@@ -167,20 +167,6 @@ impl<A: BatchSttAdapter> BatchClient<A> {
                 file_path,
             )
             .await
-    }
-}
-
-impl<A: crate::RealtimeSttAdapter + BatchSttAdapter> ListenClientBuilder<A> {
-    pub fn build_batch(self) -> BatchClient<A> {
-        let params = self.normalized_params();
-        let api_base = self.api_base.expect("api_base is required");
-        BatchClient::with_request_headers(
-            api_base,
-            self.api_key.unwrap_or_default(),
-            params,
-            self.extra_headers,
-            self.request_headers,
-        )
     }
 }
 

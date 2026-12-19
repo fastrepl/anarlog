@@ -78,7 +78,6 @@ anlg-google-calendar = { path = "crates/google-calendar", package = "google-cale
 anlg-google-mail = { path = "crates/google-mail", package = "google-mail" }
 anlg-host = { path = "crates/host", package = "host" }
 anlg-http = { path = "crates/http", package = "anlg-http-utils" }
-anlg-intercept = { path = "crates/intercept", package = "intercept" }
 anlg-jina = { path = "crates/jina", package = "jina" }
 anlg-language = { path = "crates/language", package = "language" }
 anlg-linear = { path = "crates/linear", package = "linear" }

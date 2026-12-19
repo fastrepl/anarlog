@@ -10,9 +10,6 @@ use crate::{Error, MonoStreamEncoder, StereoStreamEncoder};
 
 const ENCODE_FRAMES: usize = 4096;
 
-/// Decodes any supported audio file, downmixes it to mono, and writes it back out
-/// as MP3 segments of at most `segment_duration`. Providers that cap upload size
-/// or time out on long audio get one request per segment.
 pub fn encode_mono_segments(
     source_path: &Path,
     output_dir: &Path,

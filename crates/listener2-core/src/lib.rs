@@ -220,10 +220,6 @@ pub fn suggest_providers_for_languages_batch(languages: &[anlg_language::Languag
         .collect()
 }
 
-pub fn list_documented_language_codes_batch() -> Vec<String> {
-    owhisper_client::documented_language_codes_batch()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,7 +317,6 @@ mod tests {
 
     #[test]
     fn apple_speech_language_support_reflects_installed_framework() {
-        // Drives the settings warning that names unsupported spoken languages.
         let available = anlg_transcribe_speechanalyzer::availability()
             .is_ok_and(|value| value.status == "available");
         if !available {
@@ -338,7 +333,6 @@ mod tests {
             !is_supported_languages_live("apple-speech", Some("apple-speech"), &hindi).unwrap()
         );
 
-        // Local models are surfaced under the Anarlog provider in settings.
         assert!(is_supported_languages_live("anarlog", Some("apple-speech"), &korean).unwrap());
         assert!(!is_supported_languages_live("anarlog", Some("apple-speech"), &hindi).unwrap());
         assert!(is_supported_languages_batch("anarlog", Some("apple-speech"), &korean).unwrap());
