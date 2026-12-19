@@ -1354,6 +1354,22 @@ impl Render for PreferencesView {
             .flex()
             .flex_col()
             .gap_4()
+            .capture_key_down(|event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "tab"
+                    && !stroke.modifiers.control
+                    && !stroke.modifiers.alt
+                    && !stroke.modifiers.platform
+                    && !stroke.modifiers.function
+                {
+                    if stroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.menu.take().is_some() {
                     cx.stop_propagation();

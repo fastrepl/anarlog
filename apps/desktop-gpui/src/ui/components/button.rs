@@ -28,29 +28,28 @@ impl Button {
         let base = div()
             .id(id)
             .h(px(28.))
-            .px_3()
+            .px(px(10.))
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap_1()
             .rounded(radius::FULL)
             .text_xs()
             .line_height(px(16.))
             .font_weight(MEDIUM)
-            .whitespace_nowrap();
+            .whitespace_nowrap()
+            .relative();
         let (base, hover) = match variant {
             ButtonVariant::Primary => (
                 base.bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .shadow_xs(),
-                colors.primary.opacity(0.9),
+                    .text_color(colors.primary_foreground),
+                colors.primary.opacity(0.8),
             ),
             ButtonVariant::Outline => (
                 base.border_1()
                     .border_color(colors.input)
-                    .bg(colors.background)
-                    .shadow_xs(),
+                    .bg(colors.background),
                 colors.accent,
             ),
             ButtonVariant::Ghost => (base, colors.accent),
@@ -63,7 +62,12 @@ impl Button {
     }
 
     pub fn large(mut self) -> Self {
-        self.base = self.base.h(px(36.)).px_4().text_sm().line_height(px(20.));
+        self.base = self
+            .base
+            .h(px(36.))
+            .gap(px(6.))
+            .text_sm()
+            .line_height(px(20.));
         self
     }
 
@@ -84,7 +88,12 @@ impl RenderOnce for Button {
         self.base.when_else(
             self.disabled,
             |button| button.opacity(0.5),
-            |button| button.cursor_pointer().hover(move |style| style.bg(hover)),
+            |button| {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .active(|style| style.top(px(1.)))
+            },
         )
     }
 }

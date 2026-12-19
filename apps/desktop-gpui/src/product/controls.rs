@@ -11,6 +11,8 @@ use crate::ui::theme::{TITLE_SIZE, Theme, radius};
 
 pub const CONTROL_WIDTH: f32 = 192.;
 
+const SWITCH_HIT_INSET: f32 = 8.;
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
@@ -115,6 +117,31 @@ pub fn locked_setting_row(
                 .when(!fixed, |view| view.flex_shrink_0())
                 .child(control),
         )
+}
+
+pub fn settings_group(
+    id: impl Into<ElementId>,
+    rows: impl IntoIterator<Item = AnyElement>,
+    colors: &Theme,
+) -> Stateful<Div> {
+    let divider = colors.border;
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(radius::GROUP)
+        .border_1()
+        .border_color(colors.border)
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(move |(index, row)| {
+            div()
+                .w_full()
+                .min_w_0()
+                .p_4()
+                .when(index > 0, |view| view.border_t_1().border_color(divider))
+                .child(row)
+        }))
 }
 
 pub fn lock_note(
@@ -248,30 +275,35 @@ pub fn switch(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let (track, border, thumb) = switch_colors(checked, enabled, colors);
+    let focus = colors.accent;
     div()
         .id(id)
         .role(gpui::Role::Switch)
         .aria_toggled(crate::ui::a11y::toggled(checked))
         .a11y_disabled(!enabled)
-        .w(px(44.))
-        .h(px(24.))
         .flex_shrink_0()
-        .flex()
-        .items_center()
+        .m(px(-SWITCH_HIT_INSET))
+        .p(px(SWITCH_HIT_INSET))
         .rounded(radius::FULL)
-        .border_1()
-        .border_color(border)
-        .bg(track)
-        .p(px(1.))
-        .when(checked, |view| view.justify_end())
         .child(
             div()
-                .size(px(20.))
+                .w(px(32.))
+                .h(px(18.4))
+                .flex()
+                .items_center()
                 .rounded(radius::FULL)
-                .when(enabled, |view| view.shadow_lg())
-                .bg(thumb),
+                .border_1()
+                .border_color(border)
+                .bg(track)
+                .when(checked, |view| view.justify_end())
+                .child(div().size(px(16.)).rounded(radius::FULL).bg(thumb)),
         )
-        .when(enabled, |view| view.cursor_pointer().on_click(on_click))
+        .when(enabled, |view| {
+            view.tab_index(0)
+                .cursor_pointer()
+                .focus_visible(move |style| style.bg(focus))
+                .on_click(on_click)
+        })
 }
 
 pub fn outline_button(
@@ -286,25 +318,31 @@ pub fn outline_button(
         .id(id)
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
-        .h(px(36.))
-        .px_4()
+        .h(px(28.))
+        .px(px(10.))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .gap_2()
+        .gap_1()
         .rounded(radius::FULL)
         .border_1()
         .border_color(colors.input)
         .bg(colors.background)
-        .shadow_xs()
-        .text_sm()
+        .text_xs()
+        .line_height(px(16.))
         .font_weight(crate::ui::theme::MEDIUM)
+        .whitespace_nowrap()
         .child(label)
         .when(!enabled, |view| view.opacity(0.5))
         .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
-                .hover(|style| style.bg(colors.accent))
+            let hover = colors.accent;
+            view.tab_index(0)
+                .relative()
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .focus_visible(move |style| style.bg(hover))
+                .active(|style| style.top(px(1.)))
                 .on_click(on_click)
         })
 }
@@ -322,22 +360,28 @@ pub fn text_button(
         .id(id)
         .a11y_button(label.clone())
         .a11y_disabled(!enabled)
-        .h(px(36.))
-        .px_3()
+        .h(px(28.))
+        .px(px(10.))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .gap_2()
+        .gap_1()
         .rounded(radius::FULL)
-        .text_sm()
+        .text_xs()
+        .line_height(px(16.))
         .font_weight(crate::ui::theme::MEDIUM)
+        .whitespace_nowrap()
         .text_color(colors.muted_foreground)
         .child(label)
         .when(!enabled, |view| view.opacity(0.5))
         .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
+            view.tab_index(0)
+                .relative()
+                .cursor_pointer()
                 .hover(move |style| style.bg(hover).text_color(hover_text))
+                .focus_visible(move |style| style.bg(hover).text_color(hover_text))
+                .active(|style| style.top(px(1.)))
                 .on_click(on_click)
         })
 }
@@ -406,12 +450,13 @@ pub fn select_trigger(
         .aria_value(label.clone().unwrap_or_else(|| placeholder.into()))
         .a11y_disabled(!enabled)
         .w_full()
-        .h(px(36.))
-        .px_3()
+        .h(px(32.))
+        .pl_3()
+        .pr(px(10.))
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
+        .gap(px(6.))
         .rounded(radius::FULL)
         .border_1()
         .border_color(colors.input)
@@ -424,13 +469,14 @@ pub fn select_trigger(
                 .when(empty, |view| view.text_color(colors.muted_foreground))
                 .child(label.unwrap_or_else(|| placeholder.into())),
         )
-        .child(icon(
-            "ArrowDown01Icon.svg",
-            16.,
-            colors.foreground.opacity(0.5),
-        ))
+        .child(icon("ArrowDown01Icon.svg", 16., colors.muted_foreground))
         .when(!enabled, |view| view.opacity(0.5))
-        .when(enabled, |view| view.cursor_pointer())
+        .when(enabled, |view| {
+            let focus = colors.accent;
+            view.tab_index(0)
+                .cursor_pointer()
+                .focus_visible(move |style| style.bg(focus))
+        })
 }
 
 struct DropdownState {
@@ -728,6 +774,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    struct Toggles {
+        on: [bool; 2],
+    }
+
+    impl Render for Toggles {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = crate::ui::theme::theme(window);
+            div().p_4().flex().gap_4().children((0..2).map(|index| {
+                switch(
+                    ("toggle", index),
+                    self.on[index],
+                    true,
+                    &colors,
+                    cx.listener(move |this, _, _, cx| {
+                        this.on[index] = !this.on[index];
+                        cx.notify();
+                    }),
+                )
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_switch_is_reached_with_tab_and_toggled_with_space(cx: &mut TestAppContext) {
+        let (toggles, cx) = cx.add_window_view(|_, _| Toggles { on: [false; 2] });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+        });
+        let space = gpui::Keystroke::parse("space").unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        assert_eq!(
+            toggles.read_with(cx, |toggles, _| toggles.on),
+            [false, true]
+        );
     }
 
     struct Picker {
