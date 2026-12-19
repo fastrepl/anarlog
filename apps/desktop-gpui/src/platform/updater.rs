@@ -748,12 +748,22 @@ mod tests {
         let silent_feed = std::future::pending::<()>();
         assert!(block_on_within(runtime(), Duration::from_millis(10), silent_feed).is_none());
 
-        let stuck_resolver = async {
-            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(5))).await
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = finished.clone();
+        let stuck_resolver = async move {
+            tokio::task::spawn_blocking(move || {
+                let _ = held.recv_timeout(Duration::from_secs(5));
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+            .await
         };
-        let started = std::time::Instant::now();
         assert!(block_on_within(runtime(), Duration::from_millis(10), stuck_resolver).is_none());
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            !finished.load(std::sync::atomic::Ordering::SeqCst),
+            "the launch waited for the stuck lookup"
+        );
+        let _ = release.send(());
 
         assert_eq!(
             block_on_within(runtime(), LAUNCH_CHECK_TIMEOUT, async { 1 }).map(|(_, value)| value),
