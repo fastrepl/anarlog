@@ -23,7 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     caret::Caret,
     text::TextBuffer,
-    theme::{is_dark, radius, theme},
+    theme::{is_dark, radius, text_selection, theme},
 };
 
 /// A finished dictation for the field it was dictated into, or without text, the question
@@ -1569,15 +1569,16 @@ impl TextInput {
             self.buffer.text.clone()
         }
         .into();
+        let focused = self.focus.is_focused(window);
         let text_color = if self.breadcrumb && !is_dark(window) {
             rgb(0x404040).into()
-        } else if self.muted {
+        } else if self.muted && !focused {
             colors.muted_foreground
         } else {
             colors.foreground
         };
-        let underline = (self.breadcrumb && !showing_placeholder && self.focus.is_focused(window))
-            .then_some(UnderlineStyle {
+        let underline =
+            (self.breadcrumb && !showing_placeholder && focused).then_some(UnderlineStyle {
                 color: Some(text_color),
                 thickness: px(1.),
                 wavy: false,
@@ -1614,14 +1615,14 @@ impl TextInput {
             line.x_for_index(self.buffer.cursor)
         };
         let available = (bounds.size.width - px(2.)).max(px(1.));
-        self.scroll = if self.focus.is_focused(window) {
+        self.scroll = if focused {
             horizontal_scroll(self.scroll, cursor_x, line.width, available)
         } else {
             px(0.)
         };
         self.ellipsized = (self.breadcrumb
             && !showing_placeholder
-            && !self.focus.is_focused(window)
+            && !focused
             && line.width > bounds.size.width)
             .then(|| {
                 let (text, runs) = window
@@ -1690,7 +1691,7 @@ impl TextInput {
                 if selected.is_empty() {
                     colors.foreground
                 } else {
-                    colors.sidebar_accent
+                    text_selection(window)
                 },
             ));
         }
@@ -1903,7 +1904,7 @@ impl TextInput {
         let base = TextRun {
             len: text.len(),
             font: style.font(),
-            color: if showing_placeholder || self.muted {
+            color: if showing_placeholder || (self.muted && !self.focus.is_focused(window)) {
                 colors.muted_foreground
             } else {
                 colors.foreground
@@ -1988,6 +1989,7 @@ impl TextInput {
         let selected = self.buffer.selection();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if focused && !self.buffer.text.is_empty() && !selected.is_empty() {
+                let color = text_selection(window);
                 for (range, origin, line) in &self.rows {
                     if selected.start > range.end || selected.end < range.start {
                         continue;
@@ -2002,7 +2004,7 @@ impl TextInput {
                         local_start..local_end,
                         trailing_nl,
                     ) {
-                        window.paint_quad(fill(rect, colors.sidebar_accent));
+                        window.paint_quad(fill(rect, color));
                     }
                 }
             } else if focused && caret_visible && selected.is_empty() {

@@ -20,7 +20,7 @@ use crate::ui::{
         position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
         wrapped_visual_rows,
     },
-    theme::{radius, theme},
+    theme::{radius, text_selection, theme},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -944,7 +944,6 @@ pub fn render_row(
                                 this.caret.read(cx).visible(window),
                                 window,
                                 colors.foreground,
-                                colors.sidebar_accent,
                             );
                         }
                         this.record_row_layout(visible, window.scale_factor());
@@ -1297,7 +1296,6 @@ fn paint_selection(
     caret_visible: bool,
     window: &mut Window,
     caret_color: gpui::Hsla,
-    selection_color: gpui::Hsla,
 ) {
     if !focused || (selection.is_empty() && !caret_visible) {
         return;
@@ -1316,8 +1314,9 @@ fn paint_selection(
     }
     let start = range.start.max(row_start);
     let end = range.end.min(row_end);
+    let color = text_selection(window);
     for rect in layout.line_rects(start, end) {
-        window.paint_quad(fill(rect, selection_color.opacity(0.4)));
+        window.paint_quad(fill(rect, color));
     }
 }
 
