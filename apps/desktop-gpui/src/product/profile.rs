@@ -555,6 +555,19 @@ mod tests {
         assert_eq!(*opened.borrow(), vec![Arc::<str>::from("you")]);
         let created = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'you'");
         assert_eq!(created[0]["email"], "ada@example.com");
+        let before = super::tests::rows(
+            &runtime,
+            "SELECT (SELECT COUNT(*) FROM humans) AS count, (SELECT updated_at FROM humans WHERE id = 'you') AS updated_at",
+        );
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open again", || {
+            opened.borrow().len() == 2
+        });
+        let after = super::tests::rows(
+            &runtime,
+            "SELECT (SELECT COUNT(*) FROM humans) AS count, (SELECT updated_at FROM humans WHERE id = 'you') AS updated_at",
+        );
+        assert_eq!(after, before);
 
         futures::executor::block_on(async {
             runtime
@@ -582,7 +595,7 @@ mod tests {
         });
         card.update(cx, |card, cx| card.open_in_contacts(cx));
         wait_until(cx.executor(), "Contacts to open the restored card", || {
-            opened.borrow().len() == 2
+            opened.borrow().len() == 3
         });
         let restored = super::tests::rows(
             &runtime,
