@@ -299,15 +299,26 @@ fn same_layout(a: &[TrayItem], b: &[TrayItem]) -> bool {
         })
 }
 
+fn same_row(a: &TrayItem, b: &TrayItem) -> bool {
+    match (a, b) {
+        (TrayItem::Item { id: a, .. }, TrayItem::Item { id: b, .. })
+        | (TrayItem::Check { id: a, .. }, TrayItem::Check { id: b, .. }) => a == b,
+        _ => false,
+    }
+}
+
 impl LiveMenu {
     fn refresh(&mut self, items: &[TrayItem]) -> bool {
-        if !same_layout(&self.items, items) {
-            return false;
-        }
-        for ((live, old), new) in self.live.iter().zip(&self.items).zip(items) {
-            if old == new {
+        let same = same_layout(&self.items, items);
+        for (index, (live, old)) in self.live.iter().zip(&mut self.items).enumerate() {
+            let new = if same {
+                items.get(index)
+            } else {
+                items.iter().find(|new| same_row(old, new))
+            };
+            let Some(new) = new.filter(|new| *new != old) else {
                 continue;
-            }
+            };
             match (live, new) {
                 (Some(LiveItem::Item(item)), TrayItem::Heading(label)) => item.set_text(label),
                 (Some(LiveItem::Item(item)), TrayItem::Item { label, enabled, .. }) => {
@@ -320,9 +331,9 @@ impl LiveMenu {
                 }
                 _ => {}
             }
+            *old = new.clone();
         }
-        self.items = items.to_vec();
-        true
+        same
     }
 }
 
@@ -704,6 +715,36 @@ mod tests {
                 "{update:?}"
             );
         }
+
+        let downloading = UpdateMenu::Downloading("2.0.20".into(), None);
+        let with_agenda = TrayModel::new_for_locale(
+            &TrayState {
+                update: downloading.clone(),
+                show_events: true,
+                schedule: Arc::from([ScheduleEvent {
+                    id: "event-1".into(),
+                    title: "Standup".into(),
+                    meeting_link: None,
+                    starts_at_ms: 60_000.,
+                    ends_at_ms: None,
+                    day_start_ms: 0.,
+                    previous_day_start_ms: -86_400_000.,
+                    time_label: "9:00 AM".into(),
+                }]),
+                ..Default::default()
+            },
+            0.,
+            "ko",
+        );
+        assert!(
+            !live.refresh(&with_agenda.items),
+            "new agenda rows need a rebuilt menu"
+        );
+        assert_eq!(
+            row(&menu),
+            (downloading.label_for("ko").into_owned(), false),
+            "the menu that is still attached keeps its update row current"
+        );
     }
 
     #[test]
