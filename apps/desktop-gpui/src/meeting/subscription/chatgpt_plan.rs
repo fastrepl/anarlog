@@ -68,6 +68,28 @@ impl Registration {
         }
     }
 
+    pub fn labels(&self) -> Vec<(String, String)> {
+        self.accounts
+            .iter()
+            .map(|account| {
+                let label = account.label();
+                let shared = self
+                    .accounts
+                    .iter()
+                    .filter(|other| other.label() == label)
+                    .count()
+                    > 1;
+                let label = if shared {
+                    let tail = account.client_id.chars().rev().take(4).collect::<Vec<_>>();
+                    format!("{label} (…{})", tail.into_iter().rev().collect::<String>())
+                } else {
+                    label.to_owned()
+                };
+                (account.client_id.clone(), label)
+            })
+            .collect()
+    }
+
     pub fn account(&self, client_id: &str) -> Option<&Account> {
         self.accounts
             .iter()
@@ -194,47 +216,81 @@ pub async fn complete(
     let (Some(access), true) = (string_field(&body, "access_token"), status.is_success()) else {
         return Err(failure(oauth_error_message(&body, FALLBACK)));
     };
-    let granted = string_field(&body, "scope").unwrap_or_default();
-    if !granted.split_whitespace().any(|scope| scope == PLAN_SCOPE) {
+    let Some(refresh) = string_field(&body, "refresh_token") else {
         return Err(failure(
-            "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan.",
+            "ChatGPT didn't grant ongoing access. Try connecting again.",
         ));
-    }
-    let refresh = string_field(&body, "refresh_token")
-        .ok_or_else(|| failure("ChatGPT didn't grant ongoing access. Try connecting again."))?;
-    let id_token = string_field(&body, "id_token")
-        .ok_or_else(|| failure("ChatGPT didn't confirm your account. Try connecting again."))?;
-    let identity = verify_id_token(id_token, &client_id, &plan.nonce, endpoints).await?;
+    };
+    let identity = match string_field(&body, "id_token") {
+        Some(id_token) => verify_id_token(id_token, &client_id, &plan.nonce, endpoints)
+            .await
+            .map(|identity| (identity, id_token)),
+        None => Err(failure(
+            "ChatGPT didn't confirm your account. Try connecting again.",
+        )),
+    };
+    let (identity, id_token) = match identity {
+        Ok(verified) => verified,
+        Err(error) => {
+            let cleanup = discard(services, &client_id, refresh, None, endpoints).await;
+            return Err(failure(format!("{error} {cleanup}")));
+        }
+    };
     if plan
         .subject
         .as_deref()
         .is_some_and(|subject| subject != identity.subject)
     {
-        return Err(failure(
-            "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it.",
-        ));
+        let cleanup = discard(
+            services,
+            &client_id,
+            refresh,
+            Some(&identity.subject),
+            endpoints,
+        )
+        .await;
+        return Err(failure(format!(
+            "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {cleanup}"
+        )));
     }
-    let mut current = registration(services).await?;
-    current
-        .accounts
-        .retain(|account| account.client_id != client_id && account.subject != identity.subject);
-    current.accounts.push(Account {
-        client_id: client_id.clone(),
-        subject: identity.subject.clone(),
-        email: identity.email,
-        id_token: Some(id_token.to_owned()),
-    });
-    write_registration(services, &current).await?;
-    let replaced = (services.secret)(ProviderKind::Llm, "chatgpt".into())
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| super::parse(&raw))
-        .filter(|previous| {
-            is_plan_credential(previous) && previous.client_id.as_deref() != Some(&client_id)
+    let saved = async {
+        let mut current = registration(services).await?;
+        current
+            .accounts
+            .retain(|account| account.client_id != client_id);
+        current.accounts.push(Account {
+            client_id: client_id.clone(),
+            subject: identity.subject.clone(),
+            email: identity.email.clone(),
+            id_token: Some(id_token.to_owned()),
         });
-    if let Some(previous) = replaced {
-        revoke(&previous, endpoints).await;
+        write_registration(services, &current).await
+    }
+    .await;
+    if let Err(error) = saved {
+        let cleanup = discard(
+            services,
+            &client_id,
+            refresh,
+            Some(&identity.subject),
+            endpoints,
+        )
+        .await;
+        return Err(failure(format!("{error} {cleanup}")));
+    }
+    let granted = string_field(&body, "scope").unwrap_or_default();
+    if !granted.split_whitespace().any(|scope| scope == PLAN_SCOPE) {
+        let cleanup = discard(
+            services,
+            &client_id,
+            refresh,
+            Some(&identity.subject),
+            endpoints,
+        )
+        .await;
+        return Err(failure(format!(
+            "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {cleanup}"
+        )));
     }
     let expires_in = body["expires_in"].as_u64().unwrap_or(3600);
     Ok(Credential {
@@ -380,23 +436,84 @@ async fn verify_id_token(
     })
 }
 
+async fn active(services: &ProviderServices) -> Result<Option<Credential>> {
+    Ok((services.secret)(ProviderKind::Llm, "chatgpt".into())
+        .await?
+        .and_then(|raw| super::parse(&raw))
+        .filter(is_plan_credential))
+}
+
+async fn discard(
+    services: &ProviderServices,
+    client_id: &str,
+    refresh: &str,
+    subject: Option<&str>,
+    endpoints: &OAuthEndpoints,
+) -> &'static str {
+    let Some(active) = crate::log_err!(active(services).await) else {
+        return "Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in.";
+    };
+    if active
+        .as_ref()
+        .is_some_and(|active| active.client_id.as_deref() == Some(client_id))
+    {
+        return "Your current ChatGPT connection is unchanged.";
+    }
+    let grant = Credential {
+        kind: "oauth".into(),
+        refresh: refresh.to_owned(),
+        access: String::new(),
+        expires: 0,
+        account_id: None,
+        reauth_required: None,
+        client_id: Some(client_id.to_owned()),
+    };
+    if revoke(&grant, endpoints).await {
+        return "Anarlog signed out of that ChatGPT sign-in.";
+    }
+    let separate = match (&active, subject) {
+        (None, _) => true,
+        (Some(active), Some(subject)) => active.account_id.as_deref() != Some(subject),
+        (Some(_), None) => false,
+    };
+    if separate {
+        "ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+    } else {
+        "ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+    }
+}
+
+pub async fn replaced(services: &ProviderServices, new: &Credential) -> Result<Option<Credential>> {
+    if !is_plan_credential(new) {
+        return Ok(None);
+    }
+    Ok(active(services)
+        .await?
+        .filter(|previous| previous.client_id != new.client_id))
+}
+
+pub async fn sign_out_replaced(previous: &Credential, endpoints: &OAuthEndpoints) -> bool {
+    revoke(previous, endpoints).await
+}
+
 pub async fn sign_out(
     services: &ProviderServices,
     credential: Option<&Credential>,
     endpoints: &OAuthEndpoints,
-) -> Result<bool> {
+) -> bool {
     let Some(credential) = credential.filter(|credential| is_plan_credential(credential)) else {
-        return Ok(true);
+        return true;
     };
     let revoked = revoke(credential, endpoints).await;
-    let mut current = registration(services).await?;
-    for account in &mut current.accounts {
-        if Some(account.client_id.as_str()) == credential.client_id.as_deref() {
-            account.id_token = None;
+    if let Some(mut current) = crate::log_err!(registration(services).await) {
+        for account in &mut current.accounts {
+            if Some(account.client_id.as_str()) == credential.client_id.as_deref() {
+                account.id_token = None;
+            }
         }
+        crate::log_err!(write_registration(services, &current).await);
     }
-    write_registration(services, &current).await?;
-    Ok(revoked)
+    revoked
 }
 
 async fn revoke(credential: &Credential, endpoints: &OAuthEndpoints) -> bool {

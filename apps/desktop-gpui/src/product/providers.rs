@@ -1176,13 +1176,7 @@ impl ProviderView {
             .ok()
             .flatten()
             .and_then(|raw| subscription::chatgpt_plan::Registration::parse(&raw))
-            .map(|registration| {
-                registration
-                    .accounts
-                    .iter()
-                    .map(|account| (account.client_id.clone(), account.label().to_owned()))
-                    .collect::<Vec<_>>()
-            })
+            .map(|registration| registration.labels())
             .unwrap_or_default();
             let chatgpt_active = secret_reader(ProviderKind::Llm, "chatgpt".to_owned())
                 .await
@@ -2332,6 +2326,14 @@ impl ProviderView {
         self.restore_card(cx);
     }
 
+    fn reconnect_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        if provider_id == "chatgpt" {
+            self.start_chatgpt_connect(self.chatgpt_active.clone(), cx);
+        } else {
+            self.start_subscription_connect(provider_id, cx);
+        }
+    }
+
     fn start_chatgpt_connect(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         self.chatgpt_connect_account = Some(account);
         self.start_subscription_connect("chatgpt", cx);
@@ -2340,7 +2342,7 @@ impl ProviderView {
     fn start_subscription_connect(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
         let chatgpt_account = self
             .chatgpt_connect_account
-            .take()
+            .clone()
             .unwrap_or_else(|| self.chatgpt_active.clone());
         if self.has_pending_subscription_save() {
             return;
@@ -3008,14 +3010,21 @@ impl ProviderView {
 
         let services = self.services.clone();
         let pending_fallback = pending.clone();
+        let endpoints = self.oauth_endpoints.clone();
         let reply = self.services.runtime.service(move |_| async move {
-            Ok(subscription::commit_subscription_credential(
-                &services,
-                provider_id,
-                pending,
-                &cancel,
-            )
-            .await)
+            Ok(if provider_id == "chatgpt" {
+                subscription::commit_chatgpt_credential(&services, pending, &cancel, &endpoints)
+                    .await
+            } else {
+                subscription::commit_subscription_credential(
+                    &services,
+                    provider_id,
+                    pending,
+                    &cancel,
+                )
+                .await
+                .map(|()| None)
+            })
         });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -3034,7 +3043,7 @@ impl ProviderView {
                 }),
             };
             match result {
-                Ok(()) => {
+                Ok(notice) => {
                     let _ = this.update(cx, |this, cx| {
                         if this
                             .subscription_connect
@@ -3059,8 +3068,12 @@ impl ProviderView {
                         *rev = rev.wrapping_add(1);
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                        if provider_id == "chatgpt" {
+                            this.chatgpt_connect_account = None;
+                        }
                         let name = subscription::provider_display_name(provider_id);
-                        this.status = format!("Connected {name} subscription.");
+                        this.status =
+                            notice.unwrap_or_else(|| format!("Connected {name} subscription."));
                         crate::telemetry::track(
                             "ai_provider_configured",
                             &[
@@ -3151,23 +3164,19 @@ impl ProviderView {
         let endpoints = self.oauth_endpoints.clone();
         let is_active = self.current("provider") == provider_id;
         let reply = self.services.runtime.service(move |_| async move {
-            let mut revoked = true;
-            if provider_id == "chatgpt" {
-                let stored = (services.secret)(ProviderKind::Llm, provider_id.to_owned())
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|raw| subscription::parse(&raw));
-                revoked =
-                    subscription::chatgpt_plan::sign_out(&services, stored.as_ref(), &endpoints)
-                        .await
-                        .unwrap_or(false);
-            }
-            Ok((
-                subscription::disconnect_subscription_credential(&services, provider_id, is_active)
+            Ok(if provider_id == "chatgpt" {
+                subscription::disconnect_chatgpt_credential(&services, is_active, &endpoints).await
+            } else {
+                (
+                    subscription::disconnect_subscription_credential(
+                        &services,
+                        provider_id,
+                        is_active,
+                    )
                     .await,
-                revoked,
-            ))
+                    true,
+                )
+            })
         });
         self.operation = Some(Operation::Saving);
         cx.spawn(async move |this, cx| {
@@ -3619,7 +3628,7 @@ impl ProviderView {
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.start_subscription_connect(id, cx);
+                                        this.reconnect_subscription(id, cx);
                                     }))),
                                 ))
                                 .when(chatgpt_label.is_some(), |row| {
@@ -3674,7 +3683,7 @@ impl ProviderView {
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.start_subscription_connect(id, cx);
+                                        this.reconnect_subscription(id, cx);
                                     }))),
                                 ))
                                 .when(!is_current, |row| {
@@ -3744,7 +3753,7 @@ impl ProviderView {
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.start_subscription_connect(id, cx);
+                                        this.reconnect_subscription(id, cx);
                                     }))),
                                 ))
                                 .child(destructive_ghost_button(
