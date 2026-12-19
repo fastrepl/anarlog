@@ -2673,7 +2673,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let main_language_group = tree.find(Role::Group, "Language");
     let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
     let general_heading = tree.find(Role::Heading, "General");
-    let updates_switch = tree.find(Role::Switch, "Install updates automatically");
+    let updates_switch = tree.find(Role::Switch, "업데이트 자동 다운로드");
     let go_home = tree.find(Role::Button, "Go home");
     let nav = tree.find(Role::Navigation, "설정");
     assert_eq!(nav.effective_language(), Some("ko"));
@@ -2694,7 +2694,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     );
     assert_eq!(autostart_switch.effective_language(), Some("ko"));
     assert_eq!(general_heading.effective_language(), Some("en"));
-    assert_eq!(updates_switch.effective_language(), Some("en"));
+    assert_eq!(updates_switch.effective_language(), Some("ko"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
     app.open(Route::Settings("plan".into()));
