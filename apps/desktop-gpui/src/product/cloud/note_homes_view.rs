@@ -557,6 +557,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
 
     #[test]
     fn calendar_accounts_list_once_with_their_rule() {
@@ -632,19 +633,19 @@ mod tests {
             .unwrap()
         };
         sql(
-            "INSERT INTO calendars (id, provider, connection_id, source, name, enabled, deleted_at) VALUES
-               ('work', 'google', 'conn-1', '', 'Work', 1, NULL),
-               ('standups', 'google', 'conn-1', '', 'Standups', 0, NULL),
-               ('family', 'apple', 'apple', 'iCloud', 'Family', 1, '2026-12-01T00:00:00Z'),
-               ('quiet', 'google', 'conn-1', '', 'Quiet', 0, NULL)",
+            "INSERT INTO calendars (id, provider, connection_id, source, enabled, deleted_at) VALUES
+               ('work', 'google', 'conn-1', '', 1, NULL),
+               ('family', 'apple', 'apple', 'iCloud', 0, NULL),
+               ('team', 'google', 'conn-2', '', 1, '2026-12-01T00:00:00Z')",
         );
+        sql(r#"INSERT INTO app_settings (id, value_json) VALUES
+               ('calendar_connection_owner:google:conn-2',
+                '{"account_id":"a","provider":"google","connection_id":"conn-2","account_identity":"ada@example.com"}')"#);
         sql(
             "INSERT INTO note_home_rules (id, match_kind, match_value, home_workspace_id) VALUES
                ('a', 'calendar_account', 'apple:iCloud', 'device-home'),
-               ('b', 'calendar_account', 'outlook:conn-9', 'device-home'),
-               ('c', 'calendar', 'standups', 'device-home'),
-               ('d', 'calendar', 'family', 'device-home'),
-               ('e', 'calendar', 'gone', 'device-home')",
+               ('b', 'calendar_account', 'google:conn-2', 'device-home'),
+               ('c', 'calendar_account', 'outlook:conn-9', 'device-home')",
         );
 
         assert_eq!(
@@ -657,6 +658,11 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             [
+                (
+                    json!("google:conn-2"),
+                    json!("ada@example.com"),
+                    json!("device-home")
+                ),
                 (json!("google:conn-1"), json!("google"), json!(null)),
                 (json!("apple:iCloud"), json!("iCloud"), json!("device-home")),
                 (
@@ -666,6 +672,94 @@ mod tests {
                 ),
             ]
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn rapid_choices_end_on_the_last_one_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(800.), px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |_, cx| NoteHomesView::new(view_runtime, cx),
+        );
+        block_until("the settings", || {
+            window.update_view(|view, _, _| view.settings.is_some())
+        });
+
+        window.update_view(|view, _, cx| {
+            for home in [Home::Device, Home::Personal, Home::Device] {
+                view.choose(Menu::Default, Some(home), cx);
+            }
+        });
+
+        block_until("the last choice", || {
+            window.update_view(|view, _, _| {
+                view.settings.as_ref().map(|settings| settings.default) == Some(Home::Device)
+            })
+        });
+        let saved = futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    let mut conn = services.db.pool().acquire().await.map_err(failure)?;
+                    anlg_db_app::resolve_note_home(&mut conn, Default::default())
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let device =
+            window.update_view(|view, _, _| view.settings.as_ref().unwrap().device.clone());
+        assert_eq!(saved, device.as_ref());
+        assert_eq!(window.update_view(|view, _, _| view.error.clone()), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn calendar_rules_stay_listed_after_their_calendar_is_disabled_or_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| -> Vec<Value> {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql(
+            "INSERT INTO calendars (id, provider, connection_id, source, name, enabled, deleted_at) VALUES
+               ('work', 'google', 'conn-1', '', 'Work', 1, NULL),
+               ('standups', 'google', 'conn-1', '', 'Standups', 0, NULL),
+               ('family', 'apple', 'apple', 'iCloud', 'Family', 1, '2026-12-01T00:00:00Z'),
+               ('quiet', 'google', 'conn-1', '', 'Quiet', 0, NULL)",
+        );
+        sql(
+            "INSERT INTO note_home_rules (id, match_kind, match_value, home_workspace_id) VALUES
+               ('c', 'calendar', 'standups', 'device-home'),
+               ('d', 'calendar', 'family', 'device-home'),
+               ('e', 'calendar', 'gone', 'device-home')",
+        );
+
         assert_eq!(
             sql(CALENDARS_SQL),
             [
