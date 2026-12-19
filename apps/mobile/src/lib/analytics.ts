@@ -3,6 +3,11 @@ import Constants from "expo-constants";
 import { randomUUID } from "expo-crypto";
 import { AppState } from "react-native";
 
+import {
+  allowlistedProperties,
+  type AnalyticsEvent,
+  type AnalyticsProperty,
+} from "@/lib/analytics-events";
 import { env } from "@/lib/env";
 import {
   getPrivacyPreferences,
@@ -43,7 +48,6 @@ const SENSITIVE_PROPERTY_KEYS = new Set([
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const SAFE_EVENT_NAME_PATTERN = /^[a-z0-9_$.-]+$/i;
 
 type AnalyticsSession = { id: string; lastEventAt: number };
 type AnalyticsIdentity = {
@@ -239,20 +243,14 @@ function isSafeAnalyticsValue(key: string, value: unknown): boolean {
   return false;
 }
 
-function sanitizeAnalyticsEventName(event: string) {
-  return event.length > 0 &&
-    event.length <= 64 &&
-    SAFE_EVENT_NAME_PATTERN.test(event)
-    ? event
-    : "analytics_event";
-}
-
 async function sendAnalytics(
-  event: string,
+  event: AnalyticsEvent,
   properties: Record<string, unknown> = {},
   resolveIdentity: () => Promise<EventIdentity> = captureIdentity,
 ) {
   if (!enabled || !getPrivacyPreferences().analytics) return;
+  const allowed = allowlistedProperties(event, properties);
+  if (!allowed) return;
 
   const pendingIdentity = resolveIdentity();
 
@@ -269,9 +267,9 @@ async function sendAnalytics(
       signal: controller.signal,
       body: JSON.stringify({
         api_key: env.posthogApiKey,
-        event: sanitizeAnalyticsEventName(event),
+        event,
         properties: {
-          ...sanitizeAnalyticsProperties(properties),
+          ...sanitizeAnalyticsProperties(allowed),
           distinct_id: distinctId,
           ...(anonDistinctId ? { $anon_distinct_id: anonDistinctId } : {}),
           $session_id: sessionId,
@@ -289,9 +287,9 @@ async function sendAnalytics(
   }
 }
 
-export function captureAnalytics(
-  event: string,
-  properties: Record<string, AnalyticsValue> = {},
+export function captureAnalytics<E extends AnalyticsEvent>(
+  event: E,
+  properties: Partial<Record<AnalyticsProperty<E>, AnalyticsValue>> = {},
 ) {
   void sendAnalytics(event, properties);
 }
