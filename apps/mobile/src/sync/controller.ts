@@ -560,7 +560,7 @@ export class MobileSyncController {
       await this.waitForSyncRound(generation, before);
     } catch (error) {
       this.dependencies.reportError(error, "mobile_sync_now");
-      if (generation === this.generation) {
+      if (generation === this.generation && this.lifecycle.state === "ready") {
         this.update({
           ...this.snapshot,
           errorMessage: errorMessage(error),

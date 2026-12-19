@@ -1561,3 +1561,38 @@ test("a manual sync status answer after a token refresh fails does not report re
   assert.equal(controller.getSnapshot().running, false);
   controller.suspend();
 });
+
+test("a manual sync that fails after a token refresh fails keeps the refresh error", async () => {
+  let rejectSync;
+  const controller = new MobileSyncController(
+    dependencies({
+      syncNow: () =>
+        new Promise((_resolve, reject) => {
+          rejectSync = reject;
+        }),
+      bootstrap: async (activeSession) => {
+        if (activeSession.accessToken === "rotated-token") {
+          throw new Error("refresh failed");
+        }
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  const manualSync = controller.syncNow();
+  await waitFor(() => rejectSync !== undefined);
+
+  controller.updateAccessToken({ ...session, accessToken: "rotated-token" });
+  await waitFor(() => controller.getSnapshot().phase === "error");
+  rejectSync(new Error("sync failed"));
+  await manualSync;
+
+  assert.equal(controller.getSnapshot().phase, "error");
+  assert.equal(controller.getSnapshot().errorMessage, "refresh failed");
+  controller.suspend();
+});
