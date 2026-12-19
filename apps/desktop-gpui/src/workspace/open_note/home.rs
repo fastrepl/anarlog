@@ -166,7 +166,7 @@ impl NoteView {
     }
 
     fn move_home(&mut self, target: Home, cx: &mut Context<Self>) {
-        self.home.confirm = None;
+        let clean_up_remote = target != Home::Device || self.home.confirm.take().unwrap_or(0) > 0;
         let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
             return;
         };
@@ -180,13 +180,22 @@ impl NoteView {
                 _ => anlg_db_app::NoteHomeKind::Personal,
             };
             let home = home_workspace(pool, kind).await?;
-            match anlg_db_app::begin_session_home_move(pool, &session.0, &home, true).await {
+            match anlg_db_app::begin_session_home_move(pool, &session.0, &home, clean_up_remote)
+                .await
+            {
                 Ok(moved) => Ok(Ok(moved)),
-                Err(anlg_db_app::NoteHomeError::AttachmentBackups) => Ok(Err(
+                Err(anlg_db_app::NoteHomeError::AttachmentBackups) if !clean_up_remote => {
+                    Ok(Err(None))
+                }
+                Err(anlg_db_app::NoteHomeError::AttachmentBackups) => Ok(Err(Some(
                     "Remove this note's attachments from cloud backup first.",
-                )),
-                Err(anlg_db_app::NoteHomeError::Shared) => Ok(Err("Stop sharing this note first.")),
-                Err(anlg_db_app::NoteHomeError::NotOnThisDevice) => Ok(Err(NOT_ON_THIS_DEVICE)),
+                ))),
+                Err(anlg_db_app::NoteHomeError::Shared) => {
+                    Ok(Err(Some("Stop sharing this note first.")))
+                }
+                Err(anlg_db_app::NoteHomeError::NotOnThisDevice) => {
+                    Ok(Err(Some(NOT_ON_THIS_DEVICE)))
+                }
                 Err(error) => Err(failure(error)),
             }
         });
@@ -209,7 +218,8 @@ impl NoteView {
                         ),
                         cx,
                     ),
-                    Ok(Err(refusal)) => toasts::error(i18n::t(refusal, cx), cx),
+                    Ok(Err(None)) => this.preview_home_move(cx),
+                    Ok(Err(Some(refusal))) => toasts::error(i18n::t(refusal, cx), cx),
                     Err(error) => {
                         tracing::error!(%error, "note home move failed");
                         toasts::error(i18n::t("Couldn't move this note.", cx), cx)
@@ -613,6 +623,49 @@ mod tests {
         settle(&window, Home::Personal);
         assert_eq!(window.update_view(|note, _, _| note.home.confirm), None);
         assert!(window.update_view(|note, _, _| note.home.moving.is_none()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn a_backup_added_after_the_check_asks_again_before_deleting_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, session) = start(&directory, "Recording");
+        let personal = workspace_of(&runtime, &session.0).0;
+        let window = open(&runtime, &session, true);
+        settle(&window, Home::Personal);
+        window.update_view(|note, _, cx| note.choose_home(cx));
+        block_until("the confirm", || {
+            window.update_view(|note, _, _| note.home.confirm == Some(0))
+        });
+
+        back_up_audio(&runtime, &session, "audio");
+        window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
+        block_until("the updated confirm", || {
+            window.draw_tree();
+            window.update_view(|note, _, _| note.home.confirm == Some(1))
+        });
+        assert_eq!(workspace_of(&runtime, &session.0).0, personal);
+        let backup = futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT cloud_sync_enabled,
+                               (SELECT count(*) FROM attachment_transfer_jobs) AS jobs
+                             FROM session_attachments WHERE id = 'audio'"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(backup[0]["cloud_sync_enabled"], json!(1));
+        assert_eq!(backup[0]["jobs"], json!(0));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
