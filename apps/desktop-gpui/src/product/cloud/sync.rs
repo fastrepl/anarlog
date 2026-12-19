@@ -1963,7 +1963,9 @@ impl Sync {
                         self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED))?;
                         return Err(failure(APPROVAL_INTERRUPTED));
                     }
-                    Err(_) => return Err(failure(APPROVAL)),
+                    Err(_) => {
+                        return Err(failure(self.enrollment_stopped(owner).unwrap_or(APPROVAL)));
+                    }
                 }
             }
             let Ok(code) = anlg_e2ee::device_enrollment_code(
