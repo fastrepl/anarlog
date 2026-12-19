@@ -1555,37 +1555,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn tab_cancels_an_active_shortcut_capture(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
-        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
-        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
-        view.update(cx, |view, cx| view.select("shortcuts", cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.update_in(cx, |view, window, cx| {
-            view.set_shortcut_capture(Some(ShortcutCapture::Recording), cx);
-            view.recording_shortcut_focus.focus(window, cx);
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-
-        cx.simulate_keystrokes("tab");
-
-        assert_eq!(view.read_with(cx, |view, _| view.shortcut_capture), None);
-
-        drop(view);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
     fn typed_language_sits_on_the_chips_line_not_below_it(cx: &mut TestAppContext) {
         use gpui::EntityInputHandler;
 
@@ -1688,6 +1657,26 @@ mod tests {
         cx.update(|_| drop(view));
         assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
         assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select("shortcuts", cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.set_shortcut_capture(Some(ShortcutCapture::Recording), cx);
+            view.recording_shortcut_focus.focus(window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(view.read_with(cx, |view, _| view.shortcut_capture), None);
+        assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
+        assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+
+        drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
