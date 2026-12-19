@@ -164,28 +164,34 @@ impl NoteHomesView {
             Home::Device => settings.device.clone(),
         });
         let reply = self.runtime.submit(move |services| async move {
-            let mut conn = services.db.pool().acquire().await.map_err(failure)?;
-            let saved = match menu {
-                Menu::Default => anlg_db_app::set_note_home_default(
-                    &mut conn,
-                    workspace.as_deref().unwrap_or_default(),
-                )
-                .await
-                .map_err(failure),
-                Menu::Account(key) => anlg_db_app::set_note_home_rule(
-                    &mut conn,
-                    anlg_db_app::NoteHomeRuleKind::CalendarAccount,
-                    &key,
-                    workspace.as_deref(),
-                )
-                .await
-                .map_err(failure),
-            };
+            let saved = async {
+                let mut conn = services.db.pool().acquire().await.map_err(failure)?;
+                match menu {
+                    Menu::Default => anlg_db_app::set_note_home_default(
+                        &mut conn,
+                        workspace.as_deref().unwrap_or_default(),
+                    )
+                    .await
+                    .map_err(failure),
+                    Menu::Account(key) => anlg_db_app::set_note_home_rule(
+                        &mut conn,
+                        anlg_db_app::NoteHomeRuleKind::CalendarAccount,
+                        &key,
+                        workspace.as_deref(),
+                    )
+                    .await
+                    .map_err(failure),
+                }
+            }
+            .await;
             if let Err(error) = &saved {
                 tracing::error!(%error, "note home setting failed to save");
             }
             saved
         });
+        if let Err(error) = &reply {
+            tracing::error!(%error, "note home setting failed to save");
+        }
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
