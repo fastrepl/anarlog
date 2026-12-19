@@ -764,6 +764,7 @@ impl Contacts {
                 .child(resolved.text)
         };
         let is_self = kind == Kind::Human && self.data.is_self(&id);
+        let own_card = kind == Kind::Human && id == self.owner();
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating::ring(colors)
             .w(px(192.))
@@ -776,22 +777,26 @@ impl Contacts {
             }))
             .child(
                 floating::menu(colors)
-                    .child(
-                        item(
-                            "contact-pin",
-                            if pinned {
-                                "contacts/PinIconBold.svg"
-                            } else {
-                                "workspace/PinIcon.svg"
-                            },
-                            if pinned { "Unpin" } else { "Pin" },
-                            false,
+                    .when(!own_card, |menu| {
+                        menu.child(
+                            item(
+                                "contact-pin",
+                                if pinned {
+                                    "contacts/PinIconBold.svg"
+                                } else {
+                                    "workspace/PinIcon.svg"
+                                },
+                                if pinned { "Unpin" } else { "Pin" },
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.menu = false;
+                                    this.toggle_pin(kind, pin_id.clone(), cx);
+                                },
+                            )),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu = false;
-                            this.toggle_pin(kind, pin_id.clone(), cx);
-                        })),
-                    )
+                    })
                     .when(kind == Kind::Human, |menu| {
                         menu.child(
                             item(
@@ -828,15 +833,16 @@ impl Contacts {
                             )),
                         )
                     })
-                    .child(div().my_1().mx(px(-4.)).h(px(1.)).bg(colors.muted))
-                    .child(
-                        item("contact-delete", "chat/TrashIcon.svg", "Delete", true).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.menu = false;
-                                this.delete(kind, delete_id.clone(), cx);
-                            }),
-                        ),
-                    ),
+                    .when(!own_card, |menu| {
+                        menu.child(div().my_1().mx(px(-4.)).h(px(1.)).bg(colors.muted))
+                            .child(
+                                item("contact-delete", "chat/TrashIcon.svg", "Delete", true)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = false;
+                                        this.delete(kind, delete_id.clone(), cx);
+                                    })),
+                            )
+                    }),
             )
     }
 

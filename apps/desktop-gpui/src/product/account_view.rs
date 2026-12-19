@@ -501,7 +501,10 @@ impl ProductPane {
             let runtime = self.context.runtime.clone();
             let card = cx.new(|cx| super::profile::ProfileCard::new(runtime, user, cx));
             let observer = cx.observe(&card, |_, _, cx| cx.notify());
-            self.profile = Some((key, card, observer));
+            let open = cx.subscribe(&card, |_, _, event: &super::profile::OpenOwnContact, cx| {
+                cx.emit(super::OpenContact(event.0.clone()))
+            });
+            self.profile = Some((key, card, [observer, open]));
         }
         self.profile.as_ref().map(|(_, card, _)| card.clone())
     }

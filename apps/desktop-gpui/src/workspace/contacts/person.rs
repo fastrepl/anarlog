@@ -430,12 +430,11 @@ impl Contacts {
         };
         let human = self.data.human(&page.id).cloned().unwrap_or_default();
         let owner = self.owner();
-        let read_only = human.id == owner;
+        let own_card = human.id == owner;
         let name = human.avatar_name();
         let compact = avatar::person(human.avatar.as_ref(), &name, 24.);
         let large = avatar::person(human.avatar.as_ref(), &name, 64.);
-        let organization = self.data.organization(&human.organization_id).cloned();
-        let duplicates = if read_only {
+        let duplicates = if own_card {
             Vec::new()
         } else {
             self.data
@@ -467,7 +466,7 @@ impl Contacts {
             let self_toggle = self
                 .self_toggle(&human, is_self, colors, cx)
                 .into_any_element();
-            let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
+            let enrich = (!own_card).then(|| self.enrich(&human, colors, cx).into_any_element());
             div()
                 .flex()
                 .items_center()
@@ -480,7 +479,7 @@ impl Contacts {
             human.localized_display_name(cx),
             self_badge,
             compact,
-            read_only,
+            false,
             human.pinned,
             human.avatar.is_some(),
             actions,
@@ -508,36 +507,15 @@ impl Contacts {
                             .justify_center()
                             .border_b_1()
                             .border_color(colors.border)
-                            .map(|view| {
-                                if read_only {
-                                    view.child(large)
-                                } else {
-                                    view.child(self.avatar_upload(
-                                        Kind::Human,
-                                        human.id.clone(),
-                                        large,
-                                        cx,
-                                    ))
-                                }
-                            }),
+                            .child(self.avatar_upload(Kind::Human, human.id.clone(), large, cx)),
                     )
-                    .when(!read_only, |view| {
+                    .when(!own_card, |view| {
                         view.children(self.enrich_status(&human, colors, cx))
                     })
                     .when(!duplicates.is_empty(), |view| {
                         view.child(self.duplicates(&duplicates, colors, cx))
                     })
-                    .child(if read_only {
-                        self.read_only_fields(
-                            &human,
-                            organization.as_ref().map(|o| o.name.clone()),
-                            colors,
-                            cx,
-                        )
-                        .into_any_element()
-                    } else {
-                        self.fields(colors, cx).into_any_element()
-                    })
+                    .child(self.fields(colors, cx))
                     .when(!notes.is_empty(), |view| {
                         view.child(summary(&human.summary, colors, cx))
                     })
@@ -545,46 +523,6 @@ impl Contacts {
                     .child(div().h(px(384.))),
             )
             .into_any_element()
-    }
-
-    fn read_only_fields(
-        &self,
-        human: &Human,
-        company: Option<SharedString>,
-        colors: Theme,
-        cx: &gpui::App,
-    ) -> impl IntoElement {
-        let emails = std::iter::once(&human.email)
-            .chain(&human.additional_emails)
-            .filter(|email| !email.trim().is_empty())
-            .map(|email| email.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let rows: [(&str, SharedString); 7] = [
-            (crate::i18n::t("Name", cx), human.name.clone()),
-            (crate::i18n::t("Job Title", cx), human.job_title.clone()),
-            (crate::i18n::t("Company", cx), company.unwrap_or_default()),
-            (crate::i18n::t("Email", cx), emails.into()),
-            (crate::i18n::t("Phone", cx), human.phone.clone()),
-            (crate::i18n::t("LinkedIn", cx), human.linkedin.clone()),
-            (crate::i18n::t("Notes", cx), human.memo.clone()),
-        ];
-        div().children(rows.into_iter().map(|(label, value)| {
-            field_row(Some(label), colors).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(16.))
-                    .line_height(px(24.))
-                    .when(!value.is_empty(), |view| {
-                        view.children(
-                            value
-                                .split('\n')
-                                .map(|line| div().child(SharedString::from(line.to_owned()))),
-                        )
-                    }),
-            )
-        }))
     }
 
     fn fields(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1772,6 +1710,73 @@ mod tests {
                 assert_eq!(text(Field::Phone), "555");
             })
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_owner_card_is_edited_in_contacts(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |sql: &'static str| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                            .execute(services.db.pool())
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| {
+                                desktop_runtime::ServiceError::Failed(error.to_string().into())
+                            })
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql("INSERT INTO humans (id, owner_user_id, name) VALUES ('me', 'me', 'Ada')");
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = Contacts::new(runtime.clone(), cx);
+            view.activate(cx);
+            view
+        });
+        cx.simulate_resize(gpui::size(px(800.), px(600.)));
+        let settle = |cx: &mut gpui::VisualTestContext,
+                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            crate::test_support::wait_until(cx.executor(), "the contacts view", || {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                done(cx)
+            });
+        };
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts.owner() == "me"
+                    && matches!(&contacts.page, Page::Person(page) if page.id == "me")
+            })
+        });
+        let name = view.read_with(cx, |contacts, _| {
+            let Page::Person(page) = &contacts.page else {
+                unreachable!()
+            };
+            page.fields[0].1.clone()
+        });
+        cx.update(|window, cx| focus_input(&name, window, cx));
+        cx.simulate_keystrokes("end space L o v e l a c e");
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts
+                    .data
+                    .human("me")
+                    .is_some_and(|human| human.name == "Ada Lovelace")
+            })
+        });
+        drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
