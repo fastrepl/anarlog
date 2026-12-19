@@ -31,11 +31,36 @@ pub fn find(dir: &Path) -> Option<(String, PathBuf)> {
     })
 }
 
+pub fn launch_timeouts(dir: &Path, version: &str) -> u32 {
+    fs::read_to_string(retry_marker(dir))
+        .ok()
+        .and_then(|marker| {
+            let (marked, timeouts) = marker.split_once(' ')?;
+            (marked == version).then(|| timeouts.trim().parse().ok())?
+        })
+        .unwrap_or(0)
+}
+
+pub fn record_launch_timeout(dir: &Path, version: &str, timeouts: u32) {
+    if let Err(error) = fs::write(retry_marker(dir), format!("{version} {timeouts}")) {
+        tracing::warn!(%error, "the pending update's launch timeout was not recorded");
+    }
+}
+
+fn retry_marker(dir: &Path) -> PathBuf {
+    dir.with_extension("retry")
+}
+
 pub fn clear(dir: &Path) {
     if let Err(error) = fs::remove_dir_all(dir)
         && error.kind() != io::ErrorKind::NotFound
     {
         tracing::warn!(%error, "the pending update was not removed");
+    }
+    if let Err(error) = fs::remove_file(retry_marker(dir))
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "the pending update's launch timeout was not removed");
     }
 }
 
@@ -72,5 +97,34 @@ mod tests {
         clear(&dir);
         assert_eq!(find(&dir), None);
         clear(&dir);
+    }
+
+    #[test]
+    fn a_launch_timeout_is_kept_across_restaging_the_same_version_and_cleared_with_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("pending-update");
+        save(&dir, "2.0.14", b"two").unwrap();
+        assert_eq!(launch_timeouts(&dir, "2.0.14"), 0);
+
+        record_launch_timeout(&dir, "2.0.14", 1);
+        save(&dir, "2.0.14", b"two").unwrap();
+        assert_eq!(launch_timeouts(&dir, "2.0.14"), 1);
+        assert_eq!(
+            find(&dir).unwrap().0,
+            "2.0.14",
+            "the record isn't an update"
+        );
+
+        save(&dir, "2.0.15", b"three").unwrap();
+        assert_eq!(
+            launch_timeouts(&dir, "2.0.15"),
+            0,
+            "a newer update starts over"
+        );
+
+        record_launch_timeout(&dir, "2.0.15", 2);
+        clear(&dir);
+        assert_eq!(launch_timeouts(&dir, "2.0.15"), 0);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
 }
