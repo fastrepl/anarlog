@@ -33,11 +33,8 @@ mod antigravity;
 
 impl gpui::Global for ProviderServices {}
 
-/// Asks for the on-device model with this id to be downloaded.
 pub struct DownloadModel(pub String);
 
-/// Counts transcription picks across Settings, so a model picked to download in a Settings that
-/// has since closed is saved only if nothing was picked after it.
 #[derive(Default)]
 struct TranscriptionPicks(u64);
 
@@ -45,18 +42,11 @@ impl gpui::Global for TranscriptionPicks {}
 
 impl gpui::EventEmitter<DownloadModel> for ProviderView {}
 
-/// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
-/// including when the plan loads at launch: a missing transcription provider becomes Anarlog's
-/// hosted model and a missing or unusable language model becomes Anarlog's "Auto". The
-/// choices are saved, so meetings, summaries, chat and the provider notices all use them.
-/// An EU account (FAS-78) is asked where its meetings are processed instead; `os_in_eu` is
-/// this computer's region signal, and a sign-in from an EU IP country counts too.
 pub fn configure_when_paid(
     services: ProviderServices,
     os_in_eu: bool,
     cx: &mut gpui::App,
 ) -> Subscription {
-    // Unpaid until the plan loads, like shipping's pending claims.
     let mut paid = false;
     let mut check = move |cx: &mut gpui::App| {
         let now = super::account::is_paid(cx);
@@ -78,14 +68,12 @@ pub fn configure_when_paid(
     cx.observe_global::<super::account::Account>(check)
 }
 
-/// Saves the paid defaults, or asks an EU account where its meetings are processed.
 pub fn configure(
     services: ProviderServices,
     account: std::sync::Arc<str>,
     os_in_eu: bool,
     cx: &mut gpui::App,
 ) {
-    // The API key lookup needs Tokio, so the whole check runs as a runtime job.
     let job = services.runtime.clone().service({
         let account = account.clone();
         move |_| async move { configure_paid(&services, &account, os_in_eu).await }
@@ -105,7 +93,6 @@ pub fn configure(
     }
 }
 
-/// The settings `configure_paid` may write.
 const PAID_KEYS: [&str; 4] = [
     "current_stt_provider",
     "current_stt_model",
@@ -115,14 +102,9 @@ const PAID_KEYS: [&str; 4] = [
 
 enum Paid {
     Done,
-    /// `device` is false when a remote provider the user or managed settings chose stays
-    /// active, so this computer would not take over all processing.
-    Ask {
-        device: bool,
-    },
+    Ask { device: bool },
 }
 
-/// Only an account whose region is (or pins as) Anarlog Cloud (US) gets the defaults.
 async fn configure_paid(
     services: &ProviderServices,
     account: &str,
@@ -162,14 +144,7 @@ async fn configure_paid(
     Ok(Paid::Done)
 }
 
-/// The writes that give a paid account Anarlog's hosted models where it has no usable choice.
-/// Each applies only while its setting still holds the value read here, so a choice saved in
-/// between wins and the whole fallback rolls back. A kind with a setting locked by
-/// `managed_settings.json` keeps the managed choice.
-/// Also returns whether no remote provider the user or managed settings chose stays active:
-/// each kind either gets a default or already runs on this computer.
 async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionStatement>, bool)> {
-    // Read before deciding: a save landing after this read fails the comparison below.
     let (stored, managed) = services
         .runtime
         .submit(|services| async move {
@@ -236,8 +211,6 @@ async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionSt
     ))
 }
 
-/// Writes `key` only while it still holds `original` (`None`: absent), else affects no row,
-/// which fails the transaction's expected row count.
 fn compare_and_set(key: &str, value: &Value, original: Option<&str>) -> TransactionStatement {
     TransactionStatement {
         sql: "INSERT INTO app_settings (id,value_json,updated_at) SELECT ?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE (SELECT value_json FROM app_settings WHERE id=?1) IS ?3 ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
@@ -246,8 +219,6 @@ fn compare_and_set(key: &str, value: &Value, original: Option<&str>) -> Transact
     }
 }
 
-/// Shipping's `shouldUseHostedLlm`: the saved language model is missing, unknown, or its
-/// provider lacks a required base URL or API key.
 async fn uses_hosted_llm(
     services: &ProviderServices,
     preferences: &crate::meeting::config::Preferences,
@@ -259,7 +230,6 @@ async fn uses_hosted_llm(
     if provider.is_empty() || preferences.text("current_llm_model").is_empty() {
         return true;
     }
-    // The native app's on-device language model, which shipping's list lacks.
     if provider == "local" {
         return false;
     }
@@ -295,9 +265,7 @@ struct Snapshot {
     values: BTreeMap<String, String>,
     parsed: BTreeMap<String, Value>,
     legacy: Value,
-    /// The provider keys `managed_settings.json` pins on this device.
     managed: std::collections::BTreeSet<String>,
-    /// `managed_settings.json` sets `intelligence_disabled`, turning AI summaries and chat off.
     intelligence_off: bool,
 }
 
@@ -310,7 +278,6 @@ fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
-        // RFC 6598 CGNAT / tailnet range (`100.64.0.0/10`)
         || (a == 100 && (64..=127).contains(&b))
 }
 
@@ -322,13 +289,9 @@ fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
         return is_private_ipv4(mapped);
     }
     let first = ip.segments()[0];
-    // ULA (`fc00::/7`) or unicast link-local (`fe80::/10`)
     (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
 }
 
-/// Hosts where plaintext HTTP never leaves the machine or local network:
-/// loopback, RFC 1918, link-local, CGNAT/tailnet, IPv6 ULA/link-local,
-/// IPv4-mapped private addresses, and mDNS `.local` names.
 pub(crate) fn is_private_network_host(host: &str) -> bool {
     let trimmed = host.trim().trim_end_matches('.');
     let lower = trimmed.to_ascii_lowercase();
@@ -377,8 +340,6 @@ impl Snapshot {
             .to_owned()
     }
 
-    /// Matches `Preferences::provider` / `read_stored_credential`: dedicated `ai_provider:` row
-    /// takes precedence over `legacy_settings_document.ai.<kind>.<provider>`.
     fn provider_config_value(&self, kind: ProviderKind, provider: &str) -> Option<&Value> {
         if let Some(row) = self
             .parsed
@@ -418,7 +379,6 @@ impl Snapshot {
             || !provider
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            // Shipping saves a transcription provider before its model is chosen.
             || (kind == ProviderKind::Llm && model.trim().is_empty())
             || model.len() > 512
         {
@@ -436,16 +396,11 @@ impl Snapshot {
             (format!("current_{}_provider", kind.key()), json!(provider)),
             (format!("current_{}_model", kind.key()), json!(model.trim())),
         ];
-        // When a provider is configured only via `legacy_settings_document`, do not create a new
-        // dedicated `ai_provider:` row on a model/provider choice save: an empty-`api_key` row
-        // would shadow and disable the legacy credential, and copying it would duplicate the
-        // secret into a second row.
         let legacy_only =
             !self.values.contains_key(&key) && self.provider_config_value(kind, provider).is_some();
         if !legacy_only {
             values.push((key, config));
         }
-        // Effort support differs per model, so shipping resets it with every choice.
         if kind == ProviderKind::Llm {
             values.push(("current_llm_reasoning_effort".into(), json!("default")));
         }
@@ -455,7 +410,6 @@ impl Snapshot {
             .collect())
     }
 
-    /// Saves one provider's row (base URL) without changing the active provider.
     fn provider_statement(
         &self,
         kind: ProviderKind,
@@ -470,9 +424,6 @@ impl Snapshot {
         Ok(self.upsert(key, config))
     }
 
-    /// The stored row with `base_url` replaced, in shipping's `{type, base_url, api_key}`
-    /// shape; keys live in the keyring, so `api_key` stays empty unless preserving an existing
-    /// inline/legacy credential. Unknown fields are kept.
     fn provider_config(
         &self,
         kind: ProviderKind,
@@ -518,8 +469,6 @@ impl Snapshot {
         Ok(config)
     }
 
-    /// Shipping's BYO-model choice: the provider, its single model and the checked file, saved
-    /// together.
     fn local_file_statements(&self, path: &str) -> Vec<TransactionStatement> {
         [
             ("current_stt_provider", json!("local_file")),
@@ -542,8 +491,6 @@ enum Operation {
     Saving,
 }
 
-/// `ProviderLobeIcon` / `ProviderBrandImage`: logos without their own colors take the text
-/// color, like shipping's `currentColor` icons and brand filter.
 pub(super) fn provider_logo(info: &ProviderInfo, size: f32, colors: &Theme) -> gpui::AnyElement {
     let tinted = |path: SharedString| {
         gpui::svg()
@@ -599,13 +546,10 @@ fn catalog(kind: ProviderKind) -> &'static [ProviderInfo] {
     }
 }
 
-/// Subscription twins of API providers stay out of the list unless searched for
-/// (`settings/ai/llm/subscriptions/twins.ts`).
 fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
-/// What a provider being added needs before it can be saved.
 fn missing_field(
     kind: ProviderKind,
     provider: &str,
@@ -633,7 +577,6 @@ enum ReloadRestore {
     PreserveDirtyCard,
 }
 
-/// What a save submitted, so only those edits become clean.
 #[derive(Clone, Copy)]
 enum Saved {
     Choice,
@@ -644,8 +587,6 @@ enum Saved {
     Effort,
 }
 
-/// `settings/ai/{stt,llm}`: "Model" plus the provider cards. Choices save as one
-/// compare-and-swap transaction; API keys go to the system keyring.
 #[derive(Clone, Default)]
 struct FetchedModels {
     signature: String,
@@ -658,8 +599,6 @@ struct FetchedModels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SubscriptionStatus {
     Disconnected,
-    /// Settings were cleared during a partial disconnect, but a credential remains in secure
-    /// storage (or could not be verified deleted) so the user can retry Disconnect to remove it.
     CleanupRequired,
     Connected,
     NeedsReauth(String),
@@ -691,13 +630,8 @@ enum ConnectPhase {
     AwaitingApiKey {
         docs_url: &'static str,
     },
-    /// Keyring and database commit has started; cancellation is no longer safe.
     Saving,
-    /// Restoring the prior settings row after a failed credential save left settings dirty.
     Repairing,
-    /// An issued credential could not finish saving locally; retrying saves it without
-    /// re-exchanging the authorization code. When `settings_dirty` is true, rolling back the
-    /// settings row also failed, so the user must retry saving or explicitly restore settings.
     SaveRetry {
         pending: subscription::PendingSubscriptionSave,
         settings_dirty: bool,
@@ -746,18 +680,10 @@ pub struct ProviderView {
     snapshot: Option<Snapshot>,
     on_device: Option<crate::meeting::config::OnDeviceStatus>,
     on_device_loading: bool,
-    /// An on-device model picked in the menu that is downloading, used once it is on disk.
     downloading: Option<String>,
-    /// A provider picked in the menu until its choice is saved, or until a language model
-    /// is entered for it. It is not an unsaved edit: leaving drops it, as in shipping.
     draft: Option<&'static str>,
-    /// Each provider's last model this session, per kind (shipping's `lastSelectedModelsRef`),
-    /// paired with whether that choice came from a discovered/preset catalog.
     remembered: std::collections::HashMap<(ProviderKind, String), (String, bool)>,
-    /// Tracks whether each provider's persisted model came from clicking a catalog entry rather
-    /// than restoring an existing row or typing a custom ID, independent of text-entry UI mode.
     saved_from_catalog: std::collections::HashMap<(ProviderKind, String), bool>,
-    /// A choice to save once the load or save in flight finishes.
     queued: bool,
     model: Entity<TextInput>,
     search: Entity<TextInput>,
@@ -766,8 +692,6 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
-    /// The provider picked in Add model, an open card that isn't saved until its fields are.
-    /// Cancel, closing its card or leaving its tab drops it.
     adding: Option<&'static str>,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
@@ -780,7 +704,6 @@ pub struct ProviderView {
     antigravity: antigravity::Card,
     oauth_endpoints: OAuthEndpoints,
     chatgpt_callback_port: u16,
-    /// Unsaved edits to the model choice and to the expanded card, which save separately.
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
@@ -808,16 +731,10 @@ impl Drop for ProviderView {
 }
 
 impl ProviderView {
-    /// The Transcription and Intelligence pages are no longer shown: a pending model list check
-    /// is dropped and one in flight is abandoned, though an abandoned request still counts as the
-    /// day's check.
     pub fn hide(&mut self) {
         self.model_lists_open.cancel();
     }
 
-    /// While the main window is hidden or inactive, which also covers app hiding and
-    /// minimizing, no check starts, even if a background change re-selects this page. Activating
-    /// the window again lifts this.
     pub fn set_window_hidden(&mut self, hidden: bool) {
         self.window_hidden = hidden;
         if hidden {
@@ -825,7 +742,6 @@ impl ProviderView {
         }
     }
 
-    /// Shows `kind`'s page, starting from the saved choice unless edits are unsaved.
     pub fn select_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         if self.has_unsaved(cx) {
             return;
@@ -851,14 +767,12 @@ impl ProviderView {
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
-        // A model picked to download keeps its provider until the download ends.
         if self.downloading.is_none() {
             self.restore_choice(cx);
         }
         self.restore_card(cx);
     }
 
-    /// Checks for newer model lists while a list is on screen, at most once a day.
     fn refresh_model_catalog(&mut self, cx: &mut Context<Self>) {
         if self.window_hidden {
             return;
@@ -1074,8 +988,6 @@ impl ProviderView {
         self.has_unsaved_besides_adding(cx) || self.has_unsaved_card_typing(cx)
     }
 
-    /// Unsaved edits that keep Settings open: a provider being added isn't one, since leaving
-    /// drops it.
     pub fn has_unsaved_besides_adding(&self, cx: &gpui::App) -> bool {
         self.dirty_choice
             || (self.adding.is_none() && self.has_unsaved_card_typing(cx))
@@ -1092,8 +1004,6 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
-    /// Reloads the saved choice after something else saved it, such as an on-device model's
-    /// Use, keeping what is typed into a card.
     pub fn reload_saved(&mut self, cx: &mut Context<Self>) {
         if self.dirty_choice
             || self.queued
@@ -1107,7 +1017,6 @@ impl ProviderView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        // A model picked to download keeps its provider on screen until the download ends.
         if !self.has_unsaved(cx) && self.downloading.is_none() {
             self.reload(ReloadRestore::All, cx);
         } else {
@@ -1268,7 +1177,6 @@ impl ProviderView {
                 this.on_device_loading = false;
                 match result {
                     Ok((snapshot, sub_states)) => {
-                        // Evaluate dirty card state against the previous snapshot before replacing it.
                         let card_dirty = this.has_unsaved_card_edits(cx);
                         let choice_dirty =
                             this.dirty_choice || this.model.read(cx).buffer.marked.is_some();
@@ -1328,24 +1236,20 @@ impl ProviderView {
         .detach();
     }
 
-    /// Whether `managed_settings.json` pins `key` on this device.
     fn managed(&self, key: &str) -> bool {
         self.snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.managed.contains(key))
     }
 
-    /// Whether the policy pins this page's model. Picking another provider would change it too.
     fn model_locked(&self) -> bool {
         self.managed(&format!("current_{}_model", self.kind.key()))
     }
 
-    /// Whether this page's provider can't change: the policy pins it or its model.
     fn provider_locked(&self) -> bool {
         self.model_locked() || self.managed(&format!("current_{}_provider", self.kind.key()))
     }
 
-    /// Whether the policy pins `provider`'s endpoint.
     fn card_managed(&self, provider: &str) -> bool {
         self.managed(&format!("ai_provider:{}:{provider}", self.kind.key()))
     }
@@ -1363,7 +1267,6 @@ impl ProviderView {
             .unwrap_or_else(|| self.current("provider"))
     }
 
-    /// The base URL stored for `provider`, else the catalog default.
     fn stored_base(&self, provider: &str) -> String {
         self.snapshot
             .as_ref()
@@ -1424,7 +1327,6 @@ impl ProviderView {
             .is_some_and(|status| status.installed_stt_models.contains(model_id))
     }
 
-    /// Whether picking `model` downloads it first: an on-device transcription model not on disk.
     fn downloads_on_pick(&self, provider: &str, model: &str) -> bool {
         is_local_stt_provider(self.kind, provider)
             && model != "local-file"
@@ -1438,8 +1340,6 @@ impl ProviderView {
         }
     }
 
-    /// A model picked in the menu: an on-device model that isn't on disk downloads first, and
-    /// the rest are saved right away.
     fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
         let provider = self.provider();
         self.model_menu = false;
@@ -1456,8 +1356,6 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// A pick replaces a model still downloading from an earlier one, here or in a Settings
-    /// that has since closed.
     fn replace_pending_pick(&mut self, cx: &mut Context<Self>) {
         self.downloading = None;
         if self.kind == ProviderKind::Stt {
@@ -1472,9 +1370,6 @@ impl ProviderView {
         self.save_choice(cx);
     }
 
-    /// Starts downloading `model` and checks on it each second. Once it is on disk it becomes
-    /// the transcription model, unless another choice was made meanwhile. If Settings closes
-    /// first, the model is still saved, unless the stored choice changed since this view read it.
     fn download_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
         if self.downloading.as_ref() == Some(&model) {
             return;
@@ -1482,7 +1377,6 @@ impl ProviderView {
         let label = provider_catalog::stt_model_label(&model).to_owned();
         self.downloading = Some(model.clone());
         self.status.clear();
-        // A download already started from the on-device list is followed, not restarted.
         if self.download_percent(&model).is_none() {
             cx.emit(DownloadModel(model.clone()));
         }
@@ -1509,7 +1403,6 @@ impl ProviderView {
             ))
         });
         cx.spawn(async move |this, cx| {
-            // Checks without progress before giving up on a download that never started.
             let mut idle = 0;
             loop {
                 cx.background_executor()
@@ -1562,8 +1455,6 @@ impl ProviderView {
                         }
                     })
                     .is_ok();
-                // Settings closed with this pick waiting. The statements compare against the
-                // stored choice this view read, so they roll back if another was saved since.
                 if !open
                     && installed
                     && cx.update(|cx| cx.try_global::<TranscriptionPicks>().map(|picks| picks.0))
@@ -1594,7 +1485,6 @@ impl ProviderView {
         .detach();
     }
 
-    /// The download `model`'s pick asked for couldn't start.
     pub fn download_failed(&mut self, model: &str, error: String, cx: &mut Context<Self>) {
         if self.downloading.as_deref() == Some(model) {
             self.downloading = None;
@@ -1663,14 +1553,9 @@ impl ProviderView {
         }
     }
 
-    /// Shipping's `handleProviderChange`: switches to `provider` with a model chosen for it and
-    /// saves right away. A transcription provider with no model to default to is saved
-    /// without one; a language model provider waits until one is entered.
     fn pick_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
         self.menu = false;
         let current = self.current("provider");
-        // While a save is in flight the stored choice is about to change, so picking it again
-        // is a new choice to queue, not a no-op.
         if provider == current && self.operation.is_none() {
             self.replace_pending_pick(cx);
             self.restore(cx);
@@ -1687,7 +1572,6 @@ impl ProviderView {
         }
         self.replace_pending_pick(cx);
         let model = self.next_model(provider, cx);
-        // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
         let own_file =
             self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file";
         let path = self.model_file_path();
@@ -1696,8 +1580,6 @@ impl ProviderView {
             cx.notify();
             return;
         }
-        // With nothing on disk, the provider is saved once a model picked here downloads, or
-        // once Whisper's own file is chosen.
         if is_local_stt_provider(self.kind, provider) && (model.is_empty() || own_file) {
             self.draft = Some(provider);
             self.dirty_choice = false;
@@ -1753,7 +1635,6 @@ impl ProviderView {
             .unwrap_or_default()
     }
 
-    /// Shipping's BYO-model picker: a whisper.cpp model file chosen in the file dialog.
     fn choose_model_file(&mut self, cx: &mut Context<Self>) {
         let title = crate::i18n::t("Choose a transcription model", cx);
         let filter = crate::i18n::t("whisper.cpp models", cx);
@@ -1779,8 +1660,6 @@ impl ProviderView {
         .detach();
     }
 
-    /// Checks the file and starts whisper.cpp on it before saving it as the BYO-model choice,
-    /// so a file that can't load is never saved.
     fn use_model_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         if self.operation.is_some() || self.busy(cx) {
             self.status =
@@ -1894,9 +1773,6 @@ impl ProviderView {
             .is_some_and(|slot| slot.loaded && slot.signature == signature)
     }
 
-    /// The model `provider` starts with: its last model this session if still offered (or custom /
-    /// restored without catalog provenance), else the first one offered, else its default
-    /// (`getPreferredProviderModel` and `getDefaultSttModel`).
     fn next_model(&self, provider: &str, cx: &gpui::App) -> String {
         let models = self.models(provider, cx);
         let allow_unlisted = self.has_fresh_models(provider, cx)
@@ -2083,9 +1959,6 @@ impl ProviderView {
         .detach();
     }
 
-    /// `provider`'s models as `(id, label, disabled_reason)`; without them the model is typed.
-    /// Anarlog's transcription model is offered on a paid plan, where shipping lists it as
-    /// downloaded.
     fn models(
         &self,
         provider: &str,
@@ -2156,7 +2029,6 @@ impl ProviderView {
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        // Closing the card being added drops it, and so does opening another.
         if let Some(adding) = self.adding {
             self.drop_draft(cx);
             if adding == provider {
@@ -2180,8 +2052,6 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
-    /// Saves the active provider and model, after the load or save in
-    /// flight if there is one.
     fn save_choice(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some() {
             self.queued = true;
@@ -2256,7 +2126,6 @@ impl ProviderView {
         }
     }
 
-    /// Saves the expanded card: its base URL row, and a new API key to the keyring.
     fn save_provider(&mut self, cx: &mut Context<Self>) {
         let (Some(snapshot), Some(provider)) = (self.snapshot.clone(), self.expanded) else {
             return;
@@ -2343,7 +2212,6 @@ impl ProviderView {
                 match result {
                     Ok(()) => {
                         this.status = saved.into();
-                        // Only what this save submitted is clean; other edits stay unsaved.
                         if this.generation == generation {
                             match part {
                                 Saved::Choice => this.dirty_choice = false,
@@ -2480,7 +2348,6 @@ impl ProviderView {
                 error: None,
             });
             cx.open_url(&auth_url);
-            // Anthropic's callback page displays `code#state` to copy; auto-complete only on exact state match.
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -2656,7 +2523,6 @@ impl ProviderView {
             return;
         }
 
-        // Device code flow: GitHub Copilot and Grok.
         let endpoints = self.oauth_endpoints.clone();
         let endpoints_for_poll = endpoints.clone();
         let start_cancel = cancel.clone();
@@ -3269,8 +3135,6 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// Whether the provider list shows `info`: every match while searching, otherwise the
-    /// providers in use or being set up.
     fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
         if info.built_in {
             return false;
@@ -3281,7 +3145,6 @@ impl ProviderView {
         if folded(self.kind, info.id) {
             return false;
         }
-        // A folded subscription such as ChatGPT shows on its API provider's card.
         let twin = (self.kind == ProviderKind::Llm)
             .then(|| subscription::subscription_twin_id(info.id))
             .flatten();
@@ -3303,7 +3166,6 @@ impl ProviderView {
         self.expanded == Some(info.id) || in_use(info.id) || twin.is_some_and(in_use) || subscribed
     }
 
-    /// The providers Add model offers: those not in the list.
     pub fn addable(&self) -> Vec<&'static ProviderInfo> {
         catalog(self.kind)
             .iter()
@@ -3311,7 +3173,6 @@ impl ProviderView {
             .collect()
     }
 
-    /// Opens `provider`'s card in the list, unsaved until its fields are.
     pub fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
         self.drop_draft(cx);
         if self.has_unsaved_card_edits(cx) {
@@ -3328,8 +3189,6 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// Drops the provider being added, with what was typed into its card and a sign-in started
-    /// from it that isn't saving yet.
     pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
         let Some(provider) = self.adding.take() else {
             return;
@@ -4111,8 +3970,6 @@ impl ProviderView {
         }
     }
 
-    /// The provider `SelectContent`: each item is the provider's icon and name, with the
-    /// upgrade note or description under it (`settings/ai/{stt,llm}/select.tsx`).
     fn provider_menu(&self, colors: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let current = self.provider();
         controls::menu_panel(colors).child(
@@ -4130,7 +3987,6 @@ impl ProviderView {
                                 || self.subscription_visible_in_menu(info.id, &current)
                         })
                         .map(|info| {
-                            // Shipping's hosted language model requires a paid plan.
                             let locked = self.kind == ProviderKind::Llm
                                 && info.id == "anarlog"
                                 && !super::account::is_paid(cx);
@@ -4243,7 +4099,7 @@ impl ProviderView {
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
-            .rounded(radius::LG)
+            .rounded(if open { OPEN_CARD_RADIUS } else { radius::FULL })
             .border_2()
             .border_color(if sub_needs_reauth || sub_cleanup_required {
                 colors.destructive.opacity(0.5)
@@ -4438,6 +4294,8 @@ impl ProviderView {
 
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
 
+const OPEN_CARD_RADIUS: gpui::Pixels = px(32.);
+
 fn primary_pill_button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -4608,8 +4466,6 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
 }
 
 impl ProviderView {
-    /// The model half of "Model": a menu of the provider's models when it has a
-    /// fixed list, else the typed identifier.
     fn model_select(
         &self,
         provider: &str,
@@ -4623,8 +4479,6 @@ impl ProviderView {
         let select_model = crate::i18n::t("Select a model", cx);
         if locked {
             let current = self.model.read(cx).buffer.text.clone();
-            // A policy can pin the user's own whisper.cpp model without naming its file, which
-            // stays theirs to choose.
             let own_file = self.kind == ProviderKind::Stt
                 && provider == "local_file"
                 && current == "local-file";
@@ -4753,7 +4607,6 @@ impl ProviderView {
                         .map(|name| name.to_string_lossy().into_owned())
                 })
                 .flatten();
-        // The model downloading for this provider shows in the picker with its progress.
         let downloading = self
             .downloading
             .as_deref()
@@ -4774,7 +4627,6 @@ impl ProviderView {
                 })
             });
         let muted = colors.muted_foreground;
-        // Shipping heads Anarlog's cloud model with its "latest" category.
         let recommended = self.kind == ProviderKind::Stt && provider == "anarlog";
         let menu = self.model_menu.then(|| {
             controls::menu_panel(colors).child(
@@ -4894,7 +4746,6 @@ impl ProviderView {
 }
 
 impl ProviderView {
-    /// `Reasoning effort` (`settings/ai/llm/select.tsx`), stored for providers that take one.
     fn reasoning_effort(
         &self,
         colors: &Theme,
@@ -5319,7 +5170,6 @@ mod tests {
                 let status = on_device_state.lock().unwrap().clone();
                 Box::pin(async move { status })
             }),
-            // Like the keyring resolver, which reads on Tokio's blocking pool.
             secret: Arc::new(move |kind, provider| {
                 let keyring = keyring_read.clone();
                 Box::pin(async move {
@@ -5358,7 +5208,6 @@ mod tests {
     }
 
     impl Fixture {
-        /// Runs until the view has loaded and nothing is in flight or queued.
         fn settle(&self, cx: &mut TestAppContext) {
             for _ in 0..400 {
                 cx.run_until_parked();
@@ -5393,7 +5242,6 @@ mod tests {
             self.settle(cx);
         }
 
-        /// A stored setting's string value.
         fn setting(&self, key: &'static str) -> Option<String> {
             let rows = futures::executor::block_on(
                 self.runtime
@@ -5596,7 +5444,6 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        // Picking a model from its menu saves the choice right away.
         view.update(cx, |view, cx| {
             view.draft = Some("deepgram");
             view.model
@@ -5657,7 +5504,6 @@ mod tests {
     #[gpui::test]
     fn picking_a_provider_saves_a_model_for_it_and_never_blocks_leaving(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        // Leaves OpenAI's transcription model remembered for this session.
         fixture.pick("openai", cx);
         fixture.pick("deepgram", cx);
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
@@ -5666,8 +5512,6 @@ mod tests {
             "nova-3-general"
         );
         assert!(fixture.view.read_with(cx, |view, cx| !view.has_unsaved(cx)));
-        // A language model provider whose models are typed waits for one, without
-        // holding the page, and never takes its transcription model.
         fixture
             .view
             .update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
@@ -5687,7 +5531,6 @@ mod tests {
             .update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
         fixture.settle(cx);
 
-        // 1. Catalog selection keeps provenance across tab switches and drops retired presets.
         fixture.view.update(cx, |view, cx| {
             let signature = view.discovery_signature("lmstudio", cx);
             view.discovery_seq = view.discovery_seq.wrapping_add(1);
@@ -5744,7 +5587,6 @@ mod tests {
         fixture.pick("lmstudio", cx);
         assert_eq!(fixture.setting("current_llm_model").unwrap(), "new-preset");
 
-        // 2. A saved unlisted custom ID survives reopening settings even with a populated catalog.
         fixture.view.update(cx, |view, cx| {
             view.manual_model = true;
             view.model
@@ -5824,7 +5666,6 @@ mod tests {
             fixture.setting("current_stt_model").unwrap(),
             "assemblyai-stt-3-7"
         );
-        // Picking the saved provider again before another pick's save finishes keeps it.
         fixture.view.update(cx, |view, cx| {
             view.pick_provider("deepgram", cx);
             view.pick_provider("assemblyai", cx);
@@ -5837,13 +5678,9 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// A Pro account with nothing chosen kept "Transcription provider needed" until Anarlog
-    /// was picked by hand. Turning paid now saves Anarlog's hosted models for a missing
-    /// transcription choice and an unusable language model, as shipping does.
     #[gpui::test]
     fn turning_paid_saves_anarlog_for_missing_and_unusable_choices(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        // OpenAI without an API key cannot answer.
         futures::executor::block_on(
             fixture
                 .runtime
@@ -5948,10 +5785,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// FAS-78: an EU account turning paid was switched to Anarlog Cloud (US) without being
-    /// asked. It now waits for its processing choice, and only Anarlog Cloud (US) saves the
-    /// hosted models.
-    /// The processing question the paid check asks, once its runtime job lands.
     fn asked(cx: &mut TestAppContext) -> Option<super::super::processing::Question> {
         let read = |cx: &mut TestAppContext| {
             cx.read(|cx| {
@@ -5969,7 +5802,6 @@ mod tests {
         read(cx)
     }
 
-    /// Locks `key` to `value_json` the way managed_settings.json does.
     fn lock(fixture: &Fixture, key: &'static str, value_json: &'static str) {
         futures::executor::block_on(
             fixture
@@ -6033,8 +5865,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// The plan can load before the sign-in pins the account's EU region. The sign-in country
-    /// still keeps the paid defaults from switching it to Anarlog Cloud (US).
     #[gpui::test]
     fn an_eu_sign_in_is_asked_even_when_the_plan_loads_before_its_region_is_pinned(
         cx: &mut TestAppContext,
@@ -6053,7 +5883,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// Whether no remote provider stays active, which lets the EU choice offer "This device".
     fn local(fixture: &Fixture) -> bool {
         let services = fixture.services.clone();
         futures::executor::block_on(
@@ -6067,8 +5896,6 @@ mod tests {
         .1
     }
 
-    /// With transcription locked to a cloud provider, "This device" would not keep meetings on
-    /// this computer, so the EU choice offers the user's own provider instead.
     #[gpui::test]
     fn a_locked_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
@@ -6078,8 +5905,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// A cloud transcription provider the user already chose stays active after "This device",
-    /// so the EU choice offers the user's own provider instead.
     #[gpui::test]
     fn a_chosen_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
@@ -6088,8 +5913,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// An on-device transcription provider the user already chose keeps meetings on this
-    /// computer, so "This device" stays on offer.
     #[gpui::test]
     fn an_on_device_provider_keeps_this_device_in_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
@@ -6098,11 +5921,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// A language model locked by managed_settings.json failed the whole paid-defaults
-    /// transaction, so a missing transcription provider was never saved either. The managed
-    /// kind now keeps its value and the other one still gets Anarlog's hosted model.
-    /// A provider choice, endpoint or AI switch that `managed_settings.json` pins reads as managed,
-    /// so the page locks it and says who set it.
     #[gpui::test]
     fn provider_settings_pinned_by_policy_read_as_managed(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
@@ -6162,8 +5980,6 @@ mod tests {
     ) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
-        // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
-        // into OpenAI's card, keeps that card listed while selected without its credential.
         futures::executor::block_on(
             fixture
                 .runtime
@@ -6215,7 +6031,6 @@ mod tests {
         assert!(offered.contains(&"assemblyai"), "{offered:?}");
         assert!(!offered.contains(&"deepgram"), "{offered:?}");
 
-        // Picked in Add model, a provider opens as a card that Cancel drops unsaved.
         view.update(cx, |view, cx| view.add_provider("assemblyai", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
@@ -6226,7 +6041,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
 
-        // It isn't saved without its API key, and stays listed once it is.
         view.update(cx, |view, cx| {
             view.add_provider("assemblyai", cx);
             view.save_provider(cx);
@@ -6322,7 +6136,6 @@ mod tests {
     fn a_choice_saved_while_paid_defaults_are_decided_is_kept(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         let services = fixture.services.clone();
-        // Decided with nothing saved, so both kinds would get Anarlog.
         let (statements, _) = futures::executor::block_on(
             fixture
                 .runtime
@@ -6332,7 +6145,6 @@ mod tests {
         )
         .unwrap();
         assert!(!statements.is_empty());
-        // The user saves a provider before those defaults are written.
         fixture.pick("deepgram", cx);
         let written = futures::executor::block_on(
             fixture
@@ -6356,8 +6168,6 @@ mod tests {
     #[gpui::test]
     fn picking_anarlog_saves_its_hosted_model(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        // Picked while the hosted model is locked, it was saved with no model, which no start
-        // could use even after the plan began.
         fixture.pick("anarlog", cx);
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
         fixture.pick("deepgram", cx);
@@ -6377,7 +6187,6 @@ mod tests {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
 
-        // Undownloaded local providers must not replace the working provider.
         fixture.pick("soniqo", cx);
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         fixture.view.read_with(cx, |view, _| {
@@ -6388,7 +6197,6 @@ mod tests {
             );
         });
 
-        // With only Batch downloaded, picking Soniqo defaults to Batch and rejects Streaming.
         fixture.set_on_device(
             crate::meeting::config::OnDeviceStatus {
                 soniqo_available: true,
@@ -6419,7 +6227,6 @@ mod tests {
             "soniqo-parakeet-batch"
         );
 
-        // Unavailable Apple Intelligence refuses selection until availability changes on refresh.
         set_paid(cx);
         fixture
             .view
@@ -6472,8 +6279,6 @@ mod tests {
             })
         });
 
-        // Whisper with neither a downloaded model nor its own file waits for a pick too, rather
-        // than asking for a file straight away.
         if crate::product::local::whisper::unavailable().is_none() {
             fixture.pick("local_file", cx);
             fixture.view.read_with(cx, |view, _| {
@@ -6483,7 +6288,6 @@ mod tests {
             assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         }
 
-        // With nothing on disk, Soniqo waits as a draft that offers its models for download.
         fixture.pick("soniqo", cx);
         fixture.view.update(cx, |view, cx| {
             assert_eq!(view.provider(), "soniqo");
@@ -6509,7 +6313,6 @@ mod tests {
             assert_eq!(view.download_percent("soniqo-parakeet-batch"), Some(42));
         });
 
-        // Once it's on disk, it becomes the transcription model.
         status
             .stt_downloads
             .insert("soniqo-parakeet-batch".into(), DownloadStatus::Completed);
@@ -6543,7 +6346,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // Streaming finishing later doesn't replace Batch, picked after it.
         status
             .installed_stt_models
             .insert("soniqo-parakeet-streaming".into());
@@ -6653,7 +6455,6 @@ mod tests {
             view.pick_model("soniqo-parakeet-batch".into(), cx)
         });
 
-        // Settings closes before the download ends, and its views go with it.
         let services = fixture.services.clone();
         drop(std::mem::replace(
             &mut fixture.view,
@@ -6701,7 +6502,6 @@ mod tests {
         });
         reopen(&mut fixture, cx);
 
-        // Batch, picked first, finishes first; Streaming, picked last, is the one saved.
         let install = |fixture: &Fixture, model: &str, cx: &mut TestAppContext| {
             fixture
                 .on_device
@@ -6735,7 +6535,6 @@ mod tests {
             view.pick_model("soniqo-parakeet-batch".into(), cx)
         });
 
-        // Coming back to AI selects its kind and refreshes, as the page change does.
         fixture.view.update(cx, |view, cx| {
             view.select_kind(ProviderKind::Stt, cx);
             view.refresh(cx);
@@ -6763,8 +6562,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// The Models surface with one downloaded transcription model, whose Use saves Deepgram as
-    /// the transcription choice.
     struct UseSavesDeepgram(desktop_runtime::RuntimeHandle);
 
     impl super::super::services::ProductServices for UseSavesDeepgram {
@@ -6859,7 +6656,6 @@ mod tests {
         };
         settle(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        // A key typed into a card stays while the saved choice reloads.
         transcription.update(cx, |view, cx| {
             view.expanded = Some("assemblyai");
             view.secret
@@ -6868,7 +6664,6 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // The on-device list's Use saves the transcription choice itself.
         let use_model = cx
             .debug_bounds("operation-parakeet:use")
             .expect("the downloaded model's Use");
@@ -6889,7 +6684,6 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// The Models surface with one transcription model that isn't downloaded.
     struct ModelToDownload;
 
     impl super::super::services::ProductServices for ModelToDownload {
@@ -6951,7 +6745,6 @@ mod tests {
         cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
-        // The Models route opens Voice, whose header holds Add model on the back arrow's line.
         assert_eq!(
             pane.read_with(cx, |pane, _| pane.active.id),
             "transcription"
@@ -6983,7 +6776,6 @@ mod tests {
             let button = cx.debug_bounds("add-model").expect("Add model");
             cx.simulate_click(button.center(), gpui::Modifiers::none());
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            // On-device models follow the providers, below the list's fold.
             let list = cx
                 .debug_bounds("add-model-options")
                 .expect("the Add model list");
@@ -7003,7 +6795,6 @@ mod tests {
         assert!(listed(&pane, cx));
         assert!(!pane.read_with(cx, |pane, _| pane.add_model));
 
-        // Reopening Add model drops it, and so does leaving its page.
         pane.update(cx, |pane, cx| pane.open_add_model(cx));
         assert!(!listed(&pane, cx));
         pane.update(cx, |pane, cx| {
@@ -7019,7 +6810,6 @@ mod tests {
             });
         }
         assert!(!listed(&pane, cx));
-        // Leaving AI's pages suspends the on-device list.
         pane.update(cx, |pane, cx| {
             pane.select_page(super::super::navigation::page("app"), cx)
         });
@@ -7129,7 +6919,6 @@ mod tests {
             created,
             json!({"type": "stt", "base_url": "", "api_key": ""})
         );
-        // Plaintext HTTP on loopback and local networks is accepted even with a key.
         for base in [
             "http://localhost:8000/v1",
             "http://127.0.0.1:8000/v1",
@@ -7158,7 +6947,6 @@ mod tests {
                 "expected local-network URL for keyed provider to be accepted: {base}"
             );
         }
-        // Keyless Custom accepts plaintext HTTP to any valid host; keyed or required-key providers reject public HTTP.
         assert!(
             snapshot
                 .statements(
@@ -7269,7 +7057,6 @@ mod tests {
                 .read_with(cx, |view, _| view.stored_base("custom")),
             "http://192.168.1.2:11435/v1"
         );
-        // Keyless Custom with a configured base URL is usable, so turning Pro keeps it.
         let services = fixture.services.clone();
         let prefs =
             futures::executor::block_on(crate::meeting::config::preferences(&fixture.runtime))
@@ -7284,7 +7071,6 @@ mod tests {
         .unwrap();
         assert!(!hosted);
 
-        // Once Custom has a saved keyring key, downgrading it to public HTTP is rejected.
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("custom");
             view.base.update(cx, |input, cx| {
@@ -7365,11 +7151,9 @@ mod tests {
                 },
             );
 
-            // Forced refresh for the exact same configuration keeps existing models visible in the picker.
             view.ensure_models("openai".into(), true, cx);
             assert!(has_stale(view, cx));
 
-            // Changing the base URL hides the previous endpoint's models from the picker while loading.
             let row_two = json!({
                 "type": "llm",
                 "base_url": "https://two.example/v1",
@@ -7424,7 +7208,6 @@ mod tests {
             },
             cx,
         );
-        // Restore Soniqo from persisted settings so it lacks catalog provenance.
         futures::executor::block_on(
             fixture
                 .runtime
@@ -7653,7 +7436,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // Unconnected subscription reports actionable connect prompt rather than the old stub.
         fixture.view.read_with(cx, |view, _| {
             let chatgpt_info = subscription_info("chatgpt").unwrap();
             let reason = view
@@ -7663,7 +7445,6 @@ mod tests {
             assert!(!reason.contains("does not have yet"), "{reason}");
         });
 
-        // 1. ChatGPT browser PKCE + loopback callback connects and persists credential.
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("chatgpt", cx);
         });
@@ -7743,7 +7524,6 @@ mod tests {
         assert_eq!(parsed_chatgpt.access, "chatgpt-live-access");
         assert_eq!(parsed_chatgpt.account_id.as_deref(), Some("acct_gpui"));
 
-        // Save ChatGPT as active LLM provider.
         fixture.view.update(cx, |view, cx| {
             view.draft = Some("chatgpt");
             view.model
@@ -7753,7 +7533,6 @@ mod tests {
         fixture.settle(cx);
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "chatgpt");
 
-        // 2. Expired ChatGPT token hitting 400 invalid_grant marks NeedsReauth in ProviderView.
         let expired = subscription::serialize(&subscription::Credential {
             kind: "oauth".into(),
             refresh: "stale-refresh".into(),
@@ -7791,7 +7570,6 @@ mod tests {
             SubscriptionStatus::NeedsReauth(ref msg) if msg.contains("Refresh token expired")
         ));
 
-        // Reconnecting after NeedsReauth via paste fallback restores Connected state.
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("chatgpt", cx);
         });
@@ -7841,7 +7619,6 @@ mod tests {
             SubscriptionStatus::Connected
         );
 
-        // 3. Claude PKCE code paste flow exchanges code and persists Connected state.
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("claude", cx);
         });
@@ -7876,7 +7653,6 @@ mod tests {
             SubscriptionStatus::Connected
         );
 
-        // 4. GitHub Copilot device code flow shows user code and completes via polling.
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("github_copilot", cx);
         });
@@ -7898,7 +7674,6 @@ mod tests {
             SubscriptionStatus::Connected
         );
 
-        // 5. Disconnect removes keyring credential, provider row, and clears active selection.
         fixture.view.update(cx, |view, cx| {
             view.disconnect_subscription("chatgpt", cx);
         });
@@ -7935,8 +7710,6 @@ mod tests {
             matchers::{method, path},
         };
 
-        // 1. Pending ChatGPT loopback callback wait exits cleanly on runtime shutdown even while
-        //    ProviderView is still alive (matching request_quit_inner draining before window close).
         let chatgpt_fixture = fixture(cx);
         chatgpt_fixture.view.update(cx, |view, cx| {
             view.chatgpt_callback_port = 0;
@@ -7970,11 +7743,9 @@ mod tests {
                 .read_with(cx, |view, cx| view.has_unsaved(cx)),
             "waiting for browser auth must not block quitting"
         );
-        // Keep `chatgpt_fixture.view` alive during shutdown so only runtime shutdown cancels wait.
         futures::executor::block_on(chatgpt_fixture.runtime.shutdown())
             .expect("normal shutdown must cancel pending ChatGPT loopback wait without timing out");
 
-        // 2. Pending device-code polling also exits cleanly on runtime shutdown while view lives.
         let server = futures::executor::block_on(async {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
@@ -8053,7 +7824,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // 1. Cancelling during Claude token exchange (before commit) preserves the existing credential.
         let existing_claude = subscription::serialize(&subscription::Credential {
             kind: "oauth".into(),
             refresh: "existing-claude-refresh".into(),
@@ -8134,7 +7904,6 @@ mod tests {
             "token exchange request should be in flight"
         );
 
-        // Cancel before the token exchange commits.
         fixture.view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
         });
@@ -8164,8 +7933,6 @@ mod tests {
             assert!(!view.status.contains("Connected Claude"));
         });
 
-        // 2. Once Kimi Code enters Saving (e.g., waiting on a keyring prompt), Cancel is disabled
-        //    and cannot dismiss the flow until the commit finishes.
         fixture.save_subscription(
             "kimi_code",
             "old-kimi-key".into(),
@@ -8214,7 +7981,6 @@ mod tests {
             ));
         });
 
-        // Attempting to cancel after the commit point must be ignored while saving.
         fixture.view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
         });
@@ -8269,8 +8035,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // 1. Typing unsaved edits in Anthropic's own card and clicking Reconnect Claude keeps
-        //    the typed base URL and API key intact.
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("anthropic");
             view.base.update(cx, |input, cx| {
@@ -8301,8 +8065,6 @@ mod tests {
             assert!(view.subscription_card_visible_and_expanded("claude", cx));
         });
 
-        // 2. Typing unsaved edits in a different card (OpenAI) and clicking Reconnect Claude
-        //    keeps OpenAI expanded and untouched so the reconnect flow renders inside the banner.
         fixture.view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
             view.expanded = Some("openai");
@@ -8465,8 +8227,6 @@ mod tests {
             panic!("expected ConnectPhase::SaveRetry after settings write failure");
         };
 
-        // 1. Settings save failure keeps the new credential out of the live keyring and retains it
-        //    in memory so retrying completes locally without re-exchanging the single-use code.
         install_fail_trigger(&fixture);
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("claude", cx);
@@ -8534,7 +8294,6 @@ mod tests {
             "claude-retried-access"
         );
 
-        // 2. Abandoning a failed save when no credential existed before leaves the keyring empty.
         fixture.view.update(cx, |view, cx| {
             view.disconnect_subscription("claude", cx);
         });
@@ -8575,7 +8334,6 @@ mod tests {
         );
         drop_fail_trigger(&fixture);
 
-        // 3. Failing a reconnect keeps the previous keyring credential live throughout SaveRetry and Cancel.
         let prior_claude = subscription::serialize(&subscription::Credential {
             kind: "oauth".into(),
             refresh: "prior-claude-refresh".into(),
@@ -8674,8 +8432,6 @@ mod tests {
             fixture.settle(cx);
         };
 
-        // 1. Disconnecting ChatGPT while the shared OpenAI card has unsaved API settings
-        //    refreshes subscription state and active selection without wiping dirty card fields.
         connect_and_select_chatgpt(&fixture, cx);
         fixture.view.update(cx, |view, cx| {
             view.toggle_card("openai", cx);
@@ -8707,7 +8463,6 @@ mod tests {
             assert!(view.has_unsaved(cx));
         });
 
-        // 2. When the expanded card is clean, disconnecting still restores card fields normally.
         fixture.view.update(cx, |view, cx| {
             view.restore_card(cx);
         });
@@ -8854,7 +8609,6 @@ mod tests {
         };
         settle(&view, cx);
 
-        // Seed OpenAI ("gpt-4o") as the saved provider and connect ChatGPT as a separate subscription.
         keyring.lock().unwrap().insert(
             (ProviderKind::Llm, "openai".into()),
             "sk-saved-openai".into(),
@@ -8900,8 +8654,6 @@ mod tests {
         });
         settle(&view, cx);
 
-        // 1. Select ChatGPT only as a draft with an unsaved model, then disconnect ChatGPT.
-        //    Disconnecting must drop both the draft and its model so Enter does not pair gpt-5.4 with openai.
         view.update(cx, |view, cx| {
             view.draft = Some("chatgpt");
             view.model.update(cx, |input, cx| {
@@ -8924,8 +8676,6 @@ mod tests {
             assert_eq!(view.current("model"), "gpt-4o");
         });
 
-        // 2. While Disconnect is pending (`Operation::Saving`), a dirty card cannot be switched away
-        //    (protecting unsaved edits), while a clean card remains switchable.
         let services_for_reseed = services.clone();
         let cred_for_reseed = chatgpt_cred.clone();
         futures::executor::block_on(
@@ -8981,7 +8731,6 @@ mod tests {
             );
         });
 
-        // Reconnect ChatGPT and verify clean cards stay switchable during a pending Disconnect.
         let services_for_reseed2 = services.clone();
         futures::executor::block_on(
             runtime
@@ -9104,7 +8853,6 @@ mod tests {
             antigravity: None,
         };
 
-        // Start with ChatGPT in NeedsReauth state.
         let expired_cred = subscription::serialize(&subscription::Credential {
             kind: "oauth".into(),
             refresh: "expired-refresh".into(),
@@ -9166,7 +8914,6 @@ mod tests {
             SubscriptionStatus::NeedsReauth("Refresh token expired".into())
         );
 
-        // Start a reload that reads NeedsReauth, then blocks waiting for on-device status.
         let on_device_started = Arc::new(AtomicBool::new(false));
         let on_device_started_flag = on_device_started.clone();
         let on_device_release_for_service = on_device_release.clone();
@@ -9208,7 +8955,6 @@ mod tests {
         );
         futures::executor::block_on(read_secret_done.notified());
 
-        // While the older reload still holds Operation::Loading, finish a ChatGPT reconnect.
         view.update(cx, |view, cx| {
             view.start_subscription_connect("chatgpt", cx);
         });
@@ -9257,7 +9003,6 @@ mod tests {
             );
         });
 
-        // Release the stale reload; it must not regress ChatGPT to NeedsReauth and must run the queued reload.
         on_device_release.notify_one();
         settle(&view, cx);
         view.read_with(cx, |view, _| {
@@ -9378,7 +9123,6 @@ mod tests {
             SubscriptionStatus::Connected
         );
 
-        // Fail both keyring deletion and settings restore so settings_changed = true.
         fail_writes.store(true, Ordering::SeqCst);
         futures::executor::block_on(
             runtime
@@ -9413,7 +9157,6 @@ mod tests {
             );
         });
 
-        // Once secure storage recovers, retrying Disconnect clears the lingering credential.
         fail_writes.store(false, Ordering::SeqCst);
         view.update(cx, |view, cx| view.disconnect_subscription("chatgpt", cx));
         settle(&view, cx);
@@ -9526,8 +9269,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // First discovery attempt hits 503 during token refresh: it must NOT mark loaded=true or
-        // send an unauthenticated /v1/models request.
         fixture.view.update(cx, |view, cx| {
             view.ensure_models("chatgpt".into(), false, cx);
         });
@@ -9558,7 +9299,6 @@ mod tests {
         });
         assert_eq!(model_requests.load(Ordering::SeqCst), 0);
 
-        // A subsequent non-forced ensure_models retries refresh and discovers models.
         fixture.view.update(cx, |view, cx| {
             view.ensure_models("chatgpt".into(), false, cx);
         });
@@ -9672,7 +9412,6 @@ mod tests {
         });
         fixture.settle(cx);
 
-        // 1. Keyless localhost custom gateway discovers live models automatically.
         fixture.pick("custom", cx);
         wait_custom_discovery(&fixture, cx);
         let keyless_ids: Vec<String> = fixture.view.read_with(cx, |view, cx| {
@@ -9683,9 +9422,6 @@ mod tests {
         });
         assert_eq!(keyless_ids, vec!["local/llama-3.3"]);
 
-        // 2. Pointing custom at an authenticated gateway without its key falls back cleanly,
-        //    and saving the keyring key afterward (even while another provider is active)
-        //    invalidates the cache so switching back discovers the live gateway models.
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("custom");
             view.base.update(cx, |input, cx| {
@@ -9720,7 +9456,6 @@ mod tests {
         });
         assert_eq!(keyed_ids, vec!["anthropic/claude-sonnet-4", "openai/gpt-5"]);
 
-        // Picking a discovered model and overriding with a manual model ID both save cleanly.
         fixture.view.update(cx, |view, cx| {
             view.manual_model = false;
             view.saved_from_catalog
@@ -9737,8 +9472,6 @@ mod tests {
             "anthropic/claude-sonnet-4"
         );
 
-        // Changing the Anarlog account plan must not invalidate an inactive custom gateway's
-        // discovered catalog or block reselecting its remembered catalog model.
         fixture.pick("google_vertex_ai", cx);
         set_paid(cx);
         fixture.view.update(cx, |view, cx| view.refresh(cx));
@@ -9750,8 +9483,6 @@ mod tests {
             "anthropic/claude-sonnet-4"
         );
 
-        // Rekeying an inactive Custom gateway invalidates the old catalog so picking Custom again
-        // does not auto-save the previous key's catalog model before the new catalog loads.
         fixture.pick("google_vertex_ai", cx);
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("custom");
@@ -9793,7 +9524,6 @@ mod tests {
             "magpie/unlisted-route"
         );
 
-        // Switching away and rekeying preserves an explicitly entered manual custom model ID.
         fixture.pick("google_vertex_ai", cx);
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("custom");
@@ -9810,7 +9540,6 @@ mod tests {
         );
         wait_custom_discovery(&fixture, cx);
 
-        // 3. When `/models` returns 404 or malformed JSON, models clear and manual entry works.
         for (suffix, manual_model) in [
             ("/no-models", "manual-after-404"),
             ("/bad-json", "manual-after-malformed"),
@@ -9997,7 +9726,6 @@ mod tests {
             SubscriptionStatus::Connected
         );
 
-        // 1. Keyring failure + failed DB rollback leaves settings_dirty=true and blocks Cancel.
         futures::executor::block_on(
             runtime
                 .submit(|runtime_services| async move {
@@ -10052,7 +9780,6 @@ mod tests {
             );
         });
 
-        // Cancel must NOT silently discard the recovery flow while settings are dirty.
         view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
         });
@@ -10071,7 +9798,6 @@ mod tests {
             );
         });
 
-        // Repairing while DB delete still fails retains the dirty SaveRetry state and error.
         view.update(cx, |view, cx| {
             view.repair_subscription_settings(cx);
         });
@@ -10093,7 +9819,6 @@ mod tests {
             );
         });
 
-        // Once DB delete recovers, repairing deletes the shadowing row and restores legacy Connected.
         futures::executor::block_on(
             runtime
                 .submit(|runtime_services| async move {
@@ -10140,7 +9865,6 @@ mod tests {
             );
         });
 
-        // 2. Normal keyring failure when DB rollback succeeds sets settings_dirty=false and allows Cancel / Retry.
         view.update(cx, |view, cx| {
             view.start_subscription_connect("chatgpt", cx);
             let generation = view.subscription_connect.as_ref().unwrap().generation;
@@ -10259,7 +9983,6 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        // Seed a keyring-only leftover credential for GitHub Copilot with no settings row or legacy entry.
         futures::executor::block_on((fixture.services.secret_write)(
             ProviderKind::Llm,
             "github_copilot".into(),
@@ -10300,7 +10023,6 @@ mod tests {
             );
         });
 
-        // Disconnecting a legacy-only subscription scrubs legacy_settings_document and marks Disconnected.
         fixture.view.update(cx, |view, cx| {
             view.disconnect_subscription("chatgpt", cx);
         });
@@ -10320,7 +10042,6 @@ mod tests {
             );
         });
 
-        // Dedicated ai_provider row takes precedence over legacy_settings_document (matching config.rs).
         futures::executor::block_on(
             fixture
                 .runtime
@@ -10441,7 +10162,6 @@ mod tests {
             );
         });
 
-        // Change the model on the legacy-only subscription provider and save.
         fixture.view.update(cx, |view, cx| {
             view.model
                 .update(cx, |input, cx| input.set_text("gpt-5.2".into(), cx));
@@ -10467,7 +10187,6 @@ mod tests {
             );
         });
 
-        // Verify no shadowing ai_provider:llm:chatgpt row was created in app_settings.
         let dedicated_rows = futures::executor::block_on(
             fixture
                 .runtime

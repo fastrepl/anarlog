@@ -1598,3 +1598,161 @@ test("a phone transcript writes nothing once a desktop flags the audio as record
     },
   );
 });
+
+test("a transcription job keeps its retry blocks across failed runs and evictions until a run completes", async () => {
+  const { nextTranscriptionJob } = await import("./transcribe.ts");
+  const task = Promise.resolve();
+  const running = { status: { state: "running" }, task };
+  const failed = (setupFailure = null) => ({
+    status: { state: "failed", setupFailure },
+  });
+  for (const [name, from, event, expected] of [
+    ["admission starts a run", undefined, { type: "admitted", task }, running],
+    [
+      "admission keeps blocks from earlier runs",
+      { ...failed("on_device_assets_missing"), languageBlock: "ko" },
+      { type: "admitted", task },
+      { ...running, languageBlock: "ko" },
+    ],
+    [
+      "a skipped run returns to idle until it settles",
+      { ...running, stoppedOnDevice: true },
+      { type: "cleared" },
+      { status: { state: "idle" }, task, stoppedOnDevice: true },
+    ],
+    [
+      "a completed run clears every block",
+      {
+        ...running,
+        retryBlocked: true,
+        stoppedOnDevice: true,
+        languageBlock: "ko",
+      },
+      { type: "completed" },
+      { status: { state: "idle" }, task },
+    ],
+    [
+      "an unsupported language blocks that language",
+      running,
+      { type: "language_unsupported", language: "ko" },
+      { ...running, languageBlock: "ko" },
+    ],
+    [
+      "a full queue fails without blocking automatic retries",
+      undefined,
+      { type: "failed", code: "stt_admission_full" },
+      { ...failed(), retryBlocked: false, stoppedOnDevice: false },
+    ],
+    [
+      "a temporary failure stays retryable",
+      running,
+      { type: "failed", code: "stt_http_error" },
+      { ...failed(), task, retryBlocked: false, stoppedOnDevice: false },
+    ],
+    [
+      "a permanent failure blocks automatic retries",
+      running,
+      { type: "failed", code: "stt_live_only" },
+      { ...failed(), task, retryBlocked: true, stoppedOnDevice: false },
+    ],
+    [
+      "a permanent setup failure explains itself and blocks automatic retries",
+      running,
+      { type: "failed", code: "on_device_unavailable" },
+      {
+        ...failed("on_device_unavailable"),
+        task,
+        retryBlocked: true,
+        stoppedOnDevice: false,
+      },
+    ],
+    [
+      "a temporary setup failure explains itself and keeps an earlier stop",
+      { ...running, stoppedOnDevice: true },
+      { type: "failed", code: "on_device_language_unsupported" },
+      {
+        ...failed("on_device_language_unsupported"),
+        task,
+        retryBlocked: false,
+        stoppedOnDevice: true,
+      },
+    ],
+    [
+      "a stopped on-device run waits for the foreground",
+      running,
+      { type: "failed", code: "on_device_cancelled" },
+      { ...failed(), task, retryBlocked: false, stoppedOnDevice: true },
+    ],
+    [
+      "a later temporary failure keeps an earlier block",
+      { ...running, retryBlocked: true },
+      { type: "failed", code: "stt_http_error" },
+      { ...failed(), task, retryBlocked: true, stoppedOnDevice: false },
+    ],
+    [
+      "a settled run keeps its failure and blocks",
+      { ...failed(), task, retryBlocked: true },
+      { type: "settled" },
+      { ...failed(), task: undefined, retryBlocked: true },
+    ],
+    [
+      "a settled idle run is forgotten",
+      { status: { state: "idle" }, task },
+      { type: "settled" },
+      null,
+    ],
+    ["an evicted failure is forgotten", failed(), { type: "cleared" }, null],
+    [
+      "an evicted failure keeps its blocks",
+      { ...failed("on_device_language_unsupported"), languageBlock: "ko" },
+      { type: "cleared" },
+      { status: { state: "idle" }, languageBlock: "ko" },
+    ],
+  ]) {
+    assert.deepEqual(nextTranscriptionJob(from, event), expected, name);
+  }
+});
+
+test("failures past the 100 kept are evicted oldest first, keep their retry blocks, and a recording that failed again keeps its place", async (t) => {
+  const previous = fixture.onDevice;
+  t.after(() => {
+    fixture.onDevice = previous;
+  });
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.provider = onDeviceProvider;
+  fixture.onDevice = { available: false };
+  const fail = async (sessionId) => {
+    fixture.sessionId = sessionId;
+    fixture.pending = true;
+    await transcribeSession(sessionId);
+  };
+  await fail("evicted-blocked");
+  await fail("failed-again");
+  for (let index = 0; index < 98; index++) await fail(`kept-${index}`);
+  await fail("failed-again");
+  await fail("newer-1");
+  await fail("newer-2");
+
+  assert.equal(getTranscriptionSetupFailure("evicted-blocked"), null);
+  assert.equal(getTranscriptionSetupFailure("kept-0"), null);
+  assert.equal(
+    getTranscriptionSetupFailure("failed-again"),
+    "on_device_unavailable",
+  );
+  assert.equal(getTranscriptionSetupFailure("kept-1"), "on_device_unavailable");
+
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      return onDeviceResult("Retried");
+    },
+  };
+  fixture.sessionId = "evicted-blocked";
+  fixture.pending = true;
+  await retryPendingTranscriptions();
+  assert.equal(attempts, 0);
+  assert.equal(fixture.pending, true);
+});

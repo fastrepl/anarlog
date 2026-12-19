@@ -413,6 +413,12 @@ impl Render for WorkspaceView {
                 .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
             )
         };
+        let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
+        if matches!(route, Route::Session(_)) {
+            let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
+            self.note
+                .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
+        }
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -528,13 +534,7 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(crate::chat::overlay(
-                &self.chat,
-                &route,
-                dock_button,
-                window,
-                cx,
-            ));
+            .children(overlay);
         div()
             .id("workspace")
             .size_full()

@@ -104,14 +104,6 @@ fn resolve_listen_params_for_provider(
     resolved_params
 }
 
-/// Soniox remains primary even when it downmixes stereo; the desktop can still
-/// diarize its transcript. A stereo capture keeps the direct mic on channel 0
-/// and the remote party on channel 1, so single-language fallbacks prefer
-/// providers that preserve that split. A request that
-/// spans several languages keeps the router's order instead: the
-/// channel-preserving providers transcribe batch audio in one detected language,
-/// so promoting them would drop the other language's speech, which is worse than
-/// losing the channel split. The sort is stable within each group.
 fn prefer_channel_preserving_providers(
     provider_chain: &mut [SelectedProvider],
     listen_params: &ListenParams,
@@ -534,9 +526,6 @@ mod tests {
     fn stereo_mixed_language_batch_keeps_full_coverage_provider_first() {
         let state = test_state(&[Provider::Deepgram, Provider::Soniox]);
 
-        // Deepgram only reaches hu+en through language detection, which transcribes
-        // one language. Soniox covers both, so it stays ahead even though it mixes
-        // the channels.
         assert_eq!(
             ordered_chain(&state, &["hu", "en"], 2),
             vec![Provider::Soniox, Provider::Deepgram]
@@ -548,8 +537,6 @@ mod tests {
         let state = test_state(&[Provider::Soniox]);
         let params = language_params(&["hu", "en"]);
 
-        // Soniox must be attempted (the missing file fails its upload) instead of
-        // being rejected for downmixing the stereo capture.
         let response = handle_anarlog_batch(
             &state,
             &params,
@@ -580,8 +567,6 @@ mod tests {
         let state = test_state(&[Provider::Deepgram]);
         let params = language_params(&["hu", "en"]);
 
-        // With no provider covering both languages, Deepgram's detection fallback
-        // is attempted (the missing file fails it) rather than rejected outright.
         let response = handle_anarlog_batch(
             &state,
             &params,

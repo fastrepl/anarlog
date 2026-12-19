@@ -57,7 +57,7 @@ env:
   ROOT_TEST_EXCLUDES: >-
     notification-macos tcc notification-linux notification-windows am aec
     whisper whisper-local whisper-local-model vad vad-masking onnx pyannote-local
-    bundle host intercept frontmatter audio audio-device transcribe-whisper-local
+    bundle host frontmatter audio audio-device transcribe-whisper-local
     device-monitor local-llm-core mobile-bridge db-core
 
 concurrency:

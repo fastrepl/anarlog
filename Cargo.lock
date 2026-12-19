@@ -6117,16 +6117,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "intercept"
-version = "0.1.0"
-dependencies = [
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "swift-rs",
-]
-
-[[package]]
 name = "ipconfig"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6774,7 +6764,6 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
- "specta",
  "storage",
  "supervisor",
  "sysinfo",
@@ -6814,10 +6803,8 @@ dependencies = [
  "pyannote-local",
  "ractor",
  "reqwest-middleware",
- "rodio",
  "serde",
  "serde_json",
- "specta",
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.18",
@@ -7511,7 +7498,6 @@ name = "notification-interface"
 version = "0.1.0"
 dependencies = [
  "serde",
- "specta",
 ]
 
 [[package]]
@@ -7525,7 +7511,6 @@ dependencies = [
  "indexmap",
  "notification-interface",
  "pango",
- "tokio",
  "tracing",
 ]
 
