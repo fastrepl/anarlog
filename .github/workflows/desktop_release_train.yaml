@@ -45,6 +45,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
+          DRY_RUN: ${{ inputs.dry_run }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         run: |
@@ -58,6 +59,10 @@ jobs:
             --data-urlencode identityId=98b3fb80-74f3-46d8-9e8b-d299894553d7 --data-urlencode jwt@- | jq -er .accessToken)
           echo "::add-mask::$INFISICAL_TOKEN"
           export INFISICAL_TOKEN
+          if [[ "$DRY_RUN" == "true" ]]; then
+            node --input-type=module -e 'import { desktopUsers, sentryToken } from "./scripts/desktop-release-watch.mjs"; if ((await desktopUsers(await sentryToken())).length === 0) process.exit(1)' >/dev/null
+            echo "Read desktop release health from Sentry"
+          fi
           node scripts/desktop-release-train.mjs plan
       - id: ci
         if: ${{ steps.plan.outputs.skip == 'false' }}
