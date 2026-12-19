@@ -632,6 +632,7 @@ fn event_session_insert_statement(
     viewer: Option<&str>,
     calendar_id: &str,
     calendar_tracking_id: &str,
+    folder: Option<&str>,
     schedule_guard: Option<(&str, i64)>,
     expected_rows: Option<u64>,
 ) -> anlg_db_execute::TransactionStatement {
@@ -644,18 +645,19 @@ fn event_session_insert_statement(
         json!(viewer),
         json!(calendar_id),
         json!(calendar_tracking_id),
+        json!(folder),
     ];
     let schedule_guard = if let Some((started_at, deadline_ms)) = schedule_guard {
         params.push(json!(started_at));
         params.push(json!(deadline_ms));
-        format!(" AND is_all_day = 0 AND started_at = ?9 AND {LIVE_NOW_MS_SQL} <= ?10")
+        format!(" AND is_all_day = 0 AND started_at = ?10 AND {LIVE_NOW_MS_SQL} <= ?11")
     } else {
         String::new()
     };
     statement(
         format!(
             "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
-                SELECT ?1,(SELECT workspace_id FROM new_note_homes WHERE event_id=?3),
+                SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE folder_path=?9 AND workspace_id IS NOT NULL),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
                 FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
@@ -702,27 +704,33 @@ fn event_session_insert_statement(
     )
 }
 
-async fn event_session_follow_up_statements(
+async fn series_folder(
     executor: &anlg_db_execute::DbExecutor,
-    session_id: &str,
     event: &Value,
-    participants: &[Value],
-    apply_series_folder: bool,
-) -> Result<Vec<anlg_db_execute::TransactionStatement>> {
-    let mut statements = Vec::new();
+) -> Result<Option<Arc<str>>> {
     let series = event["recurrence_series_id"].as_str().unwrap_or("");
-    if apply_series_folder && !series.is_empty() {
-        let rules = executor
-            .execute(calendar_rules::QUERY.into(), vec![])
-            .await
-            .map_err(failure)?;
-        if let Some(folder) = SeriesRules::from_rows(&rules).folder(series) {
-            statements.push(statement(
-                "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND EXISTS(SELECT 1 FROM folders WHERE path=?1 AND deleted_at IS NULL)".into(),
-                vec![json!(folder), json!(session_id)],
-                None,
-            ));
-        }
+    if series.is_empty() {
+        return Ok(None);
+    }
+    let rules = executor
+        .execute(calendar_rules::QUERY.into(), vec![])
+        .await
+        .map_err(failure)?;
+    Ok(SeriesRules::from_rows(&rules).folder(series).cloned())
+}
+
+fn event_session_follow_up_statements(
+    session_id: &str,
+    participants: &[Value],
+    series_folder: Option<&str>,
+) -> Vec<anlg_db_execute::TransactionStatement> {
+    let mut statements = Vec::new();
+    if let Some(folder) = series_folder {
+        statements.push(statement(
+            "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND EXISTS(SELECT 1 FROM folders WHERE path=?1 AND deleted_at IS NULL)".into(),
+            vec![json!(folder), json!(session_id)],
+            None,
+        ));
     }
     let mut emails = std::collections::HashSet::new();
     for person in participants {
@@ -759,7 +767,7 @@ async fn event_session_follow_up_statements(
             None,
         ));
     }
-    Ok(statements)
+    statements
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1058,6 +1066,7 @@ pub(super) fn commit_scheduled_brief_for_event(
             .ok_or_else(|| failure("Invalid event participants"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let event_json = build_event_json(&event, tracking, calendar_id, calendar_tracking_id);
+        let folder = series_folder(executor, &event).await?;
 
         let mut statements = vec![
             event_session_insert_statement(
@@ -1069,6 +1078,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                 viewer.as_deref(),
                 calendar_id,
                 calendar_tracking_id,
+                folder.as_deref(),
                 Some((started_at, current_start_ms)),
                 Some(1),
             ),
@@ -1081,9 +1091,11 @@ pub(super) fn commit_scheduled_brief_for_event(
                 Some(1),
             ),
         ];
-        statements.extend(
-            event_session_follow_up_statements(executor, &id, &event, participants, true).await?,
-        );
+        statements.extend(event_session_follow_up_statements(
+            &id,
+            participants,
+            folder.as_deref(),
+        ));
         #[cfg(test)]
         maybe_pause_before_brief_commit(&event_id).await;
         if cancellation.is_cancelled() {
@@ -1138,6 +1150,7 @@ pub fn open_event(
         let calendar_id = event["calendar_id"].as_str().unwrap_or("");
         let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
         let event_json = build_event_json(event, tracking, calendar_id, calendar_tracking_id);
+        let folder = series_folder(executor, event).await?;
         transaction(
             executor,
             vec![
@@ -1150,6 +1163,7 @@ pub fn open_event(
                     viewer.as_deref(),
                     calendar_id,
                     calendar_tracking_id,
+                    folder.as_deref(),
                     None,
                     None,
                 ),
@@ -1174,13 +1188,10 @@ pub fn open_event(
             crate::telemetry::track("note_created", &[("has_event_id", json!(true))]);
         }
         let statements = event_session_follow_up_statements(
-            executor,
             &id,
-            event,
             participants,
-            id == created,
-        )
-        .await?;
+            folder.as_deref().filter(|_| id == created),
+        );
         transaction(executor, statements).await?;
         Ok(id.into())
     })
@@ -3499,6 +3510,151 @@ mod tests {
         assert_eq!(&*home(note.summary.id.0.to_string()).await, "device");
         assert_eq!(&*home(event_note("review").await).await, "personal");
         assert_eq!(&*home(event_note("dinner").await).await, "device");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn notes_created_inside_a_folder_take_its_home_and_filing_moves_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("folder_homes.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        for query in [
+            "INSERT INTO folders(id,path) VALUES ('clients','Clients'),('archive','Archive')",
+            "INSERT INTO calendars(id,provider,connection_id) VALUES ('work','google','connection-1'),('standups','google','connection-1')",
+            "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,recurrence_series_id) VALUES
+                ('review','t1','work','Review','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z',''),
+                ('standup','t2','standups','Standup','2026-11-16T11:00:00Z','2026-11-16T11:15:00Z',''),
+                ('retro','t3','standups','Retro','2026-11-16T15:00:00Z','2026-11-16T16:00:00Z','retros')",
+            r#"INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders','[{"series_id":"retros","folder_path":"Clients"}]')"#,
+            "INSERT INTO app_settings(id,value_json) SELECT 'note_home_default',value_json FROM app_settings WHERE id='device_home_workspace_id'",
+            "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
+                SELECT 'work','calendar_account','google:connection-1',json_extract(value_json,'$.workspace_id')
+                FROM app_settings WHERE id='cloudsync_workspace_binding'",
+            "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
+                SELECT 'standups','calendar','standups',json_extract(value_json,'$')
+                FROM app_settings WHERE id='device_home_workspace_id'",
+            "INSERT INTO note_home_folder_rules(folder_id,home_workspace_id)
+                SELECT 'clients',json_extract(value_json,'$.workspace_id')
+                FROM app_settings WHERE id='cloudsync_workspace_binding'",
+        ] {
+            sql(query).await;
+        }
+        let note = |id: String| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        let rows = services
+                            .executor
+                            .execute(
+                                "SELECT CASE s.workspace_id
+                                    WHEN (SELECT json_extract(value_json,'$') FROM app_settings WHERE id='device_home_workspace_id') THEN 'device'
+                                    WHEN (SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding') THEN 'personal'
+                                    ELSE s.workspace_id END || ':' || s.folder_path || ':'
+                                    || COALESCE((SELECT group_concat(a.workspace_id = s.workspace_id AND a.cloud_sync_enabled, '') FROM session_attachments a WHERE a.session_id = s.id), '') AS note
+                                 FROM sessions s WHERE s.id = ?"
+                                    .into(),
+                                vec![json!(id)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                        Ok(field(&rows[0], "note"))
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        let event_note = |event: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                open_event(&runtime, event.into(), None)
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+                    .0
+                    .to_string()
+            }
+        };
+        let created = |folder: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .create_note_in("Note".into(), folder.into())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+                    .summary
+                    .id
+                    .0
+                    .to_string()
+            }
+        };
+
+        assert_eq!(&*note(event_note("review").await).await, "personal::");
+        assert_eq!(&*note(event_note("standup").await).await, "device::");
+        assert_eq!(&*note(event_note("retro").await).await, "personal:Clients:");
+        assert_eq!(&*note(created("Clients").await).await, "personal:Clients:");
+        assert_eq!(&*note(created("Archive").await).await, "device:Archive:");
+        assert_eq!(&*note(created("Gone").await).await, "device::");
+
+        let loose = created("").await;
+        let attachment = loose.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO session_attachments
+                           (id, workspace_id, session_id, filename, relative_path, content_type, size_bytes,
+                            sha256, storage_kind, cloud_object_key, cloud_sync_enabled, source_type, source_id)
+                         SELECT 'audio', workspace_id, id, 'a.mp3', 'a.mp3', 'audio/mpeg', 1, '', 'private_cloud',
+                                '', 1, 'session_audio', 'primary'
+                         FROM sessions WHERE id = ?"
+                            .into(),
+                        vec![json!(attachment)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(&*note(loose.clone()).await, "device::1");
+        super::super::folder_picker::move_notes(
+            &runtime,
+            Arc::from([SessionId(loose.as_str().into())]),
+            "Clients".into(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(&*note(loose).await, "device:Clients:1");
+        assert!(sql("SELECT 1 FROM note_home_moves").await.is_empty());
         runtime.shutdown().await.unwrap();
     }
 

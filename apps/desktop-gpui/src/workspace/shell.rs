@@ -105,7 +105,7 @@ pub struct WorkspaceView {
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
-    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
+    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
     dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
@@ -450,6 +450,7 @@ impl WorkspaceView {
             FoldersEvent::Navigate(route) => {
                 this.navigate(Navigate::Open(route.clone(), false), cx)
             }
+            FoldersEvent::NewNote(folder) => this.create_note(false, None, folder.clone(), cx),
         });
         let workspace = cx.weak_entity();
         let leading: AnyView = cx
@@ -1613,7 +1614,7 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        self.create_note(listen, None, cx);
+        self.create_note(listen, None, "".into(), cx);
     }
 
     pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
@@ -1644,7 +1645,7 @@ impl WorkspaceView {
 
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
         let (created, answer) = oneshot::channel();
-        self.create_note(true, Some(created), cx);
+        self.create_note(true, Some(created), "".into(), cx);
         answer
     }
 
@@ -1652,6 +1653,7 @@ impl WorkspaceView {
         &mut self,
         listen: bool,
         created: Option<oneshot::Sender<SessionId>>,
+        folder: Arc<str>,
         cx: &mut Context<Self>,
     ) {
         if !self.ready {
@@ -1662,15 +1664,15 @@ impl WorkspaceView {
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
             self.pending = None;
-            self.pending_create = Some((listen, created));
+            self.pending_create = Some((listen, created, folder));
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let saved = matches!(saved.await, Ok(Ok(())));
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((listen, created)) = this.pending_create.take()
+                    if let Some((listen, created, folder)) = this.pending_create.take()
                         && saved
                     {
-                        this.create_note(listen, created, cx);
+                        this.create_note(listen, created, folder, cx);
                     }
                 });
             })
@@ -1686,7 +1688,7 @@ impl WorkspaceView {
         } else {
             untitled.text
         };
-        let reply = self.runtime.create_note(title.into());
+        let reply = self.runtime.create_note_in(title.into(), folder);
         self.creating = true;
         self.note.update(cx, |note, _| note.cancel_open());
         self.pending = None;

@@ -550,21 +550,29 @@ impl RuntimeHandle {
     }
 
     pub fn create_note(&self, title: Arc<str>) -> Result<Reply<OpenSession>> {
+        self.create_note_in(title, "".into())
+    }
+
+    pub fn create_note_in(&self, title: Arc<str>, folder: Arc<str>) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
             let id = Uuid::new_v4().to_string();
             services
                 .executor
                 .execute_transaction(vec![
                     TransactionStatement {
-                        sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id)
-                              SELECT ?, ?, 'note',
-                                COALESCE((SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
+                        sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id, folder_path)
+                              SELECT ?1, ?2, 'note',
+                                COALESCE((SELECT workspace_id FROM new_note_folder_homes
+                                          WHERE folder_path = ?3 AND workspace_id IS NOT NULL),
+                                         (SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
                                 COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
-                                         NULLIF(binding.workspace_id, ''), '')
+                                         NULLIF(binding.workspace_id, ''), ''),
+                                CASE WHEN EXISTS(SELECT 1 FROM folders WHERE path = ?3 AND path <> ''
+                                                 AND deleted_at IS NULL) THEN ?3 ELSE '' END
                               FROM (SELECT (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
                                             WHERE id = 'cloudsync_workspace_binding') AS workspace_id) AS binding"
                             .into(),
-                        params: vec![json!(id), json!(title)],
+                        params: vec![json!(id), json!(title), json!(folder)],
                         expected_rows_affected: Some(1),
                     },
                     TransactionStatement {

@@ -28,6 +28,22 @@ const ACCOUNTS_SQL: &str = "SELECT account, MIN(provider) AS provider,
      )
      GROUP BY account ORDER BY label, account";
 
+const CALENDARS_SQL: &str = "SELECT id,
+       provider || ':' || CASE provider WHEN 'apple' THEN source ELSE connection_id END AS account,
+       COALESCE(NULLIF(name, ''), id) AS name,
+       (SELECT home_workspace_id FROM note_home_rules
+        WHERE match_kind = 'calendar' AND match_value = calendars.id) AS home
+     FROM calendars
+     WHERE deleted_at IS NULL AND enabled = 1
+       AND CASE provider WHEN 'apple' THEN source ELSE connection_id END <> ''
+     ORDER BY name, id";
+
+const FOLDERS_SQL: &str = "SELECT path,
+       MAX((SELECT home_workspace_id FROM note_home_folder_rules WHERE folder_id = folders.id))
+         AS home
+     FROM folders WHERE deleted_at IS NULL AND path <> ''
+     GROUP BY path ORDER BY path";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Home {
     Personal,
@@ -43,23 +59,55 @@ struct Account {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Calendar {
+    id: Arc<str>,
+    account: Arc<str>,
+    name: Arc<str>,
+    home: Option<Home>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Folder {
+    path: Arc<str>,
+    home: Option<Home>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Settings {
     personal: Arc<str>,
     device: Arc<str>,
     default: Home,
     accounts: Vec<Account>,
+    calendars: Vec<Calendar>,
+    folders: Vec<Folder>,
+}
+
+impl Settings {
+    fn keeps_device(&self) -> bool {
+        let device = Some(Home::Device);
+        self.default == Home::Device
+            || self.accounts.iter().any(|account| account.home == device)
+            || self
+                .calendars
+                .iter()
+                .any(|calendar| calendar.home == device)
+            || self.folders.iter().any(|folder| folder.home == device)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Menu {
     Default,
     Account(Arc<str>),
+    Calendar(Arc<str>),
+    Folder(Arc<str>),
 }
 
 pub struct NoteHomesView {
     runtime: RuntimeHandle,
     settings: Option<Settings>,
     menu: Option<Menu>,
+    folders_open: bool,
     error: Option<SharedString>,
     _load: Option<Task<()>>,
 }
@@ -84,6 +132,7 @@ impl NoteHomesView {
             runtime,
             settings: None,
             menu: None,
+            folders_open: false,
             error: None,
             _load: None,
         };
@@ -114,6 +163,15 @@ impl NoteHomesView {
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(failure)?;
+            let calendars: Vec<(String, String, String, Option<String>)> =
+                sqlx::query_as(CALENDARS_SQL)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(failure)?;
+            let folders: Vec<(String, Option<String>)> = sqlx::query_as(FOLDERS_SQL)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(failure)?;
             let home = |workspace: &str| {
                 if workspace == device.as_ref() {
                     Some(Home::Device)
@@ -131,6 +189,22 @@ impl NoteHomesView {
                         key: key.into(),
                         provider: provider.into(),
                         label: label.into(),
+                        home: rule.as_deref().and_then(home),
+                    })
+                    .collect(),
+                calendars: calendars
+                    .into_iter()
+                    .map(|(id, account, name, rule)| Calendar {
+                        id: id.into(),
+                        account: account.into(),
+                        name: name.into(),
+                        home: rule.as_deref().and_then(home),
+                    })
+                    .collect(),
+                folders: folders
+                    .into_iter()
+                    .map(|(path, rule)| Folder {
+                        path: path.into(),
                         home: rule.as_deref().and_then(home),
                     })
                     .collect(),
@@ -180,6 +254,19 @@ impl NoteHomesView {
                 )
                 .await
                 .map_err(failure),
+                Menu::Calendar(id) => anlg_db_app::set_note_home_rule(
+                    &mut conn,
+                    anlg_db_app::NoteHomeRuleKind::Calendar,
+                    &id,
+                    workspace.as_deref(),
+                )
+                .await
+                .map_err(failure),
+                Menu::Folder(path) => {
+                    anlg_db_app::set_note_home_folder_rule(&mut conn, &path, workspace.as_deref())
+                        .await
+                        .map_err(failure)
+                }
             }
         });
         self._load = Some(cx.spawn(async move |this, cx| {
@@ -201,9 +288,9 @@ impl NoteHomesView {
         cx.notify();
     }
 
-    fn home_label(home: Option<Home>, cx: &gpui::App) -> SharedString {
+    fn home_label(home: Option<Home>, unset: &'static str, cx: &gpui::App) -> SharedString {
         match home {
-            None => i18n::t_shared("Same as new notes", cx),
+            None => i18n::t_shared(unset, cx),
             Some(Home::Personal) => i18n::t_shared("Personal", cx),
             Some(Home::Device) => i18n::t_shared(device_name(), cx),
         }
@@ -213,7 +300,7 @@ impl NoteHomesView {
         &self,
         menu: Menu,
         current: Option<Home>,
-        inherit: bool,
+        unset: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -221,10 +308,12 @@ impl NoteHomesView {
         let id: SharedString = match &menu {
             Menu::Default => "note-home-default".into(),
             Menu::Account(key) => format!("note-home-account-{key}").into(),
+            Menu::Calendar(id) => format!("note-home-calendar-{id}").into(),
+            Menu::Folder(path) => format!("note-home-folder-{path}").into(),
         };
         let open = self.menu.as_ref() == Some(&menu);
-        let options = inherit
-            .then_some(None)
+        let options = unset
+            .map(|_| None)
             .into_iter()
             .chain([Some(Home::Personal), Some(Home::Device)]);
         let toggle = menu.clone();
@@ -234,7 +323,7 @@ impl NoteHomesView {
             .child(
                 controls::select_trigger(
                     id.clone(),
-                    Some(Self::home_label(current, cx)),
+                    Some(Self::home_label(current, unset.unwrap_or_default(), cx)),
                     "",
                     true,
                     &colors,
@@ -257,7 +346,7 @@ impl NoteHomesView {
                             let menu = menu.clone();
                             controls::menu_item(
                                 SharedString::from(format!("{id}-{index}")),
-                                Self::home_label(home, cx),
+                                Self::home_label(home, unset.unwrap_or_default(), cx),
                                 None,
                                 home == current,
                                 &colors,
@@ -286,12 +375,7 @@ impl Render for NoteHomesView {
                     .map(|error| controls::description(error, &colors)),
             );
         };
-        let keeps_device = settings.default == Home::Device
-            || settings
-                .accounts
-                .iter()
-                .any(|account| account.home == Some(Home::Device));
-        if !account::is_pro(cx) && !keeps_device {
+        if !account::is_pro(cx) && !settings.keeps_device() {
             return div();
         }
         let device = i18n::t(device_name(), cx);
@@ -313,7 +397,7 @@ impl Render for NoteHomesView {
                 i18n::t("New notes", cx),
                 Some(i18n::t_shared("Notes and recordings you start yourself.", cx)),
                 true,
-                self.picker(Menu::Default, Some(settings.default), false, window, cx),
+                self.picker(Menu::Default, Some(settings.default), None, window, cx),
                 &colors,
             ))
             .children(settings.accounts.iter().map(|account| {
@@ -323,20 +407,95 @@ impl Render for NoteHomesView {
                     "apple" => i18n::t_shared("Meetings from Apple Calendar", cx),
                     _ => i18n::t_shared("Meetings from this calendar", cx),
                 };
-                controls::setting_row(
-                    SharedString::from(account.label.to_string()),
-                    Some(provider),
-                    true,
-                    self.picker(
-                        Menu::Account(account.key.clone()),
-                        account.home,
+                let calendars = settings
+                    .calendars
+                    .iter()
+                    .filter(|calendar| calendar.account == account.key)
+                    .map(|calendar| {
+                        controls::setting_row(
+                            SharedString::from(calendar.name.to_string()),
+                            None,
+                            true,
+                            self.picker(
+                                Menu::Calendar(calendar.id.clone()),
+                                calendar.home,
+                                Some("Same as account"),
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(controls::setting_row(
+                        SharedString::from(account.label.to_string()),
+                        Some(provider),
                         true,
-                        window,
-                        cx,
-                    ),
-                    &colors,
-                )
+                        self.picker(
+                            Menu::Account(account.key.clone()),
+                            account.home,
+                            Some("Same as new notes"),
+                            window,
+                            cx,
+                        ),
+                        &colors,
+                    ))
+                    .when(!calendars.is_empty(), |view| {
+                        view.child(controls::nested(&colors).children(calendars))
+                    })
             }))
+            .when(!settings.folders.is_empty(), |view| {
+                let open = self.folders_open;
+                view.child(controls::disclosure_section(
+                    controls::disclosure(
+                        "note-home-folders",
+                        i18n::t("Folders", cx),
+                        open,
+                        &colors,
+                        cx.listener(|this, _, _, cx| {
+                            this.folders_open = !this.folders_open;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                    open.then(|| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(controls::description(
+                                i18n::t_shared(
+                                    "Notes you create inside a folder or its subfolders.",
+                                    cx,
+                                ),
+                                &colors,
+                            ))
+                            .children(settings.folders.iter().map(|folder| {
+                                controls::setting_row(
+                                    SharedString::from(folder.path.to_string()),
+                                    None,
+                                    true,
+                                    self.picker(
+                                        Menu::Folder(folder.path.clone()),
+                                        folder.home,
+                                        Some(if folder.path.contains('/') {
+                                            "Same as parent folder"
+                                        } else {
+                                            "Not set"
+                                        }),
+                                        window,
+                                        cx,
+                                    ),
+                                    &colors,
+                                )
+                            }))
+                    }),
+                ))
+            })
             .children(
                 self.error
                     .clone()
