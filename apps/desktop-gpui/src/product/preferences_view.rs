@@ -1388,9 +1388,10 @@ impl Render for PreferencesView {
             .flex()
             .flex_col()
             .gap_4()
-            .capture_key_down(|event: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "tab"
+                if this.shortcut_capture.is_none()
+                    && stroke.key == "tab"
                     && !stroke.modifiers.control
                     && !stroke.modifiers.alt
                     && !stroke.modifiers.platform
@@ -1403,7 +1404,7 @@ impl Render for PreferencesView {
                     }
                     cx.stop_propagation();
                 }
-            })
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.menu.take().is_some() {
                     cx.stop_propagation();
@@ -1548,6 +1549,37 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn tab_cancels_an_active_shortcut_capture(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select("shortcuts", cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.set_shortcut_capture(Some(ShortcutCapture::Recording), cx);
+            view.recording_shortcut_focus.focus(window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("tab");
+
+        assert_eq!(view.read_with(cx, |view, _| view.shortcut_capture), None);
 
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
