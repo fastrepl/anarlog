@@ -2742,18 +2742,18 @@ fn transcript_files(
     );
 
     open(cx, window, Route::Session(SessionId("s-retro".into())));
-    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    right_click(cx, window, 777., 70.);
+    click(cx, window, 818., 23.);
+    right_click(cx, window, 777., 23.);
     capture(cx, window, out, "transcript-tab-menu");
-    right_click(cx, window, 600., 120.);
+    right_click(cx, window, 600., 157.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
-    click(cx, window, 777., 70.);
-    click(cx, window, 230., 238.);
+    click(cx, window, 777., 23.);
+    click(cx, window, 19., 205.);
     type_text(cx, window, &["secondary-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 777., 70.);
+    click(cx, window, 777., 23.);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
