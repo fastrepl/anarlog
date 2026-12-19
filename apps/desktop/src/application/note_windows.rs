@@ -34,9 +34,7 @@ impl ApplicationView {
                 _ => {}
             }),
             cx.subscribe(view, |this, _, event: &EditorRequest, cx| match event {
-                EditorRequest::OpenSession(id) => {
-                    this.open_note_window(Some(id.clone().into()), cx)
-                }
+                EditorRequest::OpenSession(id) => this.open_note_window(id.clone().into(), cx),
                 EditorRequest::OpenOrganization(id) => {
                     let route = Route::Organization(id.clone().into());
                     this.in_main_window(true, cx, move |this, _, cx| {
