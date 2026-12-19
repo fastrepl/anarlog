@@ -11,7 +11,9 @@ pub struct ProviderInfo {
 
 impl ProviderInfo {
     pub fn shows_api_key(&self) -> bool {
-        self.needs_api_key || self.id == "custom"
+        self.needs_api_key
+            || self.id == "custom"
+            || (self.id == crate::meeting::litellm::PROVIDER && self.needs_base_url)
     }
 }
 
@@ -437,6 +439,16 @@ pub const STT: &[ProviderInfo] = &[
         built_in: false,
     },
     ProviderInfo {
+        id: "litellm",
+        name: "LiteLLM",
+        badge: Some("After recording"),
+        base_url: "",
+        needs_base_url: false,
+        needs_api_key: false,
+        subscription: false,
+        built_in: false,
+    },
+    ProviderInfo {
         id: "custom",
         name: "Custom",
         badge: None,
@@ -798,6 +810,16 @@ pub const LLM: &[ProviderInfo] = &[
         needs_api_key: false,
         subscription: false,
         built_in: true,
+    },
+    ProviderInfo {
+        id: "litellm",
+        name: "LiteLLM",
+        badge: Some("Gateway"),
+        base_url: "",
+        needs_base_url: true,
+        needs_api_key: false,
+        subscription: false,
+        built_in: false,
     },
     ProviderInfo {
         id: "custom",

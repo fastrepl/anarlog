@@ -9161,3 +9161,90 @@ async fn startup_recovery_finalizes_already_repaired_inherited_transcript_on_ret
     );
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_gateway() {
+    use super::config::ProviderKind;
+
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let reads: Arc<std::sync::Mutex<Vec<ProviderKind>>> = Arc::default();
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    {
+        let reads = reads.clone();
+        services.secret = Arc::new(move |kind, _| {
+            reads.lock().unwrap().push(kind);
+            Box::pin(async { Ok(Some("sk-virtual-fixture".into())) })
+        });
+    }
+    fixture
+        .setting("current_stt_provider", json!("litellm"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("team-transcribe"))
+        .await;
+    let error = services
+        .capture(fixture.session.clone())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), super::litellm::NEEDS_GATEWAY);
+
+    fixture
+        .setting(
+            "ai_provider:llm:litellm",
+            json!({"type": "llm", "base_url": "https://gw.example.com/litellm/v1", "api_key": "", "key_origin": "https://gw.example.com"}),
+        )
+        .await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.provider, "litellm");
+    assert_eq!(capture.params.base_url, "https://gw.example.com/litellm/v1");
+    assert_eq!(capture.params.api_key, "sk-virtual-fixture");
+    assert_eq!(
+        capture.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    );
+    let batch = services
+        .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        batch.provider,
+        anlg_listener2_core::BatchProvider::LiteLlm
+    ));
+    assert_eq!(batch.model.as_deref(), Some("team-transcribe"));
+    assert!(
+        reads
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|kind| *kind == ProviderKind::Llm)
+    );
+
+    fixture
+        .setting(
+            "ai_provider:llm:litellm",
+            json!({"type": "llm", "base_url": "https://other.example.net/v1", "api_key": "", "key_origin": "https://gw.example.com"}),
+        )
+        .await;
+    let error = services
+        .capture(fixture.session.clone())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
+    fixture
+        .setting("current_llm_provider", json!("litellm"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("team-summary"))
+        .await;
+    let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+    let error = services
+        .connection(&prefs, ProviderKind::Llm, false)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
+    fixture.close().await;
+}

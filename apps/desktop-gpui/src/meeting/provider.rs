@@ -353,6 +353,7 @@ impl ProviderAdapter for HttpProvider {
         let subscription_provider = subscription
             .is_some()
             .then(|| self.connection.provider.clone());
+        let litellm = self.connection.provider == super::litellm::PROVIDER;
         let timeout = self.timeout;
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
@@ -381,7 +382,15 @@ impl ProviderAdapter for HttpProvider {
                             _ = tokio::time::sleep(delay) => {}
                         }
                     }
-                    _ => break result.map_err(|_| failure("Provider connection failed."))?,
+                    _ => {
+                        break result.map_err(|_| {
+                            failure(if litellm {
+                                super::litellm::UNREACHABLE
+                            } else {
+                                "Provider connection failed."
+                            })
+                        })?;
+                    }
                 }
             };
             if !response.status().is_success() {
@@ -392,6 +401,13 @@ impl ProviderAdapter for HttpProvider {
                     return Err(failure(format!(
                         "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
                         super::subscription::provider_display_name(provider)
+                    )));
+                }
+                if litellm {
+                    let error_type = read_error_type(response).await;
+                    return Err(failure(super::litellm::http_failure(
+                        code,
+                        error_type.as_deref(),
                     )));
                 }
                 return Err(failure(format!("Provider returned HTTP {code}.")));
@@ -444,6 +460,17 @@ impl ProviderAdapter for HttpProvider {
             .boxed())
         })
     }
+}
+
+async fn read_error_type(mut response: reqwest::Response) -> Option<String> {
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if body.len() + chunk.len() > 16 * 1024 {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    super::litellm::error_type(&body)
 }
 
 struct StreamState {
@@ -1721,5 +1748,69 @@ mod tests {
         ));
 
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn litellm_failures_say_what_to_fix_without_repeating_the_gateway_body() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        for (model, status, error_type) in [
+            ("denied", 403, "key_model_access_denied"),
+            ("spent", 400, "budget_exceeded"),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .and(wiremock::matchers::body_partial_json(
+                    json!({"model": model}),
+                ))
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                    "error": {
+                        "message": "Received API Key = sk-...fixture, upstream=10.0.0.9",
+                        "type": error_type,
+                        "code": status.to_string()
+                    }
+                })))
+                .mount(&server)
+                .await;
+        }
+        let failure = |model: &str| {
+            let provider = HttpProvider::new(Connection {
+                provider: "litellm".into(),
+                model: model.into(),
+                base_url: format!("{}/v1", server.uri()),
+                api_key: "sk-virtual-fixture".into(),
+                self_human_id: None,
+            })
+            .unwrap();
+            async move {
+                provider
+                    .stream(Request {
+                        session: desktop_runtime::SessionId("s1".into()),
+                        messages: vec![Message {
+                            id: "m1".into(),
+                            role: Role::User,
+                            parts: vec![Part::Text { text: "hi".into() }],
+                        }],
+                        tools_allowed: false,
+                        structured: None,
+                        cancellation: CancellationToken::new(),
+                    })
+                    .await
+                    .err()
+                    .unwrap()
+                    .to_string()
+            }
+        };
+
+        let denied = failure("denied").await;
+        assert!(denied.contains("can't use the selected model"), "{denied}");
+        let spent = failure("spent").await;
+        assert!(spent.contains("budget"), "{spent}");
+        for message in [denied, spent] {
+            assert!(!message.contains("sk-"));
+            assert!(!message.contains("10.0.0.9"));
+        }
     }
 }
