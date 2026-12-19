@@ -317,21 +317,14 @@ impl NoteView {
             },
             cx,
         );
-        let mut body = i18n::t(
-            "It stops syncing and is removed from your other devices. Earlier encrypted copies of the note can stay in sync history for a while. AI, transcription and integrations you've turned on still use it.",
+        let body = i18n::t(
+            if backed_up > 0 {
+                "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+            } else {
+                "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+            },
             cx,
-        )
-        .to_string();
-        if backed_up > 0 {
-            body = format!(
-                "{} {body}",
-                i18n::tf(
-                    "Its {count} backed-up recordings and files are deleted from cloud backup first, which can't be undone. They stay on this device, and the note moves once that's done.",
-                    &[("count", &backed_up.to_string())],
-                    cx,
-                )
-            );
-        }
+        );
         let dialog = list::glass_dialog(colors)
             .debug_selector(|| "note-home-confirm".into())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
