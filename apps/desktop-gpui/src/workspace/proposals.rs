@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use desktop_runtime::{
-    CancellationToken, DocumentId, DocumentSnapshot, Result, RuntimeHandle, SaveDocument,
-    ServiceError, SessionId,
+    CancellationToken, DocumentId, DocumentSnapshot, MAX_DOCUMENT_BYTES, Result, RuntimeHandle,
+    SaveDocument, ServiceError, SessionId,
 };
 use serde_json::{Value, json};
 
-use crate::meeting::model::failure;
+use crate::meeting::{model::failure, store::statement};
 
 pub const MEMO: &str = "memo_replace";
 pub const SUMMARY: &str = "summary_replace";
+pub const SUMMARY_CREATE: &str = "summary_create";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proposal {
@@ -164,6 +165,9 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
         "pending" => {}
         status => return Err(failure(format!("Proposal is {status}"))),
     }
+    if proposal.kind.as_ref() == SUMMARY_CREATE {
+        return create_summary(runtime, &proposal).await;
+    }
     let target = if proposal.target_id.is_empty() {
         &proposal.session_id
     } else {
@@ -210,6 +214,50 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
     set_status(runtime, id, "applied").await
 }
 
+async fn create_summary(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<()> {
+    if proposal.target_id.is_empty() {
+        return Err(failure("Summary not found"));
+    }
+    let body = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
+        .map_err(failure)?
+        .to_string();
+    if body.len() > MAX_DOCUMENT_BYTES {
+        return Err(ServiceError::Unsupported(
+            "Document exceeds the 16 MiB save limit; original preserved.".into(),
+        ));
+    }
+    let (proposal_id, id, session) = (
+        proposal.id.clone(),
+        proposal.target_id.clone(),
+        proposal.session_id.clone(),
+    );
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute_transaction(vec![
+                    statement(
+                        "INSERT INTO session_documents (id, session_id, workspace_id, kind, title, body_format, body) SELECT ?, id, workspace_id, 'summary', 'Summary', 'prosemirror_json', ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind IN ('summary', 'template_output') AND deleted_at IS NULL)",
+                        vec![json!(id), json!(body), json!(session)],
+                        Some(1),
+                    ),
+                    statement(
+                        "UPDATE session_proposals SET status = 'applied', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'",
+                        vec![json!(proposal_id)],
+                        Some(1),
+                    ),
+                ])
+                .await
+                .map_err(|error| match error {
+                    anlg_db_execute::Error::UnexpectedRowsAffected { .. } => stale(),
+                    error => failure(error),
+                })?;
+            Ok(())
+        })?
+        .receive()
+        .await
+}
+
 fn stale() -> ServiceError {
     failure("This proposal is stale. The meeting changed after it was created.")
 }
@@ -221,7 +269,6 @@ pub async fn decline(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meeting::store::statement;
 
     async fn sql(runtime: &RuntimeHandle, sql: &'static str) {
         runtime
@@ -289,6 +336,227 @@ mod tests {
             left.iter().map(|p| p.id.as_ref()).collect::<Vec<_>>(),
             ["p2"]
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_a_proposal_after_the_summary_is_edited() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Old"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        persist_chat(
+            &runtime,
+            NewProposal {
+                id: "p".into(),
+                session_id: "s".into(),
+                kind: SUMMARY,
+                target_id: "d".into(),
+                current: "Old".into(),
+                proposed: "From the agent".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let base = runtime
+            .load_document(
+                DocumentId("d".into()),
+                Some(SessionId("s".into())),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .unwrap();
+        runtime
+            .save_document(SaveDocument {
+                base,
+                body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Edited by hand"}]}]}"#.into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let stale = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(stale.contains("stale"), "{stale}");
+        let body = rows(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'd'".into(),
+            vec![],
+        )
+        .await
+        .unwrap()[0]["body"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(body.contains("Edited by hand"), "{body}");
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_creates_a_first_summary_once_and_refuses_when_one_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('s', 's', 'note', '', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Memo"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        sql(&runtime, "INSERT INTO session_proposals (id, session_id, kind, target_id, proposed_markdown, source) VALUES ('p1', 's', 'summary_create', 'new-1', '## Decisions
+
+- Ship Friday', 'mcp'), ('p2', 's', 'summary_create', 'new-2', 'Second draft', 'mcp'), ('p3', 's', 'summary_create', 'new-3', 'Third draft', 'mcp')").await;
+
+        decline(&runtime, "p3".into()).await.unwrap();
+        apply(&runtime, "p1".into()).await.unwrap();
+        apply(&runtime, "p1".into()).await.unwrap();
+        let stale = apply(&runtime, "p2".into()).await.unwrap_err().to_string();
+        assert!(stale.contains("stale"), "{stale}");
+
+        let documents = rows(
+            &runtime,
+            "SELECT id, kind, title, body_format, body FROM session_documents WHERE session_id = 's' ORDER BY id".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert_eq!(documents.len(), 2, "{documents:?}");
+        assert_eq!(documents[0]["id"], "new-1");
+        assert_eq!(documents[0]["kind"], "summary");
+        assert_eq!(documents[0]["title"], "Summary");
+        assert_eq!(documents[0]["body_format"], "prosemirror_json");
+        assert!(
+            documents[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Ship Friday")
+        );
+        assert!(documents[1]["body"].as_str().unwrap().contains("Memo"));
+        let statuses = rows(
+            &runtime,
+            "SELECT id, status FROM session_proposals ORDER BY id".into(),
+            vec![],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row["status"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+        assert_eq!(statuses, ["applied", "pending", "declined"]);
+        decline(&runtime, "p2".into()).await.unwrap();
+        assert!(pending(&runtime, "s".into()).await.unwrap().is_empty());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_an_oversized_first_summary_without_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        let proposed = "a".repeat(MAX_DOCUMENT_BYTES);
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO session_proposals (id, session_id, kind, target_id, proposed_markdown, source) VALUES ('p', 's', 'summary_create', 'agent-summary', ?, 'cli')".into(),
+                        vec![json!(proposed)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let error = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(error.contains("16 MiB"), "{error}");
+        let summaries = rows(
+            &runtime,
+            "SELECT id FROM session_documents WHERE session_id = 's'".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert!(summaries.is_empty(), "{summaries:?}");
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_a_first_summary_after_summary_generation_creates_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, "INSERT INTO session_proposals (id, session_id, kind, target_id, proposed_markdown, source) VALUES ('p', 's', 'summary_create', 'agent-summary', 'From the agent', 'mcp')").await;
+
+        let (base, _) = crate::meeting::context::load_summary(
+            &runtime,
+            SessionId("s".into()),
+            None,
+            Some(None),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        runtime
+            .save_document(SaveDocument {
+                base,
+                body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Generated"}]}]}"#.into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let stale = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(stale.contains("stale"), "{stale}");
+        let summaries = rows(
+            &runtime,
+            "SELECT id, body FROM session_documents WHERE session_id = 's' AND kind IN ('summary', 'template_output')".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert_eq!(summaries.len(), 1, "{summaries:?}");
+        assert_ne!(summaries[0]["id"], "agent-summary");
+        assert!(summaries[0]["body"].as_str().unwrap().contains("Generated"));
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
         runtime.shutdown().await.unwrap();
     }
 }

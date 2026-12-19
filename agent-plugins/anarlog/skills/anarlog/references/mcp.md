@@ -10,11 +10,13 @@ Cloud MCP is read-only. Local MCP adds `list_folders` and proposal tools, which 
 | `get_meeting_transcript`        | Read a transcript page. Start with `limit: 200`; continue from `pagination.next_offset` only as needed.                    |
 | `get_recurring_meeting_history` | Find meetings from the same recurring series as a known meeting.                                                           |
 | `export_meeting`                | Read the complete meeting record including transcripts. Use only when smaller reads are insufficient.                      |
-| `propose_summary_edit`          | Stage a complete summary replacement. Pass `target_id` when multiple summaries exist.                                      |
+| `propose_summary_edit`          | Stage a complete summary replacement, or a first summary when none exists. Pass `target_id` when multiple summaries exist. |
 | `propose_memo_edit`             | Stage a complete memo replacement.                                                                                         |
 | `list_proposals`                | List staged proposals. Defaults to `status: pending`.                                                                      |
 | `get_proposal`                  | Read one proposal and its unified `diff`.                                                                                  |
 | `decline_proposal`              | Discard a pending proposal without changing the meeting. Applied proposals cannot be declined.                             |
+
+`anarlog mcp --meeting MEETING_ID` scopes the local server to one meeting. Only `get_meeting`, `get_meeting_transcript`, `propose_summary_edit`, `list_proposals`, and `get_proposal` are listed, every `meeting_id` must be that meeting, and other meetings, folders, series, and resources are refused. The scope covers this server only; it does not stop an agent's file or shell tools from reading the database.
 
 Local meeting objects include `folder_path`; it is `null` for meetings outside a folder.
 

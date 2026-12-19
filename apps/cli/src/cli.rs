@@ -68,7 +68,7 @@ impl Args {
                 ProposalCommand::Show { .. } => "proposals_show",
                 ProposalCommand::Decline { .. } => "proposals_decline",
             },
-            Command::Mcp => "mcp",
+            Command::Mcp { .. } => "mcp",
         }
     }
 
@@ -80,7 +80,7 @@ impl Args {
             } | Command::Meetings {
                 command: MeetingCommand::Import { .. },
                 ..
-            } | Command::Mcp
+            } | Command::Mcp { .. }
         )
     }
 }
@@ -108,7 +108,11 @@ pub enum Command {
         command: ProposalCommand,
     },
     /// Run the Anarlog MCP server over stdio
-    Mcp,
+    Mcp {
+        /// Expose only this meeting, its transcript, and its pending proposals
+        #[arg(long = "meeting")]
+        meeting_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

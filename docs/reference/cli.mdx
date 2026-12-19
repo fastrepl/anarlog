@@ -68,7 +68,7 @@ These commands insert or inspect staged edits. They do not apply the edit to the
 
 | Command | Options | Result |
 | --- | --- | --- |
-| `proposals create` | `--meeting ID`, `--kind summary\|memo`, `--target ID`, `--content TEXT` or `--content-file FILE` | Stages a pending replacement. `--target` is required when the meeting has multiple summaries. |
+| `proposals create` | `--meeting ID`, `--kind summary\|memo`, `--target ID`, `--content TEXT` or `--content-file FILE` | Stages a pending replacement, or a first summary when the meeting has none. `--target` is required when the meeting has multiple summaries. |
 | `proposals list` | `--meeting ID`, `--status pending\|applied\|declined\|all`, `--limit 1..200`, `--offset NUMBER` | Proposals, newest first. Defaults to pending rows, 20 results. |
 | `proposals show ID` | — | Proposal metadata and a unified diff. |
 | `proposals decline ID` | — | Marks a pending proposal declined. The meeting is unchanged. |
@@ -101,6 +101,12 @@ anarlog mcp
 ```
 
 Starts the local MCP server over stdio. Meeting reads are idempotent. Proposal tools stage or decline pending edits without applying them to the meeting.
+
+```bash
+anarlog mcp --meeting MEETING_ID
+```
+
+Exposes one meeting only: its note, summaries, transcript, and pending proposals, plus `propose_summary_edit` for that meeting. Other meetings, folders, series, and resources are unavailable. See [Meeting-scoped mode](/reference/mcp#meeting-scoped-mode).
 
 <Warning>
   Do not write other output to the server's stdout. Anything else written there corrupts the MCP stdio protocol stream.
