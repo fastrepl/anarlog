@@ -455,23 +455,29 @@ impl ProductPane {
         if !account.signed_in() && self.account_ui.signing_in {
             return None;
         }
-        let key = super::profile::key(account);
-        if self
-            .profile
+        let user = account
+            .user
             .as_ref()
-            .is_none_or(|(current, _, _)| *current != key)
+            .map(|user| (user.id.clone(), user.email.clone()))
+            .or_else(|| self.scope.account_id.clone().map(|id| (id, None)));
+        let key = user.as_ref().map(|(id, _)| id.clone());
+        if let Some((current, card, _)) = &self.profile
+            && *current == key
         {
+            if let Some((_, Some(email))) = &user {
+                card.update(cx, |card, _| card.set_account_email(email));
+            }
+        } else {
             if let Some((_, card, _)) = &self.profile {
                 card.update(cx, |card, cx| card.flush(cx));
             }
-            let user = account
-                .user
-                .as_ref()
-                .map(|user| (user.id.clone(), user.email.clone()));
             let runtime = self.context.runtime.clone();
-            let card = cx.new(|cx| super::profile::ProfileCard::new(runtime, user, cx));
+            let card = cx.new(|cx| super::profile::ProfileCard::new(runtime, user.clone(), cx));
             let observer = cx.observe(&card, |_, _, cx| cx.notify());
-            self.profile = Some((key, card, observer));
+            let open = cx.subscribe(&card, |_, _, event: &super::profile::OpenOwnContact, cx| {
+                cx.emit(super::OpenContact(event.0.clone()))
+            });
+            self.profile = Some((key, card, [observer, open]));
         }
         self.profile.as_ref().map(|(_, card, _)| card.clone())
     }

@@ -2582,6 +2582,10 @@ msgstr "Edit"
 msgid "Edit date"
 msgstr "Edit date"
 
+#: src/product/profile.rs
+msgid "Edit in Contacts"
+msgstr "Edit in Contacts"
+
 #: src/settings/dictation-engine.tsx
 msgid "Edit selected text by voice"
 msgstr "Edit selected text by voice"

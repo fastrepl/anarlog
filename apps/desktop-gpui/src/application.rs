@@ -49,7 +49,7 @@ use crate::{
         recovery, retention,
     },
     product::{
-        OpenWorkspaceSection, ProductPane,
+        OpenContact, OpenWorkspaceSection, ProductPane,
         cloud::{auth::SecureAuthProvider, host::NativeHost},
         local::HostEffects,
     },
@@ -2158,6 +2158,9 @@ impl ApplicationView {
                 &product,
                 |this, _, _: &crate::product::RestartToUpdate, cx| this.apply_update(false, cx),
             ),
+            cx.subscribe(&product, |this, _, event: &OpenContact, cx| {
+                this.leave_product(Route::Human(event.0.clone()), cx)
+            }),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
                     "contacts" => Route::Contacts,
@@ -2318,9 +2321,7 @@ impl ApplicationView {
             });
         }
         toasts::dismiss("quit", cx);
-        if self.meeting_live() {
-            self.hide_windows_for_quit(cx);
-        }
+        self.hide_windows_for_quit(cx);
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let mut finalized = true;

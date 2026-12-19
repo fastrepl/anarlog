@@ -871,3 +871,41 @@ test("crash recovery preserves local-only and no-summary policies without auto-t
   );
   assert.equal(metadataOf("crash-no-summary").skip_auto_summary, true);
 });
+
+test("recordings in a device-home note are cataloged without backup or upload jobs", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  db.exec(`
+    INSERT INTO app_settings (id, value_json) VALUES ('device_home_workspace_id', '"device-home"');
+    INSERT INTO sessions (id, workspace_id) VALUES ('kept-here', 'device-home'), ('synced', 'personal');
+  `);
+  for (const sessionId of ["kept-here", "synced"]) {
+    putFixtureWav(
+      `/fixture/sessions/${sessionId}/audio.wav`,
+      wavHeader(3200, 16000, 1),
+      new Uint8Array(3200).fill(5),
+    );
+    await catalogSessionAudio(sessionId, {
+      source: "recording",
+      filename: "audio.wav",
+      contentType: "audio/wav",
+    });
+  }
+
+  assert.deepEqual(
+    db
+      .prepare(
+        `SELECT attachment.session_id, attachment.cloud_sync_enabled,
+           (SELECT COUNT(*) FROM attachment_transfer_jobs AS job
+            WHERE job.attachment_id = attachment.id AND job.direction = 'upload') AS uploads
+         FROM session_attachments AS attachment
+         WHERE attachment.session_id IN ('kept-here', 'synced')
+         ORDER BY attachment.session_id`,
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    [
+      { session_id: "kept-here", cloud_sync_enabled: 0, uploads: 0 },
+      { session_id: "synced", cloud_sync_enabled: 1, uploads: 1 },
+    ],
+  );
+});

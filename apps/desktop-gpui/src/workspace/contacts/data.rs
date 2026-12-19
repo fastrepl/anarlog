@@ -78,6 +78,7 @@ pub struct ContactsData {
     pub organizations: Vec<Organization>,
     pub local_owner: SharedString,
     pub self_human_id: Option<SharedString>,
+    pub self_owner: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,8 +169,12 @@ impl ContactsData {
         self.humans.iter().find(|human| human.id == id)
     }
 
-    pub fn is_self(&self, id: &str) -> bool {
+    pub fn is_self(&self, id: &str, owner: &str) -> bool {
         self.self_human_id.as_deref() == Some(id)
+            && self
+                .self_owner
+                .as_deref()
+                .is_none_or(|bound| bound == owner)
     }
 
     pub fn organization(&self, id: &str) -> Option<&Organization> {
@@ -393,13 +398,17 @@ pub const CONTACTS_SQL: &str = "SELECT 'human' AS kind, id, created_at, organiza
   ), ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
   UNION ALL
   SELECT 'self_human', COALESCE(value_json, ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
-  FROM app_settings WHERE id = 'self_human_id'";
+  FROM app_settings WHERE id = 'self_human_id'
+  UNION ALL
+  SELECT 'self_owner', COALESCE(json_extract(value_json, '$.owner'), ''), COALESCE(json_extract(value_json, '$.human'), ''), '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  FROM app_settings WHERE id = 'self_human_owner' AND json_valid(value_json)";
 
 pub fn decode(rows: &[Value]) -> ContactsData {
     let mut data = ContactsData {
         local_owner: LOCAL_OWNER.into(),
         ..Default::default()
     };
+    let mut bound = None;
     for row in rows {
         match row["kind"].as_str() {
             Some("human") => data.humans.push(Human {
@@ -443,6 +452,9 @@ pub fn decode(rows: &[Value]) -> ContactsData {
                     .and_then(crate::meeting::speaker::parse_self_human_id)
                     .map(SharedString::from);
             }
+            Some("self_owner") => {
+                bound = Some((text(row, "id"), text(row, "created_at")));
+            }
             _ => {}
         }
     }
@@ -451,6 +463,9 @@ pub fn decode(rows: &[Value]) -> ContactsData {
     {
         data.self_human_id = None;
     }
+    data.self_owner = bound
+        .filter(|(owner, human)| !owner.is_empty() && data.self_human_id.as_ref() == Some(human))
+        .map(|(owner, _)| owner);
     data.humans
         .sort_by(|a, b| (&a.name, &a.email, &a.id).cmp(&(&b.name, &b.email, &b.id)));
     data.organizations
@@ -528,6 +543,7 @@ mod tests {
             organizations: vec![organization("o-beta", "Beta"), pinned_org, team],
             local_owner: "me".into(),
             self_human_id: None,
+            self_owner: None,
         };
         let sections = data.sections("me", "", SortOption::Alphabetical);
         assert_eq!(sections.team.len(), 1);
@@ -546,6 +562,7 @@ mod tests {
             organizations: vec![organization("o", "O")],
             local_owner: "me".into(),
             self_human_id: None,
+            self_owner: None,
         };
         let chosen = Selection::Organization("o".into());
         assert_eq!(data.effective_selection(Some(&chosen), "me"), Some(chosen));
@@ -630,5 +647,24 @@ mod tests {
         assert!(data.organization("o").unwrap().team_workspace);
         assert_eq!(data.local_owner, "me");
         assert_eq!(decode(&[]).local_owner, LOCAL_OWNER);
+    }
+
+    #[test]
+    fn a_this_is_me_mark_bound_to_another_owner_is_not_shown_as_you() {
+        let rows = |binding: Option<&str>| {
+            let mut rows = vec![
+                serde_json::json!({"kind":"human","id":"sam","name":"Sam"}),
+                serde_json::json!({"kind":"self_human","id":"\"sam\""}),
+            ];
+            if let Some(owner) = binding {
+                rows.push(serde_json::json!({"kind":"self_owner","id":owner,"created_at":"sam"}));
+            }
+            decode(&rows)
+        };
+        let bound = rows(Some("account-a"));
+        assert!(bound.is_self("sam", "account-a"));
+        assert!(!bound.is_self("sam", "account-b"));
+        assert_eq!(bound.self_human_id.as_deref(), Some("sam"));
+        assert!(rows(None).is_self("sam", "account-b"));
     }
 }
