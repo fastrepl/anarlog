@@ -325,6 +325,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn apply_refuses_a_proposal_after_the_summary_is_edited() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Old"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        persist_chat(
+            &runtime,
+            NewProposal {
+                id: "p".into(),
+                session_id: "s".into(),
+                kind: SUMMARY,
+                target_id: "d".into(),
+                current: "Old".into(),
+                proposed: "From the agent".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let base = runtime
+            .load_document(
+                DocumentId("d".into()),
+                Some(SessionId("s".into())),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .unwrap();
+        runtime
+            .save_document(SaveDocument {
+                base,
+                body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Edited by hand"}]}]}"#.into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let stale = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(stale.contains("stale"), "{stale}");
+        let body = rows(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'd'".into(),
+            vec![],
+        )
+        .await
+        .unwrap()[0]["body"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(body.contains("Edited by hand"), "{body}");
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn apply_creates_a_first_summary_once_and_refuses_when_one_exists() {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
