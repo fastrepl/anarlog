@@ -4943,7 +4943,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
-        cx.simulate_resize(gpui::size(px(780.), px(600.)));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
         let (chat, note) =
             workspace.read_with(cx, |view, _| (view.chat().clone(), view.note().clone()));
         let switch = |cx: &mut gpui::VisualTestContext, event| {
