@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use desktop_runtime::{
-    CancellationToken, DocumentId, DocumentSnapshot, Result, RuntimeHandle, SaveDocument,
-    ServiceError, SessionId,
+    CancellationToken, DocumentId, DocumentSnapshot, MAX_DOCUMENT_BYTES, Result, RuntimeHandle,
+    SaveDocument, ServiceError, SessionId,
 };
 use serde_json::{Value, json};
 
@@ -166,8 +166,7 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
         status => return Err(failure(format!("Proposal is {status}"))),
     }
     if proposal.kind.as_ref() == SUMMARY_CREATE {
-        create_summary(runtime, &proposal).await?;
-        return set_status(runtime, id, "applied").await;
+        return create_summary(runtime, &proposal).await;
     }
     let target = if proposal.target_id.is_empty() {
         &proposal.session_id
@@ -222,16 +221,32 @@ async fn create_summary(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<
     let body = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
         .map_err(failure)?
         .to_string();
-    let (id, session) = (proposal.target_id.clone(), proposal.session_id.clone());
+    if body.len() > MAX_DOCUMENT_BYTES {
+        return Err(ServiceError::Unsupported(
+            "Document exceeds the 16 MiB save limit; original preserved.".into(),
+        ));
+    }
+    let (proposal_id, id, session) = (
+        proposal.id.clone(),
+        proposal.target_id.clone(),
+        proposal.session_id.clone(),
+    );
     runtime
         .submit(move |services| async move {
             services
                 .executor
-                .execute_transaction(vec![statement(
-                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, title, body_format, body) SELECT ?, id, workspace_id, 'summary', 'Summary', 'prosemirror_json', ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind IN ('summary', 'template_output') AND deleted_at IS NULL)",
-                    vec![json!(id), json!(body), json!(session)],
-                    Some(1),
-                )])
+                .execute_transaction(vec![
+                    statement(
+                        "INSERT INTO session_documents (id, session_id, workspace_id, kind, title, body_format, body) SELECT ?, id, workspace_id, 'summary', 'Summary', 'prosemirror_json', ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind IN ('summary', 'template_output') AND deleted_at IS NULL)",
+                        vec![json!(id), json!(body), json!(session)],
+                        Some(1),
+                    ),
+                    statement(
+                        "UPDATE session_proposals SET status = 'applied', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'",
+                        vec![json!(proposal_id)],
+                        Some(1),
+                    ),
+                ])
                 .await
                 .map_err(|error| match error {
                     anlg_db_execute::Error::UnexpectedRowsAffected { .. } => stale(),
@@ -444,6 +459,104 @@ mod tests {
         .map(|row| row["status"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
         assert_eq!(statuses, ["applied", "pending", "declined"]);
+        decline(&runtime, "p2".into()).await.unwrap();
+        assert!(pending(&runtime, "s".into()).await.unwrap().is_empty());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_an_oversized_first_summary_without_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        let proposed = "a".repeat(MAX_DOCUMENT_BYTES);
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO session_proposals (id, session_id, kind, target_id, proposed_markdown, source) VALUES ('p', 's', 'summary_create', 'agent-summary', ?, 'cli')".into(),
+                        vec![json!(proposed)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let error = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(error.contains("16 MiB"), "{error}");
+        let summaries = rows(
+            &runtime,
+            "SELECT id FROM session_documents WHERE session_id = 's'".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert!(summaries.is_empty(), "{summaries:?}");
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_a_first_summary_after_summary_generation_creates_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, "INSERT INTO session_proposals (id, session_id, kind, target_id, proposed_markdown, source) VALUES ('p', 's', 'summary_create', 'agent-summary', 'From the agent', 'mcp')").await;
+
+        let (base, _) = crate::meeting::context::load_summary(
+            &runtime,
+            SessionId("s".into()),
+            None,
+            Some(None),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        runtime
+            .save_document(SaveDocument {
+                base,
+                body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Generated"}]}]}"#.into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let stale = apply(&runtime, "p".into()).await.unwrap_err().to_string();
+        assert!(stale.contains("stale"), "{stale}");
+        let summaries = rows(
+            &runtime,
+            "SELECT id, body FROM session_documents WHERE session_id = 's' AND kind IN ('summary', 'template_output')".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert_eq!(summaries.len(), 1, "{summaries:?}");
+        assert_ne!(summaries[0]["id"], "agent-summary");
+        assert!(summaries[0]["body"].as_str().unwrap().contains("Generated"));
+        assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
         runtime.shutdown().await.unwrap();
     }
 }
