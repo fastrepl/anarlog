@@ -244,6 +244,7 @@ pub struct EditorPane {
     drag_mode: EditorDragMode,
     drag_position: Option<Point<Pixels>>,
     drag_scroll: Option<gpui::Task<()>>,
+    bottom_inset: Pixels,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
@@ -534,6 +535,7 @@ impl EditorPane {
             drag_mode: EditorDragMode::Character,
             drag_position: None,
             drag_scroll: None,
+            bottom_inset: px(0.),
             wrap_end: false,
             preferred_x: None,
             viewport: None,
@@ -896,6 +898,7 @@ impl EditorPane {
             drag_mode: EditorDragMode::Character,
             drag_position: None,
             drag_scroll: None,
+            bottom_inset: px(0.),
             wrap_end: false,
             preferred_x: None,
             viewport: None,
@@ -2581,6 +2584,13 @@ impl EditorPane {
         };
         cx.emit(EditorCommentEvent::CommentSelectionRequested(anchor));
         true
+    }
+
+    pub fn set_bottom_inset(&mut self, inset: Pixels, cx: &mut Context<Self>) {
+        if self.bottom_inset != inset {
+            self.bottom_inset = inset;
+            cx.notify();
+        }
     }
 
     pub fn scroll_to_comment(&mut self, comment_id: &str, cx: &mut Context<Self>) -> bool {
@@ -7151,7 +7161,8 @@ impl Render for EditorPane {
                             }
                             block
                         })
-                        .size_full(),
+                        .size_full()
+                        .pb(self.bottom_inset),
                     )
                     .child(
                         canvas(

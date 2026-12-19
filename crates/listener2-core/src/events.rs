@@ -4,7 +4,6 @@ use owhisper_interface::batch_stream::BatchStreamEvent;
 use crate::BatchRunMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum BatchErrorCode {
     Unknown,
@@ -25,7 +24,6 @@ pub enum BatchErrorCode {
 }
 
 #[derive(serde::Serialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum BatchEvent {
     #[serde(rename = "batchStarted")]

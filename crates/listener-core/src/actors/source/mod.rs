@@ -47,7 +47,6 @@ pub enum SourceMsg {
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CaptureHealth {
     pub mic: Option<bool>,
     pub speaker: Option<bool>,
