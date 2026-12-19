@@ -61,6 +61,8 @@ pub struct Changes {
     pub upserts: Vec<String>,
 }
 
+const KEPT_HERE: &str = "kept_here";
+
 const KEPT_HERE_SQL: &str = "EXISTS(SELECT 1 FROM app_settings AS home \
     WHERE home.id = 'device_home_workspace_id' \
     AND (session.workspace_id = json_extract(home.value_json, '$') \
@@ -518,19 +520,18 @@ impl CloudApi {
                     before_snapshot(pool.clone()).await;
                 }
                 let result = match local_snapshot(pool, &id).await {
-                    Ok(snapshot) => match is_kept_here(pool, &id).await {
-                        Ok(true) => {
-                            self.update(user, acknowledge);
-                            continue;
-                        }
-                        Ok(false) => {
-                            let path = format!("/v1/sync-snapshots/{}", encode(&id));
-                            self.request(Method::PUT, &path, Some(&snapshot), user)
-                                .await
-                                .map(|_| ())
-                        }
-                        Err(error) => Err(ApiError::new("local_snapshot_unavailable", error)),
-                    },
+                    Ok(snapshot) => {
+                        let path = format!("/v1/sync-snapshots/{}", encode(&id));
+                        self.request_unless_kept(
+                            Method::PUT,
+                            &path,
+                            Some(&snapshot),
+                            user,
+                            Some((pool, &id)),
+                        )
+                        .await
+                        .map(|_| ())
+                    }
                     Err(_) if local_ids(pool).await.is_ok_and(|ids| !ids.contains(&id)) => {
                         self.update(user, |account| {
                             account.deletes.insert(id.clone());
@@ -547,6 +548,7 @@ impl CloudApi {
                 };
                 match result {
                     Ok(()) => self.update(user, acknowledge),
+                    Err(error) if error.code == KEPT_HERE => self.update(user, acknowledge),
                     Err(error) => {
                         if !error.retryable() && error.code != "invalid_request" {
                             self.update(user, acknowledge);
@@ -573,6 +575,18 @@ impl CloudApi {
         body: Option<&Value>,
         user: &str,
     ) -> ApiResult<Value> {
+        self.request_unless_kept(method, path, body, user, None)
+            .await
+    }
+
+    async fn request_unless_kept(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        user: &str,
+        unless_kept: Option<(&SqlitePool, &str)>,
+    ) -> ApiResult<Value> {
         let auth = &self.cloud.core.auth;
         let url = auth
             .transport
@@ -592,6 +606,15 @@ impl CloudApi {
             let token = lease
                 .access_token()
                 .map_err(|error| ApiError::new("unauthorized", error.to_string()))?;
+            if let Some((pool, id)) = unless_kept {
+                match is_kept_here(pool, id).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        return Err(ApiError::new(KEPT_HERE, "Note is kept on this device"));
+                    }
+                    Err(error) => return Err(ApiError::new("local_snapshot_unavailable", error)),
+                }
+            }
             let response = auth
                 .transport
                 .send(method.clone(), url.clone(), Some(token), body, &[])

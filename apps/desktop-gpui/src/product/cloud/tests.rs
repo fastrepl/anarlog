@@ -4085,6 +4085,41 @@ async fn cloud_api_never_uploads_or_deletes_a_note_kept_on_this_device() {
     runtime.shutdown().await.unwrap();
 }
 
+struct KeepOnThisDeviceThenThrottle {
+    database: std::path::PathBuf,
+    id: String,
+    device: String,
+}
+
+impl wiremock::Respond for KeepOnThisDeviceThenThrottle {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let (database, id, device) = (self.database.clone(), self.id.clone(), self.device.clone());
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let pool = sqlx::SqlitePool::connect_with(
+                        sqlx::sqlite::SqliteConnectOptions::new().filename(&database),
+                    )
+                    .await
+                    .unwrap();
+                    sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                        .bind(device)
+                        .bind(id)
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                    pool.close().await;
+                })
+        })
+        .join()
+        .unwrap();
+        ResponseTemplate::new(429)
+    }
+}
+
 #[tokio::test]
 async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_check() {
     use super::cloud_api::{CloudApi, Revision};
@@ -4096,7 +4131,7 @@ async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_ch
     .unwrap();
     ready.receive().await.unwrap();
     let mut ids = Vec::new();
-    for title in ["Edited", "Backfilled"] {
+    for title in ["Edited", "Backfilled", "Retried"] {
         let note = runtime
             .create_note(title.into())
             .unwrap()
@@ -4105,7 +4140,7 @@ async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_ch
             .unwrap();
         ids.push(note.summary.id.0.to_string());
     }
-    let [edited, backfilled] = <[String; 2]>::try_from(ids).unwrap();
+    let [edited, backfilled, retried] = <[String; 3]>::try_from(ids).unwrap();
     let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
     let api = CloudApi::new(cloud, directory.path().join("cloud-api.json"));
     Mock::given(method("GET"))
@@ -4163,6 +4198,28 @@ async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_ch
     keep_on_this_device(&edited);
     api.sync(ACCOUNT.into(), false).await.unwrap();
     assert!(api.before_snapshot.lock().unwrap().is_none());
+
+    Mock::given(method("PUT"))
+        .and(path(format!("/v1/sync-snapshots/{retried}")))
+        .respond_with(KeepOnThisDeviceThenThrottle {
+            database: directory.path().join("cloud-api.sqlite"),
+            id: retried.clone(),
+            device: device.clone(),
+        })
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.observe(
+        ACCOUNT,
+        &[Revision {
+            id: retried.clone(),
+            deleted_at: None,
+            revision: "1".into(),
+            kept_here: false,
+        }],
+    );
+    api.sync(ACCOUNT.into(), false).await.unwrap();
 
     keep_on_this_device(&backfilled);
     api.set_enabled(true).await.unwrap();
