@@ -62,24 +62,21 @@ impl ExecutableLock {
     }
 
     fn try_upgrade_exclusive(&mut self) -> Result<bool> {
-        drop(self.file.take());
-        let file = open_lock_file(&self.path)?;
-        match file.try_lock() {
-            Ok(()) => {
-                self.file = Some(file);
-                Ok(true)
-            }
-            Err(fs::TryLockError::WouldBlock) => {
-                drop(file);
-                self.downgrade_to_shared();
-                Ok(false)
-            }
-            Err(fs::TryLockError::Error(error)) => {
-                drop(file);
-                self.downgrade_to_shared();
-                Err(failure(error))
-            }
+        let gate = open_lock_file(&self.path.with_extension("gate"))?;
+        if gate.try_lock().is_err() {
+            return Ok(false);
         }
+        let file = open_lock_file(&self.path)?;
+        drop(self.file.take());
+        if let Err(error) = file.try_lock() {
+            self.downgrade_to_shared();
+            return match error {
+                fs::TryLockError::WouldBlock => Ok(false),
+                fs::TryLockError::Error(error) => Err(failure(error)),
+            };
+        }
+        self.file = Some(file);
+        Ok(true)
     }
 
     fn downgrade_to_shared(&mut self) {
@@ -137,7 +134,10 @@ fn ensure_sole_executable_instance() -> Result<()> {
 
 fn downgrade_executable_lock() {
     let mut guard = EXEC_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(lock) = guard.as_mut() {
+    if let Some(lock) = guard.as_mut()
+        && let Ok(gate) = open_lock_file(&lock.path.with_extension("gate"))
+        && gate.try_lock().is_ok()
+    {
         lock.downgrade_to_shared();
     }
 }
@@ -959,5 +959,71 @@ mod tests {
         cleanup_stale_installers_in(root.path());
         assert!(!installer.parent().unwrap().exists());
         assert!(keep_unrelated.exists());
+    }
+
+    #[test]
+    fn two_profiles_starting_an_install_together_are_both_refused() {
+        if !alone("two_profiles_starting_an_install_together_are_both_refused") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("exec.lock");
+        for _ in 0..500 {
+            let mut first = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+            let mut second = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+            let start = std::sync::Barrier::new(2);
+            let (first_installs, second_installs) = std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    start.wait();
+                    first.try_upgrade_exclusive().unwrap()
+                });
+                start.wait();
+                let second = second.try_upgrade_exclusive().unwrap();
+                (first.join().unwrap(), second)
+            });
+            assert!(!first_installs && !second_installs);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_upgrade_that_cannot_reopen_the_lock_file_keeps_the_shared_lock() {
+        if !alone("an_upgrade_that_cannot_reopen_the_lock_file_keeps_the_shared_lock") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("exec.lock");
+        let mut lock = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+        fs::remove_file(&lock_path).unwrap();
+        fs::create_dir(&lock_path).unwrap();
+        assert!(lock.try_upgrade_exclusive().is_err());
+        assert!(lock.file.is_some());
+    }
+
+    #[test]
+    fn an_upgrade_that_cannot_take_the_gate_is_refused_and_keeps_the_shared_lock() {
+        if !alone("an_upgrade_that_cannot_take_the_gate_is_refused_and_keeps_the_shared_lock") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("anarlog-exec-test.lock");
+        let gate_path = dir.path().join("anarlog-exec-test.gate");
+        let keeps_shared = || {
+            let probe = open_lock_file(&lock_path).unwrap();
+            matches!(probe.try_lock(), Err(fs::TryLockError::WouldBlock))
+                && probe.try_lock_shared().is_ok()
+        };
+        let mut lock = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+
+        let other = open_lock_file(&gate_path).unwrap();
+        other.try_lock().unwrap();
+        assert!(!lock.try_upgrade_exclusive().unwrap());
+        assert!(keeps_shared());
+        drop(other);
+
+        fs::remove_file(&gate_path).unwrap();
+        fs::create_dir(&gate_path).unwrap();
+        assert!(lock.try_upgrade_exclusive().is_err());
+        assert!(keeps_shared());
     }
 }
