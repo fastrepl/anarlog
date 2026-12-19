@@ -162,7 +162,7 @@ function Component() {
   const { country } = Route.useRouteContext();
   const [downloadAttribution] = useState(() => readDownloadAttribution());
   const [handoff, dispatch] = useReducer(nextDesktopHandoff, {
-    status: search.error ? "failed" : "connecting",
+    status: "connecting",
   });
 
   const codeMutation = useMutation({
@@ -221,7 +221,7 @@ function Component() {
     }
   });
 
-  if (handoff.status === "failed") {
+  if (search.error || handoff.status === "failed") {
     const retrySearch = toAuthFlowSearch(resolveAuthFlowContext(search));
     const retryParams = new URLSearchParams({ flow: retrySearch.flow });
     if (retrySearch.desktop_state)
