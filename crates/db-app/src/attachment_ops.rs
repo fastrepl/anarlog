@@ -671,7 +671,7 @@ pub async fn set_attachment_cloud_sync_enabled(
     Ok(updated)
 }
 
-async fn set_attachment_cloud_sync_enabled_in_tx(
+pub(crate) async fn set_attachment_cloud_sync_enabled_in_tx(
     conn: &mut SqliteConnection,
     session_id: &str,
     attachment_id: &str,
