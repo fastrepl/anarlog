@@ -4,7 +4,7 @@
 
 Events go to PostHog only while "Share usage data" is on. Nothing here carries transcript, note or audio content, meeting titles, participant names, emails, file paths or raw error text.
 
-Each event is sent when it happens and is never stored on disk. Delivery at quit is best-effort: quitting doesn't wait for telemetry, so `app_exit_requested` and events sent while the quit finishes (such as `recording_completed` and `session_completed` after Stop and Quit) may not arrive. Don't count them as exact.
+Each event is sent when it happens and is never queued or stored on disk, so delivery is best-effort: an event is dropped when its request fails or 32 requests are already in flight. At quit, the app doesn't wait for telemetry, so `app_exit_requested` and events sent while the quit finishes (such as `recording_completed` and `session_completed` after Stop and Quit) may not arrive. Don't count them as exact.
 
 ## Identity
 
