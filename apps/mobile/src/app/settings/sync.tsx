@@ -1,3 +1,4 @@
+import { Row, Spacer } from "@expo/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useSyncExternalStore } from "react";
@@ -6,12 +7,19 @@ import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { useSyncHealth } from "@/data/conflicts";
 import {
+  useNoteHomes,
+  useSetNoteHomeDefault,
+  useShowNoteHomes,
+} from "@/data/note-homes";
+import { deviceName } from "@/note/device-name";
+import { noteHomeName } from "@/note/note-home";
+import {
   SettingsError,
   SettingsPage,
   SettingsRow,
 } from "@/settings/components";
 import { FieldGroup } from "@/settings/field-group";
-import { Button, Switch, Text } from "@/settings/fields";
+import { Button, Picker, Switch, Text } from "@/settings/fields";
 import { formatStorageBytes, useRecordingStorage } from "@/settings/storage";
 import { requestSyncDeviceList } from "@/settings/sync-devices";
 import { SyncLog } from "@/settings/sync-log";
@@ -48,6 +56,10 @@ export default function SyncSettings() {
   const optIn = useMutation({ mutationFn: setCloudSyncOptIn });
   const sync = useMutation({ mutationFn: syncMobileNow });
   const refresh = useMutation({ mutationFn: auth.refreshBilling });
+  const showHomes = useShowNoteHomes();
+  const homes = useNoteHomes(showHomes);
+  const setDefaultHome = useSetNoteHomeDefault();
+  const defaultHome = homes.data?.find((home) => home.isDefault);
   const devices = useQuery({
     queryKey: ["sync-devices", auth.session?.user.id],
     queryFn: ({ signal }) =>
@@ -175,6 +187,36 @@ export default function SyncSettings() {
         )}
         <SettingsError error={optIn.error || sync.error || refresh.error} />
       </FieldGroup.Section>
+      {showHomes && homes.data && defaultHome && (
+        <FieldGroup.Section title="Notes">
+          <Row alignment="center">
+            <Text variant="label">New notes go to</Text>
+            <Spacer flexible />
+            <Picker
+              selectedValue={defaultHome.workspaceId}
+              onValueChange={(workspaceId) =>
+                setDefaultHome.mutate(workspaceId)
+              }
+              enabled={!setDefaultHome.isPending}
+              testID="note-home-default"
+            >
+              {homes.data.map((home) => (
+                <Picker.Item
+                  key={home.workspaceId}
+                  value={home.workspaceId}
+                  label={noteHomeName(home.kind)}
+                />
+              ))}
+            </Picker>
+          </Row>
+          <FieldGroup.SectionFooter>
+            <Text>
+              {`Personal notes sync end-to-end encrypted to your devices. Notes kept on this ${deviceName} never leave it.`}
+            </Text>
+          </FieldGroup.SectionFooter>
+          <SettingsError error={setDefaultHome.error} />
+        </FieldGroup.Section>
+      )}
       <SyncLog />
       {(health.conflictedNotes > 0 ||
         health.awaitingUpdate > 0 ||

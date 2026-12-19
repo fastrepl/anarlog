@@ -650,6 +650,35 @@ export async function syncNow(): Promise<void> {
   }
 }
 
+export type NoteHome = {
+  workspaceId: string;
+  kind: "personal" | "device";
+  isDefault: boolean;
+};
+
+export function listNoteHomes(): NoteHome[] {
+  return JSON.parse(getBridge().listNoteHomes()) as NoteHome[];
+}
+
+export function sessionNoteHome(sessionId: string): NoteHome | null {
+  return JSON.parse(getBridge().sessionNoteHome(sessionId)) as NoteHome | null;
+}
+
+export function setNoteHomeDefault(workspaceId: string): void {
+  getBridge().setNoteHomeDefault(workspaceId);
+}
+
+export function moveSessionHome(
+  sessionId: string,
+  workspaceId: string,
+): "moved" | "attachment_backups" {
+  const result = getBridge().moveSessionHome(sessionId, workspaceId);
+  if (result !== "moved" && result !== "attachment_backups") {
+    throw new Error(`Unexpected note move result: ${result}`);
+  }
+  return result;
+}
+
 export async function getSyncStatus(): Promise<MobileSyncStatus> {
   return JSON.parse(getBridge().cloudsyncStatus()) as MobileSyncStatus;
 }

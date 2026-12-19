@@ -10,12 +10,17 @@ export {
   getSyncStatus,
   inspectE2eeDeviceEnrollmentKey,
   inspectE2eeRecoveryKey,
+  listNoteHomes,
+  moveSessionHome,
   openE2eeDeviceEnrollment,
+  sessionNoteHome,
+  setNoteHomeDefault,
   startSync,
   stopSync,
   syncNow,
   type E2eeRecoveryKeyIdentity,
   type MobileSyncStatus,
+  type NoteHome,
 } from "@/db/client";
 
 export const liveQueryClient = mobileLiveQueryClient;
