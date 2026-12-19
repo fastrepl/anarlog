@@ -692,6 +692,86 @@ test("deactivating the upload runner cancels an in-flight upload without finaliz
   }
 });
 
+test("an upload retry persisted by an older build for a note kept on this device ends without touching its file", async () => {
+  resetDatabase();
+  const personal = seedAttachment({ sessionId: "personal-note" });
+  const device = seedAttachment({ sessionId: "device-note" });
+  db.exec(`
+    UPDATE sessions SET workspace_id = 'device-home' WHERE id = 'device-note';
+    UPDATE session_attachments SET workspace_id = 'device-home' WHERE session_id = 'device-note';
+    INSERT INTO app_settings (id, value_json) VALUES ('device_home_workspace_id', '"device-home"');
+  `);
+  const persistRetry = db.prepare(
+    `INSERT INTO attachment_transfer_jobs (
+      id, attachment_id, session_id, workspace_id, direction, expected_sha256,
+      expected_size_bytes, phase, attempt_count, next_attempt_at, last_error
+    ) VALUES (?, ?, ?, ?, 'upload', ?, 4096, 'retry_wait', 9, '2026-12-01T00:00:00.000Z', 'workspace key unavailable')`,
+  );
+  persistRetry.run(
+    "old-personal",
+    personal.attachmentId,
+    "personal-note",
+    "ws-1",
+    SHA256_A,
+  );
+  persistRetry.run(
+    "old-device",
+    device.attachmentId,
+    "device-note",
+    "device-home",
+    SHA256_A,
+  );
+  const described = [];
+  const { objectKey, dependencies } = createFakePipeline({
+    objectId: "4f0c2d7e-9a43-4f61-8f0e-6d2b1c9a7e10",
+  });
+  const describeUpload = dependencies.bridge.describeUpload;
+  dependencies.bridge.describeUpload = async (jobId, ...rest) => {
+    described.push(jobId);
+    return await describeUpload(jobId, ...rest);
+  };
+
+  await runMobileAttachmentUploadPass(dependencies);
+  await runMobileAttachmentUploadPass(dependencies);
+
+  assert.deepEqual(described, ["old-personal"]);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT id, phase FROM attachment_transfer_jobs WHERE direction = 'upload' ORDER BY id",
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    [
+      { id: "old-device", phase: "completed" },
+      { id: "old-personal", phase: "completed" },
+    ],
+  );
+  assert.deepEqual(
+    db
+      .prepare(
+        `SELECT attachment.session_id, attachment.cloud_object_key, local.availability
+         FROM session_attachments AS attachment
+         JOIN attachment_local_state AS local ON local.attachment_id = attachment.id
+         ORDER BY attachment.session_id`,
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    [
+      {
+        session_id: "device-note",
+        cloud_object_key: "",
+        availability: "present",
+      },
+      {
+        session_id: "personal-note",
+        cloud_object_key: objectKey,
+        availability: "present",
+      },
+    ],
+  );
+});
+
 test("reconcile never queues an upload for a note kept on this device", async () => {
   resetDatabase();
   seedAttachment({ sessionId: "personal-note" });
