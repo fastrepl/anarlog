@@ -68,7 +68,7 @@ struct Form {
     saving: Changes,
     built: u64,
     latest_save: u64,
-    revision: u64,
+    _debounce: Task<()>,
     _subscriptions: [Subscription; 2],
     section_titles: Vec<Subscription>,
 }
@@ -324,7 +324,7 @@ impl TemplatesView {
             saving: Changes::default(),
             built: self.saves,
             latest_save: 0,
-            revision: 0,
+            _debounce: Task::ready(()),
             _subscriptions: subscriptions,
             section_titles: Vec::new(),
         };
@@ -456,21 +456,10 @@ impl TemplatesView {
     fn edit(&mut self, changes: Changes, cx: &mut Context<Self>) {
         let Some(form) = &mut self.form else { return };
         form.pending.merge(changes);
-        form.revision += 1;
-        let revision = form.revision;
-        cx.spawn(async move |this, cx| {
+        form._debounce = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                if this
-                    .form
-                    .as_ref()
-                    .is_some_and(|form| form.revision == revision)
-                {
-                    this.flush(cx).detach();
-                }
-            });
-        })
-        .detach();
+            let _ = this.update(cx, |this, cx| this.flush(cx).detach());
+        });
         cx.notify();
     }
 
