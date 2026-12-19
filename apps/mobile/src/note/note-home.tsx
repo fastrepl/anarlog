@@ -22,7 +22,7 @@ export function noteHomeMoveLabel(target: NoteHome["kind"]): string {
 export const keepOnDeviceConfirmation = {
   title: `Keep only on this ${deviceName}?`,
   action: `Keep on this ${deviceName}`,
-  message: `It will be removed from your other devices and stop syncing. Encrypted copies synced earlier can stay in your sync history for a while. AI, transcription and integrations you’ve turned on still use it.`,
+  message: `It will be removed from your other devices and stop syncing. Encrypted copies synced earlier can stay in your sync history for a while. AI, transcription and integrations you’ve turned on still use it. If Cloud API is on, a copy it already made can stay on Anarlog’s server until you delete the note or turn off Cloud API.`,
 };
 
 export const moveRefusals = {

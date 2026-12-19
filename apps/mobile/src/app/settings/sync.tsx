@@ -13,6 +13,7 @@ import {
 } from "@/data/note-homes";
 import { deviceName } from "@/note/device-name";
 import { noteHomeName } from "@/note/note-home";
+import { defaultHomeChoices } from "@/note/note-home-access";
 import {
   SettingsError,
   SettingsPage,
@@ -57,9 +58,10 @@ export default function SyncSettings() {
   const sync = useMutation({ mutationFn: syncMobileNow });
   const refresh = useMutation({ mutationFn: auth.refreshBilling });
   const showHomes = useShowNoteHomes();
-  const homes = useNoteHomes(showHomes);
+  const homes = useNoteHomes(Boolean(auth.session) && !auth.bypass);
   const setDefaultHome = useSetNoteHomeDefault();
   const defaultHome = homes.data?.find((home) => home.isDefault);
+  const defaultChoices = defaultHomeChoices(homes.data ?? [], showHomes);
   const devices = useQuery({
     queryKey: ["sync-devices", auth.session?.user.id],
     queryFn: ({ signal }) =>
@@ -187,7 +189,7 @@ export default function SyncSettings() {
         )}
         <SettingsError error={optIn.error || sync.error || refresh.error} />
       </FieldGroup.Section>
-      {showHomes && homes.data && defaultHome && (
+      {defaultChoices.length > 0 && defaultHome && (
         <FieldGroup.Section title="Notes">
           <Row alignment="center">
             <Text variant="label">New notes go to</Text>
@@ -200,7 +202,7 @@ export default function SyncSettings() {
               enabled={!setDefaultHome.isPending}
               testID="note-home-default"
             >
-              {homes.data.map((home) => (
+              {defaultChoices.map((home) => (
                 <Picker.Item
                   key={home.workspaceId}
                   value={home.workspaceId}

@@ -59,6 +59,7 @@ import {
   NoteHomeChip,
   noteHomeMoveLabel,
 } from "./note-home";
+import { visibleNoteHome } from "./note-home-access";
 import { NoteSummary } from "./note-summary";
 import { NoteTabs } from "./note-tabs";
 import {
@@ -86,8 +87,9 @@ export function NoteScreen({
   );
   const noteAttachments = useNoteAttachments(id);
   const showHomes = useShowNoteHomes();
-  const homes = useNoteHomes(showHomes);
-  const noteHome = useSessionNoteHome(id, showHomes);
+  const signedIn = Boolean(auth.session) && !auth.bypass;
+  const homes = useNoteHomes(signedIn);
+  const noteHome = useSessionNoteHome(id, signedIn);
   const moveHome = useMoveSessionHome(id);
   const transcriptState = useSessionHasTranscript(id);
   const audio = useNoteAudio(id, transcriptState.data === true);
@@ -142,7 +144,7 @@ export function NoteScreen({
     !data.summary &&
     !hasRecordingHistory &&
     noteAttachments.length === 0;
-  const currentHome = showHomes ? (noteHome.data ?? null) : null;
+  const currentHome = visibleNoteHome(noteHome.data, showHomes);
   const moveTarget =
     currentHome && !active
       ? (homes.data?.find((home) => home.kind !== currentHome.kind) ?? null)
