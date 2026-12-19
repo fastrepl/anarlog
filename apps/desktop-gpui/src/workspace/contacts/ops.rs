@@ -71,6 +71,10 @@ pub enum Write {
     Reorder(Vec<(Kind, String)>),
     Delete(Kind, String),
     SetSelfHuman(Option<String>),
+    MarkSelfHuman {
+        id: String,
+        owner: String,
+    },
     Avatar(Kind, String, Option<String>),
     Merge {
         selected: String,
@@ -175,6 +179,10 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         }
         Write::SetSelfHuman(Some(id)) => {
             crate::meeting::speaker::set_self_human_id(conn, &id, now).await?;
+        }
+        Write::MarkSelfHuman { id, owner } => {
+            crate::meeting::speaker::set_self_human_id(conn, &id, now).await?;
+            crate::meeting::speaker::bind_self_human_owner(conn, &owner, &id, now).await?;
         }
         Write::SetSelfHuman(None) => {
             crate::meeting::speaker::clear_self_human_id(conn).await?;
@@ -763,6 +771,53 @@ mod tests {
                 .await,
                 "c"
             );
+
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn marking_this_is_me_binds_the_owner_until_the_mark_changes() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO humans (id, name) VALUES ('a', 'Alice'), ('b', 'Bob');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let binding = || {
+                sql(
+                    &runtime,
+                    "SELECT value_json AS value FROM app_settings WHERE id = 'self_human_owner'",
+                )
+            };
+            let mark = |id: &str| Write::MarkSelfHuman {
+                id: id.into(),
+                owner: "account".into(),
+            };
+
+            apply(&runtime, mark("a")).await;
+            assert_eq!(binding().await, r#"{"owner":"account","human":"a"}"#);
+
+            apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
+            assert_eq!(binding().await, Value::Null);
+
+            apply(&runtime, mark("b")).await;
+            apply(&runtime, Write::SetSelfHuman(None)).await;
+            assert_eq!(binding().await, Value::Null);
+
+            apply(&runtime, mark("a")).await;
+            apply(&runtime, Write::Delete(Kind::Human, "a".into())).await;
+            assert_eq!(binding().await, Value::Null);
 
             runtime.shutdown().await.unwrap();
         });

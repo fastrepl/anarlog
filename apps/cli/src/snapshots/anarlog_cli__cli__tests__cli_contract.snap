@@ -733,13 +733,20 @@ expression: canonicalize_json(contract)
       "name": "anarlog mcp",
       "options": [
         {
+          "flags": "--meeting",
+          "help": "Expose only this meeting, its transcript, and its pending proposals",
+          "is_flag": false,
+          "required": false,
+          "value_name": "MEETING_ID"
+        },
+        {
           "flags": "-h, --help",
           "help": "Print help",
           "is_flag": false,
           "required": false
         }
       ],
-      "synopsis": "anarlog mcp [-h]"
+      "synopsis": "anarlog mcp [--meeting] [-h]"
     }
   ],
   "synopsis": "anarlog [--base] [--db-path] [--json] [-h] [-V] <command>"

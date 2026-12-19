@@ -736,7 +736,7 @@ impl Render for ContactsList {
                         list::list_rows()
                             .when_some(me, |view, me| {
                                 let is_active = active(Selection::Person(me.id.clone()));
-                                let is_self = data.is_self(&me.id);
+                                let is_self = data.is_self(&me.id, &owner);
                                 view.child(self.person(me, true, is_self, is_active, colors, cx))
                             })
                             .children(self.new_person_form(window, colors, cx))
@@ -747,7 +747,7 @@ impl Render for ContactsList {
                             }))
                             .children(sections.pinned.iter().enumerate().map(|(index, item)| {
                                 let is_self =
-                                    matches!(item, Item::Person(human) if data.is_self(&human.id));
+                                    matches!(item, Item::Person(human) if data.is_self(&human.id, &owner));
                                 let row =
                                     self.item(*item, is_self, active(item.selection()), colors, cx);
                                 if searching {
@@ -773,7 +773,7 @@ impl Render for ContactsList {
                             })
                             .children(sections.others.iter().map(|item| {
                                 let is_self =
-                                    matches!(item, Item::Person(human) if data.is_self(&human.id));
+                                    matches!(item, Item::Person(human) if data.is_self(&human.id, &owner));
                                 self.item(*item, is_self, active(item.selection()), colors, cx)
                             })),
                     ),

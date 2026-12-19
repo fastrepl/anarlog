@@ -1332,8 +1332,8 @@ msgid "Connect a CRM"
 msgstr "连接 CRM"
 
 #: src/crm/enrich-contact.tsx
-msgid "Connect a CRM in Settings › CRM to enrich contacts."
-msgstr "在“设置”→“CRM”中连接 CRM，以补全联系人信息。"
+msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
+msgstr "在“设置”→“集成”→“CRM”中连接 CRM，以补全联系人信息。"
 
 #: src/settings/crm/index.tsx
 msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."

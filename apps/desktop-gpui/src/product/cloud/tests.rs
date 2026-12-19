@@ -228,6 +228,239 @@ async fn share_action(
 }
 
 #[tokio::test]
+async fn a_note_kept_on_this_device_is_never_shared() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]}]});
+    let scope = seed_summary(&runtime, document).await;
+    let session = scope.session_id.clone().unwrap();
+    runtime
+        .service(move |services| async move {
+            let device = anlg_db_app::ensure_device_home(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                .bind(device)
+                .bind(session.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+struct KeepOnThisDevice {
+    database: std::path::PathBuf,
+    session: String,
+    device: String,
+    moves: Arc<std::sync::Mutex<Vec<String>>>,
+    response: ResponseTemplate,
+}
+
+impl wiremock::Respond for KeepOnThisDevice {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let (database, session, device) = (
+            self.database.clone(),
+            self.session.clone(),
+            self.device.clone(),
+        );
+        let moved = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let pool = sqlx::SqlitePool::connect_with(
+                        sqlx::sqlite::SqliteConnectOptions::new().filename(&database),
+                    )
+                    .await
+                    .unwrap();
+                    let moved =
+                        anlg_db_app::begin_session_home_move(&pool, &session, &device, false).await;
+                    pool.close().await;
+                    format!("{moved:?}")
+                })
+        })
+        .join()
+        .unwrap();
+        self.moves.lock().unwrap().push(moved);
+        self.response.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_first_share_and_keeping_the_note_on_this_device_never_both_go_through() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("cloud.sqlite");
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: database.clone(),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]}]});
+    let scope = seed_summary(&runtime, document).await;
+    let session = scope.session_id.clone().unwrap();
+    let sql = |statement: &'static str| {
+        let session = session.clone();
+        runtime
+            .service(move |services| async move {
+                sqlx::query(statement)
+                    .bind(ACCOUNT)
+                    .bind(session.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    let device = runtime
+        .service(|services| async move {
+            sqlx::query("UPDATE app_settings SET value_json = json_set(value_json, '$.workspace_id', ?) WHERE id = 'cloudsync_workspace_binding'")
+                .bind(ACCOUNT)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(anlg_db_app::ensure_device_home(services.db.pool()).await.unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let journal = |runtime: &RuntimeHandle| {
+        let session = session.clone();
+        runtime
+            .service(move |services| async move {
+                let journal: Option<String> =
+                    sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                        .bind(format!("gpui.share.{ACCOUNT}.{}", session.0.as_ref()))
+                        .fetch_optional(services.db.pool())
+                        .await
+                        .unwrap();
+                Ok(journal)
+            })
+            .unwrap()
+            .receive()
+    };
+    let moves = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep_on_this_device = |response: ResponseTemplate| KeepOnThisDevice {
+        database: database.clone(),
+        session: session.0.to_string(),
+        device: device.clone(),
+        moves: moves.clone(),
+        response,
+    };
+
+    sql(
+        "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
+         SELECT 'pending', ?2, ?1, json_extract(value_json, '$'), 'attachments'
+         FROM app_settings WHERE id = 'device_home_workspace_id'",
+    )
+    .await
+    .unwrap();
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    sql("DELETE FROM note_home_moves WHERE from_workspace_id = ?1 AND session_id = ?2")
+        .await
+        .unwrap();
+
+    let create = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_share"))
+        .respond_with(keep_on_this_device(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id": SHARE}])),
+        ))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    drop(create);
+    assert_eq!(*moves.lock().unwrap(), ["Ok(Moved)"]);
+    assert_eq!(journal(&runtime).await.unwrap(), None);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::PUT)
+    );
+
+    sql("UPDATE sessions SET workspace_id = ?1 WHERE id = ?2")
+        .await
+        .unwrap();
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(keep_on_this_device(ResponseTemplate::new(503)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(moves.lock().unwrap()[1], "Err(Shared)");
+    assert!(journal(&runtime).await.unwrap().is_some());
+
+    drop(cloud);
+    runtime.shutdown().await.unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile { database }).unwrap();
+    ready.receive().await.unwrap();
+    let id = session.0.to_string();
+    let after_restart = runtime
+        .service(move |services| async move {
+            let moved =
+                anlg_db_app::begin_session_home_move(services.db.pool(), &id, &device, true).await;
+            let home: String = sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = ?")
+                .bind(&id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            Ok((format!("{moved:?}"), home))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(after_restart, ("Err(Shared)".into(), ACCOUNT.into()));
+    assert!(journal(&runtime).await.unwrap().is_some());
+}
+
+#[tokio::test]
 async fn workspace_members_can_share_their_own_notes_but_not_someone_elses() {
     const TEAM: &str = "5b0f2a3c-9d7e-4a51-8f6b-2c1d0e9a8b7c";
     let server = MockServer::start().await;
@@ -3870,6 +4103,7 @@ async fn cloud_api_uploads_an_edit_saved_while_the_previous_upload_was_in_flight
             id: id.clone(),
             deleted_at: None,
             revision: revision.into(),
+            kept_here: false,
         }]
     };
     let uploaded_titles = async || {
@@ -3973,11 +4207,256 @@ async fn an_imported_delete_for_a_note_restored_by_undo_uploads_it_instead() {
             id: id.clone(),
             deleted_at: None,
             revision: "1".into(),
+            kept_here: false,
         }],
     );
     assert!(changes.upserts.is_empty() && changes.deletes.is_empty());
     api.sync(ACCOUNT.into(), true).await.unwrap();
     api.sync(ACCOUNT.into(), false).await.unwrap();
+    server.verify().await;
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cloud_api_never_uploads_or_deletes_a_note_kept_on_this_device() {
+    use super::cloud_api::{CloudApi, REVISIONS_SQL, Revision};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud-api.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let mut ids = Vec::new();
+    for title in ["Personal", "Kept", "Moving"] {
+        let note = runtime
+            .create_note(title.into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        ids.push(note.summary.id.0.to_string());
+    }
+    let [personal, kept, moving] = <[String; 3]>::try_from(ids).unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let api = CloudApi::new(cloud, directory.path().join("cloud-api.json"));
+    Mock::given(method("GET"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": true })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "enabled": true, "updated_at": null })),
+        )
+        .mount(&server)
+        .await;
+    for (id, uploads) in [(&personal, 1), (&kept, 1), (&moving, 0)] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/v1/sync-snapshots/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(uploads)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let revision = |revision: &str, kept_here| Revision {
+        id: kept.clone(),
+        deleted_at: None,
+        revision: revision.into(),
+        kept_here,
+    };
+
+    api.observe(ACCOUNT, &[revision("1", false)]);
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    api.observe(ACCOUNT, &[revision("2", false)]);
+    let (kept_id, moving_id) = (kept.clone(), moving.clone());
+    let flags = runtime
+        .service(move |services| async move {
+            let pool = services.db.pool();
+            let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
+            sqlx::query(
+                "UPDATE sessions SET workspace_id = ? WHERE id = ?;
+                 INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
+                 SELECT 'move', id, workspace_id, ?, 'attachments' FROM sessions WHERE id = ?",
+            )
+            .bind(&device)
+            .bind(kept_id)
+            .bind(&device)
+            .bind(moving_id)
+            .execute(pool)
+            .await
+            .unwrap();
+            let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT id, keptHere FROM ({})",
+                REVISIONS_SQL.as_str()
+            )))
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            Ok(rows)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let flag = |id: &str| flags.iter().find(|(row, _)| row == id).unwrap().1;
+    assert_eq!((flag(&personal), flag(&kept), flag(&moving)), (0, 1, 1));
+
+    let changes = api.observe(ACCOUNT, &[revision("3", true)]);
+    assert!(changes.upserts.is_empty() && changes.deletes.is_empty());
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    let enabled = api.set_enabled(true).await.unwrap();
+    assert_eq!((enabled.uploaded, enabled.backfill_failed), (1, false));
+    server.verify().await;
+    runtime.shutdown().await.unwrap();
+}
+
+struct KeepOnThisDeviceThenThrottle {
+    database: std::path::PathBuf,
+    id: String,
+    device: String,
+}
+
+impl wiremock::Respond for KeepOnThisDeviceThenThrottle {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let (database, id, device) = (self.database.clone(), self.id.clone(), self.device.clone());
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let pool = sqlx::SqlitePool::connect_with(
+                        sqlx::sqlite::SqliteConnectOptions::new().filename(&database),
+                    )
+                    .await
+                    .unwrap();
+                    sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                        .bind(device)
+                        .bind(id)
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                    pool.close().await;
+                })
+        })
+        .join()
+        .unwrap();
+        ResponseTemplate::new(429)
+    }
+}
+
+#[tokio::test]
+async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_check() {
+    use super::cloud_api::{CloudApi, Revision};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud-api.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let mut ids = Vec::new();
+    for title in ["Edited", "Backfilled", "Retried"] {
+        let note = runtime
+            .create_note(title.into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        ids.push(note.summary.id.0.to_string());
+    }
+    let [edited, backfilled, retried] = <[String; 3]>::try_from(ids).unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let api = CloudApi::new(cloud, directory.path().join("cloud-api.json"));
+    Mock::given(method("GET"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": true })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "enabled": true, "updated_at": null })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex("^/v1/sync-snapshots/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let device = runtime
+        .service(|services| async move {
+            Ok(anlg_db_app::ensure_device_home(services.db.pool())
+                .await
+                .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let keep_on_this_device = |id: &String| {
+        let (id, device) = (id.clone(), device.clone());
+        *api.before_snapshot.lock().unwrap() = Some(Box::new(move |pool: sqlx::SqlitePool| {
+            Box::pin(async move {
+                sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                    .bind(device)
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            })
+        }));
+    };
+
+    api.observe(
+        ACCOUNT,
+        &[Revision {
+            id: edited.clone(),
+            deleted_at: None,
+            revision: "1".into(),
+            kept_here: false,
+        }],
+    );
+    keep_on_this_device(&edited);
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    assert!(api.before_snapshot.lock().unwrap().is_none());
+
+    Mock::given(method("PUT"))
+        .and(path(format!("/v1/sync-snapshots/{retried}")))
+        .respond_with(KeepOnThisDeviceThenThrottle {
+            database: directory.path().join("cloud-api.sqlite"),
+            id: retried.clone(),
+            device: device.clone(),
+        })
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.observe(
+        ACCOUNT,
+        &[Revision {
+            id: retried.clone(),
+            deleted_at: None,
+            revision: "1".into(),
+            kept_here: false,
+        }],
+    );
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+
+    keep_on_this_device(&backfilled);
+    api.set_enabled(true).await.unwrap();
+    assert!(api.before_snapshot.lock().unwrap().is_none());
     server.verify().await;
     runtime.shutdown().await.unwrap();
 }

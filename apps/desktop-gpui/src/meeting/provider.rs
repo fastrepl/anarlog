@@ -23,6 +23,7 @@ use super::{
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+const PLAN_ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRIES: u32 = 4;
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -184,7 +185,13 @@ impl ProviderAdapter for HttpProvider {
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>> {
         let protocol = self.protocol;
         let subscription = super::subscription::parse(&self.connection.api_key);
-        let base = if self.connection.provider == "chatgpt" && subscription.is_some() {
+        let plan = self.connection.provider == "chatgpt"
+            && subscription
+                .as_ref()
+                .is_some_and(super::subscription::chatgpt_plan::is_plan_credential);
+        let base = if plan {
+            super::subscription::chatgpt_plan::inference_base(&self.connection.base_url)
+        } else if self.connection.provider == "chatgpt" && subscription.is_some() {
             super::subscription::chatgpt_codex_url(
                 self.connection.base_url.trim().trim_end_matches('/'),
             )
@@ -228,7 +235,7 @@ impl ProviderAdapter for HttpProvider {
                 format!("{base}/responses"),
                 json!({
                     "model": model, "stream": true, "store": false,
-                    "instructions": systems, "input": responses_messages(&request.messages),
+                    "instructions": systems, "input": responses_messages(&request.messages, plan.then_some(PLAN_TOOL_NAMESPACE)),
                 }),
             ),
             Protocol::Anthropic => (
@@ -249,7 +256,14 @@ impl ProviderAdapter for HttpProvider {
         if request.tools_allowed {
             body["tools"] = match protocol {
                 Protocol::OpenAi => json!(tools.iter().map(|tool| json!({"type": "function", "function": tool})).collect::<Vec<_>>()),
-                Protocol::Responses => json!(tools.iter().map(|tool| json!({"type":"function", "name":tool["name"], "description":tool["description"], "parameters":tool["parameters"], "strict":false})).collect::<Vec<_>>()),
+                Protocol::Responses => {
+                    let functions = tools.iter().map(|tool| json!({"type":"function", "name":tool["name"], "description":tool["description"], "parameters":tool["parameters"], "strict":false})).collect::<Vec<_>>();
+                    if plan {
+                        json!([{"type": "namespace", "name": PLAN_TOOL_NAMESPACE, "description": "Read and update the user's local Anarlog meetings and notes.", "tools": functions}])
+                    } else {
+                        json!(functions)
+                    }
+                }
                 Protocol::Anthropic => json!(tools.iter().map(|tool| json!({"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]})).collect::<Vec<_>>()),
                 Protocol::Google => json!([{"functionDeclarations": tools.iter().map(google_schema).collect::<Vec<_>>()}]),
             };
@@ -296,6 +310,7 @@ impl ProviderAdapter for HttpProvider {
             }
         }
         if self.connection.provider == "chatgpt"
+            && !plan
             && let Some(subscription) = subscription.as_ref()
         {
             builder = builder
@@ -369,6 +384,7 @@ impl ProviderAdapter for HttpProvider {
                         result.map_err(|_| failure("Provider connection timed out."))?,
                 };
                 let delay = match &result {
+                    Ok(response) if plan && response.status().as_u16() == 429 => None,
                     Ok(response) => retry_delay(response.status(), response.headers(), retries),
                     Err(error) if retryable_send_error(error) => Some(backoff(retries)),
                     Err(_) => None,
@@ -386,6 +402,17 @@ impl ProviderAdapter for HttpProvider {
             };
             if !response.status().is_success() {
                 let code = response.status().as_u16();
+                if plan {
+                    let body = tokio::select! {
+                        _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                        body = tokio::time::timeout(PLAN_ERROR_BODY_TIMEOUT, response.json::<Value>()) => {
+                            body.ok().and_then(std::result::Result::ok).unwrap_or_default()
+                        }
+                    };
+                    return Err(super::subscription::chatgpt_plan::request_error(
+                        code, &body,
+                    ));
+                }
                 if matches!(code, 401 | 403)
                     && let Some(provider) = subscription_provider.as_deref()
                 {
@@ -733,14 +760,20 @@ fn openai_messages(messages: &[Message]) -> Vec<Value> {
     result
 }
 
-fn responses_messages(messages: &[Message]) -> Vec<Value> {
+const PLAN_TOOL_NAMESPACE: &str = "anarlog";
+
+fn responses_messages(messages: &[Message], namespace: Option<&str>) -> Vec<Value> {
     let mut result = Vec::new();
     for message in messages.iter().filter(|m| m.role != Role::System) {
         for part in &message.parts {
             match part {
                 Part::Text { text } => result.push(json!({"role":message.role,"content":[{"type":if message.role == Role::Assistant { "output_text" } else { "input_text" },"text":text}]})),
                 Part::Tool { call_id, name, input, output, .. } => {
-                    result.push(json!({"type":"function_call","call_id":call_id,"name":name,"arguments":input.to_string()}));
+                    let mut call = json!({"type":"function_call","call_id":call_id,"name":name,"arguments":input.to_string()});
+                    if let Some(namespace) = namespace {
+                        call["namespace"] = json!(namespace);
+                    }
+                    result.push(call);
                     result.push(json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()}));
                 }
                 Part::Reasoning { .. } => {}
@@ -1309,6 +1342,136 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_requests_use_the_public_responses_api_without_codex_headers() {
+        use wiremock::matchers::{body_partial_json, header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let plan = super::super::subscription::serialize(&super::super::subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "plan-refresh".into(),
+            access: "plan-access".into(),
+            expires: u64::MAX,
+            account_id: Some("user-sub".into()),
+            reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
+        })
+        .unwrap();
+        let provider = |server: &MockServer| {
+            HttpProvider::new(Connection {
+                provider: "chatgpt".into(),
+                model: "gpt-test".into(),
+                base_url: format!("{}/v1", server.uri()),
+                api_key: plan.clone(),
+                self_human_id: None,
+            })
+            .unwrap()
+        };
+        let request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![
+                Message {
+                    id: "m0".into(),
+                    role: Role::System,
+                    parts: vec![Part::Text {
+                        text: "Be brief.".into(),
+                    }],
+                },
+                Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                },
+            ],
+            tools_allowed: true,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .and(header("authorization", "Bearer plan-access"))
+            .and(body_partial_json(json!({
+                "model": "gpt-test", "store": false, "stream": true, "instructions": "Be brief.",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n",
+                        "data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut stream = provider(&server).stream(request()).await.unwrap();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
+        let sent = &server.received_requests().await.unwrap()[0];
+        for name in [
+            "originator",
+            "chatgpt-account-id",
+            "openai-beta",
+            "session_id",
+        ] {
+            assert!(!sent.headers.contains_key(name), "{name}");
+        }
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&body["tools"][0]["type"], &body["tools"][0]["name"]),
+            (&json!("namespace"), &json!("anarlog"))
+        );
+        assert!(
+            body["tools"][0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool["type"] == "function")
+        );
+        let echoed = responses_messages(
+            &[Message {
+                id: "m2".into(),
+                role: Role::Assistant,
+                parts: vec![Part::Tool {
+                    call_id: "call_1".into(),
+                    name: "list_meetings".into(),
+                    state: "output-available".into(),
+                    input: json!({}),
+                    output: json!({"meetings": []}),
+                    error: None,
+                }],
+            }],
+            Some("anarlog"),
+        );
+        assert_eq!(echoed[0]["namespace"], "anarlog");
+        assert_eq!(echoed[1]["type"], "function_call_output");
+
+        let limited = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(ResponseTemplate::new(429).set_body_json(json!({
+                "error": {"code": "subscription_sharing_usage_limit_exceeded"}
+            })))
+            .mount(&limited)
+            .await;
+        let error = provider(&limited)
+            .stream(request())
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("chatgpt.com/settings/usage"), "{error}");
+        assert_eq!(limited.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

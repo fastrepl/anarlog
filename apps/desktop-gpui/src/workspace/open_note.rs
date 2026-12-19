@@ -3,6 +3,7 @@ pub(super) mod brief;
 mod event_contacts;
 mod export_modal;
 mod header;
+mod home;
 mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
@@ -231,6 +232,7 @@ pub struct NoteView {
     edited_notes: HashSet<SessionId>,
     folder_picker: Entity<FolderPicker>,
     folder_open: bool,
+    home: home::HomeState,
     clock: Clock,
     floating_bar_enabled: bool,
     always_on_top: Option<bool>,
@@ -296,6 +298,7 @@ struct Details {
     participants: usize,
     is_welcome: Option<bool>,
     lock_row: Option<(&'static str, &'static str, bool)>,
+    home: home::Home,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -483,6 +486,7 @@ fn summary_document_has_body(mut document: Value, title: &str) -> bool {
 enum MenuAction {
     MeetingInfo,
     MoveTo,
+    Home,
     VersionHistory,
     Listen { start: bool },
     Retranscribe,
@@ -865,6 +869,7 @@ impl NoteView {
             edited_notes: HashSet::new(),
             folder_picker,
             folder_open: false,
+            home: Default::default(),
             clock: Clock::default(),
             floating_bar_enabled: true,
             always_on_top: None,
@@ -1488,6 +1493,7 @@ impl NoteView {
         self.deferred_share_reconciliation = None;
         self.comments_open = false;
         self.comments_popover = None;
+        self.home = Default::default();
     }
 
     fn restore_title(&mut self, cx: &mut Context<Self>) {
@@ -1727,8 +1733,9 @@ impl NoteView {
                 FROM (SELECT * FROM session_documents WHERE session_id = s.id
                   AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
                   ORDER BY sort_order, id) d
-               ) AS summaries
-             FROM ({}) s", meeting_info::INFO_QUERY),
+               ) AS summaries,
+               {home}
+             FROM ({info}) s", home = home::HOME_SQL, info = meeting_info::INFO_QUERY),
             vec![json!(id)],
         );
         self.details_task = Some(cx.spawn(async move |this, cx| {
@@ -1835,6 +1842,7 @@ impl NoteView {
             participants: event["participants"].as_array().map_or(0, Vec::len),
             is_welcome: Some(event["tracking_id"].as_str() == Some("anarlog-onboarding-demo-v1")),
             lock_row: self.details.lock_row,
+            home: home::Home::parse(row["home"].as_str()),
             event_ended: row["event_json"]
                 .as_str()
                 .and_then(|event| serde_json::from_str::<Value>(event).ok())
@@ -2209,22 +2217,26 @@ impl NoteView {
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
             vec![
-                MenuItem::new(
+                Some(MenuItem::new(
                     MeetingInfo,
                     "editor/Calendar04Icon.svg",
                     crate::i18n::t("Meeting info", cx),
-                ),
-                MenuItem::new(
+                )),
+                Some(MenuItem::new(
                     MoveTo,
                     "workspace/Folder01Icon.svg",
                     crate::i18n::t("Move to", cx),
-                ),
-                MenuItem::new(
+                )),
+                self.home_menu_item(cx),
+                Some(MenuItem::new(
                     VersionHistory,
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
-                ),
-            ],
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             std::iter::once(
                 MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
@@ -2856,6 +2868,7 @@ impl NoteView {
                 }
             }
             MenuAction::Lock => super::note_lock::toggle_from_menu(id, cx),
+            MenuAction::Home => self.choose_home(cx),
             MenuAction::MeetingInfo | MenuAction::MoveTo | MenuAction::AlwaysOnTop => {}
         }
     }
@@ -4401,6 +4414,7 @@ impl Render for NoteView {
                 |view, modal| view.child(modal),
             )
             .children(self.history_dialog(colors, window, cx))
+            .children(self.home_dialog(colors, window, cx))
     }
 }
 
