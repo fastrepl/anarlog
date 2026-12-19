@@ -491,17 +491,18 @@ impl TemplatesView {
         cx.spawn(async move |this, cx| {
             let result = receive(reply).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(form) = this
-                    .form
-                    .as_mut()
-                    .filter(|form| form.id == id && form.latest_save <= save)
-                else {
-                    return;
-                };
-                form.saving = Changes::default();
+                match this.form.as_mut().filter(|form| form.id == id) {
+                    Some(form) if form.latest_save > save => return,
+                    Some(form) => {
+                        form.saving = Changes::default();
+                        if result.is_err() {
+                            let newer = std::mem::replace(&mut form.pending, changes);
+                            form.pending.merge(newer);
+                        }
+                    }
+                    None => _ = crate::log_err!(result.as_ref()),
+                }
                 if let Err(error) = &result {
-                    let newer = std::mem::replace(&mut form.pending, changes);
-                    form.pending.merge(newer);
                     this.message = format!("Could not save the template: {error}");
                     cx.notify();
                 }
@@ -2080,6 +2081,52 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[gpui::test]
+    fn a_failed_save_after_switching_templates_is_reported(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let create = || block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let (first, second) = (create(), create());
+        let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply(library, cx);
+            view.select(Selection::Mine(first.clone()), cx);
+            view.edit(
+                Changes {
+                    title: Some("Weekly review".into()),
+                    ..Changes::default()
+                },
+                cx,
+            );
+        });
+        sql("DELETE FROM templates WHERE id=?", vec![json!(first)]);
+        view.update(cx, |view, cx| view.select(Selection::Mine(second), cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        assert!(
+            view.read_with(cx, |view, _| view.message.clone())
+                .starts_with("Could not save the template")
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
 
     #[gpui::test]
     fn template_edits_are_flushed_on_demand_and_kept_until_they_persist(
