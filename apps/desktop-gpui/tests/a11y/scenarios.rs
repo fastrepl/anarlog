@@ -133,7 +133,11 @@ fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home(
     let tree = app.tree();
     assert!(tree.root().items(Role::Dialog).is_empty());
     assert_eq!(
-        tree.find(Role::List, "Folders").items(Role::Button).len(),
+        tree.find(Role::List, "Folders")
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
         1
     );
 }
@@ -180,7 +184,14 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     app.click(outside);
     let tree = app.tree();
     let folders = tree.find(Role::List, "Folders");
-    assert_eq!(folders.items(Role::Button).len(), 2);
+    assert_eq!(
+        folders
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
+        2
+    );
     assert!(folders.items(Role::TextInput).is_empty());
 }
 
@@ -209,9 +220,13 @@ fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
     let tree = app.tree();
     let folder = tree
         .find(Role::List, "Folders")
-        .find(Role::Button, "Northwind");
+        .find(Role::Button, "Clients");
     app.click(center(folder.raw().bounds().unwrap()));
-    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.find(Role::Button, "Clients").expanded(), Some(true));
+    folders.find(Role::Button, "Northwind");
     assert!(
         app.tree()
             .find(Role::List, "Folders")
@@ -1139,24 +1154,33 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let clients = folders.find(Role::Button, "Clients");
     assert_eq!(
         (clients.raw().level(), clients.expanded()),
-        (Some(1), Some(true))
+        (Some(1), Some(false))
+    );
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    navigation.find(Role::Button, "Research");
+
+    app.press(clients.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Clients").expanded(),
+        Some(true)
     );
     let northwind = navigation.find(Role::Button, "Northwind");
     assert_eq!(northwind.raw().level(), Some(2));
-    navigation.find(Role::Button, "Research");
-
-    app.press(navigation.find(Role::Button, "Collapse").id);
+    assert_eq!(current_route(&app), Route::Home);
+    app.press(navigation.find(Role::Button, "Clients").id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
     assert!(navigation.try_find(Role::Button, "Northwind").is_none());
-    let expand = navigation.find(Role::Button, "Expand");
-    assert_eq!(expand.expanded(), Some(false));
-    app.press(expand.id);
+    app.press(navigation.find(Role::Button, "Clients").id);
     let tree = app.tree();
-    let navigation = tree.find(Role::Navigation, "Workspace");
-    let northwind = navigation.find(Role::Button, "Northwind");
+    let northwind = tree
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind");
 
-    app.press(northwind.id);
+    app.press(northwind.find(Role::Button, "Folder actions").id);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
     assert_eq!(
@@ -1215,16 +1239,25 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
 
-    let northwind = |app: &Harness| {
+    let folder = |app: &Harness, name: &str| {
         app.tree()
             .find(Role::Navigation, "Workspace")
-            .find(Role::Button, "Northwind")
+            .find(Role::Button, name)
             .id
     };
-    app.press(northwind(&app));
-    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
-    app.press(northwind(&app));
+    app.press(folder(&app, "Clients"));
     assert_eq!(current_route(&app), Route::Home);
+    let actions = app
+        .tree()
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind")
+        .find(Role::Button, "Folder actions")
+        .id;
+    app.press(actions);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.press(folder(&app, "Northwind"));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
 
     app.open(Route::Session(SessionId("s-sync".into())));
     app.app.update(|cx| {
