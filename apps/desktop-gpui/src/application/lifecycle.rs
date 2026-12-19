@@ -456,6 +456,9 @@ impl ApplicationView {
         cx.defer(|cx| {
             for window in cx.windows() {
                 let _ = window.update(cx, |_, window, cx| {
+                    if window.is_fullscreen() {
+                        return Ok(());
+                    }
                     crate::platform::windows::hide_main(window, cx)
                 });
             }
@@ -6285,6 +6288,53 @@ mod tests {
                 "a stopped quit must show its windows again"
             );
         });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stopped_quit_leaves_a_full_screen_window_full_screen(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                window.toggle_fullscreen()
+            })
+        });
+        cx.run_until_parked();
+        let note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        cx.update(|cx| {
+            note.update(cx, |note, cx| {
+                note.edit_title_draft("Unsaved title".into(), cx)
+            });
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| cx.read(|cx| !fixture.app_entity.read(cx).closing));
+        assert!(!cx.read(|cx| fixture.app_entity.read(cx).drained));
+        let full_screen = cx
+            .update(|cx| {
+                cx.update_window(fixture.main_window, |_, window, _| window.is_fullscreen())
+            })
+            .unwrap();
+        assert!(
+            full_screen,
+            "a stopped quit must not take the main window out of full screen"
+        );
         let _ = cx.update(|cx| {
             let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
