@@ -165,7 +165,7 @@ impl NoteHomesView {
         });
         let reply = self.runtime.submit(move |services| async move {
             let mut conn = services.db.pool().acquire().await.map_err(failure)?;
-            match menu {
+            let saved = match menu {
                 Menu::Default => anlg_db_app::set_note_home_default(
                     &mut conn,
                     workspace.as_deref().unwrap_or_default(),
@@ -180,7 +180,11 @@ impl NoteHomesView {
                 )
                 .await
                 .map_err(failure),
+            };
+            if let Err(error) = &saved {
+                tracing::error!(%error, "note home setting failed to save");
             }
+            saved
         });
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
@@ -190,8 +194,7 @@ impl NoteHomesView {
                         this.error = None;
                         this.load(cx);
                     }
-                    Err(error) => {
-                        tracing::error!(%error, "note home setting failed to save");
+                    Err(_) => {
                         this.error = Some(i18n::t_shared("Couldn't save this setting.", cx));
                     }
                 }
@@ -303,7 +306,7 @@ impl Render for NoteHomesView {
             .child(controls::section_title(i18n::t("Where notes are kept", cx)))
             .child(controls::description(
                 i18n::tf(
-                    "Personal notes sync to your devices, end-to-end encrypted. {device} notes never leave this device. Changing these doesn't move existing notes.",
+                    "Personal notes sync to your devices, end-to-end encrypted. {device} notes aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes.",
                     &[("device", device)],
                     cx,
                 ),
