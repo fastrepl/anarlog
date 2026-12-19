@@ -4598,8 +4598,13 @@ impl ProviderView {
         if self.card_managed(provider) {
             return;
         }
-        let base = self.stored_base(provider);
         let inline = !(self.kind == ProviderKind::Llm && provider == litellm::PROVIDER);
+        if !inline && self.has_unsaved_card_edits(cx) {
+            self.status = "Save or undo the gateway changes before removing the key.".into();
+            cx.notify();
+            return;
+        }
+        let base = self.stored_base(provider);
         self.store_provider(provider, base, String::new(), true, inline, cx);
     }
 
@@ -4707,6 +4712,7 @@ impl ProviderView {
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_address(id, cx)))
         });
         let voice_gateway = self.kind == ProviderKind::Stt && id == litellm::PROVIDER;
+        let card_edited = self.has_unsaved_card_edits(cx);
         let gateway_key = self.kind == ProviderKind::Llm
             && id == litellm::PROVIDER
             && !managed
@@ -4887,7 +4893,7 @@ impl ProviderView {
                                             colors,
                                         )
                                         .label(crate::i18n::t("Remove key", cx))
-                                        .disabled(saving)
+                                        .disabled(saving || card_edited)
                                         .debug_selector(|| "provider-remove-litellm".into())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.remove_key(id, cx)
@@ -9655,16 +9661,19 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
         cx.simulate_resize(gpui::size(px(900.), px(4000.)));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
-        click(cx, "provider-action-litellm");
-        draw_until(cx, "provider-remove-litellm");
         let settled = |cx: &mut gpui::VisualTestContext| {
-            crate::test_support::wait_until(cx.executor(), "the key removal settled", || {
+            crate::test_support::wait_until(cx.executor(), "the provider view settled", || {
                 view.read_with(cx, |view, _| {
-                    view.operation.is_none() && view.pending_reload.is_none()
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
                 })
             });
             redraw(cx);
         };
+        settled(cx);
+        click(cx, "provider-action-litellm");
+        draw_until(cx, "provider-remove-litellm");
         let status =
             |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.status.clone());
 
@@ -9681,6 +9690,23 @@ mod tests {
             litellm::key_for(&stored_key(&fixture, litellm::PROVIDER).unwrap(), first),
             Ok(Some("sk-first-fixture".into()))
         );
+
+        view.update(cx, |view, cx| {
+            view.base.update(cx, |input, cx| {
+                input.set_text("https://draft.example.org/v1".into(), cx)
+            });
+            view.remove_key(litellm::PROVIDER, cx);
+        });
+        assert!(
+            status(cx).contains("before removing the key"),
+            "{}",
+            status(cx)
+        );
+        assert!(stored_key(&fixture, litellm::PROVIDER).is_some());
+        view.update(cx, |view, cx| {
+            view.base
+                .update(cx, |input, cx| input.set_text(second.into(), cx));
+        });
 
         click(cx, "provider-remove-litellm");
         settled(cx);
