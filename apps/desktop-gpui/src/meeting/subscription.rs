@@ -91,23 +91,14 @@ pub enum Status {
 
 impl Credential {
     pub fn status(&self, now: u64) -> Status {
-        if let Some(reason) = &self.reauth_required {
-            return Status::Reauth(reason.clone());
-        }
-        if !self.access.is_empty() && self.expires > now.saturating_add(REFRESH_SKEW_MS) {
-            Status::Fresh
-        } else {
-            Status::NeedsRefresh
-        }
-    }
-
-    fn into_reauth(self, reason: String) -> Self {
-        Self {
-            access: String::new(),
-            expires: 0,
-            reauth_required: Some(reason),
-            client_id: None,
-            ..self
+        match &self.reauth_required {
+            Some(reason) => Status::Reauth(reason.clone()),
+            None if self.access.is_empty()
+                || self.expires <= now.saturating_add(REFRESH_SKEW_MS) =>
+            {
+                Status::NeedsRefresh
+            }
+            None => Status::Fresh,
         }
     }
 }
@@ -926,36 +917,23 @@ async fn verify_refresh_commit(
     {
         return Ok(RefreshCommit::Proceed);
     }
-    let now = now_ms();
-    let changed = || {
-        Err(failure(format!(
-            "{} subscription changed while refreshing. Try again.",
-            provider_display_name(provider)
-        )))
+    let name = provider_display_name(provider);
+    let status = match &current_stored {
+        Some(StoredCredential::LegacyRow(_)) if current_epoch != start_epoch => None,
+        stored => stored
+            .as_ref()
+            .map(|stored| stored.credential().status(now_ms())),
     };
-    match current_stored {
-        Some(StoredCredential::Keyring(latest)) => match latest.status(now) {
-            Status::Fresh => Ok(RefreshCommit::Superseded(serialize(&latest))),
-            Status::Reauth(reason) => Ok(RefreshCommit::Superseded(Err(failure(
-                reauth_error_message(provider, Some(&reason)),
-            )))),
-            Status::NeedsRefresh => Ok(RefreshCommit::Superseded(changed())),
-        },
-        Some(StoredCredential::LegacyRow(latest)) if current_epoch == start_epoch => {
-            match latest.status(now) {
-                Status::Fresh => Ok(RefreshCommit::Superseded(serialize(&latest))),
-                Status::NeedsRefresh | Status::Reauth(_) => {
-                    Ok(RefreshCommit::Superseded(changed()))
-                }
-            }
+    Ok(RefreshCommit::Superseded(match (status, current_stored) {
+        (Some(Status::Fresh), Some(latest)) => serialize(latest.credential()),
+        (Some(Status::Reauth(reason)), Some(StoredCredential::Keyring(_))) => {
+            Err(failure(reauth_error_message(provider, Some(&reason))))
         }
-        Some(StoredCredential::LegacyRow(_)) | None => {
-            Ok(RefreshCommit::Superseded(Err(failure(format!(
-                "{} subscription was disconnected.",
-                provider_display_name(provider)
-            )))))
-        }
-    }
+        (Some(_), _) => Err(failure(format!(
+            "{name} subscription changed while refreshing. Try again."
+        ))),
+        (None, _) => Err(failure(format!("{name} subscription was disconnected."))),
+    }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1546,7 +1524,7 @@ async fn refresh_stored_credential(
     let coord = services.subscription_coordinator.provider(provider);
     let _refresh_lock = coord.refresh.lock().await;
 
-    let (start_epoch, credential, started_from) = {
+    let (start_epoch, mut credential, started_from) = {
         let _mutation_lock = coord.mutation.lock().await;
         let epoch = coord.epoch.load(Ordering::SeqCst);
         let now = now_ms();
@@ -1632,7 +1610,7 @@ async fn refresh_stored_credential(
             .await?
             {
                 RefreshCommit::Proceed => {
-                    mark_reauth_required(services, provider, credential, reason.clone()).await;
+                    mark_reauth_required(services, provider, &mut credential, reason.clone()).await;
                     return Err(failure(reauth_error_message(provider, Some(&reason))));
                 }
                 RefreshCommit::Superseded(result) => return result,
@@ -1694,10 +1672,13 @@ async fn refresh_stored_credential(
 async fn mark_reauth_required(
     services: &ProviderServices,
     provider: &str,
-    credential: Credential,
+    credential: &mut Credential,
     reason: String,
 ) {
-    if let Ok(encoded) = serialize(&credential.into_reauth(reason))
+    credential.access.clear();
+    credential.expires = 0;
+    credential.reauth_required = Some(reason);
+    if let Ok(encoded) = serialize(credential)
         && let Err(error) =
             (services.secret_write)(ProviderKind::Llm, provider.into(), encoded).await
     {
@@ -2033,10 +2014,6 @@ mod tests {
         ] {
             assert_eq!(case.status(now), expected, "{case:?}");
         }
-        let marked = credential("a", skew_edge + 1, None).into_reauth("invalid_grant".into());
-        assert_eq!(marked.status(now), Status::Reauth("invalid_grant".into()));
-        assert!(marked.access.is_empty() && marked.expires == 0);
-        assert_eq!(marked.refresh, "refresh");
     }
 
     #[test]
