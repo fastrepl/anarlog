@@ -62,11 +62,13 @@ export type SessionAudioRow = {
   available_locally: number;
   local_relative_path: string;
   cloud_object_key: string;
+  cloud_sync_enabled: number;
   upload_phase: string | null;
   upload_error: string;
 };
 
 export type SessionAudioDeliveryState =
+  | "local"
   | "queued"
   | "uploading"
   | "synced"
@@ -99,13 +101,15 @@ export function mapSessionAudioRows(
   const cloudObjectKey = row.cloud_object_key || null;
   const deliveryState: SessionAudioDeliveryState = cloudObjectKey
     ? "synced"
-    : row.upload_phase === "failed"
-      ? "failed"
-      : ["preparing", "ready", "transferring", "finalizing"].includes(
-            row.upload_phase ?? "",
-          )
-        ? "uploading"
-        : "queued";
+    : row.cloud_sync_enabled === 0
+      ? "local"
+      : row.upload_phase === "failed"
+        ? "failed"
+        : ["preparing", "ready", "transferring", "finalizing"].includes(
+              row.upload_phase ?? "",
+            )
+          ? "uploading"
+          : "queued";
   return {
     attachmentId: row.id,
     filename: row.filename,

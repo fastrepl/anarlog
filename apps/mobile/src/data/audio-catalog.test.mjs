@@ -81,3 +81,17 @@ test("maps the durable upload job to a per-record delivery state", () => {
     "failed",
   );
 });
+
+test("audio kept out of backups reads as saved on this device, not waiting", () => {
+  assert.equal(
+    mapSessionAudioRows([
+      {
+        ...row,
+        cloud_object_key: "",
+        cloud_sync_enabled: 0,
+        upload_phase: null,
+      },
+    ])?.deliveryState,
+    "local",
+  );
+});
