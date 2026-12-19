@@ -9,7 +9,7 @@ category: "Guides"
 date: "2026-12-04"
 ---
 
-**A BYOK AI notetaker lets you send meeting audio and transcripts only to speech-to-text (STT) and large language model (LLM) providers under your own contract, or nowhere at all with local models.** The notetaker vendor does not pick those subprocessors or their retention terms. [Anarlog](/) is a local-first, MIT-licensed example: **Settings → Transcription** and **Settings → Intelligence** are independent, API keys stay in the operating-system credential store, and canonical notes live in local SQLite.
+**A BYOK AI notetaker lets you send meeting audio and transcripts only to speech-to-text (STT) and large language model (LLM) providers under your own contract, or nowhere at all with local models.** The notetaker vendor does not pick those subprocessors or their retention terms. [Anarlog](/) is a local-first, MIT-licensed example: **Settings → Voice** and **Settings → Intelligence** are independent, API keys stay in the operating-system credential store, and canonical notes live in local SQLite.
 
 This guide covers why that split matters for privacy, how Anarlog compares with tools that keep a vendor-managed AI stack, how to bring OpenAI, Anthropic, Azure OpenAI, Mistral, Deepgram, Ollama, or LM Studio into the workflow, and what BYOK does not solve. Sources were checked December 4, 2026. I co-founded Anarlog, so the product bias is explicit.
 
@@ -55,12 +55,12 @@ Anarlog is not a hosted EU cloud SKU, not a self-hosted Docker sync server, and 
 
 **Put the key in Anarlog's Intelligence settings. Anarlog Free does not add a per-seat AI surcharge for that path; you pay the provider's own API rates.** Hosted Anarlog Cloud summaries are a Pro feature. BYOK summaries are not.
 
-Open **Settings → Intelligence → Configure Providers**, then:
+Open **Settings → Intelligence** and select **Add model**, then:
 
-1. Open **OpenAI** or **Anthropic**.
+1. Choose **OpenAI** or **Anthropic**.
 2. Paste the API key and press Return to save. The Base URL field shows the catalog default (`https://api.openai.com/v1` or `https://api.anthropic.com/v1`).
-3. Under **Model being used**, select that provider and a model the provider lists.
-4. Leave **Settings → Transcription** on a different provider if audio should not follow the LLM key.
+3. Under **Model**, select that provider and a model the provider lists.
+4. Leave **Settings → Voice** on a different provider if audio should not follow the LLM key.
 
 Anarlog sends Intelligence requests directly from the desktop app to the configured base URL. Keys are stored in the OS credential store, not in `app.db`, and they do not [sync](https://docs.anarlog.so/sync#what-cloud-sync-replicates) to other devices. Configure each computer separately.
 
@@ -95,7 +95,7 @@ For summaries that stay on the machine:
 
 1. Install [Ollama](https://ollama.com/download) or [LM Studio](https://lmstudio.ai/download) and download a model while online.
 2. Start the local server. Ollama defaults to `http://127.0.0.1:11434/v1`. LM Studio defaults to port `1234` and needs CORS enabled.
-3. Open **Settings → Intelligence → Configure Providers → Ollama** or **LM Studio**, then select the model under **Model being used**.
+3. Open **Settings → Intelligence**, select **Add model**, and choose **Ollama** or **LM Studio**, then select the model under **Model**.
 4. Unsloth is another local option (local server on port `8888` and an `sk-unsloth-` key). Apple Intelligence is experimental and text-only on eligible Macs running macOS 26 or later.
 
 Then follow the [offline checklist](https://docs.anarlog.so/offline): disconnect, create a **new** recording, and confirm capture, transcript, and summary separately. An Ollama or LM Studio server on another machine is still a network path, even if you own that machine.
@@ -106,11 +106,11 @@ Chat web search is a separate hosted path. [Models and providers](https://docs.a
 
 ## How do you set up BYOK in Anarlog, including Azure OpenAI, Mistral, Deepgram, and managed_settings.json?
 
-**Configure Transcription and Intelligence as two settings, enter keys or local endpoints, then select each under Model being used.** IT can pin a subset of those choices with `managed_settings.json`. The steps below match the shipping desktop catalogs in `apps/desktop-gpui/src/product/provider_catalog.rs` and [Transcription and AI](https://docs.anarlog.so/ai-setup).
+**Configure Transcription and Intelligence as two settings, enter keys or local endpoints, then select each under Model.** IT can pin a subset of those choices with `managed_settings.json`. The steps below match the shipping desktop catalogs in `apps/desktop-gpui/src/product/provider_catalog.rs` and [Transcription and AI](https://docs.anarlog.so/ai-setup).
 
 ### 1. Separate the two settings
 
-Open **Settings → Transcription** and **Settings → Intelligence**. Changing one does not change the other. Mix them on purpose: on-device STT with a hosted LLM, Deepgram STT with a local LLM, or both local.
+Open **Settings → Voice** and **Settings → Intelligence**. Changing one does not change the other. Mix them on purpose: on-device STT with a hosted LLM, Deepgram STT with a local LLM, or both local.
 
 <Image src="anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-transcription-dropdown.png" alt="Anarlog Settings, Transcription, with the model dropdown open" width={900} height={611} />
 
@@ -118,11 +118,11 @@ Open **Settings → Transcription** and **Settings → Intelligence**. Changing 
 
 ### 2. Add a hosted STT key when audio may leave the device
 
-Open **Settings → Transcription → Configure Providers**. Dedicated STT cards include Deepgram, OpenAI, Mistral, Azure AI Speech, Gladia, Speechmatics, and others in the catalog. For Deepgram:
+Open **Settings → Voice** and select **Add model**. Dedicated STT cards include Deepgram, OpenAI, Mistral, Azure AI Speech, Gladia, Speechmatics, and others in the catalog. For Deepgram:
 
-1. Open **Deepgram**, paste the API key, and save.
+1. Choose **Deepgram**, paste the API key, and save.
 2. Optionally replace the Base URL. The catalog default is `https://api.deepgram.com/v1` (no residency guarantee). For EU processing enter `https://api.eu.deepgram.com/v1`. For US processing enter `https://api.us.deepgram.com/v1`. Anarlog appends `/listen` to the value you save, so keep `/v1` and do not paste the host-only URLs from Deepgram's SDK examples. Deepgram's [regional endpoints](https://developers.deepgram.com/reference/regional-endpoints) page names those hosts (without the path) and documents that regional requests fail rather than fall back.
-3. Select the model under **Model being used** (current Deepgram choices include `nova-3-general`, `nova-3-medical`, and Flux models).
+3. Select the model under **Model** (current Deepgram choices include `nova-3-general`, `nova-3-medical`, and Flux models).
 
 Anarlog's Deepgram listen and batch adapters send `mip_opt_out=true`. Deepgram's [Your Data](https://developers.deepgram.com/trust-security/your-data) page says opted-out speech-to-text audio and transcripts are retained only for the duration needed to process the request. Request metadata and usage logs remain retrievable for 90 days and do not contain audio or transcripts. Deepgram's default without opt-out is the Model Improvement Program.
 
@@ -132,7 +132,7 @@ Azure AI Speech is after-recording and needs your Azure Speech endpoint plus key
 
 ### 3. Add a hosted LLM key or a corporate gateway
 
-Open **Settings → Intelligence → Configure Providers**.
+Open **Settings → Intelligence** and select **Add model**.
 
 - **OpenAI / Anthropic / Google Gemini / OpenRouter / Mistral:** paste the API key. For Mistral, change Base URL to `https://api.eu.mistral.ai/v1` when you need [regional EU inference](https://docs.mistral.ai/inference/regional-inference). The catalog default `https://api.mistral.ai/v1` is global and carries no specific inference-location commitment.
 - **Azure OpenAI:** this card requires a Base URL. Enter the Azure resource endpoint and API key, then use the deployment name your resource exposes. Azure OpenAI is not selected by entering an OpenAI platform key.
