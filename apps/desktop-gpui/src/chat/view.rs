@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    f32::consts::{PI, TAU},
+    time::Duration,
+};
 
 use chrono::Utc;
 use gpui::{
@@ -26,6 +29,7 @@ use crate::{
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
 const FIELD_HEIGHT: f32 = 40.;
+const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
 const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
@@ -44,12 +48,18 @@ fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
     }
 }
 
-fn field() -> Div {
-    div()
-        .min_h(px(FIELD_HEIGHT))
-        .rounded(radius::LG)
-        .pl_4()
-        .border_1()
+pub(super) fn chat_theme(window: &Window) -> Theme {
+    let mut colors = theme(window);
+    colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
+    colors
+}
+
+pub(super) fn surface(window: &Window) -> Background {
+    if is_dark(window) {
+        gradient(0x1e1b17, 0x272117)
+    } else {
+        gradient(0xfffef9, 0xfff8e3)
+    }
 }
 
 fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
@@ -60,7 +70,11 @@ fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
     };
     let edge = Hsla::from(edge);
     let (raised, sunk) = relief(edge, gpui::white().opacity(highlight), dark);
-    let field = field()
+    let field = div()
+        .min_h(px(FIELD_HEIGHT))
+        .rounded(radius::LG)
+        .pl_4()
+        .border_1()
         .border_color(edge.opacity(if dark { 0.5 } else { 0.3 }))
         .bg(fill)
         .shadow(raised);
@@ -198,7 +212,7 @@ pub fn dock_button(
                 .child(glyph)
                 .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
-        .child(label.text)
+        .child(div().min_w_0().truncate().child(label.text))
         .when_some(on_mic, |button, app| {
             let hint: SharedString = crate::i18n::tf(
                 "{0} is using the mic. Click to start recording.",
@@ -280,11 +294,12 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     Some(
         div()
             .id("chat-right-panel")
+            .debug_selector(|| "chat-right-panel".into())
             .relative()
             .w(px(width))
             .h_full()
             .flex_shrink_0()
-            .bg(colors.card)
+            .bg(surface(window))
             .border_l_1()
             .when(!cfg!(target_os = "macos"), |panel| panel.border_r_1())
             .border_color(colors.border)
@@ -362,7 +377,7 @@ pub fn overlay(
                 if with_field {
                     button.rounded_l(radius::FULL)
                 } else {
-                    button.rounded(radius::FULL)
+                    button.max_w_full().rounded(radius::FULL)
                 }
             });
             let cta = if matches!(route, Route::Task(_)) {
@@ -372,8 +387,8 @@ pub fn overlay(
             };
             Some(
                 div()
-                    .absolute()
-                    .inset_0()
+                    .when(with_field, |dock| dock.absolute().inset_0())
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .justify_end()
@@ -387,6 +402,7 @@ pub fn overlay(
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()
+                            .when(!with_field, |bar| bar.justify_center())
                             .children(button)
                             .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
@@ -394,6 +410,7 @@ pub fn overlay(
                                         .rounded_r(radius::FULL)
                                         .when(!with_button, |field| field.rounded_l(radius::FULL))
                                         .id("chat-cta")
+                                        .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)
                                         .flex_1()
@@ -423,8 +440,8 @@ pub fn overlay(
             let close = chat.clone();
             let state = chat.read(cx);
             let dark = is_dark(window);
-            let measured = state.panel_height.clone();
-            let height = measured.get();
+            let measured = state.panel_bounds.clone();
+            let height = f32::from(measured.get().size.height);
             let reveal = state
                 .revealed_at
                 .filter(|at| height > 0. && at.elapsed() < REVEAL)
@@ -448,7 +465,7 @@ pub fn overlay(
                 } else {
                     rgba(0xb4530933)
                 })
-                .bg(state.surface(window))
+                .bg(surface(window))
                 .shadow(vec![shadow(
                     if dark { 16. } else { 12. },
                     if dark { 40. } else { 32. },
@@ -456,12 +473,9 @@ pub fn overlay(
                 )])
                 .child(chat.clone())
                 .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), _, _| measured.set(f32::from(bounds.size.height)),
-                    )
-                    .absolute()
-                    .inset_0(),
+                    canvas(|_, _, _| (), move |bounds, (), _, _| measured.set(bounds))
+                        .absolute()
+                        .inset_0(),
                 );
             let panel = match reveal {
                 Some(generation) => {
@@ -519,6 +533,14 @@ fn context_length_error(message: &str) -> bool {
         || message.contains("context size")
 }
 
+fn history_rotations(progress: f32) -> (Transformation, Transformation) {
+    let rewind = if progress == 1. { 0. } else { -TAU * progress };
+    (
+        Transformation::rotate(gpui::radians(rewind)),
+        Transformation::rotate(gpui::radians(PI * progress)),
+    )
+}
+
 impl ChatView {
     fn docked_width(&self, window: &Window) -> f32 {
         if self.mode != ChatMode::RightPanelOpen {
@@ -540,16 +562,6 @@ impl ChatView {
         width.min(total - note)
     }
 
-    pub(super) fn surface(&self, window: &Window) -> Background {
-        if self.mode == ChatMode::RightPanelOpen {
-            theme(window).card.into()
-        } else if is_dark(window) {
-            gradient(0x1e1b17, 0x272117)
-        } else {
-            gradient(0xfffef9, 0xfff8e3)
-        }
-    }
-
     fn toolbar_button(
         &self,
         id: &'static str,
@@ -562,7 +574,6 @@ impl ChatView {
         let label = crate::i18n::t_resolved(
             match id {
                 "chat-new" => "New chat",
-                "chat-float" => "Float chat",
                 "chat-close" => "Close chat",
                 _ => "Open in right panel",
             },
@@ -573,6 +584,7 @@ impl ChatView {
             .debug_selector(move || id.to_string())
             .a11y_button(label.text)
             .a11y_language(label.locale)
+            .tooltip(crate::ui::components::tooltip(label.text))
             .group(id)
             .size(px(size))
             .rounded(radius::FULL)
@@ -591,90 +603,38 @@ impl ChatView {
     }
 
     fn toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let colors = theme(window);
+        let colors = chat_theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let button = if right { 28. } else { 32. };
-        let actions = if right {
-            vec![
-                self.toolbar_button(
-                    "chat-new",
-                    "chat/PlusIcon.svg",
-                    button,
-                    &colors,
-                    |this, _, cx| this.new_chat(cx),
-                    cx,
-                ),
-                self.toolbar_button(
-                    "chat-float",
-                    "chat/PictureInPictureIcon.svg",
-                    button,
-                    &colors,
-                    |this, window, cx| this.event(ChatEvent::Open, window, cx),
-                    cx,
-                ),
-                self.toolbar_button(
-                    "chat-close",
-                    "chat/XIcon.svg",
-                    button,
-                    &colors,
-                    |this, window, cx| this.event(ChatEvent::Close, window, cx),
-                    cx,
-                ),
-            ]
-        } else {
-            vec![
-                self.toolbar_button(
-                    "chat-new",
-                    "chat/PlusIcon.svg",
-                    button,
-                    &colors,
-                    |this, _, cx| this.new_chat(cx),
-                    cx,
-                ),
-                self.toolbar_button(
-                    "chat-right",
-                    "workspace/SidebarLeftIcon.svg",
-                    button,
-                    &colors,
-                    |this, window, cx| this.event(ChatEvent::OpenRightPanel, window, cx),
-                    cx,
-                ),
-            ]
-        };
-        let open = self.history_open;
-        let history_label = crate::i18n::t_resolved("Chat history", cx);
-        let trigger = div()
-            .id("chat-history")
-            .a11y_button(history_label.text)
-            .a11y_language(history_label.locale)
-            .aria_expanded(open)
-            .group("chat-history")
-            .relative()
-            .h(px(button))
-            .ml(px(-8.))
-            .px_3()
-            .rounded(radius::FULL)
+        let actions = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
-            .cursor_pointer()
-            .when(open, |view| view.bg(colors.muted.opacity(0.8)))
-            .hover(|style| style.bg(colors.muted.opacity(0.8)))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))
-            .child(icon("chat/HistoryIcon.svg", 16., colors.muted_foreground))
-            .child(icon(
-                if open {
-                    "ArrowUp01Icon.svg"
-                } else {
-                    "ArrowDown01Icon.svg"
+            .when(!self.entries.is_empty(), |actions| {
+                actions.child(self.toolbar_button(
+                    "chat-new",
+                    "chat/PlusIcon.svg",
+                    button,
+                    &colors,
+                    |this, _, cx| this.new_chat(cx),
+                    cx,
+                ))
+            })
+            .child(self.toolbar_button(
+                if right { "chat-close" } else { "chat-right" },
+                "workspace/SidebarRightIcon.svg",
+                button,
+                &colors,
+                move |this, window, cx| {
+                    let event = if right {
+                        ChatEvent::Close
+                    } else {
+                        ChatEvent::OpenRightPanel
+                    };
+                    this.event(event, window, cx);
                 },
-                14.,
-                colors.muted_foreground,
-            ))
-            .when(open, |view| {
-                view.child(self.history_menu(right, window, cx))
-            });
+                cx,
+            ));
         let note_bar =
             right && matches!(self.route, Route::Session(_)) && self.docked_width(window) > 0.;
         div()
@@ -705,18 +665,127 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .child(trigger)
+                            .child(self.history_button(button, window, cx))
                             .when(right, |view| {
                                 view.h_full()
                                     .children(crate::platform::windows::title_bar_space())
                             }),
                     )
-                    .child(div().flex().flex_none().items_center().children(actions)),
+                    .child(actions),
             )
     }
 
-    fn history_menu(&self, right: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = theme(window);
+    const HISTORY_ROW: f32 = 50.;
+    const HISTORY_GAP: f32 = 2.;
+    const HISTORY_COMPACT_WIDTH: f32 = 180.;
+
+    fn history_button(&self, button: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+        const PILL: f32 = 60.;
+        let colors = chat_theme(window);
+        let open = self.history_open;
+        let progress = self.history_progress(cx);
+        let (clock, chevron) = history_rotations(progress);
+        if (open && progress < 1.) || (!open && progress > 0.) {
+            window.request_animation_frame();
+        }
+        let expanded = open || progress > 0.;
+        let actions = if self.entries.is_empty() { 1. } else { 2. };
+        let docked = self.docked_width(window);
+        let available_width = if docked > 0. {
+            docked - actions * button - 16.
+        } else {
+            let width = f32::from(self.panel_bounds.get().size.width);
+            let beside_actions = width - actions * button - 24.;
+            if beside_actions >= Self::HISTORY_COMPACT_WIDTH {
+                beside_actions
+            } else {
+                width - 2. * PANEL_INSET
+            }
+        };
+        let width = available_width.clamp(PILL, 288.);
+        let rows = if self.groups.is_empty() {
+            2.
+        } else {
+            self.groups.len().min(4) as f32
+        };
+        let list_height = rows * Self::HISTORY_ROW
+            + (rows - 1.) * Self::HISTORY_GAP
+            + f32::from(floating::MENU_PADDING);
+        let messages_height = f32::from(self.scroll.handle().bounds().size.height);
+        let body = list_height.min(messages_height.max(Self::HISTORY_ROW));
+        let fade = ((progress - 0.35) / 0.65).clamp(0., 1.);
+        let label = crate::i18n::t_resolved("Chat history", cx);
+        let header = div()
+            .id("chat-history")
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .aria_expanded(open)
+            .w(px(PILL - 2.))
+            .h(px(button - 2.))
+            .pl(px(11.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.focus.contains_focused(window, cx) {
+                    this.focus.focus(window, cx);
+                }
+                this.toggle_history(cx);
+            }))
+            .child(
+                icon("chat/HistoryIcon.svg", 16., colors.muted_foreground)
+                    .with_transformation(clock),
+            )
+            .child(
+                icon("ArrowDown01Icon.svg", 14., colors.muted_foreground)
+                    .with_transformation(chevron),
+            );
+        let slot = div()
+            .relative()
+            .flex_none()
+            .ml(px(-8.))
+            .w(px(PILL))
+            .h(px(button));
+        let panel = div()
+            .id("chat-history-surface")
+            .w(px(PILL + (width - PILL) * progress))
+            .h(px(button + body * progress))
+            .rounded(px(button / 2.) + (radius::FLOATING - px(button / 2.)) * progress)
+            .overflow_hidden()
+            .border_1()
+            .border_color(colors.app_floating_border.opacity(progress))
+            .child(header);
+        if !expanded {
+            return slot.child(panel.hover(|style| style.bg(colors.muted.opacity(0.8))));
+        }
+        let panel = panel
+            .occlude()
+            .bg(colors.app_floating_panel.opacity(progress))
+            .shadow(vec![shadow(6., 16., 0.16 * progress)])
+            .when(open, |panel| {
+                panel.on_mouse_down_out(cx.listener(
+                    |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.set_history_open(false, cx);
+                        if this.mode != ChatMode::FloatingClosed
+                            && this.docked_width(window) == 0.
+                            && !this.panel_bounds.get().contains(&event.position)
+                        {
+                            cx.stop_propagation();
+                        }
+                    },
+                ))
+            })
+            .child(
+                self.history_menu(width, &colors, cx)
+                    .w(px(width - 2.))
+                    .h(px(body))
+                    .opacity(fade),
+            );
+        slot.child(div().absolute().top_0().left_0().child(deferred(panel)))
+    }
+
+    fn history_menu(&self, width: f32, colors: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let now = Utc::now();
         let items = self.groups.iter().map(|group| {
             let active = self.group.as_ref() == Some(&group.id);
@@ -725,12 +794,16 @@ impl ChatView {
                 .id(SharedString::from(format!("chat-group-{}", group.id)))
                 .a11y_menu_check(group.title.to_string(), active)
                 .w_full()
+                .h(px(Self::HISTORY_ROW))
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .px(px(10.))
-                .py(px(6.))
-                .rounded(floating::inner_radius(floating::MENU_PADDING))
+                .rounded(radius::nested(
+                    radius::FLOATING,
+                    floating::BORDER + floating::MENU_PADDING,
+                ))
                 .cursor_pointer()
                 .when(active, |view| {
                     view.bg(colors.muted).hover(|s| s.bg(colors.accent))
@@ -739,12 +812,18 @@ impl ChatView {
                     view.hover(|s| s.bg(colors.accent))
                         .active(|s| s.bg(colors.muted))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.select_group(id.clone(), cx)))
-                .child(icon(
-                    "chat/MessageCircleIcon.svg",
-                    14.,
-                    colors.muted_foreground,
-                ))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.history_open {
+                        this.select_group(id.clone(), cx);
+                    }
+                }))
+                .when(width >= Self::HISTORY_COMPACT_WIDTH, |row| {
+                    row.child(icon(
+                        "chat/MessageCircleIcon.svg",
+                        14.,
+                        colors.muted_foreground,
+                    ))
+                })
                 .child(
                     div()
                         .flex()
@@ -767,6 +846,7 @@ impl ChatView {
                         .child(
                             div()
                                 .mt(px(2.))
+                                .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
@@ -779,74 +859,51 @@ impl ChatView {
                         ),
                 )
         });
-        let panel = floating::ring(colors)
+        div()
             .id("chat-history-menu")
             .a11y_group(gpui::Role::Menu, "Recent chats")
-            .occlude()
-            .w(px(288.))
-            .shadow(vec![shadow(10., 15., 0.1), shadow(4., 6., 0.1)])
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.history_open = false;
-                cx.notify();
-            }))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(
-                floating::panel(colors)
-                    .p(floating::MENU_PADDING)
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(6.))
-                            .text_size(px(10.))
-                            .line_height(px(15.))
-                            .font(crate::ui::theme::heading_font())
-                            .text_color(colors.muted_foreground)
-                            .child("RECENT CHATS"),
-                    )
-                    .when(self.groups.is_empty(), |view| {
-                        view.child(
-                            div()
-                                .px_3()
-                                .py_6()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .child(
-                                    icon(
-                                        "chat/MessageCircleIcon.svg",
-                                        24.,
-                                        colors.muted_foreground.opacity(0.7),
-                                    )
-                                    .mb(px(6.)),
-                                )
-                                .child({
-                                    let empty_label =
-                                        crate::i18n::t_resolved("No recent chats", cx);
-                                    div()
-                                        .id("chat-history-empty")
-                                        .a11y_text(empty_label.text)
-                                        .a11y_language(empty_label.locale)
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(empty_label.text)
-                                }),
+            .overflow_y_scroll()
+            .px(floating::MENU_PADDING)
+            .pb(floating::MENU_PADDING)
+            .when(self.groups.is_empty(), |view| {
+                view.child(
+                    div()
+                        .px_3()
+                        .h(px(2. * Self::HISTORY_ROW + Self::HISTORY_GAP))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            icon(
+                                "chat/MessageCircleIcon.svg",
+                                24.,
+                                colors.muted_foreground.opacity(0.7),
+                            )
+                            .mb(px(6.)),
                         )
-                    })
-                    .when(!self.groups.is_empty(), |view| {
-                        view.child(div().flex().flex_col().gap(px(2.)).children(items))
-                    }),
-            );
-        let placement = if right {
-            div().absolute().left_0().top_full().mt_1()
-        } else {
-            div().absolute().left_full().top_0().ml_1()
-        };
-        placement
-            .child(deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(panel),
-            ))
-            .into_any_element()
+                        .child({
+                            let empty_label = crate::i18n::t_resolved("No recent chats", cx);
+                            div()
+                                .id("chat-history-empty")
+                                .a11y_text(empty_label.text)
+                                .a11y_language(empty_label.locale)
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.muted_foreground)
+                                .child(empty_label.text)
+                        }),
+                )
+            })
+            .when(!self.groups.is_empty(), |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(Self::HISTORY_GAP))
+                        .children(items),
+                )
+            })
     }
 
     fn timestamp(
@@ -944,19 +1001,11 @@ impl ChatView {
                             .text_sm()
                             .line_height(px(20.))
                             .when(user, |view| {
-                                let (fill, text) = if self.mode == ChatMode::RightPanelOpen {
-                                    (rgb(0xdbeafe), rgb(0x262626).into())
-                                } else {
-                                    (
-                                        rgb(if is_dark(window) { 0x49391f } else { 0xffedbb }),
-                                        colors.foreground,
-                                    )
-                                };
-                                view.bg(fill)
-                                    .rounded(radius::XL)
+                                view.bg(rgb(if is_dark(window) { 0x49391f } else { 0xffedbb }))
+                                    .rounded(px(SINGLE_LINE_BUBBLE_MAX_HEIGHT / 2.))
                                     .px_3()
                                     .py_1()
-                                    .text_color(text)
+                                    .text_color(colors.foreground)
                             })
                             .when(!user, |view| view.w_full().text_color(colors.foreground))
                             .when(!user, |view| {
@@ -1025,12 +1074,7 @@ impl ChatView {
     }
 
     fn empty_state(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let colors = theme(window);
-        let hover_text = if self.mode == ChatMode::FloatingOpen {
-            colors.foreground
-        } else {
-            colors.muted_foreground
-        };
+        let colors = chat_theme(window);
         match self.model_ready(cx)? {
             false => Some(
                 div()
@@ -1218,7 +1262,7 @@ impl ChatView {
                                 .text_color(colors.muted_foreground)
                                 .hover(move |style| {
                                     style.bg(colors.muted.opacity(0.55))
-                                        .text_color(hover_text)
+                                        .text_color(colors.foreground)
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let refs = this.pending_refs(cx);
@@ -1246,18 +1290,18 @@ impl ChatView {
         }
     }
 
-    fn markdown_colors(&self, mut colors: Theme, window: &Window) -> Theme {
-        if self.mode == ChatMode::FloatingOpen && is_dark(window) {
+    fn markdown_colors(mut colors: Theme, window: &Window) -> Theme {
+        if is_dark(window) {
             colors.primary = rgb(0xffdf90).into();
         }
         colors
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = theme(window);
+        let colors = chat_theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let style = markdown::Style {
-            colors: self.markdown_colors(colors, window),
+            colors: Self::markdown_colors(colors, window),
             mono: monospace_font(cx),
             chat: cx.weak_entity(),
             menu: self.markdown.menu.clone(),
@@ -1585,7 +1629,7 @@ impl ChatView {
     }
 
     fn composer_surface(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let colors = theme(window);
+        let colors = chat_theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let has_content = !self.draft_empty(cx);
         let busy = self.busy();
@@ -1676,7 +1720,7 @@ impl ChatView {
                 .px_4()
                 .text_size(px(11.))
                 .line_height(px(11.))
-                .text_color(colors.muted_foreground.opacity(0.8))
+                .text_color(colors.muted_foreground)
                 .child(crate::i18n::tf(
                     "History {0}/{1}",
                     &[("0", &position), ("1", &total)],
@@ -1700,14 +1744,10 @@ impl ChatView {
             composer.padding_right = padding;
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
+        let (field, _) = raised_field(is_dark(window));
         let surface = if right {
-            field()
-                .border_color(colors.border.opacity(0.7))
-                .bg(if is_dark(window) {
-                    colors.card
-                } else {
-                    gpui::white()
-                })
+            field
+                .rounded(radius::WRAPPING_FIELD)
                 .flex()
                 .flex_col()
                 .pt_3()
@@ -1725,7 +1765,6 @@ impl ChatView {
                 )
                 .child(div().flex().justify_end().child(actions))
         } else {
-            let (field, _) = raised_field(is_dark(window));
             field
                 .rounded(radius::nested(px(PANEL_BOTTOM_RADIUS), px(PANEL_INSET)))
                 .flex()
@@ -1888,7 +1927,7 @@ impl ChatView {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
         let colors = theme(window);
         let style = markdown::Style {
-            colors: self.markdown_colors(colors, window),
+            colors: Self::markdown_colors(colors, window),
             mono: monospace_font(cx),
             chat: cx.weak_entity(),
             menu: self.markdown.menu.clone(),
@@ -2036,7 +2075,7 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme(window);
+        let colors = chat_theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         self.markdown.selection.prepare_render();
         if self.markdown.fullscreen.is_some() {
@@ -2119,6 +2158,14 @@ impl Render for ChatView {
                     cx.notify();
                 }),
             )
+            .when(self.history_open, |view| {
+                view.capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                        this.set_history_open(false, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
@@ -2163,5 +2210,24 @@ impl Render for ChatView {
                     .child(self.composer_surface(window, cx))
             })
             .children(self.fullscreen_table(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_history_rewinds_the_clock_and_turns_the_chevron_up() {
+        let (closed, down) = history_rotations(0.);
+        let (quarter, _) = history_rotations(0.25);
+        let (_, halfway) = history_rotations(0.5);
+        let (open, up) = history_rotations(1.);
+        assert_eq!(closed, Transformation::default());
+        assert_eq!(quarter, Transformation::rotate(gpui::radians(-PI / 2.)));
+        assert_eq!(open, closed);
+        assert_eq!(down, Transformation::default());
+        assert_eq!(halfway, Transformation::rotate(gpui::radians(PI / 2.)));
+        assert_eq!(up, Transformation::rotate(gpui::radians(PI)));
     }
 }
