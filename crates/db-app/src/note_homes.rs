@@ -61,6 +61,8 @@ pub enum NoteHomeError {
     UnknownNote,
     #[error("Notes with backed-up attachments can't move to another home yet")]
     AttachmentBackups,
+    #[error("Stop sharing this note before keeping it on this device")]
+    Shared,
 }
 
 pub async fn ensure_device_home(pool: &SqlitePool) -> Result<String, sqlx::Error> {
@@ -233,7 +235,10 @@ async fn move_session(
     session_id: &str,
     target: &str,
 ) -> Result<(), NoteHomeError> {
-    let target = known_home(conn, target).await?.workspace_id;
+    let NoteHome {
+        workspace_id: target,
+        kind,
+    } = known_home(conn, target).await?;
     let (from, owner): (String, String) = sqlx::query_as(
         "SELECT workspace_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL",
     )
@@ -261,6 +266,18 @@ async fn move_session(
     .await?;
     if backed_up {
         return Err(NoteHomeError::AttachmentBackups);
+    }
+    if kind == NoteHomeKind::Device {
+        let shared: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM shared_session_cache
+               WHERE session_id = ? AND manage_access = 1)",
+        )
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if shared {
+            return Err(NoteHomeError::Shared);
+        }
     }
 
     let humans: Vec<String> = sqlx::query_scalar(
@@ -930,6 +947,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_shared_note_stays_synced_until_its_share_stops() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        crate::claim_cloudsync_workspace(db.pool(), "me")
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+               VALUES ('note', 'me', 'me', 'Plan');
+             INSERT INTO shared_session_cache (
+               share_id, viewer_user_id, workspace_id, session_id, content_revision,
+               manage_access, access_version, published_at
+             ) VALUES ('share', 'me', 'me', 'note', 1, 1, 1, '2026-12-19T00:00:00Z')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            move_session_home(db.pool(), "note", &device).await,
+            Err(NoteHomeError::Shared)
+        ));
+        sqlx::query("DELETE FROM shared_session_cache")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        move_session_home(db.pool(), "note", &device).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn moving_a_folder_takes_its_subfolders_and_notes_but_not_lookalikes() {
         let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         crate::prepare_schema(&db).await.unwrap();
@@ -961,5 +1009,57 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(on_device, ["nested", "notes", "q1", "top"]);
+    }
+
+    #[tokio::test]
+    async fn attachments_of_a_device_home_note_never_queue_a_backup() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        crate::claim_cloudsync_workspace(db.pool(), "me")
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id) VALUES
+               ('local', ?1, 'me'), ('synced', 'me', 'me');
+             INSERT INTO session_attachments (id, workspace_id, session_id, sha256, size_bytes)
+               VALUES ('local-file', ?1, 'local', ?2, 1), ('synced-file', 'me', 'synced', ?2, 1);
+             INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+               VALUES ('local-file', 'local', 'attachments/a'),
+                 ('synced-file', 'synced', 'attachments/b')",
+        )
+        .bind(&device)
+        .bind("a".repeat(64))
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        for (session, attachment, enabled) in [
+            ("local", "local-file", false),
+            ("synced", "synced-file", true),
+        ] {
+            assert_eq!(
+                crate::set_attachment_cloud_sync_enabled(db.pool(), session, attachment, true)
+                    .await
+                    .unwrap(),
+                enabled
+            );
+        }
+        sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 1")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        crate::enqueue_attachment_upload_by_id(&mut conn, "late", "local", "local-file")
+            .await
+            .unwrap();
+
+        let uploads: Vec<String> = sqlx::query_scalar(
+            "SELECT attachment_id FROM attachment_transfer_jobs WHERE direction = 'upload'",
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(uploads, ["synced-file"]);
     }
 }
