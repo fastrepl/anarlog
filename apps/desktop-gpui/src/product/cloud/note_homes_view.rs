@@ -28,7 +28,10 @@ const ACCOUNTS_SQL: &str = "SELECT account, MIN(provider) AS provider,
            ELSE calendars.connection_id END <> ''
        UNION ALL
        SELECT rule.match_value, substr(rule.match_value, 1, instr(rule.match_value, ':') - 1),
-         CASE WHEN rule.match_value LIKE 'apple:%' THEN substr(rule.match_value, 7) ELSE '' END,
+         COALESCE((SELECT MIN(NULLIF(calendar.source, '')) FROM calendars AS calendar
+             WHERE calendar.provider || ':' || CASE calendar.provider
+               WHEN 'apple' THEN calendar.source ELSE calendar.connection_id END = rule.match_value),
+           CASE WHEN rule.match_value LIKE 'apple:%' THEN substr(rule.match_value, 7) ELSE '' END),
          rule.match_value,
          NULLIF(json_extract(owner.value_json, '$.account_identity'), '')
        FROM note_home_rules AS rule
@@ -237,10 +240,12 @@ impl NoteHomesView {
             Menu::Account(key) => format!("note-home-account-{key}").into(),
         };
         let open = self.menu.as_ref() == Some(&menu);
+        let device_allowed = account::is_pro(cx) || current == Some(Home::Device);
         let options = inherit
             .then_some(None)
             .into_iter()
-            .chain([Some(Home::Personal), Some(Home::Device)]);
+            .chain([Some(Home::Personal), Some(Home::Device)])
+            .filter(move |home| device_allowed || *home != Some(Home::Device));
         let toggle = menu.clone();
         div()
             .relative()
@@ -443,7 +448,8 @@ mod tests {
             "INSERT INTO calendars (id, provider, connection_id, source, enabled, deleted_at) VALUES
                ('work', 'google', 'conn-1', '', 1, NULL),
                ('family', 'apple', 'apple', 'iCloud', 0, NULL),
-               ('team', 'google', 'conn-2', '', 1, '2026-12-01T00:00:00Z')",
+               ('team', 'google', 'conn-2', '', 1, '2026-12-01T00:00:00Z'),
+               ('sales', 'outlook', 'conn-3', 'sales@example.com', 0, NULL)",
         );
         sql(r#"INSERT INTO app_settings (id, value_json) VALUES
                ('calendar_connection_owner:google:conn-2',
@@ -452,7 +458,8 @@ mod tests {
             "INSERT INTO note_home_rules (id, match_kind, match_value, home_workspace_id) VALUES
                ('a', 'calendar_account', 'apple:iCloud', 'device-home'),
                ('b', 'calendar_account', 'google:conn-2', 'device-home'),
-               ('c', 'calendar_account', 'outlook:conn-9', 'device-home')",
+               ('c', 'calendar_account', 'outlook:conn-9', 'device-home'),
+               ('d', 'calendar_account', 'outlook:conn-3', 'device-home')",
         );
 
         assert_eq!(
@@ -475,6 +482,11 @@ mod tests {
                 (
                     json!("outlook:conn-9"),
                     json!("outlook:conn-9"),
+                    json!("device-home")
+                ),
+                (
+                    json!("outlook:conn-3"),
+                    json!("sales@example.com"),
                     json!("device-home")
                 ),
             ]
