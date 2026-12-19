@@ -1,0 +1,14 @@
+{
+  "version": "0.1.14",
+  "sourceSha": "c6e7a621063d571d6299f1f6f8ddf6e4c4030ea5",
+  "channel": "stable",
+  "availability": [
+    {
+      "platform": "android",
+      "destination": "play-production",
+      "build": "21",
+      "publishedAt": "2026-12-14T16:37:00+09:00",
+      "evidenceUrl": "https://play.google.com/console/u/0/developers/7939625230028134337/app/4975795460338937539/tracks/4698090821798420350/releases/3/details"
+    }
+  ]
+}
