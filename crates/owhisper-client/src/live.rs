@@ -264,8 +264,6 @@ pub enum DualHandle {
         inner: WebSocketHandle,
         finalize_message: FinalizeMessage,
     },
-    // Split audio reaches each socket through `forward_dual_to_single`, so finalize goes the same
-    // way and cannot overtake audio still waiting to be split.
     Split {
         finalize_tx: tokio::sync::mpsc::Sender<()>,
     },
@@ -361,8 +359,6 @@ impl WebSocketIO for ListenClientIO {
     }
 }
 
-// Gemini Live sends its JSON events as binary frames, so text-only decoding drops every
-// transcript from that provider.
 fn provider_payload(msg: Message) -> Option<String> {
     match msg {
         Message::Text(text) => Some(text.to_string()),
@@ -429,7 +425,6 @@ impl<A: RealtimeSttAdapter> ListenClient<A> {
             self.request_headers.as_ref(),
         );
 
-        // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
         let transformed_stream = audio_stream.map(move |input| match input {
             MixedMessage::Audio(data) => {
@@ -489,7 +484,6 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
             self.request_headers.as_ref(),
         );
 
-        // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
         let transformed_stream = stream.map(move |input| match input {
             MixedMessage::Audio((mic, speaker)) => {
@@ -614,7 +608,6 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
     }
 }
 
-/// Returns true once finalize is requested, after forwarding all audio queued ahead of the request.
 async fn forward_dual_to_single<A: RealtimeSttAdapter>(
     mut stream: impl Stream<Item = ListenClientDualInput> + Send + Unpin + 'static,
     mut finalize_rx: tokio::sync::mpsc::Receiver<()>,
@@ -658,14 +651,10 @@ async fn forward_dual_to_single<A: RealtimeSttAdapter>(
         }
     }
 
-    // The input ended or a socket closed. The caller and both sockets see the end, and a
-    // finalize that follows still reaches the socket that is left.
     drop((stream, mic_tx, spk_tx));
     finalize_rx.recv().await.is_some()
 }
 
-// The mic stream of a split session may know its speaker count (an isolated microphone
-// carries only the local user) while the system-audio stream keeps the shared expectation.
 fn mic_stream_params(params: &ListenParams) -> ListenParams {
     let mut mic_params = params.clone();
     if let Some(mic_num_speakers) = mic_params.mic_num_speakers {

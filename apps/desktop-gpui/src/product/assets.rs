@@ -7,8 +7,6 @@ macro_rules! icons {
     };
 }
 
-// Regenerate Hugeicons with `node apps/desktop-gpui/src/product/export-icons.mjs`. The brand
-// logos copy `createBrandIcon` paths from packages/ui icons.tsx.
 icons!(
     "AlertCircleIcon",
     "ArrowDown01Icon",
@@ -64,19 +62,14 @@ icons!(
 );
 
 const IMAGES: &[(&str, &[u8])] = &[
-    // One frame of apps/desktop/public/assets/onboarding-video.mp4 with shipping's two masked
-    // backdrop blurs baked in (GPUI has neither video nor backdrop filters).
     (
         "product/OnboardingBackground.png",
         include_bytes!("icons/OnboardingBackground.png"),
     ),
-    // apps/desktop/public/assets/google-meet.svg as Chromium rasterizes it, glow filter
-    // included, at 128px.
     (
         "product/GoogleMeet.png",
         include_bytes!("icons/GoogleMeet.png"),
     ),
-    // The OpenCode mark shipping inlines in `settings/developers/skills.tsx`.
     (
         "product/OpenCodeLight.svg",
         include_bytes!("icons/OpenCodeLight.svg"),
@@ -93,7 +86,6 @@ const IMAGES: &[(&str, &[u8])] = &[
 
 macro_rules! app_icons {
     ($($name:literal),* $(,)?) => {
-        /// App icon previews for the App icon picker.
         const APP_ICONS: &[(&str, &[u8])] = &[$((
             concat!("product/app-icons/", $name, ".png"),
             include_bytes!(concat!("../../assets/product/app-icons/", $name, ".png")),
@@ -172,7 +164,6 @@ provider_logos!(
 
 macro_rules! brand_images {
     ($(($id:literal, $file:literal)),* $(,)?) => {
-        /// Provider brand image sources by provider id.
         pub const BRAND_IMAGES: &[(&str, &str, &[u8])] = &[$((
             $id,
             concat!("product/brands/", $file),

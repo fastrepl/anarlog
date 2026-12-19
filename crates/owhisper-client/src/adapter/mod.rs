@@ -519,17 +519,11 @@ pub fn append_provider_param(base_url: &str, provider: &str) -> String {
 
 const OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
 const OPENAI_COMPATIBLE_MAX_DURATION: Duration = Duration::from_secs(25 * 60);
-/// `gpt-4o-transcribe-diarize` rejects audio longer than 1400s. Stay 10s under
-/// so MP3 re-encode padding cannot push a segment over the API cap.
 const OPENAI_DIARIZE_MAX_DURATION: Duration = Duration::from_secs(1390);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatchUploadLimit {
     pub max_bytes: u64,
-    /// Doubles as the length of each split segment, so it must stay short enough
-    /// that one segment of mono 64 kbps MP3 fits in `max_bytes` (~53 minutes at
-    /// 25 MB); otherwise splitting a long recording still produces oversized
-    /// uploads.
     pub max_duration: Duration,
 }
 
@@ -719,13 +713,8 @@ impl AdapterKind {
             .unwrap_or(Self::Deepgram)
     }
 
-    /// Providers that reject oversized multipart uploads or time out on long
-    /// audio. Recordings past either bound are split into one request per segment
-    /// instead of failing at the provider.
     pub fn batch_upload_limit(&self, model: Option<&str>) -> Option<BatchUploadLimit> {
         let (max_bytes, max_duration) = match self {
-            // OpenRouter's upstream providers time out after 60s per request, so
-            // its segments stay well below the size cap.
             Self::OpenRouter => (
                 OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES,
                 Duration::from_secs(10 * 60),
@@ -745,17 +734,9 @@ impl AdapterKind {
                 ZoomScribeAdapter::MAX_AUDIO_BYTES as u64,
                 Duration::from_secs(2 * 60 * 60),
             ),
-            // Pro models cap requests at 60 minutes. The body cap is undocumented
-            // beyond an hour of 128 kbps MP3 (~55 MiB) fitting; a 55-minute mono
-            // 64 kbps MP3 segment is ~26 MB.
             Self::FishAudio => (50 * 1024 * 1024, Duration::from_secs(55 * 60)),
-            // Six-minute API limit; PCM16 mono at 16 kHz also stays below 25 MB.
             Self::WisprFlow => (u64::MAX, Duration::from_secs(350)),
-            // Pre-recorded requests cap at 250 MB and time out after 10 minutes,
-            // and the docs recommend splitting anything longer.
             Self::SmallestAI => (250 * 1024 * 1024, Duration::from_secs(10 * 60)),
-            // Muse caps requests at 10 minutes / 32 MB. Segments are re-encoded to
-            // 16 kHz mono s16 WAV (~19 MB per 590 s), so only the duration binds.
             Self::Meta => (u64::MAX, Duration::from_secs(590)),
             _ => return None,
         };

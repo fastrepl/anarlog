@@ -207,8 +207,6 @@ pub async fn run_batch(
     result
 }
 
-/// Whether this run transcribes on-device, in which case speaker labels come
-/// from the local diarizer.
 pub fn uses_local_diarization(params: &BatchParams) -> bool {
     diarize::is_local_batch(params)
 }
