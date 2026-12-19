@@ -3,6 +3,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ko",
         &[
             (
+                "Restart automatically to install updates",
+                "업데이트를 설치하려면 자동으로 재시작",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "업데이트가 준비되면 취소할 수 있는 30초 카운트다운 후 Anarlog가 재시작됩니다. 회의가 끝날 때까지 기다립니다.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} 설치 준비 완료",
             ),
@@ -186,6 +194,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Restart automatically to install updates",
+                "アップデートをインストールするため自動的に再起動",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "アップデートの準備ができると、キャンセルできる30秒のカウントダウンの後にAnarlogが再起動します。会議が終わるまで待ちます。",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} をインストールする準備ができました",
@@ -379,6 +395,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Restart automatically to install updates",
+                "Reiniciar automáticamente para instalar actualizaciones",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Cuando una actualización está lista, Anarlog se reinicia tras una cuenta atrás de 30 segundos que puedes cancelar. Espera a que terminen las reuniones.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} está listo para instalarse",
@@ -575,6 +599,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "Restart automatically to install updates",
+                "Redémarrer automatiquement pour installer les mises à jour",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Quand une mise à jour est prête, Anarlog redémarre après un compte à rebours de 30 secondes que vous pouvez annuler. Il attend la fin des réunions.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} est prêt à être installé",
@@ -775,6 +807,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "de",
         &[
             (
+                "Restart automatically to install updates",
+                "Automatisch neu starten, um Updates zu installieren",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Wenn ein Update bereit ist, startet Anarlog nach einem 30-Sekunden-Countdown neu, den du abbrechen kannst. Laufende Meetings werden abgewartet.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} ist bereit zur Installation",
             ),
@@ -965,6 +1005,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "zh",
         &[
             (
+                "Restart automatically to install updates",
+                "自动重启以安装更新",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "更新准备就绪后，Anarlog 会在可取消的 30 秒倒计时后重启，并会等待会议结束。",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} 已准备好安装",
             ),
@@ -1145,6 +1193,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Restart automatically to install updates",
+                "Reiniciar automaticamente para instalar atualizações",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Quando uma atualização estiver pronta, o Anarlog reinicia após uma contagem regressiva de 30 segundos que você pode cancelar. Ele espera as reuniões terminarem.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "O Anarlog {0} está pronto para instalar",
@@ -1338,6 +1394,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Restart automatically to install updates",
+                "Riavvia automaticamente per installare gli aggiornamenti",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Quando un aggiornamento è pronto, Anarlog si riavvia dopo un conto alla rovescia di 30 secondi che puoi annullare. Attende la fine delle riunioni.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} è pronto per l'installazione",
@@ -1537,6 +1601,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "Restart automatically to install updates",
+                "Автоматически перезапускать для установки обновлений",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Когда обновление готово, Anarlog перезапускается после 30-секундного отсчёта, который можно отменить. Он дожидается окончания встреч.",
+            ),
             (
                 "Screen recording (optional)",
                 "Запись экрана (необязательно)",
@@ -1949,6 +2021,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ar",
         &[
             (
+                "Restart automatically to install updates",
+                "إعادة التشغيل تلقائيًا لتثبيت التحديثات",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "عندما يصبح التحديث جاهزًا، يُعاد تشغيل Anarlog بعد عدّ تنازلي مدته 30 ثانية يمكنك إلغاؤه. ينتظر انتهاء الاجتماعات.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} جاهز للتثبيت",
             ),
@@ -2132,6 +2212,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Restart automatically to install updates",
+                "Automatisch herstarten om updates te installeren",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Als een update klaarstaat, start Anarlog opnieuw na een aftelling van 30 seconden die je kunt annuleren. Er wordt gewacht tot vergaderingen zijn afgelopen.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} is klaar om te installeren",
@@ -2322,6 +2410,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Restart automatically to install updates",
+                "Uruchamiaj ponownie automatycznie, aby zainstalować aktualizacje",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Gdy aktualizacja jest gotowa, Anarlog uruchamia się ponownie po 30-sekundowym odliczaniu, które możesz anulować. Czeka na zakończenie spotkań.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} jest gotowy do instalacji",
@@ -2515,6 +2611,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "Restart automatically to install updates",
+                "Güncellemeleri yüklemek için otomatik olarak yeniden başlat",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Bir güncelleme hazır olduğunda Anarlog, iptal edebileceğiniz 30 saniyelik bir geri sayımdan sonra yeniden başlar. Toplantıların bitmesini bekler.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} yüklenmeye hazır",
@@ -2712,6 +2816,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "vi",
         &[
             (
+                "Restart automatically to install updates",
+                "Tự động khởi động lại để cài đặt bản cập nhật",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Khi bản cập nhật sẵn sàng, Anarlog sẽ khởi động lại sau 30 giây đếm ngược mà bạn có thể hủy. Ứng dụng sẽ chờ các cuộc họp kết thúc.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} đã sẵn sàng để cài đặt",
             ),
@@ -2908,6 +3020,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             (
+                "Restart automatically to install updates",
+                "Starta om automatiskt för att installera uppdateringar",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "När en uppdatering är klar startar Anarlog om efter en nedräkning på 30 sekunder som du kan avbryta. Den väntar tills möten är slut.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} är redo att installeras",
             ),
@@ -3101,6 +3221,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "uk",
         &[
             (
+                "Restart automatically to install updates",
+                "Автоматично перезапускати для встановлення оновлень",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Коли оновлення готове, Anarlog перезапускається після 30-секундного відліку, який можна скасувати. Він чекає на завершення зустрічей.",
+            ),
+            (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} готовий до встановлення",
             ),
@@ -3284,6 +3412,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Restart automatically to install updates",
+                "Mulai ulang otomatis untuk memasang pembaruan",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "Saat pembaruan siap, Anarlog dimulai ulang setelah hitung mundur 30 detik yang dapat Anda batalkan. Anarlog menunggu rapat selesai.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} siap dipasang",
@@ -3471,6 +3607,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            (
+                "Restart automatically to install updates",
+                "รีสตาร์ทอัตโนมัติเพื่อติดตั้งอัปเดต",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "เมื่ออัปเดตพร้อมแล้ว Anarlog จะรีสตาร์ทหลังนับถอยหลัง 30 วินาทีซึ่งคุณยกเลิกได้ และจะรอให้การประชุมจบก่อน",
+            ),
             ("Anarlog {0} is ready to install", "Anarlog {0} พร้อมติดตั้งแล้ว"),
             (
                 "It installs the next time you open Anarlog.",
@@ -3655,6 +3799,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Restart automatically to install updates",
+                "अपडेट इंस्टॉल करने के लिए अपने आप रीस्टार्ट करें",
+            ),
+            (
+                "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                "अपडेट तैयार होने पर Anarlog 30 सेकंड की उलटी गिनती के बाद रीस्टार्ट होता है, जिसे आप रद्द कर सकते हैं। यह मीटिंग खत्म होने तक इंतज़ार करता है।",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} इंस्टॉल करने के लिए तैयार है",

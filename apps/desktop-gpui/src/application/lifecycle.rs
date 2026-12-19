@@ -960,6 +960,28 @@ impl ApplicationView {
         }))
     }
 
+    pub(super) fn restart_for_ready_update(
+        &mut self,
+        version: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let ready = matches!(
+            &self.lifecycle.update,
+            UpdateMenu::RestartToApply(current) if Some(current.as_ref()) == version
+        );
+        if ready
+            && !self.lifecycle.installing
+            && !self.closing
+            && !self.writers_paused
+            && !self.meeting_live()
+            && self.notifications.restart_for_updates()
+        {
+            self.hold_automatic_restart();
+            self.apply_update(false, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn apply_update(&mut self, from_tray: bool, cx: &mut Context<Self>) {
         let source = if from_tray {
             Source::Tray
@@ -3293,13 +3315,15 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    #[gpui::test]
-    fn the_automatic_update_toast_counts_as_shown_once_it_times_out(cx: &mut gpui::TestAppContext) {
-        use crate::application::toasts::is_showing;
-
-        let _quit_guard = QUIT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+    fn open_update_app(
+        settings: &'static [(&'static str, &'static str)],
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        desktop_runtime::RuntimeHandle,
+        gpui::WindowHandle<ApplicationView>,
+        gpui::Entity<ApplicationView>,
+    ) {
         crate::platform::os::go_headless();
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
@@ -3317,13 +3341,19 @@ mod tests {
         }
         futures::executor::block_on(
             runtime
-                .submit(|services| async move {
-                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
-                        .bind(crate::product::onboarding::NEEDED_KEY)
-                        .execute(services.db.pool())
-                        .await
-                        .map(|_| ())
-                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                .submit(move |services| async move {
+                    for (id, value) in [(crate::product::onboarding::NEEDED_KEY, "false")]
+                        .iter()
+                        .chain(settings)
+                    {
+                        sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                            .bind(id)
+                            .bind(value)
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    }
+                    Ok(())
                 })
                 .unwrap()
                 .receive(),
@@ -3347,12 +3377,26 @@ mod tests {
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
-            cx.read(|cx| is_showing("missing-stt", cx))
+            cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx))
         });
+        (profile, runtime, window, app)
+    }
+
+    #[gpui::test]
+    fn the_ready_update_toast_stays_until_later_and_then_waits_for_a_newer_version(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::application::toasts::is_showing;
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) = open_update_app(&[], cx);
         assert_eq!(
             cx.read(|cx| app.read(cx).notifications.automatic_updates()),
             Some(true)
         );
+        assert!(cx.read(|cx| !app.read(cx).notifications.restart_for_updates()));
 
         cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
         wait_until(cx, |cx| {
@@ -3363,19 +3407,38 @@ mod tests {
             "one at a time"
         );
 
+        for _ in 0..120 {
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+        }
+        assert!(
+            cx.read(|cx| is_showing("desktop-update:9.9.9:ready", cx)),
+            "without the restart opt-in the ready toast stays until it is dismissed"
+        );
+        let installing = cx.read(|cx| app.read(cx).update_installing());
+        assert!(!installing, "nothing restarts on its own");
+
+        {
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+            let later = visual.debug_bounds("toast-dismiss").unwrap();
+            visual.simulate_click(later.center(), Default::default());
+        }
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.read(|cx| {
                 !is_showing("desktop-update:9.9.9:ready", cx) && is_showing("missing-stt", cx)
             })
         });
-        let saved = futures::executor::block_on(crate::product::local::data::setting_value(
-            &runtime,
-            "gpui_toast_dismissals".into(),
-        ))
-        .unwrap()
-        .unwrap();
-        assert_eq!(saved["shown_update"], "9.9.9");
+        wait_until(cx, |_| {
+            futures::executor::block_on(crate::product::local::data::setting_value(
+                &runtime,
+                "gpui_toast_dismissals".into(),
+            ))
+            .ok()
+            .flatten()
+            .is_some_and(|saved| saved["shown_update"] == "9.9.9")
+        });
 
         cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
         cx.run_until_parked();
@@ -3430,6 +3493,98 @@ mod tests {
         });
         assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
 
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn the_restart_opt_in_counts_down_restarts_once_and_starts_over_after_a_pause(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::application::toasts::{dismiss, is_showing};
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) =
+            open_update_app(&[("restart_for_updates", "true")], cx);
+        assert!(cx.read(|cx| app.read(cx).notifications.restart_for_updates()));
+        let ready = "desktop-update:9.9.9:ready";
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+        let counting = |cx: &mut gpui::TestAppContext| {
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+            visual.debug_bounds("record-countdown").is_some()
+        };
+        let wait = |seconds: u64, cx: &mut gpui::TestAppContext| {
+            for _ in 0..seconds * 2 {
+                cx.executor().advance_clock(Duration::from_millis(500));
+                cx.run_until_parked();
+            }
+        };
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(counting(cx), "the opt-in shows a countdown");
+        wait(20, cx);
+        assert!(cx.read(|cx| !is_showing(&failed, cx)));
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        wait_until(cx, |cx| cx.read(|cx| !is_showing(ready, cx)));
+        wait(40, cx);
+        assert!(
+            cx.read(|cx| !is_showing(&failed, cx)),
+            "a paused countdown never restarts"
+        );
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(counting(cx));
+        wait(20, cx);
+        assert!(
+            cx.read(|cx| !is_showing(&failed, cx)),
+            "the countdown starts over from 30 seconds"
+        );
+
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.read(|cx| is_showing(&failed, cx))
+        });
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(
+            !counting(cx),
+            "a blocked restart falls back to the Restart button"
+        );
+        cx.update(|cx| dismiss(&failed, cx));
+        wait(60, cx);
+        assert!(
+            cx.read(|cx| !is_showing(&failed, cx)),
+            "no second automatic attempt for the same version"
+        );
+        assert!(cx.read(|cx| is_showing(ready, cx)));
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.10.0", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
+        });
+        assert!(counting(cx), "a newer version counts down again");
+        {
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            let later = visual.debug_bounds("cancel-countdown").unwrap();
+            visual.simulate_click(later.center(), Default::default());
+        }
+        wait(60, cx);
+        assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+        assert!(
+            cx.read(|cx| !is_showing(&failed, cx)),
+            "Later cancels the countdown"
+        );
+
+        let main_window: gpui::AnyWindowHandle = window.into();
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
         let _ = futures::executor::block_on(runtime.shutdown());

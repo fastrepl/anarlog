@@ -126,6 +126,17 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
+                    .child(self.switch_row(
+                        "restart_for_updates",
+                        i18n::t_resolved("Restart automatically to install updates", cx),
+                        Some(i18n::t(
+                            "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                            cx,
+                        )),
+                        true,
+                        &colors,
+                        cx,
+                    ))
                     .children(self.ready_update(&colors, cx))
                     .when(macos, |view| {
                         view.child(self.switch_row(
