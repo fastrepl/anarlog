@@ -11,6 +11,7 @@ use sqlx::SqliteConnection;
 use super::model::failure;
 
 pub const SELF_HUMAN_ID_SETTING_KEY: &str = "self_human_id";
+pub const SELF_HUMAN_OWNER_SETTING_KEY: &str = "self_human_owner";
 pub const DEFAULT_SELF_LABEL: &str = "You";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -279,15 +280,52 @@ pub async fn set_self_human_id(conn: &mut SqliteConnection, id: &str, now: &str)
     .execute(&mut *conn)
     .await
     .map_err(failure)?;
+    sqlx::query("DELETE FROM app_settings WHERE id = ?")
+        .bind(SELF_HUMAN_OWNER_SETTING_KEY)
+        .execute(&mut *conn)
+        .await
+        .map_err(failure)?;
     Ok(())
 }
 
 pub async fn clear_self_human_id(conn: &mut SqliteConnection) -> Result<()> {
-    sqlx::query("DELETE FROM app_settings WHERE id = ?")
+    sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?)")
         .bind(SELF_HUMAN_ID_SETTING_KEY)
+        .bind(SELF_HUMAN_OWNER_SETTING_KEY)
         .execute(&mut *conn)
         .await
         .map_err(failure)?;
+    Ok(())
+}
+
+pub async fn bind_self_human_owner(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    human_id: &str,
+    now: &str,
+) -> Result<()> {
+    let current: Option<String> =
+        sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ? LIMIT 1")
+            .bind(SELF_HUMAN_ID_SETTING_KEY)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(failure)?;
+    if owner.trim().is_empty()
+        || current.as_deref().and_then(parse_self_human_id).as_deref() != Some(human_id)
+    {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, json_object('owner', ?, 'human', ?), ?)
+         ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+    )
+    .bind(SELF_HUMAN_OWNER_SETTING_KEY)
+    .bind(owner)
+    .bind(human_id)
+    .bind(now)
+    .execute(&mut *conn)
+    .await
+    .map_err(failure)?;
     Ok(())
 }
 
