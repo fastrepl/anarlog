@@ -2,12 +2,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyView, App, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels, Render,
-    ScrollHandle, SharedString, Subscription, Transformation, WeakEntity, Window, div, percentage,
-    prelude::*, px, svg,
+    ScrollHandle, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
 };
 
 use super::{
-    folders::{self, FolderNode, display_name, folder_tree},
+    folders,
     navigation::Route,
     resource_list::Glyph,
     shell::{Navigate, WorkspaceView},
@@ -16,7 +15,6 @@ use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
-const FOLDER_INDENT: f32 = 16.;
 pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
 
 #[derive(Default)]
@@ -24,6 +22,7 @@ pub(super) struct SidebarFolders {
     scroll: ScrollHandle,
     draft: Option<FolderDraft>,
     reveal: Option<Arc<str>>,
+    reading: Option<desktop_runtime::SessionId>,
 }
 
 struct FolderDraft {
@@ -94,6 +93,33 @@ pub(crate) fn nav_item(
 }
 
 impl WorkspaceView {
+    pub(super) fn open_folder_note(
+        &mut self,
+        id: desktop_runtime::SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_folders.reading = Some(id.clone());
+        self.open_session(id.clone(), cx);
+        if !matches!(
+            &self.pending,
+            Some(super::shell::Navigate::Open(Route::Session(pending), _)) if *pending == id
+        ) {
+            self.sidebar_folders.reading = None;
+        }
+    }
+
+    pub(super) fn keep_sidebar_for_folder_note(&mut self, route: &Route) {
+        if self
+            .sidebar_folders
+            .reading
+            .take()
+            .is_some_and(|id| *route == Route::Session(id))
+            && !self.sidebar.expanded
+        {
+            self.sidebar.toggle();
+        }
+    }
+
     pub(super) fn editing_folder(&self, cx: &App) -> bool {
         self.sidebar_folders.editing()
             || (self.folders.read(cx).creating()
@@ -409,7 +435,7 @@ impl WorkspaceView {
                     .a11y_language(folders.locale)
                     .gap(px(2.))
                     .children(self.folder_input(colors, cx))
-                    .children(self.folder_rows(route, colors, cx)),
+                    .children(self.folder_rows(route, window, cx)),
             )
             .child(
                 div().flex_shrink_0().px_2().py_2().child(
@@ -461,94 +487,18 @@ impl WorkspaceView {
     fn folder_rows(
         &mut self,
         route: &Route,
-        colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::Stateful<gpui::Div>> {
-        let folders = self.folders.read(cx);
-        let library = folders.library();
-        let rows = folder_tree(&library.paths, &self.collapsed_folders)
-            .into_iter()
-            .map(|node| {
-                let id = library.ids.get(&node.path).cloned();
-                let glyph = folders.icon(&node.path).render(16.);
-                (node, id, glyph)
-            })
-            .collect::<Vec<_>>();
-        if let Some(path) = &self.sidebar_folders.reveal
-            && let Some(index) = rows.iter().position(|(node, _, _)| &node.path == path)
-        {
+    ) -> Vec<gpui::AnyElement> {
+        let reveal = self.sidebar_folders.reveal.clone();
+        let (rows, revealed) = self.folders.update(cx, |folders, cx| {
+            folders.render_outline("", Some(route), reveal.as_ref(), window, cx)
+        });
+        if let Some(index) = revealed {
             self.sidebar_folders.scroll.scroll_to_item(index);
             self.sidebar_folders.reveal = None;
         }
-        rows.into_iter()
-            .map(|(node, id, glyph)| {
-                let FolderNode {
-                    path,
-                    depth,
-                    has_children,
-                } = node;
-                let active = id
-                    .as_ref()
-                    .is_some_and(|id| *route == Route::Folder(id.clone()));
-                let expanded = !self.collapsed_folders.contains(&path);
-                let name = SharedString::from(display_name(&path).to_owned());
-                let toggle = path.clone();
-                nav_item(
-                    SharedString::from(format!("nav-folder-{path}")),
-                    active,
-                    colors,
-                )
-                .a11y_row(name.clone(), active)
-                .aria_level(depth + 1)
-                .when(has_children, |row| row.aria_expanded(expanded))
-                .pl(px(8. + FOLDER_INDENT * depth as f32))
-                .child(div().flex_shrink_0().child(glyph))
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .when(has_children, |row| {
-                    row.child(
-                        div()
-                            .id(SharedString::from(format!("nav-folder-toggle-{path}")))
-                            .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                            .a11y_language(crate::i18n::SOURCE_LOCALE)
-                            .aria_expanded(expanded)
-                            .size(px(20.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(radius::FULL)
-                            .hover(|style| style.bg(colors.sidebar_accent))
-                            .child(
-                                svg()
-                                    .path("workspace/ArrowRight01Icon.svg")
-                                    .size(px(14.))
-                                    .text_color(colors.muted_foreground)
-                                    .when(expanded, |icon| {
-                                        icon.with_transformation(Transformation::rotate(
-                                            percentage(0.25),
-                                        ))
-                                    }),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if !this.collapsed_folders.remove(&toggle) {
-                                    this.collapsed_folders.insert(toggle.clone());
-                                }
-                                cx.notify();
-                            })),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| match &id {
-                    Some(_) if active => this.navigate(Navigate::Open(Route::Home, false), cx),
-                    Some(id) => this.navigate(Navigate::Open(Route::Folder(id.clone()), false), cx),
-                    None => {
-                        this.folders
-                            .update(cx, |folders, cx| folders.select(path.clone(), cx));
-                        this.navigate(Navigate::Open(Route::Folders, false), cx)
-                    }
-                }))
-            })
-            .collect()
+        rows
     }
 }
 
