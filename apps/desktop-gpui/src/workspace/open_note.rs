@@ -2744,7 +2744,7 @@ impl NoteView {
                 crate::i18n::t("Re-transcribe", cx),
             ));
         }
-        if !self.has_recording() && !self.menu_note_content && self.mode == SessionMode::Inactive {
+        if !self.has_recording() && !self.menu_note_content && inactive {
             items.push(row(
                 MenuAction::UploadAudio,
                 "editor/AudioWaveformIcon.svg",
@@ -7699,6 +7699,39 @@ mod tests {
         );
 
         drop(note);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn upload_actions_are_not_offered_while_a_batch_job_runs(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let window = cx.add_window(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        window
+            .update(cx, |note, _, cx| {
+                let uploads = |note: &NoteView| {
+                    note.menu_items(cx)
+                        .into_iter()
+                        .filter(|item| {
+                            matches!(
+                                item.action,
+                                MenuAction::UploadAudio | MenuAction::UploadTranscript
+                            )
+                        })
+                        .count()
+                };
+                assert_eq!(uploads(note), 2);
+                note.batch = Some(Job::Running {
+                    phase: crate::meeting::upload::Phase::Importing,
+                    percentage: 0.5,
+                });
+                assert_eq!(uploads(note), 0);
+            })
+            .unwrap();
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
