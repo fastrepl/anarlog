@@ -228,6 +228,48 @@ async fn share_action(
 }
 
 #[tokio::test]
+async fn a_note_kept_on_this_device_is_never_shared() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]}]});
+    let scope = seed_summary(&runtime, document).await;
+    let session = scope.session_id.clone().unwrap();
+    runtime
+        .service(move |services| async move {
+            let device = anlg_db_app::ensure_device_home(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                .bind(device)
+                .bind(session.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn workspace_members_can_share_their_own_notes_but_not_someone_elses() {
     const TEAM: &str = "5b0f2a3c-9d7e-4a51-8f6b-2c1d0e9a8b7c";
     let server = MockServer::start().await;

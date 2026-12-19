@@ -553,6 +553,20 @@ impl Core {
         let owner: String = session_row
             .try_get("owner_user_id")
             .map_err(|_| failure("Invalid meeting owner"))?;
+        let device_home: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM app_settings
+               WHERE id = ? AND json_extract(value_json, '$') = ?)",
+        )
+        .bind(anlg_db_app::DEVICE_HOME_SETTING_ID)
+        .bind(&workspace)
+        .fetch_one(services.db.pool())
+        .await
+        .map_err(|_| failure("Cannot read meeting"))?;
+        if device_home {
+            return Err(failure(
+                "Notes kept on this device can't be shared. Move it to Personal first.",
+            ));
+        }
         let local_access: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND (m.role IN ('owner', 'admin') OR (w.kind = 'shared' AND m.role <> '' AND ?)) AND m.deleted_at IS NULL AND w.deleted_at IS NULL)")
             .bind(&workspace).bind(account(lease)?).bind(owner == account(lease)?).fetch_one(services.db.pool()).await
