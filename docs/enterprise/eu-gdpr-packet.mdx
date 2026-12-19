@@ -51,7 +51,7 @@ Use these verified technical facts in your internal Data Protection Impact Asses
 
 European works councils frequently block productivity tools when administrators can inspect employee activity or meeting content:
 
-- **Metadata-only workspace analytics:** Under **Settings → Teams → Admin → Usage**, Enterprise Owners and Admins see only four aggregate counters: active workspace members, seats used vs. limit, enrolled devices, and 30-day shared notes count.
+- **Metadata-only workspace analytics:** Under **Settings → Team → Policies → Usage**, Enterprise Owners and Admins see only four aggregate counters: active workspace members, seats used vs. limit, enrolled devices, and 30-day shared notes count.
 - **No content surveillance:** Workspace admins cannot read private employee notes, local transcripts, or unshared recordings.
 - **Fail-closed telemetry opt-out:** Setting `"telemetry_consent": false` and `"crash_reporting_consent": false` in `managed_settings.json` locks PostHog analytics, desktop session replays, and Sentry crash reporting off at startup via SQLite triggers.
 
@@ -62,8 +62,8 @@ In Germany (such as § 201 StGB) and across much of the EEA, recording non-publi
 Anarlog distinguishes transport disclosure from legal consent:
 
 - **Active visual indicator:** Anarlog displays its recording state locally to the user.
-- **Anarlog Camera (macOS virtual camera badge):** Under **Settings → Meetings → Camera**, users on supported macOS builds can enable **Anarlog Camera**, which overlays a visible badge on their video feed stating that Anarlog is taking notes when selected in Zoom or other video apps.
-- **Chat disclosure setting:** **Settings → Meetings → Post recording disclosure in meeting chat** (`consent_auto_send_chat`, off by default) currently supports native Slack Huddle chat on macOS via Accessibility. Automatic chat mutation in Zoom, Google Meet, Microsoft Teams, and Webex remains disabled until each surface passes controlled live validation.
+- **Anarlog Camera (macOS virtual camera badge):** Under **Settings → Meetings → Advanced → Camera**, users on supported macOS builds can enable **Anarlog Camera**, which overlays a visible badge on their video feed stating that Anarlog is taking notes when selected in Zoom or other video apps.
+- **Chat disclosure setting:** **Settings → Meetings → Post a recording notice in the meeting chat** (`consent_auto_send_chat`, off by default) currently supports native Slack Huddle chat on macOS via Accessibility. Automatic chat mutation in Zoom, Google Meet, Microsoft Teams, and Webex remains disabled until each surface passes controlled live validation.
 - **Central policy & forthcoming controls:** Centrally enforced workspace disclosure policies and broader surface support are forthcoming.
 
 ## Copy-paste EU zero-cloud `managed_settings.json` recipes

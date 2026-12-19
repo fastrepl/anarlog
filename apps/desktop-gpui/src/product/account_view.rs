@@ -208,36 +208,6 @@ fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme
         .child(label.text)
 }
 
-fn destructive_button(
-    id: &'static str,
-    label: crate::i18n::LocalizedText,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let hover = colors.destructive.opacity(0.9);
-    div()
-        .id(id)
-        .h(px(36.))
-        .px_4()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(radius::FULL)
-        .bg(colors.destructive)
-        .text_color(colors.destructive_foreground)
-        .shadow_xs()
-        .text_sm()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .a11y_button(label.text)
-        .a11y_disabled_language(!enabled, label.locale)
-        .child(label.text)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when(enabled, |view| {
-            view.cursor_pointer().hover(move |style| style.bg(hover))
-        })
-}
-
 fn small_outline(
     id: &'static str,
     icon: Option<&'static str>,
@@ -774,16 +744,20 @@ impl ProductPane {
                         .into_any_element(),
                 }),
                 Some(
-                    destructive_button(
-                        "account-sign-out",
-                        sign_out_label,
-                        !self.account_ui.signing_out,
-                        colors,
+                    crate::i18n::locale_scope(
+                        "locale:account-sign-out",
+                        sign_out_label.locale,
+                        controls::outline_button(
+                            "account-sign-out",
+                            sign_out_label.text,
+                            !self.account_ui.signing_out,
+                            colors,
+                            Some(Box::new(cx.listener(|this, _, _, cx| {
+                                this.account_ui.confirm_sign_out = true;
+                                cx.notify();
+                            }))),
+                        ),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.account_ui.confirm_sign_out = true;
-                        cx.notify();
-                    }))
                     .into_any_element(),
                 ),
             ))
@@ -827,6 +801,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) -> Div {
         let open = crate::i18n::t_resolved("Open", cx);
+        let repeated = links.len() > 1;
         div()
             .flex()
             .flex_col()
@@ -846,7 +821,11 @@ impl ProductPane {
                         crate::i18n::locale_scope(
                             SharedString::from(format!("locale:page-link-{id}")),
                             open.locale,
-                            controls::outline_button(
+                            (if repeated {
+                                controls::text_button
+                            } else {
+                                controls::outline_button
+                            })(
                                 SharedString::from(format!("page-link-{id}")),
                                 open.text,
                                 true,
@@ -871,13 +850,18 @@ impl ProductPane {
         }
         let pending = self.account_ui.signing_out;
         let cancel_hover = colors.background.opacity(0.8);
-        let confirm_hover = colors.destructive.opacity(0.9);
+        let remove = self.account_ui.remove_recovery_key;
+        let (confirm_bg, confirm_text) = if remove {
+            (colors.destructive, colors.destructive_foreground)
+        } else {
+            (colors.primary, colors.primary_foreground)
+        };
+        let confirm_hover = confirm_bg.opacity(0.9);
         let title = crate::i18n::t_resolved("Sign out of Anarlog?", cx);
         let description = crate::i18n::t(
             "You'll need to sign in again to use cloud sync and account features.",
             cx,
         );
-        let remove = self.account_ui.remove_recovery_key;
         let remove_label = crate::i18n::t_resolved(
             "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again.",
             cx,
@@ -1020,8 +1004,8 @@ impl ProductPane {
                                         .items_center()
                                         .justify_center()
                                         .rounded(radius::FULL)
-                                        .bg(colors.destructive)
-                                        .text_color(colors.destructive_foreground)
+                                        .bg(confirm_bg)
+                                        .text_color(confirm_text)
                                         .text_xs()
                                         .font_weight(crate::ui::theme::MEDIUM)
                                         .shadow_sm()

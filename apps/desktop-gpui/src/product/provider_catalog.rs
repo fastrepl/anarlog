@@ -1,5 +1,3 @@
-//! Provider catalogs from `settings/ai/{stt,llm}/shared.tsx`, in shipping's sorted order.
-
 pub struct ProviderInfo {
     pub id: &'static str,
     pub name: &'static str,
@@ -7,15 +5,11 @@ pub struct ProviderInfo {
     pub base_url: &'static str,
     pub needs_base_url: bool,
     pub needs_api_key: bool,
-    /// Connected through a subscription sign-in instead of an API key.
     pub subscription: bool,
-    /// Built into Anarlog (account or on-device), so it has no card to configure.
     pub built_in: bool,
 }
 
 impl ProviderInfo {
-    /// Providers whose settings card shows an API key input, including Custom
-    /// where the key is optional.
     pub fn shows_api_key(&self) -> bool {
         self.needs_api_key || self.id == "custom"
     }
@@ -819,8 +813,6 @@ pub const LLM: &[ProviderInfo] = &[
 
 pub const APPLE_FOUNDATION_MODEL: &str = "System Language Model";
 
-/// `models` of each transcription provider in `settings/ai/stt/shared.tsx`; custom and
-/// NVIDIA take a typed model identifier instead.
 pub fn stt_models(provider: &str) -> &'static [&'static str] {
     match provider {
         "zoom_scribe" => &[
@@ -955,7 +947,6 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
     }
 }
 
-/// `displayModelId` (`settings/ai/stt/shared.tsx`): how the model menu names a model.
 pub fn stt_model_label(model: &str) -> &str {
     match model {
         "zoom-scribe-multilingual" => "Zoom Scribe Multilingual",
@@ -1091,8 +1082,6 @@ pub fn stt_model_label(model: &str) -> &str {
     }
 }
 
-/// The transcription model a saved choice means. Picking Anarlog while its hosted model was
-/// locked used to save no model, which no start could use even after the plan began.
 pub fn stt_model<'a>(provider: &str, model: &'a str) -> &'a str {
     if model.is_empty() && matches!(provider, "anarlog" | "hyprnote") {
         "cloud"
@@ -1101,8 +1090,6 @@ pub fn stt_model<'a>(provider: &str, model: &'a str) -> &'a str {
     }
 }
 
-/// `getDefaultSttModel` (`stt/model-selection.ts`): the model a provider without a model list
-/// starts with.
 pub fn default_stt_model(provider: &str) -> Option<&'static str> {
     Some(match provider {
         "anarlog" => "cloud",
@@ -1152,8 +1139,6 @@ pub fn default_stt_model(provider: &str) -> Option<&'static str> {
     })
 }
 
-/// `ANARLOG_PRO_LLM_MODELS` (`settings/ai/shared/anarlog-pro-models.ts`): the hosted
-/// language models and their labels, "Auto" first.
 pub const ANARLOG_LLM_MODELS: &[(&str, &str)] = &[
     ("Auto", "Pro (Cloud)"),
     ("~anthropic/claude-sonnet-latest", "Claude Sonnet"),
@@ -1177,7 +1162,6 @@ pub const ANARLOG_LLM_MODELS: &[(&str, &str)] = &[
     ("~z-ai/glm-flash-latest", "GLM Flash"),
 ];
 
-/// A transcription provider's `description`, shown under its name in the provider menu.
 pub fn stt_description(provider: &str) -> Option<&'static str> {
     (provider == "custom").then_some("Deepgram-compatible")
 }

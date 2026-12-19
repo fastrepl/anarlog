@@ -634,7 +634,7 @@ impl Render for LocalSettingsView {
                     let enabled = !busy && operation.disabled_reason.is_none();
                     let id = operation.id.clone();
                     line = line.child(
-                        crate::product::controls::outline_button(
+                        crate::product::controls::text_button(
                             SharedString::from(operation.id.clone()),
                             operation.label.to_string(),
                             enabled,
@@ -647,7 +647,7 @@ impl Render for LocalSettingsView {
                     );
                 }
                 if draft {
-                    line = line.child(crate::product::controls::outline_button(
+                    line = line.child(crate::product::controls::text_button(
                         "cancel-model-draft",
                         i18n::t("Cancel", cx),
                         !busy,

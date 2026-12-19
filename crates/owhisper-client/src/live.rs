@@ -23,7 +23,6 @@ pub struct ListenClientBuilder<A: RealtimeSttAdapter = DeepgramAdapter> {
     pub(crate) api_base: Option<String>,
     pub(crate) api_key: Option<String>,
     pub(crate) params: Option<ListenParams>,
-    pub(crate) extra_headers: Vec<(String, String)>,
     pub(crate) request_headers: Option<RequestHeaders>,
     pub(crate) connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
     pub(crate) _marker: PhantomData<A>,
@@ -35,7 +34,6 @@ impl Default for ListenClientBuilder {
             api_base: None,
             api_key: None,
             params: None,
-            extra_headers: Vec::new(),
             request_headers: None,
             connect_policy: None,
             _marker: PhantomData,
@@ -59,14 +57,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         self
     }
 
-    pub fn extra_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.extra_headers.push((name.into(), value.into()));
-        self
-    }
-
-    /// Adds headers chosen for each connection attempt from the handshake's destination at the
-    /// moment it is made, unlike `extra_header`, which is fixed when the client is built. `None`
-    /// marks a destination outside the headers' scope.
     pub fn request_headers(
         mut self,
         headers: impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static,
@@ -88,7 +78,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             api_base: self.api_base,
             api_key: self.api_key,
             params: self.params,
-            extra_headers: self.extra_headers,
             request_headers: self.request_headers,
             connect_policy: self.connect_policy,
             _marker: PhantomData,
@@ -137,15 +126,8 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         })?;
 
         let is_proxy = is_anarlog_proxy(original_api_base);
-        let has_custom_user_agent = is_proxy
-            && self
-                .extra_headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"));
-        let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri);
-        if !has_custom_user_agent {
-            request = request.with_header("User-Agent", ANARLOG_USER_AGENT);
-        }
+        let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri)
+            .with_header("User-Agent", ANARLOG_USER_AGENT);
         let api_key = self
             .api_key
             .as_deref()
@@ -155,9 +137,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         if is_proxy {
             if let Some(api_key) = api_key {
                 request = request.with_header("Authorization", format!("Bearer {}", api_key));
-            }
-            for (name, value) in &self.extra_headers {
-                request = request.with_header(name, value);
             }
         } else {
             if let Some((header_name, header_value)) = adapter.build_auth_header(api_key) {
@@ -264,8 +243,6 @@ pub enum DualHandle {
         inner: WebSocketHandle,
         finalize_message: FinalizeMessage,
     },
-    // Split audio reaches each socket through `forward_dual_to_single`, so finalize goes the same
-    // way and cannot overtake audio still waiting to be split.
     Split {
         finalize_tx: tokio::sync::mpsc::Sender<()>,
     },
@@ -361,8 +338,6 @@ impl WebSocketIO for ListenClientIO {
     }
 }
 
-// Gemini Live sends its JSON events as binary frames, so text-only decoding drops every
-// transcript from that provider.
 fn provider_payload(msg: Message) -> Option<String> {
     match msg {
         Message::Text(text) => Some(text.to_string()),
@@ -429,7 +404,6 @@ impl<A: RealtimeSttAdapter> ListenClient<A> {
             self.request_headers.as_ref(),
         );
 
-        // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
         let transformed_stream = audio_stream.map(move |input| match input {
             MixedMessage::Audio(data) => {
@@ -489,7 +463,6 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
             self.request_headers.as_ref(),
         );
 
-        // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
         let transformed_stream = stream.map(move |input| match input {
             MixedMessage::Audio((mic, speaker)) => {
@@ -614,7 +587,6 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
     }
 }
 
-/// Returns true once finalize is requested, after forwarding all audio queued ahead of the request.
 async fn forward_dual_to_single<A: RealtimeSttAdapter>(
     mut stream: impl Stream<Item = ListenClientDualInput> + Send + Unpin + 'static,
     mut finalize_rx: tokio::sync::mpsc::Receiver<()>,
@@ -658,14 +630,10 @@ async fn forward_dual_to_single<A: RealtimeSttAdapter>(
         }
     }
 
-    // The input ended or a socket closed. The caller and both sockets see the end, and a
-    // finalize that follows still reaches the socket that is left.
     drop((stream, mic_tx, spk_tx));
     finalize_rx.recv().await.is_some()
 }
 
-// The mic stream of a split session may know its speaker count (an isolated microphone
-// carries only the local user) while the system-audio stream keeps the shared expectation.
 fn mic_stream_params(params: &ListenParams) -> ListenParams {
     let mut mic_params = params.clone();
     if let Some(mic_num_speakers) = mic_params.mic_num_speakers {

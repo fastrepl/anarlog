@@ -1324,7 +1324,7 @@ impl Contacts {
                                 .line_height(px(19.25))
                                 .text_color(colors.muted_foreground)
                                 .child(crate::i18n::t(
-                                    "Connect a CRM in Settings › CRM to enrich contacts.",
+                                    "Connect a CRM in Settings › Integrations › CRM to enrich contacts.",
                                     cx,
                                 )),
                         ),

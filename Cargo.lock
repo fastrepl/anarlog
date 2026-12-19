@@ -6774,7 +6774,6 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
- "specta",
  "storage",
  "supervisor",
  "sysinfo",
@@ -6814,10 +6813,8 @@ dependencies = [
  "pyannote-local",
  "ractor",
  "reqwest-middleware",
- "rodio",
  "serde",
  "serde_json",
- "specta",
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.18",
@@ -7511,7 +7508,6 @@ name = "notification-interface"
 version = "0.1.0"
 dependencies = [
  "serde",
- "specta",
 ]
 
 [[package]]
@@ -7525,7 +7521,6 @@ dependencies = [
  "indexmap",
  "notification-interface",
  "pango",
- "tokio",
  "tracing",
 ]
 
