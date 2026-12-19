@@ -1970,7 +1970,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Generate a brief from past notes and CRM context before calendar meetings start.",
                 "Перед встречами из календаря готовить справку по прошлым заметкам и данным CRM.",
             ),
-            ("Hide transcript", "Скрыть расшифровку"),
             ("Keep Recording", "Продолжить запись"),
             ("Local models", "Локальные модели"),
             (

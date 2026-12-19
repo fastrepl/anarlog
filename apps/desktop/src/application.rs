@@ -29,20 +29,17 @@ use std::{
 
 use desktop_runtime::{DocumentSnapshot, Reply, RuntimeHandle, ServiceError, SessionId};
 use futures::{StreamExt, future::BoxFuture};
-use gpui::{
-    AppContext, Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px,
-};
+use gpui::{AppContext, Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*};
 
-use crate::ui::a11y::Accessible;
 use crate::{
     application_services::{Effects, HostCommand, NativeServices},
     contracts::{
-        EditorEvent, EditorInit, LaneContext, MeetingEvent, MeetingIntent, ProductEvent,
-        ProductRoute, WorkspaceEvent,
+        EditorEvent, EditorInit, LaneContext, MeetingIntent, ProductEvent, ProductRoute,
+        WorkspaceEvent,
     },
     editor::{EditorPane, menu::EditorRequest},
     meeting::{
-        MeetingPane, MeetingServices,
+        MeetingServices,
         capture::{CaptureEvent, CaptureService, Phase},
         host::{self, MeetingHost},
         playback::{self, Playback},
@@ -112,7 +109,6 @@ pub struct ApplicationView {
     chrome: chrome::Chrome,
     workspace: Entity<WorkspaceView>,
     editor: Option<Entity<EditorPane>>,
-    meeting: Option<Entity<MeetingPane>>,
     meeting_host: MeetingHost,
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
@@ -140,14 +136,12 @@ pub struct ApplicationView {
     background_cancel: desktop_runtime::CancellationToken,
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
-    meeting_open: bool,
     capture_notice: Option<SessionId>,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
     subscriptions: Vec<Subscription>,
     editor_subscriptions: Vec<Subscription>,
-    meeting_subscription: Option<Subscription>,
     product_subscriptions: Vec<Subscription>,
     pins_revision: Option<pins::Revision>,
     pins_saving: bool,
@@ -739,7 +733,6 @@ impl ApplicationView {
             chrome: chrome::Chrome::default(),
             workspace,
             editor: None,
-            meeting: None,
             meeting_host,
             welcome_demo: None,
             main_window_active: window.is_window_active(),
@@ -768,13 +761,11 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
             capture_notice: None,
-            meeting_open: false,
             closing: false,
             drain_timed_out: false,
             drained: false,
             subscriptions,
             editor_subscriptions: Vec::new(),
-            meeting_subscription: None,
             product_subscriptions: Vec::new(),
             pins_revision: None,
             pins_saving: false,
@@ -1853,7 +1844,6 @@ impl ApplicationView {
             workspace.set_editor_content(&session_id, editor.clone().into(), cx)
         });
         self.editor = Some(editor);
-        self.meeting_open = false;
         cx.notify();
     }
 
@@ -1982,7 +1972,7 @@ impl ApplicationView {
         self.sync_floating_bar(cx);
     }
 
-    fn open_meeting(&mut self, intent: MeetingIntent, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_meeting(&mut self, intent: MeetingIntent, _: &mut Window, cx: &mut Context<Self>) {
         match &intent {
             MeetingIntent::Start { .. } => self.cancel_recording_reminder(cx),
             MeetingIntent::Stop { sessions } => {
@@ -1990,7 +1980,6 @@ impl ApplicationView {
                     self.remember_recording(session, cx);
                 }
             }
-            MeetingIntent::Open(_) => {}
         }
         if matches!(intent, MeetingIntent::Start { .. })
             && (self.writers_paused || self.closing || self.drained || self.shutdown_begun())
@@ -2011,61 +2000,26 @@ impl ApplicationView {
         };
         self.pending_product = None;
         let reply = match &intent {
-            MeetingIntent::Start { session_id } => Some(host::start(&services, session_id.clone())),
-            MeetingIntent::Stop { sessions } => {
-                Some(services.capture.stop_sessions(sessions.clone()))
-            }
-            MeetingIntent::Open(_) => None,
+            MeetingIntent::Start { session_id } => host::start(&services, session_id.clone()),
+            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions.clone()),
         };
-        if let Some(reply) = reply {
-            let started = match &intent {
-                MeetingIntent::Start { session_id } => Some(session_id.clone()),
-                _ => None,
-            };
-            cx.spawn(
-                async move |this, cx| match host::acknowledged(reply).await {
-                    Ok(()) => {
-                        if let Some(session) = started {
-                            let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
-                        }
+        let started = match intent {
+            MeetingIntent::Start { session_id } => Some(session_id),
+            MeetingIntent::Stop { .. } => None,
+        };
+        cx.spawn(
+            async move |this, cx| match host::acknowledged(reply).await {
+                Ok(()) => {
+                    if let Some(session) = started {
+                        let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
                     }
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
-                    }
-                },
-            )
-            .detach();
-            return;
-        }
-        let meeting = cx.new(|cx| {
-            MeetingPane::new(
-                LaneContext {
-                    runtime: self.runtime.clone(),
-                },
-                intent,
-                window,
-                cx,
-            )
-        });
-        self.meeting_subscription = Some(cx.subscribe(&meeting, |this, _, event, cx| {
-            match event {
-                MeetingEvent::NoteEnhanced(session) => {
-                    this.summary_completed(session.clone(), "", cx);
                 }
-                MeetingEvent::Recording { session_id, active } => {
-                    this.workspace.update(cx, |workspace, cx| {
-                        workspace.set_recording(session_id.clone(), *active, cx)
-                    })
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
                 }
-                MeetingEvent::OpenSession(id) => this
-                    .workspace
-                    .update(cx, |workspace, cx| workspace.open_session(id.clone(), cx)),
-                MeetingEvent::Failed(error) => this.capture_failed(error, cx),
-            }
-        }));
-        self.meeting = Some(meeting);
-        self.meeting_open = true;
-        cx.notify();
+            },
+        )
+        .detach();
     }
 
     fn open_product(&mut self, route: ProductRoute, window: &mut Window, cx: &mut Context<Self>) {
@@ -2684,7 +2638,7 @@ impl Render for ApplicationView {
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
         let gate_active = startup_active || lock_gate.is_some() || instruction_active;
-        if gate_active || input_blocked || self.product.is_some() || self.meeting_open {
+        if gate_active || input_blocked || self.product.is_some() {
             self.cancel_recording_reminder(cx);
         }
         self.toasts
@@ -2804,36 +2758,6 @@ impl Render for ApplicationView {
                                     .flex_1()
                                     .min_w_0()
                                     .child(self.workspace.clone()),
-                            )
-                            .when_some(
-                                self.meeting.clone().filter(|_| self.meeting_open),
-                                |view, meeting| {
-                                    view.child(
-                                        div()
-                                            .w(px(420.))
-                                            .h_full()
-                                            .flex()
-                                            .flex_col()
-                                            .child({
-                                                let hide =
-                                                    crate::i18n::t_resolved("Hide transcript", cx);
-                                                div()
-                                                    .id("hide-meeting")
-                                                    .a11y_button(hide.text)
-                                                    .a11y_language(hide.locale)
-                                                    .px_3()
-                                                    .py_2()
-                                                    .rounded(crate::ui::theme::radius::FULL)
-                                                    .cursor_pointer()
-                                                    .child(hide.text)
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.meeting_open = false;
-                                                        cx.notify();
-                                                    }))
-                                            })
-                                            .child(div().flex_1().min_h_0().child(meeting)),
-                                    )
-                                },
                             )
                         })
                         .when(input_blocked, |view| {

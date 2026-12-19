@@ -113,8 +113,7 @@ impl MeetingPane {
         let transcript = cx.new(TranscriptView::new);
         let subscription = cx.subscribe(&transcript, |this, _, event, cx| this.action(event, cx));
         let session = match &intent {
-            MeetingIntent::Open(session)
-            | MeetingIntent::Start {
+            MeetingIntent::Start {
                 session_id: session,
             } => Some(session.clone()),
             MeetingIntent::Stop { .. } => None,
@@ -179,7 +178,6 @@ impl MeetingPane {
         match intent {
             MeetingIntent::Start { .. } => pane.start(cx),
             MeetingIntent::Stop { .. } => pane.stop(cx),
-            MeetingIntent::Open(_) => {}
         }
         pane
     }

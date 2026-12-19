@@ -213,7 +213,6 @@ impl ApplicationView {
             || self.drained
             || self.shutdown_begun()
             || self.product.is_some()
-            || self.meeting_open
             || startup::is_active(cx)
             || lock::is_gated(cx)
             || self.instruction.read(cx).is_active()
