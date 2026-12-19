@@ -2422,23 +2422,37 @@ impl ProviderView {
                     has_api_key,
                     wrote_secret,
                 )?;
+                let apply = move || async move {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute_transaction(vec![statement])
+                                .await
+                                .map_err(failure)?;
+                            Ok(())
+                        })?
+                        .receive()
+                        .await
+                };
+                if gateway && wrote_secret {
+                    let stored = store_inline_key(
+                        kind,
+                        provider,
+                        stored_secret,
+                        remove,
+                        secret_reader,
+                        writer,
+                        apply,
+                    )
+                    .await;
+                    litellm::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return stored;
+                }
                 if wrote_secret {
                     writer(kind, provider.to_owned(), stored_secret).await?;
-                    if gateway && !remove {
-                        litellm::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
                 }
-                runtime
-                    .submit(move |services| async move {
-                        services
-                            .executor
-                            .execute_transaction(vec![statement])
-                            .await
-                            .map_err(failure)?;
-                        Ok(())
-                    })?
-                    .receive()
-                    .await
+                apply().await
             })
         };
         self.finish(
@@ -2527,7 +2541,18 @@ impl ProviderView {
                         this.reload(ReloadRestore::None, cx);
                     }
                     Err(error) => {
-                        this.status = if matches!(part, Saved::Card { inline: true, .. }) {
+                        let gateway_key = this.kind == ProviderKind::Llm
+                            && matches!(
+                                part,
+                                Saved::Card {
+                                    provider: litellm::PROVIDER,
+                                    wrote_secret: true,
+                                    ..
+                                }
+                            );
+                        this.status = if gateway_key
+                            || matches!(part, Saved::Card { inline: true, .. })
+                        {
                             error.to_string()
                         } else {
                             format!(
@@ -9451,6 +9476,116 @@ mod tests {
             key_for("https://other.example.net"),
             Ok(Some("sk-other-fixture".into()))
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_rejected_litellm_key_change_keeps_the_working_key(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let (first, second) = (
+            "https://gw.example.com/litellm/v1",
+            "https://other.example.net/v1",
+        );
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        fixture.settle(cx);
+        let stale = |view: &mut ProviderView| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                "ai_provider:llm:litellm".into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        };
+        let save = |base: &str, key: &str, rejected: bool, cx: &mut TestAppContext| {
+            let (base, key) = (base.to_owned(), key.to_owned());
+            fixture.view.update(cx, |view, cx| view.refresh(cx));
+            fixture.settle(cx);
+            fixture.view.update(cx, |view, cx| {
+                if rejected {
+                    stale(view);
+                }
+                view.expanded = Some(litellm::PROVIDER);
+                view.base.update(cx, |input, cx| input.set_text(base, cx));
+                view.secret.update(cx, |input, cx| input.set_text(key, cx));
+                view.save_provider(cx);
+            });
+            fixture.settle(cx);
+            fixture.view.read_with(cx, |view, _| view.status.clone())
+        };
+        let key_for = |base: &str| {
+            litellm::key_for(
+                &stored_key(&fixture, litellm::PROVIDER).unwrap_or_default(),
+                base,
+            )
+        };
+        let saved_base = || {
+            let rows = futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(|services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT value_json ->> 'base_url' AS base FROM app_settings WHERE id = 'ai_provider:llm:litellm'".into(),
+                                vec![],
+                            )
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            rows[0]["base"].clone()
+        };
+
+        save(first, "sk-first-fixture", false, cx);
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("was not saved"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert_eq!(saved_base(), json!(first));
+        assert_eq!(key_for(first), Ok(Some("sk-first-fixture".into())));
+
+        let writer = fixture.services.secret_write.clone();
+        let newer = litellm::bind_key(second, "sk-newer-fixture").unwrap();
+        fixture.view.update(cx, |view, _| {
+            let writer = writer.clone();
+            view.services.secret_write = Arc::new(move |kind, provider, value: String| {
+                let (writer, newer) = (writer.clone(), newer.clone());
+                Box::pin(async move {
+                    let concurrent = value.contains("sk-second-fixture");
+                    writer(kind, provider.clone(), value).await?;
+                    if concurrent {
+                        writer(kind, provider, newer).await?;
+                    }
+                    Ok(())
+                })
+            });
+        });
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("another API key was saved"), "{status}");
+        assert_eq!(key_for(second), Ok(Some("sk-newer-fixture".into())));
+        fixture
+            .view
+            .update(cx, |view, _| view.services.secret_write = writer.clone());
+
+        save(first, "sk-first-fixture", false, cx);
+        assert_eq!(key_for(first), Ok(Some("sk-first-fixture".into())));
+
+        futures::executor::block_on(writer(
+            ProviderKind::Llm,
+            litellm::PROVIDER.into(),
+            String::new(),
+        ))
+        .unwrap();
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("was not saved"), "{status}");
+        assert_eq!(stored_key(&fixture, litellm::PROVIDER), None);
+        assert_eq!(saved_base(), json!(first));
+
+        save(second, "sk-second-fixture", false, cx);
+        assert_eq!(saved_base(), json!(second));
+        assert_eq!(key_for(second), Ok(Some("sk-second-fixture".into())));
         fixture.shutdown();
     }
 
