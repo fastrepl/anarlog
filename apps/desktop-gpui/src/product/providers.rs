@@ -2462,7 +2462,9 @@ impl ProviderView {
                 wrote_secret,
                 inline,
             },
-            if remove {
+            if remove && gateway {
+                "Virtual key removed. Summaries, chat and Voice now call this gateway without a key."
+            } else if remove {
                 "API key removed."
             } else if gateway_changed {
                 "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
@@ -2562,8 +2564,9 @@ impl ProviderView {
                         if let Saved::Card {
                             provider,
                             wrote_secret: true,
-                            inline: true,
+                            inline,
                         } = part
+                            && (inline || gateway_key)
                         {
                             this.submitted_keys.remove(&(this.kind, provider));
                             let rev = this
@@ -4596,7 +4599,8 @@ impl ProviderView {
             return;
         }
         let base = self.stored_base(provider);
-        self.store_provider(provider, base, String::new(), true, true, cx);
+        let inline = !(self.kind == ProviderKind::Llm && provider == litellm::PROVIDER);
+        self.store_provider(provider, base, String::new(), true, inline, cx);
     }
 
     fn typed_key(&self, cx: &gpui::App) -> bool {
@@ -4703,6 +4707,15 @@ impl ProviderView {
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_address(id, cx)))
         });
         let voice_gateway = self.kind == ProviderKind::Stt && id == litellm::PROVIDER;
+        let gateway_key = self.kind == ProviderKind::Llm
+            && id == litellm::PROVIDER
+            && !managed
+            && self.adding != Some(id)
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .keyed
+                    .contains(&format!("ai_provider:llm:{}", litellm::PROVIDER))
+            });
         let control: Option<gpui::AnyElement> = if managed || voice_gateway {
             None
         } else if inline && connected && !drafted {
@@ -4854,6 +4867,34 @@ impl ProviderView {
                             ))
                         })
                         .child(controls::description("Press Return to save.", colors))
+                        .when(gateway_key, |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(div().flex_1().min_w_0().child(
+                                        controls::description(
+                                            "Removing the saved virtual key also stops Voice from using it. This gateway is then called without a key.",
+                                            colors,
+                                        ),
+                                    ))
+                                    .child(
+                                        Button::new(
+                                            "provider-remove-litellm",
+                                            ButtonVariant::Outline,
+                                            colors,
+                                        )
+                                        .label(crate::i18n::t("Remove key", cx))
+                                        .disabled(saving)
+                                        .debug_selector(|| "provider-remove-litellm".into())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.remove_key(id, cx)
+                                        })),
+                                    ),
+                            )
+                        })
                         .when(self.adding == Some(id), |view| {
                             view.child(
                                 div().flex().justify_end().child(
@@ -9586,6 +9627,72 @@ mod tests {
         save(second, "sk-second-fixture", false, cx);
         assert_eq!(saved_base(), json!(second));
         assert_eq!(key_for(second), Ok(Some("sk-second-fixture".into())));
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn removing_a_litellm_key_lets_a_new_gateway_run_without_one(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let (first, second) = (
+            "https://gw.example.com/litellm/v1",
+            "https://open.example.net/v1",
+        );
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:litellm",
+                json!({"type": "llm", "base_url": second, "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            litellm::PROVIDER.into(),
+            litellm::bind_key(first, "sk-first-fixture").unwrap(),
+        ))
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        click(cx, "provider-action-litellm");
+        draw_until(cx, "provider-remove-litellm");
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the key removal settled", || {
+                view.read_with(cx, |view, _| {
+                    view.operation.is_none() && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+        let status =
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.status.clone());
+
+        view.update(cx, |view, _| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                "ai_provider:llm:litellm".into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        });
+        click(cx, "provider-remove-litellm");
+        settled(cx);
+        assert!(status(cx).contains("was not removed"), "{}", status(cx));
+        assert_eq!(
+            litellm::key_for(&stored_key(&fixture, litellm::PROVIDER).unwrap(), first),
+            Ok(Some("sk-first-fixture".into()))
+        );
+
+        click(cx, "provider-remove-litellm");
+        settled(cx);
+        assert!(status(cx).contains("without a key"), "{}", status(cx));
+        assert_eq!(stored_key(&fixture, litellm::PROVIDER), None);
+        assert_eq!(litellm::key_for("", second), Ok(None));
+        assert!(cx.debug_bounds("provider-remove-litellm").is_none());
+        let row = view.read_with(cx, |view, _| {
+            view.snapshot.as_ref().unwrap().parsed["ai_provider:llm:litellm"].clone()
+        });
+        assert_eq!(row["base_url"], json!(second));
+        drop(view);
         fixture.shutdown();
     }
 
