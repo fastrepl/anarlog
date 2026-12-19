@@ -1655,15 +1655,21 @@ pub(super) fn fingerprint(pending: &Value) -> String {
         .collect()
 }
 
-pub(super) async fn refuse_device_home(pool: &SqlitePool, session: &SessionId) -> Result<()> {
+pub(super) async fn refuse_device_home(
+    executor: impl sqlx::SqliteExecutor<'_>,
+    session: &SessionId,
+) -> Result<()> {
     let device_home: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sessions s JOIN app_settings a
-           ON a.id = ? AND json_extract(a.value_json, '$') = s.workspace_id
-           WHERE s.id = ?)",
+           ON a.id = ?1 AND json_extract(a.value_json, '$') = s.workspace_id
+           WHERE s.id = ?2)
+         OR EXISTS(SELECT 1 FROM note_home_moves m JOIN app_settings a
+           ON a.id = ?1 AND json_extract(a.value_json, '$') = m.to_workspace_id
+           WHERE m.session_id = ?2 AND m.phase = 'attachments')",
     )
     .bind(anlg_db_app::DEVICE_HOME_SETTING_ID)
     .bind(session.0.as_ref())
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|_| failure("Cannot read meeting"))?;
     if device_home {
@@ -1743,6 +1749,7 @@ async fn save_share_state_tx(
     session: &SessionId,
     publication: &mut Publication,
 ) -> Result<()> {
+    refuse_device_home(&mut **tx, session).await?;
     let existing = read_share_state_tx(tx, account, session).await?;
     let next_version = match existing {
         Some(existing) if existing.share_id == publication.share_id => {
@@ -1854,6 +1861,7 @@ async fn persist_snapshot_tx(
     value: &Value,
     allow_overwrite_pending_at_same_revision: bool,
 ) -> Result<()> {
+    refuse_device_home(&mut **tx, session).await?;
     let share_id = text(value, "shareId")?;
     let content_revision = value["contentRevision"]
         .as_i64()
