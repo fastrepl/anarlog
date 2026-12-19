@@ -278,42 +278,112 @@ fn native_icon(icon: TrayIcon) -> Result<tray_icon::Icon> {
     tray_icon::Icon::from_rgba(image.into_raw(), width, height).map_err(failure)
 }
 
-fn native_menu(items: &[TrayItem]) -> Result<tray_icon::menu::Menu> {
+enum LiveItem {
+    Item(tray_icon::menu::MenuItem),
+    Check(tray_icon::menu::CheckMenuItem),
+}
+
+struct LiveMenu {
+    items: Vec<TrayItem>,
+    live: Vec<Option<LiveItem>>,
+}
+
+fn same_layout(a: &[TrayItem], b: &[TrayItem]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|pair| match pair {
+            (TrayItem::Heading(_), TrayItem::Heading(_))
+            | (TrayItem::Separator, TrayItem::Separator) => true,
+            (TrayItem::Item { id: a, .. }, TrayItem::Item { id: b, .. })
+            | (TrayItem::Check { id: a, .. }, TrayItem::Check { id: b, .. }) => a == b,
+            _ => false,
+        })
+}
+
+impl LiveMenu {
+    fn refresh(&mut self, items: &[TrayItem]) -> bool {
+        if !same_layout(&self.items, items) {
+            return false;
+        }
+        for ((live, old), new) in self.live.iter().zip(&self.items).zip(items) {
+            if old == new {
+                continue;
+            }
+            match (live, new) {
+                (Some(LiveItem::Item(item)), TrayItem::Heading(label)) => item.set_text(label),
+                (Some(LiveItem::Item(item)), TrayItem::Item { label, enabled, .. }) => {
+                    item.set_text(label);
+                    item.set_enabled(*enabled);
+                }
+                (Some(LiveItem::Check(item)), TrayItem::Check { label, checked, .. }) => {
+                    item.set_text(label);
+                    item.set_checked(*checked);
+                }
+                _ => {}
+            }
+        }
+        self.items = items.to_vec();
+        true
+    }
+}
+
+fn native_menu(items: &[TrayItem]) -> Result<(tray_icon::menu::Menu, LiveMenu)> {
     use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
     let menu = Menu::new();
+    let mut live = Vec::with_capacity(items.len());
     for (index, entry) in items.iter().enumerate() {
         let appended = match entry {
-            TrayItem::Heading(label) => menu.append(&MenuItem::with_id(
-                format!("{AGENDA_PREFIX}section_{index}"),
-                label,
-                false,
-                None,
-            )),
-            TrayItem::Item { id, label, enabled } => {
-                menu.append(&MenuItem::with_id(id.as_str(), label, *enabled, None))
+            TrayItem::Heading(label) => {
+                let item = MenuItem::with_id(
+                    format!("{AGENDA_PREFIX}section_{index}"),
+                    label,
+                    false,
+                    None,
+                );
+                let appended = menu.append(&item);
+                live.push(Some(LiveItem::Item(item)));
+                appended
             }
-            TrayItem::Check { id, label, checked } => menu.append(&CheckMenuItem::with_id(
-                id.as_str(),
-                label,
-                true,
-                *checked,
-                None,
-            )),
-            TrayItem::Separator => menu.append(&PredefinedMenuItem::separator()),
+            TrayItem::Item { id, label, enabled } => {
+                let item = MenuItem::with_id(id.as_str(), label, *enabled, None);
+                let appended = menu.append(&item);
+                live.push(Some(LiveItem::Item(item)));
+                appended
+            }
+            TrayItem::Check { id, label, checked } => {
+                let item = CheckMenuItem::with_id(id.as_str(), label, true, *checked, None);
+                let appended = menu.append(&item);
+                live.push(Some(LiveItem::Check(item)));
+                appended
+            }
+            TrayItem::Separator => {
+                live.push(None);
+                menu.append(&PredefinedMenuItem::separator())
+            }
         };
         appended.map_err(failure)?;
     }
-    Ok(menu)
+    Ok((
+        menu,
+        LiveMenu {
+            items: items.to_vec(),
+            live,
+        },
+    ))
 }
 
 pub trait TrayAdapter {
     fn update(&mut self, model: &TrayModel) -> Result<()>;
 }
 
-#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Menus {
+    attached: Option<LiveMenu>,
+    #[cfg(target_os = "macos")]
+    pending: Option<(tray_icon::TrayIcon, tray_icon::menu::Menu, LiveMenu)>,
+}
+
 thread_local! {
-    static PENDING_MENU: std::cell::RefCell<Option<(tray_icon::TrayIcon, tray_icon::menu::Menu)>> =
-        const { std::cell::RefCell::new(None) };
+    static MENUS: std::cell::RefCell<Menus> = std::cell::RefCell::new(Menus::default());
 }
 
 #[cfg(target_os = "macos")]
@@ -410,9 +480,14 @@ impl NativeTray {
                 button_state: tray_icon::MouseButtonState::Down,
                 ..
             } = event
-                && let Some((icon, menu)) = PENDING_MENU.with(|pending| pending.take())
             {
-                icon.set_menu(Some(Box::new(menu)));
+                MENUS.with(|menus| {
+                    let mut menus = menus.borrow_mut();
+                    if let Some((icon, menu, live)) = menus.pending.take() {
+                        icon.set_menu(Some(Box::new(menu)));
+                        menus.attached = Some(live);
+                    }
+                });
             }
         }));
         Ok(Self {
@@ -461,16 +536,33 @@ impl TrayAdapter for NativeTray {
     fn update(&mut self, model: &TrayModel) -> Result<()> {
         let previous = self.model.as_ref();
         if previous.map(|previous| &previous.items) != Some(&model.items) {
-            let menu = native_menu(&model.items)?;
-            #[cfg(target_os = "macos")]
-            if previous.is_some() {
-                PENDING_MENU
-                    .with(|pending| *pending.borrow_mut() = Some((self.icon.clone(), menu)));
-            } else {
+            MENUS.with(|menus| -> Result<()> {
+                let mut menus = menus.borrow_mut();
+                let menus = &mut *menus;
+                let attached = menus
+                    .attached
+                    .as_mut()
+                    .is_some_and(|live| live.refresh(&model.items));
+                #[cfg(target_os = "macos")]
+                let current = match &mut menus.pending {
+                    Some((_, _, live)) => live.refresh(&model.items),
+                    None => attached,
+                };
+                #[cfg(not(target_os = "macos"))]
+                let current = attached;
+                if current {
+                    return Ok(());
+                }
+                let (menu, live) = native_menu(&model.items)?;
+                #[cfg(target_os = "macos")]
+                if menus.attached.is_some() {
+                    menus.pending = Some((self.icon.clone(), menu, live));
+                    return Ok(());
+                }
                 self.icon.set_menu(Some(Box::new(menu)));
-            }
-            #[cfg(not(target_os = "macos"))]
-            self.icon.set_menu(Some(Box::new(menu)));
+                menus.attached = Some(live);
+                Ok(())
+            })?;
         }
         if previous.map(|previous| &previous.title) != Some(&model.title) {
             #[cfg(target_os = "windows")]
@@ -569,6 +661,49 @@ mod tests {
             action_for(&model, "anlg_tray_check_update"),
             Some(TrayAction::CheckUpdate)
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_built_tray_menu_follows_every_update_state_in_place() {
+        use tray_icon::menu::MenuItemKind;
+        fn row(menu: &tray_icon::menu::Menu) -> (String, bool) {
+            menu.items()
+                .into_iter()
+                .find_map(|item| match item {
+                    MenuItemKind::MenuItem(item) if item.id().0 == "anlg_tray_check_update" => {
+                        Some((item.text(), item.is_enabled()))
+                    }
+                    _ => None,
+                })
+                .expect("the tray has an update row")
+        }
+        let model = |update: UpdateMenu| {
+            TrayModel::new_for_locale(
+                &TrayState {
+                    update,
+                    ..Default::default()
+                },
+                0.,
+                "ko",
+            )
+        };
+        let (menu, mut live) = native_menu(&model(UpdateMenu::CheckForUpdate).items).unwrap();
+        for update in [
+            UpdateMenu::Available("2.0.20".into()),
+            UpdateMenu::Downloading("2.0.20".into(), None),
+            UpdateMenu::Downloading("2.0.20".into(), Some(40)),
+            UpdateMenu::RestartToApply("2.0.20".into()),
+            UpdateMenu::Failed("2.0.20".into(), "offline".into()),
+            UpdateMenu::CheckForUpdate,
+        ] {
+            assert!(live.refresh(&model(update.clone()).items), "{update:?}");
+            assert_eq!(
+                row(&menu),
+                (update.label_for("ko").into_owned(), update.enabled()),
+                "{update:?}"
+            );
+        }
     }
 
     #[test]
