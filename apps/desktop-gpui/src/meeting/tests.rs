@@ -9246,5 +9246,23 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
         .err()
         .unwrap();
     assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
+
+    let pinned =
+        json!({"type": "llm", "base_url": "https://gw.example.org/v1", "api_key": ""}).to_string();
+    for table in ["app_settings", "managed_app_settings"] {
+        fixture
+            .sql(
+                &format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"),
+                vec![json!(super::litellm::SETTING), json!(pinned)],
+            )
+            .await;
+    }
+    let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+    let connection = services
+        .connection(&prefs, ProviderKind::Llm, false)
+        .await
+        .unwrap();
+    assert_eq!(connection.base_url, "https://gw.example.org/v1");
+    assert_eq!(connection.api_key, "sk-virtual-fixture");
     fixture.close().await;
 }

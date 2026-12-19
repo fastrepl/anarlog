@@ -467,7 +467,8 @@ impl Snapshot {
         } else {
             object.entry("api_key").or_insert(json!(""));
         }
-        if kind == ProviderKind::Llm && provider == litellm::PROVIDER {
+        if kind == ProviderKind::Llm && provider == litellm::PROVIDER && !self.managed.contains(key)
+        {
             let origin = litellm::origin(base);
             if clear_inline_key && has_api_key {
                 object.insert(litellm::KEY_ORIGIN.into(), json!(origin));

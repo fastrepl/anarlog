@@ -143,6 +143,7 @@ pub struct Connection {
 pub struct Preferences {
     values: settings::Snapshot,
     providers: BTreeMap<String, Value>,
+    managed_providers: std::collections::BTreeSet<String>,
     legacy: Value,
 }
 
@@ -188,6 +189,10 @@ impl Preferences {
         Ok(languages)
     }
 
+    pub(crate) fn provider_managed(&self, key: &str) -> bool {
+        self.managed_providers.contains(key)
+    }
+
     pub(crate) fn provider(&self, kind: ProviderKind, provider: &str) -> &Value {
         self.providers
             .get(&format!("ai_provider:{}:{provider}", kind.key()))
@@ -204,13 +209,15 @@ pub async fn preferences(runtime: &RuntimeHandle) -> Result<Preferences> {
         let values = settings::decode(&rows)?;
         let mut providers = BTreeMap::new();
         let mut legacy = Value::Null;
+        let mut managed_providers = std::collections::BTreeSet::new();
         for row in &rows {
             let id = row["id"].as_str().unwrap_or_default();
+            if row["source_rank"] == 2 && id.starts_with("ai_provider:") { managed_providers.insert(id.to_owned()); }
             if row["source_rank"] != 0 || (!id.starts_with("ai_provider:") && id != "legacy_settings_document") { continue; }
             let value = serde_json::from_str(row["value_json"].as_str().unwrap_or("null")).map_err(failure)?;
             if id == "legacy_settings_document" { legacy = value; } else { providers.insert(id.into(), value); }
         }
-        Ok(Preferences { values, providers, legacy })
+        Ok(Preferences { values, providers, managed_providers, legacy })
     })?.receive().await
 }
 
@@ -404,6 +411,7 @@ impl ProviderServices {
             if connection.provider == super::litellm::PROVIDER
                 && !connection.api_key.is_empty()
                 && !super::litellm::key_matches(config, &connection.base_url)
+                && !preferences.provider_managed(super::litellm::SETTING)
             {
                 return Err(failure(super::litellm::KEY_FOR_OTHER_GATEWAY));
             }
