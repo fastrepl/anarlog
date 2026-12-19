@@ -14,7 +14,6 @@ pub mod radius {
     pub const LG: Pixels = px(8.);
     pub const XL: Pixels = px(12.);
     pub const FULL: Pixels = px(9999.);
-    pub const FIELD: Pixels = px(10.);
     pub const GROUP: Pixels = px(32.);
     pub const WRAPPING_FIELD: Pixels = px(20.);
     pub const FLOATING: Pixels = px(20.);
