@@ -97,12 +97,29 @@ New releases then arrive through `apt upgrade`. Next, [record your first meeting
 
 All three write AI meeting notes. They differ in where your meetings are stored and processed, and in whether you can read the code.
 
-|                      | anarlog                                                                                         | Granola                                                                                 | Otter                                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Bot in the call      | None. It captures your device audio                                                             | None. It captures device audio for real-time transcription and doesn't keep a recording | Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it |
-| Where meetings live  | Local SQLite on your computer                                                                   | Your Granola account, on AWS in the US, with a local cache for offline viewing          | Your Otter workspace, hosted on AWS                                                                                |
-| Transcription and AI | Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US) | Granola's cloud. Bring-your-own models aren't available                                 | Otter's cloud. Desktop and offline recordings upload for transcription                                             |
-| Source code          | MIT-licensed, on GitHub                                                                         | No open-source license listed                                                           | No open-source license listed                                                                                      |
+**Bot in the call**
+
+- **anarlog:** None. It captures your device audio
+- **Granola:** None. It captures device audio for real-time transcription and doesn't keep a recording
+- **Otter:** Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it
+
+**Where meetings live**
+
+- **anarlog:** Local SQLite on your computer
+- **Granola:** Your Granola account, on AWS in the US, with a local cache for offline viewing
+- **Otter:** Your Otter workspace, hosted on AWS
+
+**Transcription and AI**
+
+- **anarlog:** Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US)
+- **Granola:** Granola's cloud. Bring-your-own models aren't available
+- **Otter:** Otter's cloud. Desktop and offline recordings upload for transcription
+
+**Source code**
+
+- **anarlog:** MIT-licensed, on GitHub
+- **Granola:** No open-source license listed
+- **Otter:** No open-source license listed
 
 They're ahead of anarlog in places: Otter Notetaker can attend a call you skip, Granola runs a managed workspace for shared, AI-enhanced notes, and both have SOC 2 Type II reports. anarlog claims no SOC 2, ISO 27001, or HIPAA, and its optional cloud runs in the US.
 
