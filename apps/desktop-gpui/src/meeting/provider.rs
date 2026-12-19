@@ -404,7 +404,13 @@ impl ProviderAdapter for HttpProvider {
                     )));
                 }
                 if litellm {
-                    let error_type = read_error_type(response).await;
+                    let error_type = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        read_error_type(response),
+                    )
+                    .await
+                    .ok()
+                    .flatten();
                     return Err(failure(super::litellm::http_failure(
                         code,
                         error_type.as_deref(),

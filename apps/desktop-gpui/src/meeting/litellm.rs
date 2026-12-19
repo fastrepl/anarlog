@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use super::config::ProviderKind;
 
 pub const PROVIDER: &str = "litellm";
+pub static KEY_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub const NEEDS_GATEWAY: &str = "Add your LiteLLM gateway in Settings → Intelligence.";
 pub const KEY_FOR_OTHER_GATEWAY: &str = "The saved LiteLLM key belongs to a different gateway. Enter this gateway's virtual key in Settings → Intelligence.";
 pub const UNREACHABLE: &str = "Couldn't reach the LiteLLM gateway. Check that it's running and that its URL in Settings → Intelligence is right.";

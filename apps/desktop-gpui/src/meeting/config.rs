@@ -750,6 +750,9 @@ pub(super) fn apple_speech_ready(
 }
 
 pub(crate) fn batch_provider(provider: &str, model: &str) -> Result<BatchProvider> {
+    if provider == super::litellm::PROVIDER {
+        return Ok(BatchProvider::LiteLlm);
+    }
     if provider == "local_file" || model == "local-file" {
         return Ok(BatchProvider::WhisperLocal);
     }

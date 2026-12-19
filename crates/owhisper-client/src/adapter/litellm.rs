@@ -2,9 +2,7 @@ use std::path::Path;
 
 use owhisper_interface::ListenParams;
 
-use crate::adapter::openai_compatible_batch::{
-    OpenAICompatibleBatchConfig, resolve_model, transcribe,
-};
+use crate::adapter::openai_compatible_batch::{OpenAICompatibleBatchConfig, transcribe};
 use crate::adapter::{
     BatchFuture, BatchSttAdapter, ClientWithMiddleware, LanguageQuality, LanguageSupport,
 };
@@ -49,8 +47,8 @@ impl BatchSttAdapter for LiteLlmAdapter {
                     "LiteLLM gateway URL is missing".into(),
                 ));
             }
-            let model = resolve_model(params, "");
-            if model.trim().is_empty() {
+            let model = params.model.as_deref().map(str::trim).unwrap_or_default();
+            if model.is_empty() {
                 return Err(Error::AudioProcessing(
                     "LiteLLM transcription model is missing".into(),
                 ));
@@ -74,7 +72,28 @@ impl BatchSttAdapter for LiteLlmAdapter {
                 },
             )
             .await
+            .map_err(|error| match error {
+                Error::UnexpectedStatus { status, body } => Error::UnexpectedStatus {
+                    status,
+                    body: failure_message(status.as_u16(), &body).into(),
+                },
+                error => error,
+            })
         })
+    }
+}
+
+fn failure_message(status: u16, body: &str) -> &'static str {
+    let budget = serde_json::from_str::<serde_json::Value>(body)
+        .is_ok_and(|value| value["error"]["type"] == "budget_exceeded");
+    match status {
+        _ if budget => "This LiteLLM key has used its budget.",
+        401 => "LiteLLM didn't accept the virtual key.",
+        403 => "This LiteLLM key can't use the selected transcription model.",
+        404 => "LiteLLM couldn't find this route or transcription model.",
+        429 => "LiteLLM is rate limiting this key.",
+        500..=599 => "The LiteLLM gateway or its upstream provider failed.",
+        _ => "LiteLLM rejected the transcription request.",
     }
 }
 
@@ -135,6 +154,39 @@ mod tests {
             .await;
         let body = transcribe_with(&server, &base, "sk-virtual-fixture", "team-whisper").await;
         assert!(body.contains("name=\"response_format\"\r\n\r\nverbose_json\r\n"));
+        let body = transcribe_with(&server, &base, "", "auto").await;
+        assert!(body.contains("name=\"model\"\r\n\r\nauto\r\n"));
+    }
+
+    #[tokio::test]
+    async fn gateway_failures_keep_their_status_but_not_the_gateway_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/audio/transcriptions"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": {"message": "key sk-...fixture upstream 10.0.0.9", "type": "invalid_request_error"}
+            })))
+            .mount(&server)
+            .await;
+        let error = LiteLlmAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &format!("{}/v1", server.uri()),
+                "",
+                &ListenParams {
+                    model: Some("team-transcribe".into()),
+                    ..Default::default()
+                },
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap_err();
+        let shown = format!("{error:?}");
+        assert!(matches!(error, Error::UnexpectedStatus { status, .. } if status == 400));
+        assert!(
+            !shown.contains("10.0.0.9") && !shown.contains("sk-"),
+            "{shown}"
+        );
     }
 
     #[tokio::test]

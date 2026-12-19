@@ -1768,6 +1768,12 @@ impl ProviderView {
         } else {
             format!("{base_url}|{key_marker}|{cloud_paid}|{secret_rev}")
         };
+        if provider == litellm::PROVIDER {
+            signature.push_str(&format!(
+                "|{}",
+                litellm::KEY_REVISION.load(std::sync::atomic::Ordering::Relaxed)
+            ));
+        }
         if self.kind == ProviderKind::Llm && subscription::is_subscription_provider(provider) {
             let sub_tag = match self.subscription_state(provider) {
                 SubscriptionStatus::Disconnected => "disconnected",
@@ -2014,7 +2020,9 @@ impl ProviderView {
                 entries
                     .into_iter()
                     .map(|entry| {
-                        let disabled_reason = if entry.id == "cloud" && !super::account::is_paid(cx)
+                        let disabled_reason = if provider == "anarlog"
+                            && entry.id == "cloud"
+                            && !super::account::is_paid(cx)
                         {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
                         } else if self.downloads_on_pick(provider, &entry.id) {
@@ -2217,6 +2225,9 @@ impl ProviderView {
                 snapshot.provider_statement(kind, provider, &base, has_api_key, wrote_secret)?;
             if !secret.is_empty() {
                 writer(kind, provider.to_owned(), stored_secret).await?;
+                if gateway {
+                    litellm::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             runtime
                 .submit(move |services| async move {

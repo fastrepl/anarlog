@@ -9225,6 +9225,10 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
         anlg_listener2_core::BatchProvider::LiteLlm
     ));
     assert_eq!(batch.model.as_deref(), Some("team-transcribe"));
+    assert!(matches!(
+        super::config::batch_provider("litellm", "local-file"),
+        Ok(anlg_listener2_core::BatchProvider::LiteLlm)
+    ));
     assert!(
         reads
             .lock()
