@@ -662,7 +662,7 @@ impl Sync {
             SyncPhase::Configuring(cfg) if cfg.generation == session.generation => {
                 KeyRetention::PreserveForAccount(owner).retain_opt(cfg.delete_only.take())
             }
-            _ => None,
+            _ => return,
         };
         lifecycle.enter(SyncPhase::Blocked(BlockedState {
             account: owner.to_owned(),
@@ -2824,5 +2824,24 @@ mod tests {
             stop(old).await;
         }
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_after_sync_was_paused_leaves_it_paused() {
+        use super::{ConfigureSession, DeleteOnlyState, Sync, SyncPhase};
+        use crate::product::cloud::calls::SyncBlock;
+
+        let sync = Sync::default();
+        let session = ConfigureSession {
+            generation: 1,
+            stop_epoch: 0,
+            cancel: desktop_runtime::CancellationToken::new(),
+        };
+        sync.lock_lifecycle().phase = SyncPhase::Paused(DeleteOnlyState {
+            account: "account".into(),
+            keys: None,
+        });
+        sync.finish_configure_blocked("account", &session, SyncBlock::SetupRequired);
+        assert!(matches!(sync.lock_lifecycle().phase, SyncPhase::Paused(_)));
     }
 }
