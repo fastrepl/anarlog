@@ -310,6 +310,10 @@ pub struct SyncView {
 }
 
 impl SyncView {
+    pub fn note_homes(&self) -> Option<Entity<NoteHomesView>> {
+        self.note_homes.clone()
+    }
+
     pub fn new(calls: Arc<dyn CloudCalls>, cx: &mut Context<Self>) -> Self {
         let poll = cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;

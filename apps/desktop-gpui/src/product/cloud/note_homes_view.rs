@@ -145,6 +145,16 @@ fn device_name() -> &'static str {
     }
 }
 
+fn this_device() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "this Mac"
+    } else if cfg!(target_os = "windows") {
+        "this PC"
+    } else {
+        "this computer"
+    }
+}
+
 fn failure(error: impl ToString) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
@@ -432,24 +442,33 @@ impl Render for NoteHomesView {
         if !account::is_pro(cx) && !settings.keeps_device() {
             return div();
         }
-        let device = i18n::t(device_name(), cx);
+        let device = i18n::t(this_device(), cx);
+        let description = if account::is_pro(cx) {
+            i18n::tf(
+                "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes.",
+                &[("device", device)],
+                cx,
+            )
+        } else {
+            i18n::tf(
+                "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes.",
+                &[("device", device)],
+                cx,
+            )
+        };
         div()
             .debug_selector(|| "note-homes".into())
             .flex()
             .flex_col()
             .gap_4()
             .child(controls::section_title(i18n::t("Where notes are kept", cx)))
-            .child(controls::description(
-                i18n::tf(
-                    "Personal notes sync to your devices, end-to-end encrypted. {device} notes aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes.",
-                    &[("device", device)],
-                    cx,
-                ),
-                &colors,
-            ))
+            .child(controls::description(description, &colors))
             .child(controls::setting_row(
                 i18n::t("New notes", cx),
-                Some(i18n::t_shared("Notes and recordings you start yourself.", cx)),
+                Some(i18n::t_shared(
+                    "Notes and recordings you start yourself.",
+                    cx,
+                )),
                 true,
                 self.picker(Menu::Default, Some(settings.default), None, window, cx),
                 &colors,
