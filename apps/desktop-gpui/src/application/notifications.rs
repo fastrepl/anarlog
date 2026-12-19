@@ -693,6 +693,7 @@ impl ApplicationView {
         self.notifications.downloading = !downloads.is_empty();
         let locale = crate::i18n::current_locale(cx);
         let restart = self.notifications.restart_for_updates()
+            && self.main_window_active
             && !matches!(&update, UpdateMenu::RestartToApply(version) if self.notifications.restart_held.as_ref() == Some(version));
         let notices = if self.startup_error.is_some() {
             update_notice(&update, self.update_installing(), restart, locale)

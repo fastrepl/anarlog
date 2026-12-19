@@ -973,6 +973,7 @@ impl ApplicationView {
             && !self.lifecycle.installing
             && !self.closing
             && !self.writers_paused
+            && self.main_window_active
             && !self.meeting_live()
             && self.notifications.restart_for_updates()
         {
@@ -3375,6 +3376,8 @@ mod tests {
             )
         });
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        gpui::VisualTestContext::from_window(window.into(), cx)
+            .update(|window, _| window.activate_window());
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx))
