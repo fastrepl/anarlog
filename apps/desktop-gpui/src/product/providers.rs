@@ -5256,8 +5256,9 @@ impl ProviderView {
             && self.models(provider, cx).is_empty()
     }
 
-    fn allows_manual(&self, provider: &str) -> bool {
-        self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation")
+    fn allows_manual(&self, provider: &str, cx: &gpui::App) -> bool {
+        (self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation"))
+            || self.uses_provider_default(provider, cx)
     }
 
     fn stored_effort(&self) -> &'static str {
@@ -5419,7 +5420,7 @@ impl ProviderView {
         let info = catalog(self.kind).iter().find(|info| info.id == provider);
         let current = self.model.read(cx).buffer.text.clone();
         let select_model = crate::i18n::t("Select a model", cx);
-        if self.allows_manual(provider) && self.manual_model && !locked {
+        if self.allows_manual(provider, cx) && self.manual_model && !locked {
             return div().w(px(320.)).max_w_full().min_w_0().child(
                 pill(colors)
                     .h(px(32.))
@@ -5658,7 +5659,7 @@ impl ProviderView {
                         label.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
                     });
                 }
-                let manual = query.is_empty() && self.allows_manual(info.id);
+                let manual = query.is_empty() && self.allows_manual(info.id, cx);
                 (info, models, manual)
             })
             .filter(|(_, models, manual)| !models.is_empty() || *manual)
@@ -7836,6 +7837,21 @@ mod tests {
         });
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "custom");
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "");
+
+        click(cx, "model-select");
+        draw_until(cx, "model-custom-custom");
+        click(cx, "model-custom-custom");
+        cx.simulate_input("whisper-synthetic");
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the custom model ID saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "whisper-synthetic"
+        );
         drop(view);
         fixture.shutdown();
     }
