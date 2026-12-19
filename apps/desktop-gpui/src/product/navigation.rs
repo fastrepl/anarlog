@@ -34,6 +34,7 @@ pub const PAGES: &[Page] = &[
         "product/Settings02Icon.svg",
         &[
             "Start Anarlog at login",
+            "Download updates automatically",
             "Install updates automatically",
             "Restart automatically to install updates",
             "Automatically install updates",

@@ -120,8 +120,13 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "automatic_updates",
-                        i18n::t_resolved("Install updates automatically", cx),
-                        None,
+                        i18n::t_resolved("Download updates automatically", cx),
+                        crate::platform::updater::installs_automatically().then(|| {
+                            i18n::t(
+                                "Downloaded updates install the next time you open Anarlog.",
+                                cx,
+                            )
+                        }),
                         true,
                         &colors,
                         cx,

@@ -2,6 +2,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            ("Download updates automatically", "업데이트 자동 다운로드"),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "다운로드한 업데이트는 다음에 Anarlog를 열 때 설치됩니다.",
+            ),
             (
                 "Restart automatically to install updates",
                 "업데이트를 설치하려면 자동으로 재시작",
@@ -194,6 +199,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Download updates automatically",
+                "アップデートを自動的にダウンロード",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "ダウンロードしたアップデートは、次にAnarlogを開いたときにインストールされます。",
+            ),
             (
                 "Restart automatically to install updates",
                 "アップデートをインストールするため自動的に再起動",
@@ -395,6 +408,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Download updates automatically",
+                "Descargar actualizaciones automáticamente",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Las actualizaciones descargadas se instalan la próxima vez que abras Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Reiniciar automáticamente para instalar actualizaciones",
@@ -599,6 +620,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "Download updates automatically",
+                "Télécharger les mises à jour automatiquement",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Les mises à jour téléchargées s'installent à la prochaine ouverture d'Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Redémarrer automatiquement pour installer les mises à jour",
@@ -807,6 +836,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "de",
         &[
             (
+                "Download updates automatically",
+                "Updates automatisch herunterladen",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Heruntergeladene Updates werden beim nächsten Öffnen von Anarlog installiert.",
+            ),
+            (
                 "Restart automatically to install updates",
                 "Automatisch neu starten, um Updates zu installieren",
             ),
@@ -1004,6 +1041,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            ("Download updates automatically", "自动下载更新"),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "已下载的更新会在下次打开 Anarlog 时安装。",
+            ),
             (
                 "Restart automatically to install updates",
                 "自动重启以安装更新",
@@ -1193,6 +1235,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Download updates automatically",
+                "Baixar atualizações automaticamente",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "As atualizações baixadas são instaladas na próxima vez que você abrir o Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Reiniciar automaticamente para instalar atualizações",
@@ -1394,6 +1444,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Download updates automatically",
+                "Scarica automaticamente gli aggiornamenti",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Gli aggiornamenti scaricati vengono installati alla prossima apertura di Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Riavvia automaticamente per installare gli aggiornamenti",
@@ -1601,6 +1659,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "Download updates automatically",
+                "Скачивать обновления автоматически",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Скачанные обновления устанавливаются при следующем запуске Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Автоматически перезапускать для установки обновлений",
@@ -2020,6 +2086,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "تُثبَّت التحديثات التي تم تنزيلها في المرة التالية التي تفتح فيها Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "إعادة التشغيل تلقائيًا لتثبيت التحديثات",
@@ -2212,6 +2283,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Download updates automatically",
+                "Updates automatisch downloaden",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Gedownloade updates worden geïnstalleerd wanneer je Anarlog de volgende keer opent.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Automatisch herstarten om updates te installeren",
@@ -2410,6 +2489,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Download updates automatically",
+                "Pobieraj aktualizacje automatycznie",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Pobrane aktualizacje instalują się przy następnym otwarciu Anarlog.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Uruchamiaj ponownie automatycznie, aby zainstalować aktualizacje",
@@ -2611,6 +2698,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "Download updates automatically",
+                "Güncellemeleri otomatik olarak indir",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "İndirilen güncellemeler, Anarlog'u bir sonraki açışınızda yüklenir.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Güncellemeleri yüklemek için otomatik olarak yeniden başlat",
@@ -2816,6 +2911,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "vi",
         &[
             (
+                "Download updates automatically",
+                "Tự động tải xuống bản cập nhật",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Bản cập nhật đã tải xuống sẽ được cài đặt vào lần tới bạn mở Anarlog.",
+            ),
+            (
                 "Restart automatically to install updates",
                 "Tự động khởi động lại để cài đặt bản cập nhật",
             ),
@@ -3020,6 +3123,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             (
+                "Download updates automatically",
+                "Ladda ned uppdateringar automatiskt",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Nedladdade uppdateringar installeras nästa gång du öppnar Anarlog.",
+            ),
+            (
                 "Restart automatically to install updates",
                 "Starta om automatiskt för att installera uppdateringar",
             ),
@@ -3221,6 +3332,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "uk",
         &[
             (
+                "Download updates automatically",
+                "Завантажувати оновлення автоматично",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Завантажені оновлення встановлюються під час наступного запуску Anarlog.",
+            ),
+            (
                 "Restart automatically to install updates",
                 "Автоматично перезапускати для встановлення оновлень",
             ),
@@ -3412,6 +3531,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Download updates automatically",
+                "Unduh pembaruan secara otomatis",
+            ),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "Pembaruan yang diunduh dipasang saat Anda membuka Anarlog berikutnya.",
+            ),
             (
                 "Restart automatically to install updates",
                 "Mulai ulang otomatis untuk memasang pembaruan",
@@ -3607,6 +3734,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "อัปเดตที่ดาวน์โหลดไว้จะติดตั้งเมื่อคุณเปิด Anarlog ครั้งถัดไป",
+            ),
             (
                 "Restart automatically to install updates",
                 "รีสตาร์ทอัตโนมัติเพื่อติดตั้งอัปเดต",
@@ -3799,6 +3931,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
+            (
+                "Downloaded updates install the next time you open Anarlog.",
+                "डाउनलोड किए गए अपडेट अगली बार Anarlog खोलने पर इंस्टॉल होते हैं।",
+            ),
             (
                 "Restart automatically to install updates",
                 "अपडेट इंस्टॉल करने के लिए अपने आप रीस्टार्ट करें",
