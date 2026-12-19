@@ -5296,6 +5296,51 @@ mod tests {
         fixture.runtime.shutdown().await.unwrap();
     }
 
+    #[test]
+    fn chatgpt_plan_inference_uses_only_the_openai_api_outside_tests() {
+        for saved in [
+            "",
+            "not a url",
+            "https://chatgpt.com/backend-api/codex",
+            "https://gateway.example.com/v1",
+            "https://api.openai.com.example.com/v1",
+            "http://127.0.0.1:8080/v1",
+            "https://api.openai.com/v1/",
+        ] {
+            assert_eq!(
+                chatgpt_plan::pinned_inference_base(saved, false),
+                chatgpt_plan::API_BASE_URL,
+                "{saved}"
+            );
+        }
+        assert_eq!(
+            chatgpt_plan::pinned_inference_base("http://127.0.0.1:8080/v1/", true),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            chatgpt_plan::pinned_inference_base("https://gateway.example.com/v1", true),
+            chatgpt_plan::API_BASE_URL
+        );
+    }
+
+    #[test]
+    fn chatgpt_plan_auth_failures_ask_to_reconnect() {
+        let invalid_user = json!({"error": {"code": "subscription_sharing_invalid_user"}});
+        assert!(asks_to_reconnect(
+            &chatgpt_plan::request_error(401, &json!({})).to_string()
+        ));
+        assert!(asks_to_reconnect(
+            &chatgpt_plan::request_error(400, &invalid_user).to_string()
+        ));
+        let usage = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded"}});
+        assert!(!asks_to_reconnect(
+            &chatgpt_plan::request_error(429, &usage).to_string()
+        ));
+        assert!(!asks_to_reconnect(
+            &chatgpt_plan::request_error(403, &json!({})).to_string()
+        ));
+    }
+
     #[tokio::test]
     async fn chatgpt_plan_registration_updates_wait_for_the_registration_lock_but_not_network() {
         let fixture = PlanFixture::new().await;

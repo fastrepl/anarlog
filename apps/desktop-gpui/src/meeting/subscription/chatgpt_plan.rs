@@ -608,16 +608,18 @@ async fn revoke(credential: &Credential, endpoints: &OAuthEndpoints) -> bool {
 }
 
 pub fn inference_base(base_url: &str) -> String {
+    pinned_inference_base(base_url, cfg!(test))
+}
+
+pub(super) fn pinned_inference_base(base_url: &str, allow_test_server: bool) -> String {
     let base = base_url.trim().trim_end_matches('/');
-    match reqwest::Url::parse(base) {
-        Ok(url)
-            if !url
-                .host_str()
-                .is_some_and(|host| host == "chatgpt.com" || host.ends_with(".chatgpt.com")) =>
-        {
-            base.to_owned()
-        }
-        _ => API_BASE_URL.to_owned(),
+    let test_server = allow_test_server
+        && reqwest::Url::parse(base)
+            .is_ok_and(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+    if test_server {
+        base.to_owned()
+    } else {
+        API_BASE_URL.to_owned()
     }
 }
 
