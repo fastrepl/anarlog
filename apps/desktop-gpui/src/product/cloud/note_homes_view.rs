@@ -192,21 +192,16 @@ impl NoteHomesView {
         if let Err(error) = &reply {
             tracing::error!(%error, "note home setting failed to save");
         }
-        self._load = Some(cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.error = None;
-                        this.load(cx);
-                    }
-                    Err(_) => {
-                        this.error = Some(i18n::t_shared("Couldn't save this setting.", cx));
-                    }
-                }
-                cx.notify();
+                this.error = result
+                    .is_err()
+                    .then(|| i18n::t_shared("Couldn't save this setting.", cx));
+                this.load(cx);
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
