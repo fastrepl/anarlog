@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="110" src="apps/desktop-gpui/packaging/icons/stable/128x128@2x.png" alt="anarlog icon" />
+<img width="110" src="apps/desktop/packaging/icons/stable/128x128@2x.png" alt="anarlog icon" />
 
 <h1>anarlog</h1>
 
@@ -174,7 +174,7 @@ GitHub Issues and Discussions are turned off for this repository. Report bugs an
 
 | Path                | What lives there                                                                       |
 | ------------------- | -------------------------------------------------------------------------------------- |
-| `apps/desktop-gpui` | Native Rust desktop app built on GPUI                                                  |
+| `apps/desktop`      | Native Rust desktop app built on GPUI                                                  |
 | `apps/web`          | anarlog.so website, account portal, and shared-note pages; not the desktop notepad     |
 | `apps/api`          | Optional hosted services for AI, sync, sharing, and integrations                       |
 | `apps/cli`          | Local CLI and MCP server                                                               |
@@ -191,7 +191,7 @@ GitHub Issues and Discussions are turned off for this repository. Report bugs an
 
 The local-first desktop app and website start without secrets. Hosted AI, CloudSync, authentication, billing, and connected integrations need their optional local services and configuration.
 
-You need Node.js 22 or later, pnpm 11.1.1, Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop-gpui/rust-toolchain.toml` for the desktop app), and [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS). Apple Silicon Macs also need Xcode with its Metal Toolchain component to compile the MLX shader library (Xcode 26 and later: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`); the Command Line Tools alone are not enough. On Debian or Ubuntu, the repository can install the required toolchains and system packages:
+You need Node.js 22 or later, pnpm 11.1.1, Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop/rust-toolchain.toml` for the desktop app), and [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS). Apple Silicon Macs also need Xcode with its Metal Toolchain component to compile the MLX shader library (Xcode 26 and later: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`); the Command Line Tools alone are not enough. On Debian or Ubuntu, the repository can install the required toolchains and system packages:
 
 ```bash
 bash scripts/setup-linux.sh

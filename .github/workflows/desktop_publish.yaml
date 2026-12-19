@@ -246,7 +246,7 @@ jobs:
             --version "$VERSION" \
             --candidate-sha "$EXPECTED_SHA" \
             --run-id "$RUN_ID" \
-            --desktop-config "apps/desktop-gpui/packaging/config/desktop.conf.json" \
+            --desktop-config "apps/desktop/packaging/config/desktop.conf.json" \
             --plan-output "$RUNNER_TEMP/windows-upload-plan.json"
       - name: Verify Windows Authenticode signature
         shell: pwsh
@@ -354,7 +354,7 @@ jobs:
             --version "$VERSION" \
             --candidate-sha "$EXPECTED_SHA" \
             --run-id "$RUN_ID" \
-            --desktop-config "apps/desktop-gpui/packaging/config/desktop.conf.json" \
+            --desktop-config "apps/desktop/packaging/config/desktop.conf.json" \
             --include-linux "$INCLUDE_LINUX" \
             --include-windows "$INCLUDE_WINDOWS" \
             --plan-output "$RUNNER_TEMP/gpui-upload-plan.json"

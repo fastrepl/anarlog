@@ -155,7 +155,7 @@ jobs:
     env:
       APP_VERSION: ${{ needs.compute-version.outputs.version }}
       TARGET: ${{ matrix.target }}
-      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/${{ matrix.target }}/release/bundle
+      BUNDLE_DIR: apps/desktop/target/packaging.noindex/${{ matrix.target }}/release/bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,7 +168,7 @@ jobs:
       - uses: $/.github/actions/rust_install
         with:
           platform: macos
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
@@ -186,7 +186,7 @@ jobs:
         run: |
           codesign --force --sign "$SIGNING_IDENTITY" --timestamp --options runtime "$CLOUDSYNC_DYLIB"
           codesign --verify --strict --verbose=2 "$CLOUDSYNC_DYLIB"
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         env:
           ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -220,11 +220,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+          python3 apps/desktop/packaging/bundle.py bundle \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \
-            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --binary "apps/desktop/target/$TARGET/release/desktop-gpui" \
             --bundles app,dmg \
             --team-id "$APPLE_TEAM_ID"
       - if: ${{ inputs.channel != 'staging' }}
@@ -238,7 +238,7 @@ jobs:
             exit 1
           fi
           binary="${apps[0]}/Contents/MacOS/$APP_BINARY"
-          dsym="apps/desktop-gpui/target/$TARGET/release/$APP_BINARY.dSYM"
+          dsym="apps/desktop/target/$TARGET/release/$APP_BINARY.dSYM"
           dsymutil "$binary" -o "$dsym"
 
           binary_uuid=$(dwarfdump --uuid "$binary" | awk '{print $2}')
@@ -319,7 +319,7 @@ jobs:
             exit 1
           fi
           xcrun stapler validate "${apps[0]}"
-          python3 apps/desktop-gpui/packaging/bundle.py verify \
+          python3 apps/desktop/packaging/bundle.py verify \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \
@@ -338,7 +338,7 @@ jobs:
           cargo run --locked -p updater-core --bin verify-updater-signature -- \
             "${artifacts[0]}" \
             "${artifacts[0]}.sig" \
-            apps/desktop-gpui/packaging/config/desktop.conf.json
+            apps/desktop/packaging/config/desktop.conf.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: anarlog-gpui-${{ inputs.channel }}-macos-${{ matrix.artifact_name }}
@@ -379,7 +379,7 @@ jobs:
     env:
       APP_VERSION: ${{ needs.compute-version.outputs.version }}
       TARGET: ${{ matrix.target }}
-      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/${{ matrix.target }}/release/bundle
+      BUNDLE_DIR: apps/desktop/target/packaging.noindex/${{ matrix.target }}/release/bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -394,12 +394,12 @@ jobs:
       - uses: $/.github/actions/rust_install
         with:
           platform: ${{ matrix.rust_platform }}
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
       - run: TARGET_TRIPLE="$TARGET" cargo xtask prepare-binaries
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         env:
           ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -430,7 +430,7 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          binary="apps/desktop-gpui/target/$TARGET/release/desktop-gpui"
+          binary="apps/desktop/target/$TARGET/release/desktop-gpui"
           sentry-cli debug-files check "$binary"
 
           SENTRY_AUTH_TOKEN=""
@@ -472,11 +472,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+          python3 apps/desktop/packaging/bundle.py bundle \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \
-            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --binary "apps/desktop/target/$TARGET/release/desktop-gpui" \
             --bundles deb,appimage
       - env:
           ARCH: ${{ matrix.appimage_arch }}
@@ -487,7 +487,7 @@ jobs:
           DEBIAN_ARCH: ${{ matrix.debian_arch }}
           FILE_ARCH: ${{ matrix.file_arch }}
         run: |
-          python3 apps/desktop-gpui/packaging/bundle.py verify \
+          python3 apps/desktop/packaging/bundle.py verify \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \
@@ -514,7 +514,7 @@ jobs:
           if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
             for package in "${appimages[0]}" "${debs[0]}"; do
               cargo run --locked -p updater-core --bin verify-updater-signature -- \
-                "$package" "$package.sig" apps/desktop-gpui/packaging/config/desktop.conf.json
+                "$package" "$package.sig" apps/desktop/packaging/config/desktop.conf.json
             done
           fi
 
@@ -670,8 +670,8 @@ jobs:
     env:
       APP_VERSION: ${{ needs.compute-version.outputs.version }}
       TARGET: x86_64-pc-windows-msvc
-      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/x86_64-pc-windows-msvc/release/bundle
-      CLI_SIDECAR: apps/desktop-gpui/packaging/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe
+      BUNDLE_DIR: apps/desktop/target/packaging.noindex/x86_64-pc-windows-msvc/release/bundle
+      CLI_SIDECAR: apps/desktop/packaging/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -697,7 +697,7 @@ jobs:
         with:
           platform: windows
       - shell: bash
-        working-directory: apps/desktop-gpui
+        working-directory: apps/desktop
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
@@ -707,7 +707,7 @@ jobs:
           mkdir -p "$(dirname "$CLI_SIDECAR")"
           cp "target/$TARGET/release/anarlog.exe" "$CLI_SIDECAR"
       - shell: bash
-        working-directory: apps/desktop-gpui
+        working-directory: apps/desktop
         env:
           ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -742,7 +742,7 @@ jobs:
           if count != 1:
               raise SystemExit(f"Expected 1 bundle-type marker in {path}, found {count}")
           path.write_bytes(data.replace(old, new, 1))
-          ' "apps/desktop-gpui/target/$TARGET/release/desktop-gpui.exe"
+          ' "apps/desktop/target/$TARGET/release/desktop-gpui.exe"
       - if: ${{ inputs.channel != 'staging' }}
         uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
@@ -752,7 +752,7 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          release_dir="apps/desktop-gpui/target/$TARGET/release"
+          release_dir="apps/desktop/target/$TARGET/release"
           shopt -s nullglob
           pdbs=("$release_dir"/*.pdb)
           if [[ ${#pdbs[@]} -eq 0 ]]; then
@@ -813,8 +813,8 @@ jobs:
           signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME }}
           certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
           files: |
-            ${{ github.workspace }}\apps\desktop-gpui\target\x86_64-pc-windows-msvc\release\desktop-gpui.exe
-            ${{ github.workspace }}\apps\desktop-gpui\packaging\resources\cli\anarlog-cli-x86_64-pc-windows-msvc.exe
+            ${{ github.workspace }}\apps\desktop\target\x86_64-pc-windows-msvc\release\desktop-gpui.exe
+            ${{ github.workspace }}\apps\desktop\packaging\resources\cli\anarlog-cli-x86_64-pc-windows-msvc.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -823,11 +823,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          python apps/desktop-gpui/packaging/bundle.py bundle \
+          python apps/desktop/packaging/bundle.py bundle \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \
-            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui.exe" \
+            --binary "apps/desktop/target/$TARGET/release/desktop-gpui.exe" \
             --bundles nsis \
             --no-sign
       - id: installer
@@ -864,7 +864,7 @@ jobs:
             throw "Could not create the Windows updater signature"
           }
           cargo run --locked -p updater-core --bin verify-updater-signature -- `
-            $env:INSTALLER_PATH $signaturePath apps/desktop-gpui/packaging/config/desktop.conf.json
+            $env:INSTALLER_PATH $signaturePath apps/desktop/packaging/config/desktop.conf.json
           if ($LASTEXITCODE -ne 0) {
             throw "Windows updater signature verification failed"
           }
@@ -874,7 +874,7 @@ jobs:
           if [[ "$RELEASE_CHANNEL" == "staging" ]]; then
             verify_args+=(--no-sign)
           fi
-          python apps/desktop-gpui/packaging/bundle.py verify \
+          python apps/desktop/packaging/bundle.py verify \
             --channel "$RELEASE_CHANNEL" \
             --target "$TARGET" \
             --version "$APP_VERSION" \

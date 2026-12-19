@@ -15,7 +15,7 @@ You need:
 
 - Node.js 22 or later
 - pnpm 11.1.1
-- Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop-gpui/rust-toolchain.toml` for the desktop app)
+- Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop/rust-toolchain.toml` for the desktop app)
 - [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS)
 - On Apple Silicon Macs, Xcode with its Metal Toolchain component. The Command Line Tools alone cannot compile the MLX shader library used by Soniqo local transcription. Xcode 26 and later install the component separately with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`; Xcode does not need to be selected with `xcode-select`.
 
@@ -89,7 +89,7 @@ Cloud project. Existing connections with broader scopes must be reauthorized.
 
 To test hosted transcription and summaries while keeping Drive requests local,
 set `VITE_API_URL=http://localhost:3001` and
-`VITE_AI_API_URL=https://api.anarlog.so` in `apps/desktop-gpui/.env`, then restart the
+`VITE_AI_API_URL=https://api.anarlog.so` in `apps/desktop/.env`, then restart the
 desktop dev process. This requires an account and Pro entitlement accepted by
 the hosted service. The local API can remain `ANARLOG_SERVICE=core`. Omitting
 `VITE_AI_API_URL` keeps AI requests on `VITE_API_URL`. Explicit provider base URL
@@ -126,7 +126,7 @@ build that exposes the action.
 
 | Path                | Scope                                                   |
 | ------------------- | ------------------------------------------------------- |
-| `apps/desktop-gpui` | Native Rust desktop app built on GPUI                   |
+| `apps/desktop`      | Native Rust desktop app built on GPUI                   |
 | `apps/web`          | Marketing site, account portal, and shared-note pages   |
 | `apps/api`          | Hosted API routes                                       |
 | `apps/cli`          | CLI and MCP server                                      |
@@ -155,7 +155,7 @@ On Linux, the full format check cannot run the macOS-only Swift formatter. Run a
 Run checks for every package you changed. Common commands include:
 
 ```bash
-# Desktop (run from apps/desktop-gpui)
+# Desktop (run from apps/desktop)
 cargo fmt --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings

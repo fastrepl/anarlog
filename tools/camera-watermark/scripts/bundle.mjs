@@ -14,7 +14,7 @@ const DEFAULT_HOST_BUNDLE_ID = "com.hyprnote.stable";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const defaultIcon = path.join(
   root,
-  "../../apps/desktop-gpui/packaging/icons/stable/icon.icns",
+  "../../apps/desktop/packaging/icons/stable/icon.icns",
 );
 
 function run(command, args) {

@@ -897,7 +897,7 @@ pub(super) mod tests {
                     frames: vec![
                         frame(
                             "desktop_gpui::meeting::capture::run::{{closure}}",
-                            &format!("{repo}/apps/desktop-gpui/src/meeting/capture.rs"),
+                            &format!("{repo}/apps/desktop/src/meeting/capture.rs"),
                         ),
                         frame("main", "/Users/alice/src/main.rs"),
                         frame("plugin", "/Users/alice/local-plugin/ClientAcme.rs"),
@@ -928,7 +928,7 @@ pub(super) mod tests {
             [
                 (
                     Some("desktop_gpui::meeting::capture::run::{{closure}}"),
-                    Some("apps/desktop-gpui/src/meeting/capture.rs"),
+                    Some("apps/desktop/src/meeting/capture.rs"),
                     None
                 ),
                 (Some("main"), Some("source"), None),

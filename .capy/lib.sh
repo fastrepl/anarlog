@@ -11,7 +11,7 @@ export PATH="$HOME/.local/bin:$PATH"
 install_inputs_hash() {
   {
     cat pnpm-lock.yaml pnpm-workspace.yaml package.json rust-toolchain.toml \
-      apps/desktop-gpui/rust-toolchain.toml scripts/setup-linux-others.sh \
+      apps/desktop/rust-toolchain.toml scripts/setup-linux-others.sh \
       scripts/setup-devtools.sh .capy/tools.sh .capy/lib.sh
     find patches -type f -print0 | sort -z | xargs -0 cat
   } | sha256sum | cut -d' ' -f1

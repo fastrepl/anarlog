@@ -68,7 +68,7 @@ const MIXED_LIVE_MODELS = {
 function desktopAfterRecordingProviders() {
   const source = readFileSync(
     new URL(
-      "../../../desktop-gpui/src/product/provider_catalog.rs",
+      "../../../desktop/src/product/provider_catalog.rs",
       import.meta.url,
     ),
     "utf8",
