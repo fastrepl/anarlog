@@ -554,11 +554,17 @@ impl ProductPane {
                 cx,
             ))),
             "sync" if !signed_in => body().child(self.sync_signed_out(colors, cx)),
-            "sync" if !pro => body().child(plan_gate(
-                false,
-                sync_preview(colors, cx),
-                cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
-            )),
+            "sync" if !pro => body()
+                .child(plan_gate(
+                    false,
+                    sync_preview(colors, cx),
+                    cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
+                ))
+                .children(
+                    self.service
+                        .as_ref()
+                        .and_then(|service| service.read(cx).note_homes(cx)),
+                ),
             "developers" => body()
                 .child(self.page_links(
                     "Connected apps",
