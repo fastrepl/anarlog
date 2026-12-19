@@ -16,6 +16,8 @@ Cloud MCP is read-only. Local MCP adds `list_folders` and proposal tools, which 
 | `get_proposal`                  | Read one proposal and its unified `diff`.                                                                                  |
 | `decline_proposal`              | Discard a pending proposal without changing the meeting. Applied proposals cannot be declined.                             |
 
+`anarlog mcp --meeting MEETING_ID` scopes the local server to one meeting. Only `get_meeting`, `get_meeting_transcript`, `propose_summary_edit`, `list_proposals`, and `get_proposal` are listed, every `meeting_id` must be that meeting, and other meetings, folders, series, and resources are refused. The scope covers this server only; it does not stop an agent's file or shell tools from reading the database.
+
 Local meeting objects include `folder_path`; it is `null` for meetings outside a folder.
 
 Meeting exports can include optional `speakers` and `speaker_context` fields for transcript rendering. Older or trimmed Cloud snapshots may omit them; do not infer a speaker name when the export lacks evidence.

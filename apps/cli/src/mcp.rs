@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
 use rmcp::{
@@ -11,10 +12,22 @@ use serde::Serialize;
 use crate::Error;
 use anlg_agent_access as access;
 
+const DEFAULT_INSTRUCTIONS: &str = "Local access to Anarlog meeting data. Start with list_meetings to resolve a meeting_id; to scope work to a project or client, call list_folders and pass a returned path as folder_path. Then call get_meeting for notes, summaries, participants, and action items. Request transcript pages with get_meeting_transcript and continue with pagination.next_offset; each page is capped at 500 words. Use get_recurring_meeting_history for series context. Use export_meeting only when the task needs the complete record including transcripts. To persist an edit, call propose_summary_edit (which can also propose a meeting's first summary) or propose_memo_edit; the result stays pending until a human applies it in the desktop app. List or inspect staged work with list_proposals and get_proposal. decline_proposal discards a pending proposal without changing the meeting. Never invent meeting titles, dates, or ids. If list_meetings returns no meetings, say so. Never access SQLite directly, or claim a proposal was applied. Documentation: https://docs.anarlog.so";
+
 #[derive(Clone)]
 struct AnarlogMcpServer {
     db: Arc<anlg_db_core::Db>,
+    scope: Option<Arc<str>>,
+    tool_router: ToolRouter<Self>,
 }
+
+const SCOPED_TOOLS: [&str; 5] = [
+    "get_meeting",
+    "get_meeting_transcript",
+    "list_proposals",
+    "get_proposal",
+    "propose_summary_edit",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 enum ResourceRequest {
@@ -33,7 +46,39 @@ enum ResourceRequest {
 
 impl AnarlogMcpServer {
     fn new(db: Arc<anlg_db_core::Db>) -> Self {
-        Self { db }
+        Self {
+            db,
+            scope: None,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn scoped(db: Arc<anlg_db_core::Db>, meeting_id: &str) -> Self {
+        let mut tool_router = Self::tool_router();
+        let hidden = tool_router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .filter(|name| !SCOPED_TOOLS.contains(&name.as_str()))
+            .collect::<Vec<_>>();
+        for name in hidden {
+            tool_router.remove_route(&name);
+        }
+        Self {
+            db,
+            scope: Some(meeting_id.into()),
+            tool_router,
+        }
+    }
+
+    fn check_meeting(&self, meeting_id: &str) -> std::result::Result<(), McpError> {
+        match &self.scope {
+            Some(scope) if scope.as_ref() != meeting_id => Err(McpError::invalid_params(
+                "this MCP server is scoped to a different meeting",
+                None,
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -130,6 +175,7 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<access::GetMeetingInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.check_meeting(&input.meeting_id)?;
         let meeting = access::get_meeting(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -154,6 +200,7 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<access::GetMeetingTranscriptInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.check_meeting(&input.meeting_id)?;
         let page = access::get_meeting_transcript(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -217,6 +264,7 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<ProposeSummaryInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.check_meeting(&input.meeting_id)?;
         let proposal = access::create_proposal(
             self.db.pool(),
             access::CreateProposalInput {
@@ -275,8 +323,24 @@ impl AnarlogMcpServer {
     )]
     async fn list_proposals(
         &self,
-        Parameters(input): Parameters<access::ListProposalsInput>,
+        Parameters(mut input): Parameters<access::ListProposalsInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        if let Some(scope) = &self.scope {
+            if let Some(meeting_id) = input.meeting_id.as_deref() {
+                self.check_meeting(meeting_id)?;
+            }
+            if input
+                .status
+                .as_deref()
+                .is_some_and(|status| !matches!(status.trim(), "" | "pending"))
+            {
+                return Err(McpError::invalid_params(
+                    "this MCP server lists pending proposals only",
+                    None,
+                ));
+            }
+            input.meeting_id = Some(scope.to_string());
+        }
         let page = access::list_proposals(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -301,6 +365,11 @@ impl AnarlogMcpServer {
         let proposal = access::get_proposal(self.db.pool(), input)
             .await
             .map_err(command_error)?;
+        if self.scope.as_ref().is_some_and(|scope| {
+            scope.as_ref() != proposal.meeting_id || proposal.status != "pending"
+        }) {
+            return Err(McpError::invalid_params("proposal not found", None));
+        }
         structured(&proposal)
     }
 
@@ -341,9 +410,15 @@ struct ProposeMemoInput {
     content: String,
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for AnarlogMcpServer {
     fn get_info(&self) -> ServerInfo {
+        let instructions = match &self.scope {
+            Some(scope) => format!(
+                "Local access to one Anarlog meeting, id {scope}. This server is scoped to that meeting: every meeting_id must be {scope}, and other meetings, folders, series, and resources are unavailable. Call get_meeting for its note, summaries, participants, and action items, and get_meeting_transcript for bounded transcript pages; continue with pagination.next_offset. To stage a summary, call propose_summary_edit; it can also propose the meeting's first summary. The proposal stays pending until a human applies it in the desktop app. list_proposals and get_proposal show this meeting's pending proposals. Never access SQLite directly, or claim a proposal was applied. Documentation: https://docs.anarlog.so"
+            ),
+            None => DEFAULT_INSTRUCTIONS.to_string(),
+        };
         ServerInfo::new(
             ServerCapabilities::builder()
                 .enable_tools()
@@ -352,9 +427,7 @@ impl ServerHandler for AnarlogMcpServer {
         )
         .with_protocol_version(ProtocolVersion::V_2026_07_28)
         .with_server_info(Implementation::new("anarlog", crate::VERSION))
-        .with_instructions(
-            "Local access to Anarlog meeting data. Start with list_meetings to resolve a meeting_id; to scope work to a project or client, call list_folders and pass a returned path as folder_path. Then call get_meeting for notes, summaries, participants, and action items. Request transcript pages with get_meeting_transcript and continue with pagination.next_offset; each page is capped at 500 words. Use get_recurring_meeting_history for series context. Use export_meeting only when the task needs the complete record including transcripts. To persist an edit, call propose_summary_edit (which can also propose a meeting's first summary) or propose_memo_edit; the result stays pending until a human applies it in the desktop app. List or inspect staged work with list_proposals and get_proposal. decline_proposal discards a pending proposal without changing the meeting. Never invent meeting titles, dates, or ids. If list_meetings returns no meetings, say so. Never access SQLite directly, or claim a proposal was applied. Documentation: https://docs.anarlog.so",
-        )
+        .with_instructions(instructions)
     }
 
     async fn list_resources(
@@ -362,6 +435,32 @@ impl ServerHandler for AnarlogMcpServer {
         params: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListResourcesResult, McpError> {
+        if let Some(scope) = &self.scope {
+            let meeting = access::get_meeting(
+                self.db.pool(),
+                access::GetMeetingInput {
+                    meeting_id: scope.to_string(),
+                },
+            )
+            .await
+            .map_err(command_error)?;
+            let name = if meeting.title.trim().is_empty() {
+                "Untitled meeting".to_string()
+            } else {
+                meeting.title
+            };
+            return Ok(ListResourcesResult::with_all_items(vec![
+                Resource::new(format!("anarlog://meetings/{scope}"), name.clone())
+                    .with_description("Anarlog meeting context")
+                    .with_mime_type("text/markdown"),
+                Resource::new(
+                    format!("anarlog://meetings/{scope}/transcript"),
+                    format!("{name} transcript"),
+                )
+                .with_description("A bounded page of meeting transcript text")
+                .with_mime_type("text/plain"),
+            ]));
+        }
         let offset = params
             .and_then(|params| params.cursor)
             .map(|cursor| {
@@ -409,6 +508,9 @@ impl ServerHandler for AnarlogMcpServer {
         _params: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ListResourceTemplatesResult, McpError> {
+        if self.scope.is_some() {
+            return Ok(ListResourceTemplatesResult::with_all_items(vec![]));
+        }
         Ok(ListResourceTemplatesResult::with_all_items(vec![
             ResourceTemplate::new("anarlog://meetings/{meeting_id}", "Anarlog meeting")
                 .with_description("Meeting metadata, note, summaries, people, and action items")
@@ -431,6 +533,19 @@ impl ServerHandler for AnarlogMcpServer {
         _context: RequestContext<RoleServer>,
     ) -> std::result::Result<ReadResourceResponse, McpError> {
         let request = parse_resource_uri(&params.uri)?;
+        if let Some(scope) = &self.scope {
+            let in_scope = match &request {
+                ResourceRequest::Meeting { meeting_id }
+                | ResourceRequest::Transcript { meeting_id, .. } => meeting_id == scope.as_ref(),
+                ResourceRequest::Series { .. } => false,
+            };
+            if !in_scope {
+                return Err(McpError::invalid_params(
+                    "resource is outside the meeting this MCP server is scoped to",
+                    None,
+                ));
+            }
+        }
         let contents = match request {
             ResourceRequest::Meeting { meeting_id } => {
                 let meeting =
@@ -496,8 +611,21 @@ impl ServerHandler for AnarlogMcpServer {
     }
 }
 
-pub async fn serve(db: Arc<anlg_db_core::Db>) -> crate::Result<()> {
-    let running = AnarlogMcpServer::new(db)
+pub async fn serve(db: Arc<anlg_db_core::Db>, meeting_id: Option<String>) -> crate::Result<()> {
+    let server = match meeting_id {
+        Some(meeting_id) => {
+            access::get_meeting(
+                db.pool(),
+                access::GetMeetingInput {
+                    meeting_id: meeting_id.clone(),
+                },
+            )
+            .await?;
+            AnarlogMcpServer::scoped(db, &meeting_id)
+        }
+        None => AnarlogMcpServer::new(db),
+    };
+    let running = server
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|error| Error::operation("start MCP server", error.to_string()))?;
@@ -869,6 +997,215 @@ mod tests {
 
         drop(client);
         server_task.await.unwrap().cancel().await.unwrap();
+    }
+
+    async fn scoped_client() -> (
+        Arc<anlg_db_core::Db>,
+        rmcp::service::RunningService<rmcp::RoleClient, ()>,
+    ) {
+        let db = Arc::new(anlg_db_core::Db::connect_memory_plain().await.unwrap());
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, title, started_at) VALUES
+             ('meeting-1', 'Planning', '2026-07-13'),
+             ('meeting-2', 'Board review', '2026-07-12');
+             INSERT INTO transcripts (id, session_id, words_json) VALUES
+             ('t-1', 'meeting-1', '[{\"id\":\"w1\",\"text\":\"Ship\",\"start_ms\":0,\"end_ms\":100,\"channel\":0}]'),
+             ('t-2', 'meeting-2', '[{\"id\":\"w2\",\"text\":\"Acquisition\",\"start_ms\":0,\"end_ms\":100,\"channel\":0}]')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
+        let server = AnarlogMcpServer::scoped(db.clone(), "meeting-1");
+        tokio::spawn(async move {
+            server
+                .serve(server_transport)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+        });
+        (db, ().serve(client_transport).await.unwrap())
+    }
+
+    fn call(name: &'static str, arguments: Value) -> CallToolRequestParams {
+        CallToolRequestParams::new(name).with_arguments(arguments.as_object().unwrap().clone())
+    }
+
+    #[tokio::test]
+    async fn scoped_server_exposes_only_the_selected_meeting() {
+        let (_db, client) = scoped_client().await;
+
+        let mut tools = client
+            .list_all_tools()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect::<Vec<_>>();
+        tools.sort();
+        assert_eq!(
+            tools,
+            [
+                "get_meeting",
+                "get_meeting_transcript",
+                "get_proposal",
+                "list_proposals",
+                "propose_summary_edit",
+            ]
+        );
+        assert!(
+            client
+                .list_all_resource_templates()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let resources = client
+            .list_all_resources()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|resource| resource.uri.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            resources,
+            [
+                "anarlog://meetings/meeting-1",
+                "anarlog://meetings/meeting-1/transcript",
+            ]
+        );
+
+        let meeting = client
+            .call_tool(call(
+                "get_meeting",
+                serde_json::json!({"meeting_id": "meeting-1"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(meeting.structured_content.unwrap()["title"], "Planning");
+        let transcript = client
+            .read_resource(ReadResourceRequestParams::new(
+                "anarlog://meetings/meeting-1/transcript",
+            ))
+            .await
+            .unwrap();
+        assert!(serde_json::to_string(&transcript).unwrap().contains("Ship"));
+
+        for (name, arguments) in [
+            (
+                "get_meeting",
+                serde_json::json!({"meeting_id": "meeting-2"}),
+            ),
+            (
+                "get_meeting_transcript",
+                serde_json::json!({"meeting_id": "meeting-2"}),
+            ),
+            ("list_meetings", serde_json::json!({})),
+            (
+                "export_meeting",
+                serde_json::json!({"meeting_id": "meeting-2"}),
+            ),
+            (
+                "list_proposals",
+                serde_json::json!({"meeting_id": "meeting-2"}),
+            ),
+        ] {
+            let error = client.call_tool(call(name, arguments)).await.unwrap_err();
+            assert!(
+                !error.to_string().contains("Board review"),
+                "{name}: {error}"
+            );
+        }
+        for uri in [
+            "anarlog://meetings/meeting-2",
+            "anarlog://meetings/meeting-2/transcript",
+            "anarlog://series/series-1",
+        ] {
+            assert!(
+                client
+                    .read_resource(ReadResourceRequestParams::new(uri))
+                    .await
+                    .is_err(),
+                "{uri}"
+            );
+        }
+        client.cancel().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scoped_server_stages_and_shows_only_its_meetings_proposals() {
+        let (db, client) = scoped_client().await;
+        let other = access::create_proposal(
+            db.pool(),
+            access::CreateProposalInput {
+                meeting_id: "meeting-2".to_string(),
+                kind: "summary".to_string(),
+                target_id: None,
+                content: "Board decisions".to_string(),
+                source: Some("cli".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+        let created = client
+            .call_tool(call(
+                "propose_summary_edit",
+                serde_json::json!({"meeting_id": "meeting-1", "content": "## Decisions\n- Ship"}),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(created["kind"], "summary_create");
+        assert_eq!(created["status"], "pending");
+
+        let listed = client
+            .call_tool(call("list_proposals", serde_json::json!({})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(listed["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["proposals"][0]["id"], created["id"]);
+
+        assert!(
+            client
+                .call_tool(call(
+                    "get_proposal",
+                    serde_json::json!({"proposal_id": other.id}),
+                ))
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .call_tool(call(
+                    "propose_summary_edit",
+                    serde_json::json!({"meeting_id": "meeting-2", "content": "Other"}),
+                ))
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .call_tool(call("list_proposals", serde_json::json!({"status": "all"})))
+                .await
+                .is_err()
+        );
+        let page = access::list_proposals(
+            db.pool(),
+            access::ListProposalsInput {
+                status: Some("all".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.proposals.len(), 2);
+        client.cancel().await.unwrap();
     }
 
     fn current_client_meta() -> RequestMetaObject {

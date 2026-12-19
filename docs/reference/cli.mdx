@@ -102,6 +102,12 @@ anarlog mcp
 
 Starts the local MCP server over stdio. Meeting reads are idempotent. Proposal tools stage or decline pending edits without applying them to the meeting.
 
+```bash
+anarlog mcp --meeting MEETING_ID
+```
+
+Exposes one meeting only: its note, summaries, transcript, and pending proposals, plus `propose_summary_edit` for that meeting. Other meetings, folders, series, and resources are unavailable. See [Meeting-scoped mode](/reference/mcp#meeting-scoped-mode).
+
 <Warning>
   Do not write other output to the server's stdout. Anything else written there corrupts the MCP stdio protocol stream.
 </Warning>

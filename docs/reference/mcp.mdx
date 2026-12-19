@@ -5,6 +5,17 @@ description: "Tools, resources, limits, and transport details exposed by Anarlog
 
 Run the server with `anarlog mcp`. It supports the current MCP `2026-07-28` protocol over stdio while remaining compatible with earlier MCP clients. Meeting reads are local and idempotent. Proposal tools can insert or decline staged edits; they never apply those edits. The desktop app only needs to have created the database once. Open it to review and apply pending proposals.
 
+## Meeting-scoped mode
+
+Run `anarlog mcp --meeting MEETING_ID` to expose one meeting. The server checks that the meeting exists, then enforces the scope itself:
+
+- `tools/list` contains only `get_meeting`, `get_meeting_transcript`, `propose_summary_edit`, `list_proposals`, and `get_proposal`. Calling any other tool fails with `tool not found`.
+- Each `meeting_id` must be the scoped meeting; any other ID is refused without revealing whether it exists. `list_proposals` and `get_proposal` return only that meeting's pending proposals.
+- `resources/list` contains only the meeting and its transcript, there are no resource templates, and other resource URIs are refused.
+- The only write is `propose_summary_edit`, which stages a pending proposal. A human still applies or declines it in the desktop app, and apply refuses a proposal as stale if the summary changed after it was staged.
+
+MCP scope limits only this server. An agent's other tools can still read local files, including the Anarlog database, unless you remove them in the agent's own settings. In Claude Code, for example, `--tools ""`, `--disallowedTools`, and `--strict-mcp-config` remove access; `--allowedTools` only skips approval prompts and is not access control.
+
 ## Tools
 
 ### `list_meetings`
