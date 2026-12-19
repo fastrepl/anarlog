@@ -1698,3 +1698,60 @@ async fn channel_split_drop_aborts_in_flight_split_and_cleans_up_temp_files() {
         "aborted split must clean up temporary channel files"
     );
 }
+
+#[tokio::test]
+async fn openrouter_failures_show_guidance_instead_of_the_response_body() {
+    use axum::{Json, response::IntoResponse, routing::post};
+    let app = Router::new().route(
+        "/api/v1/audio/transcriptions",
+        post(|_audio: axum::body::Bytes| async {
+            (
+                StatusCode::PAYMENT_REQUIRED,
+                Json(serde_json::json!({"error": {
+                    "code": 402,
+                    "message": "Key sk-or-v1-fixture has insufficient credits",
+                }})),
+            )
+                .into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_test_wav_samples(source.path(), TARGET_SAMPLE_RATE as usize);
+
+    let error = run_direct_batch_for_adapter_kind(
+        Arc::new(super::super::test_fixtures::NeverCancelled),
+        owhisper_client::AdapterKind::OpenRouter,
+        BatchParams {
+            session_id: "openrouter-credits".into(),
+            provider: super::super::BatchProvider::OpenRouter,
+            file_path: source.path().to_string_lossy().into_owned(),
+            model: Some("openai/whisper-large-v3".into()),
+            base_url: format!("http://{address}/api/v1"),
+            api_key: "sk-or-v1-fixture".into(),
+            languages: vec![],
+            keywords: vec![],
+            num_speakers: None,
+            min_speakers: None,
+            max_speakers: None,
+            known_speakers: vec![],
+        },
+        owhisper_interface::ListenParams {
+            model: Some("openai/whisper-large-v3".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        owhisper_client::OpenRouterAdapter::failure_message(402)
+    );
+    assert_eq!(error.kind(), crate::BatchFailureKind::ProviderAccount);
+    server.abort();
+}

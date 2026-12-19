@@ -653,7 +653,14 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
             Ok(Ok(response)) => response,
             Ok(Err(err)) => {
                 let raw_error = format!("{err:?}");
-                let message = format_user_friendly_error(&raw_error);
+                let message = match &err {
+                    owhisper_client::Error::UnexpectedStatus { body, .. }
+                        if provider == AdapterKind::OpenRouter.to_string() =>
+                    {
+                        body.clone()
+                    }
+                    _ => format_user_friendly_error(&raw_error),
+                };
                 log_batch_failure("direct_batch_transcription", &raw_error);
                 return Err(crate::BatchFailure::DirectRequestFailed {
                     provider: provider.to_string(),
