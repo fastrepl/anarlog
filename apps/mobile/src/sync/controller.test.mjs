@@ -1524,3 +1524,40 @@ test("a subscriber that suspends sync while it starts keeps native sync off", as
   assert.deepEqual(bootstrapped, []);
   assert.equal(controller.getSnapshot().phase, "inactive");
 });
+
+test("a manual sync status answer after a token refresh fails does not report ready again", async () => {
+  let resolveStatus;
+  let statusCalls = 0;
+  const controller = new MobileSyncController(
+    dependencies({
+      getStatus: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) return status;
+        return await new Promise((resolve) => {
+          resolveStatus = resolve;
+        });
+      },
+      bootstrap: async (activeSession) =>
+        activeSession.accessToken === "rotated-token"
+          ? "account_mismatch"
+          : "configured",
+    }),
+    0,
+    0,
+    undefined,
+    { intervalMs: 0, timeoutMs: 5_000 },
+  );
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  const manualSync = controller.syncNow();
+  await waitFor(() => resolveStatus !== undefined);
+
+  controller.updateAccessToken({ ...session, accessToken: "rotated-token" });
+  await waitFor(() => controller.getSnapshot().phase === "account_mismatch");
+  resolveStatus({ ...status, last_sync_at_ms: 5678 });
+  await manualSync;
+
+  assert.equal(controller.getSnapshot().phase, "account_mismatch");
+  assert.equal(controller.getSnapshot().running, false);
+  controller.suspend();
+});
