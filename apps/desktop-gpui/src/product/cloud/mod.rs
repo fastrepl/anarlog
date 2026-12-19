@@ -118,6 +118,7 @@ struct Core {
     mutations: Mutex<()>,
     notice: Mutex<Option<String>>,
     refresh_signal: watch::Sender<RefreshSignal>,
+    account_order: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64),
 }
 
 #[derive(Clone)]
@@ -164,6 +165,7 @@ impl CloudServices {
                     mutations: Mutex::new(()),
                     notice: Mutex::new(None),
                     refresh_signal,
+                    account_order: Default::default(),
                 }))
             })?
             .receive()
