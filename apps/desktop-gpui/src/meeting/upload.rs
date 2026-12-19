@@ -1495,6 +1495,10 @@ impl Uploads {
                 }
                 self.slots.remove(session);
             }
+            (None, JobEvent::Finish(_, Ok(()))) => {
+                self.transcribed(session.clone(), true, cx);
+                return false;
+            }
             (_, JobEvent::ClearFailed) if matches!(self.job(session), Some(Job::Failed(_))) => {
                 self.jobs.remove(session);
             }
@@ -3207,7 +3211,14 @@ mod tests {
                 idle,
                 None,
             ),
-            ("idle", JobEvent::Finish(1, Ok(())), false, None, idle, None),
+            (
+                "idle",
+                JobEvent::Finish(1, Ok(())),
+                false,
+                None,
+                idle,
+                Some(true),
+            ),
             ("idle", JobEvent::Stop, false, None, idle, None),
             ("idle", JobEvent::ClearFailed, false, None, idle, None),
             ("idle", JobEvent::Delete, true, None, deleting, None),
@@ -3597,6 +3608,29 @@ mod tests {
         assert!(
             text.contains("Just in time.") && !text.contains("Too early."),
             "{text}"
+        );
+        drop(release);
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn stop_after_save_still_requests_summary(cx: &mut gpui::TestAppContext) {
+        let busy = Busy::new(cx);
+        let release = busy.start_held(cx);
+        let id = busy.uploads.read_with(cx, |uploads, _| uploads.next_run);
+        busy.uploads.update(cx, |uploads, cx| {
+            uploads.stop(&busy.session, cx);
+            uploads.finish(&busy.session, id, Ok(()), cx);
+        });
+        assert_eq!(
+            busy.uploads
+                .update(cx, |uploads, _| uploads.claim_summary(&busy.session)),
+            Some(true)
+        );
+        assert_eq!(
+            busy.uploads
+                .read_with(cx, |uploads, _| uploads.job(&busy.session).cloned()),
+            None
         );
         drop(release);
         futures::executor::block_on(busy.runtime.shutdown()).unwrap();
