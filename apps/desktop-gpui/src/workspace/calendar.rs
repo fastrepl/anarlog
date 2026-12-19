@@ -657,7 +657,7 @@ fn event_session_insert_statement(
     statement(
         format!(
             "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
-                SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE folder_path=?9 AND workspace_id IS NOT NULL),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
+                SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE workspace_id IS NOT NULL AND (folder_path=?9 OR substr(?9,1,length(folder_path)+1)=folder_path||'/') ORDER BY length(folder_path) DESC LIMIT 1),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
                 FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
@@ -1132,6 +1132,15 @@ pub fn open_event(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
 ) -> Result<Reply<SessionId>> {
+    open_event_in(runtime, event_id, viewer, None)
+}
+
+pub fn open_event_in(
+    runtime: &RuntimeHandle,
+    event_id: Arc<str>,
+    viewer: Option<Arc<str>>,
+    folder: Option<Arc<str>>,
+) -> Result<Reply<SessionId>> {
     runtime.submit(move |services| async move {
         let executor = &services.executor;
         let rows = executor
@@ -1150,7 +1159,10 @@ pub fn open_event(
         let calendar_id = event["calendar_id"].as_str().unwrap_or("");
         let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
         let event_json = build_event_json(event, tracking, calendar_id, calendar_tracking_id);
-        let folder = series_folder(executor, event).await?;
+        let folder = match folder {
+            Some(folder) => Some(folder),
+            None => series_folder(executor, event).await?,
+        };
         transaction(
             executor,
             vec![
@@ -1750,9 +1762,14 @@ impl CalendarView {
         cx.notify();
         let runtime = self.runtime.clone();
         let session = item.session.clone();
-        let created = session
-            .is_none()
-            .then(|| open_event(&runtime, item.id.clone(), self.viewer.clone()));
+        let created = session.is_none().then(|| {
+            open_event_in(
+                &runtime,
+                item.id.clone(),
+                self.viewer.clone(),
+                Some(folder.clone()),
+            )
+        });
         cx.spawn(async move |this, cx| {
             let result = async {
                 let id = match (session, created) {
@@ -3540,11 +3557,13 @@ mod tests {
         };
         for query in [
             "INSERT INTO folders(id,path) VALUES ('clients','Clients'),('archive','Archive')",
+            "INSERT INTO sessions(id,title,folder_path) VALUES ('acme','Acme','Clients/Acme/Notes')",
             "INSERT INTO calendars(id,provider,connection_id) VALUES ('work','google','connection-1'),('standups','google','connection-1')",
             "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,recurrence_series_id) VALUES
                 ('review','t1','work','Review','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z',''),
                 ('standup','t2','standups','Standup','2026-11-16T11:00:00Z','2026-11-16T11:15:00Z',''),
-                ('retro','t3','standups','Retro','2026-11-16T15:00:00Z','2026-11-16T16:00:00Z','retros')",
+                ('retro','t3','standups','Retro','2026-11-16T15:00:00Z','2026-11-16T16:00:00Z','retros'),
+                ('planning','t4','standups','Planning','2026-11-16T17:00:00Z','2026-11-16T18:00:00Z','')",
             r#"INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders','[{"series_id":"retros","folder_path":"Clients"}]')"#,
             "INSERT INTO app_settings(id,value_json) SELECT 'note_home_default',value_json FROM app_settings WHERE id='device_home_workspace_id'",
             "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
@@ -3620,6 +3639,16 @@ mod tests {
         assert_eq!(&*note(created("Clients").await).await, "personal:Clients:");
         assert_eq!(&*note(created("Archive").await).await, "device:Archive:");
         assert_eq!(&*note(created("Gone").await).await, "device::");
+        assert_eq!(
+            &*note(created("Clients/Acme").await).await,
+            "personal:Clients/Acme:"
+        );
+        let filed = open_event_in(&runtime, "planning".into(), None, Some("Clients".into()))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(&*note(filed.0.to_string()).await, "personal:Clients:");
 
         let loose = created("").await;
         let attachment = loose.clone();

@@ -120,7 +120,9 @@ pub async fn resolve_note_home(
     if let Some(folder_path) = origin.folder_path.filter(|path| !path.is_empty())
         && let Some(home) = sqlx::query_scalar::<_, String>(
             "SELECT workspace_id FROM new_note_folder_homes
-             WHERE folder_path = ? AND workspace_id IS NOT NULL LIMIT 1",
+             WHERE workspace_id IS NOT NULL
+               AND (folder_path = ?1 OR substr(?1, 1, length(folder_path) + 1) = folder_path || '/')
+             ORDER BY length(folder_path) DESC LIMIT 1",
         )
         .bind(folder_path)
         .fetch_optional(&mut *conn)
@@ -1483,6 +1485,7 @@ mod tests {
             (None, Some("standup"), &personal),
             (Some("Clients"), Some("standup"), &device),
             (Some("Clients/Globex"), None, &device),
+            (Some("Clients/Initech/Q1"), None, &device),
             (Some("Clients/Acme"), Some("review"), &personal),
             (Some("Clients 2"), None, &personal),
             (Some("Archive"), Some("review"), &device),
