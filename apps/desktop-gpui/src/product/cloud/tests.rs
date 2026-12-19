@@ -228,6 +228,239 @@ async fn share_action(
 }
 
 #[tokio::test]
+async fn a_note_kept_on_this_device_is_never_shared() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]}]});
+    let scope = seed_summary(&runtime, document).await;
+    let session = scope.session_id.clone().unwrap();
+    runtime
+        .service(move |services| async move {
+            let device = anlg_db_app::ensure_device_home(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                .bind(device)
+                .bind(session.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+struct KeepOnThisDevice {
+    database: std::path::PathBuf,
+    session: String,
+    device: String,
+    moves: Arc<std::sync::Mutex<Vec<String>>>,
+    response: ResponseTemplate,
+}
+
+impl wiremock::Respond for KeepOnThisDevice {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let (database, session, device) = (
+            self.database.clone(),
+            self.session.clone(),
+            self.device.clone(),
+        );
+        let moved = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let pool = sqlx::SqlitePool::connect_with(
+                        sqlx::sqlite::SqliteConnectOptions::new().filename(&database),
+                    )
+                    .await
+                    .unwrap();
+                    let moved =
+                        anlg_db_app::begin_session_home_move(&pool, &session, &device, false).await;
+                    pool.close().await;
+                    format!("{moved:?}")
+                })
+        })
+        .join()
+        .unwrap();
+        self.moves.lock().unwrap().push(moved);
+        self.response.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_first_share_and_keeping_the_note_on_this_device_never_both_go_through() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("cloud.sqlite");
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: database.clone(),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Plan"}]}]});
+    let scope = seed_summary(&runtime, document).await;
+    let session = scope.session_id.clone().unwrap();
+    let sql = |statement: &'static str| {
+        let session = session.clone();
+        runtime
+            .service(move |services| async move {
+                sqlx::query(statement)
+                    .bind(ACCOUNT)
+                    .bind(session.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    let device = runtime
+        .service(|services| async move {
+            sqlx::query("UPDATE app_settings SET value_json = json_set(value_json, '$.workspace_id', ?) WHERE id = 'cloudsync_workspace_binding'")
+                .bind(ACCOUNT)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(anlg_db_app::ensure_device_home(services.db.pool()).await.unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let journal = |runtime: &RuntimeHandle| {
+        let session = session.clone();
+        runtime
+            .service(move |services| async move {
+                let journal: Option<String> =
+                    sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                        .bind(format!("gpui.share.{ACCOUNT}.{}", session.0.as_ref()))
+                        .fetch_optional(services.db.pool())
+                        .await
+                        .unwrap();
+                Ok(journal)
+            })
+            .unwrap()
+            .receive()
+    };
+    let moves = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep_on_this_device = |response: ResponseTemplate| KeepOnThisDevice {
+        database: database.clone(),
+        session: session.0.to_string(),
+        device: device.clone(),
+        moves: moves.clone(),
+        response,
+    };
+
+    sql(
+        "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
+         SELECT 'pending', ?2, ?1, json_extract(value_json, '$'), 'attachments'
+         FROM app_settings WHERE id = 'device_home_workspace_id'",
+    )
+    .await
+    .unwrap();
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    sql("DELETE FROM note_home_moves WHERE from_workspace_id = ?1 AND session_id = ?2")
+        .await
+        .unwrap();
+
+    let create = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_share"))
+        .respond_with(keep_on_this_device(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id": SHARE}])),
+        ))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let error = share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Notes kept on this device can't be shared. Move it to Personal first."
+    );
+    drop(create);
+    assert_eq!(*moves.lock().unwrap(), ["Ok(Moved)"]);
+    assert_eq!(journal(&runtime).await.unwrap(), None);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::PUT)
+    );
+
+    sql("UPDATE sessions SET workspace_id = ?1 WHERE id = ?2")
+        .await
+        .unwrap();
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(keep_on_this_device(ResponseTemplate::new(503)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    share_action(&cloud, &scope, Action::CreateShare)
+        .await
+        .unwrap_err();
+    assert_eq!(moves.lock().unwrap()[1], "Err(Shared)");
+    assert!(journal(&runtime).await.unwrap().is_some());
+
+    drop(cloud);
+    runtime.shutdown().await.unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile { database }).unwrap();
+    ready.receive().await.unwrap();
+    let id = session.0.to_string();
+    let after_restart = runtime
+        .service(move |services| async move {
+            let moved =
+                anlg_db_app::begin_session_home_move(services.db.pool(), &id, &device, true).await;
+            let home: String = sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = ?")
+                .bind(&id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            Ok((format!("{moved:?}"), home))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(after_restart, ("Err(Shared)".into(), ACCOUNT.into()));
+    assert!(journal(&runtime).await.unwrap().is_some());
+}
+
+#[tokio::test]
 async fn workspace_members_can_share_their_own_notes_but_not_someone_elses() {
     const TEAM: &str = "5b0f2a3c-9d7e-4a51-8f6b-2c1d0e9a8b7c";
     let server = MockServer::start().await;

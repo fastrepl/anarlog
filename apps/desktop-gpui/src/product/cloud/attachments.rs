@@ -502,6 +502,9 @@ impl AttachmentSyncRunner {
                 let pool = services.db.pool();
 
                 runner.ensure_startup_maintenance(pool).await?;
+                anlg_db_app::resume_session_home_moves(pool)
+                    .await
+                    .map_err(|error| failure(&error.to_string()))?;
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
@@ -625,6 +628,9 @@ impl AttachmentSyncRunner {
                     }
                     report.processed += 1;
                 }
+                anlg_db_app::resume_session_home_moves(pool)
+                    .await
+                    .map_err(|error| failure(&error.to_string()))?;
                 Ok(report)
             })?
             .receive()

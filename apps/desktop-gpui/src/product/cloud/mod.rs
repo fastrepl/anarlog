@@ -29,7 +29,8 @@ pub mod view;
 pub use review::{ConflictDecision, ConflictReview};
 pub use secrets::{ChannelStore, SecretNames};
 pub use sharing::{
-    EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED, RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
+    DEVICE_HOME_SHARE_REFUSED, EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED,
+    RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
 };
 
 use std::{path::PathBuf, sync::Arc};

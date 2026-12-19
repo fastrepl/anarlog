@@ -1507,6 +1507,7 @@ impl super::Core {
         session: &SessionId,
         publication: &mut Publication,
     ) -> Result<Vec<SharedNoteAttachment>> {
+        super::sharing::refuse_device_home(services.db.pool(), session).await?;
         let url = self
             .auth
             .transport

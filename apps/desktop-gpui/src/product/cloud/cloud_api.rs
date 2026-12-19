@@ -340,6 +340,14 @@ impl CloudApi {
         })
     }
 
+    pub fn may_have_copies(&self) -> bool {
+        let Ok(user) = self.user() else {
+            return false;
+        };
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.enabled != Some((user, false))
+    }
+
     fn user(&self) -> ApiResult<String> {
         self.cloud
             .core
