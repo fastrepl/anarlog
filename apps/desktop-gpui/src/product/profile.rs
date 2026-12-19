@@ -214,6 +214,7 @@ impl ProfileCard {
     }
 
     fn save_now(&mut self, cx: &mut Context<Self>) {
+        let edited = self.dirty || matches!(self.save, Save::Failed);
         self.dirty = false;
         let Some(id) = self.human_id.clone() else {
             return;
@@ -230,7 +231,7 @@ impl ProfileCard {
                 .await
                 .map_err(failure)?;
             let stored = sqlx::query(
-                "SELECT email, phone, job_title, linkedin_username, memo, organization_id FROM humans WHERE id = ?",
+                "SELECT name, email, phone, job_title, linkedin_username, memo, organization_id, deleted_at IS NULL AS live FROM humans WHERE id = ?",
             )
             .bind(human_id.as_ref())
             .fetch_optional(&mut *tx)
@@ -241,6 +242,17 @@ impl ProfileCard {
                     .as_ref()
                     .and_then(|row| row.try_get::<Option<String>, _>(key).ok().flatten())
                     .unwrap_or_default()
+            };
+            if !edited
+                && stored
+                    .as_ref()
+                    .is_some_and(|row| row.try_get::<bool, _>("live").unwrap_or(false))
+            {
+                return Ok(());
+            }
+            let name = match &stored {
+                Some(_) if !edited => column("name"),
+                _ => name,
             };
             let email = if stored.is_some() {
                 column("email")
@@ -605,6 +617,51 @@ mod tests {
         assert_eq!(restored[0]["memo"], "Met again in Berlin");
         assert_eq!(restored[0]["job_title"], "Engineer");
         assert_eq!(restored[0]["deleted_at"], Value::Null);
+
+        let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("late".into(), None)), cx));
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the late profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+                    anlg_db_app::upsert_personal_contact(
+                        &mut connection,
+                        "late",
+                        "Grace",
+                        "grace@example.com",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        &anlg_db_app::AvatarChange::Keep,
+                        "2026-03-01T00:00:00.000Z",
+                    )
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the synced card", || {
+            opened.borrow().len() == 4
+        });
+        let synced = super::tests::rows(
+            &runtime,
+            "SELECT name, updated_at FROM humans WHERE id = 'late'",
+        );
+        assert_eq!(synced[0]["name"], "Grace");
+        assert_eq!(synced[0]["updated_at"], "2026-03-01T00:00:00.000Z");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
