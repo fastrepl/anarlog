@@ -63,6 +63,8 @@ pub enum NoteHomeError {
     AttachmentBackups,
     #[error("Stop sharing this note before keeping it on this device")]
     Shared,
+    #[error("Some of this note's files aren't on this device")]
+    NotOnThisDevice,
 }
 
 pub async fn ensure_device_home(pool: &SqlitePool) -> Result<String, sqlx::Error> {
@@ -230,6 +232,323 @@ pub async fn move_folder_home(
     Ok(())
 }
 
+const ATTACHMENT_BACKUPS_SQL: &str = "SELECT EXISTS(SELECT 1 FROM session_attachments
+       WHERE session_id = ?1 AND deleted_at IS NULL
+         AND (cloud_sync_enabled = 1 OR cloud_object_key <> ''))
+     OR EXISTS(SELECT 1 FROM attachment_transfer_jobs
+       WHERE session_id = ?1 AND phase <> 'completed')";
+const LIBRARY_ATTACHMENT_BACKUPS_SQL: &str =
+    "SELECT EXISTS(SELECT 1 FROM local_library_attachment_state AS state
+       JOIN session_attachments AS attachment ON attachment.id = state.attachment_id
+       WHERE attachment.session_id = ?1 AND attachment.deleted_at IS NULL
+         AND (state.cloud_sync_enabled = 1 OR state.cloud_object_key <> ''))";
+
+async fn has_backups(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    sql: &'static str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(sql)
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await
+}
+
+fn not_on_this_device_sql() -> String {
+    format!(
+        "SELECT EXISTS(SELECT 1 FROM session_attachments AS attachment
+           LEFT JOIN attachment_local_state AS local ON local.attachment_id = attachment.id
+           WHERE attachment.session_id = ? AND attachment.deleted_at IS NULL
+             AND NOT {present}
+             AND (attachment.cloud_object_key = '' OR {evicted}))",
+        present = crate::ATTACHMENT_LOCAL_PRESENT_SQL,
+        evicted = crate::RETENTION_EVICTED_AUDIO_SQL,
+    )
+}
+
+async fn not_on_this_device(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(not_on_this_device_sql()))
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HomeMovePreview {
+    pub backed_up_attachments: i64,
+    pub shared: bool,
+    pub not_on_this_device: bool,
+}
+
+pub async fn preview_session_home_move(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<HomeMovePreview, sqlx::Error> {
+    let backed_up_attachments = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM session_attachments
+         WHERE session_id = ? AND deleted_at IS NULL
+           AND (cloud_sync_enabled = 1 OR cloud_object_key <> '')",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(HomeMovePreview {
+        backed_up_attachments,
+        shared: is_shared(conn, session_id).await?,
+        not_on_this_device: not_on_this_device(conn, session_id).await?,
+    })
+}
+
+async fn is_shared(conn: &mut SqliteConnection, session_id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM shared_session_cache
+           WHERE session_id = ? AND manage_access = 1)",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeMove {
+    Moved,
+    Pending,
+}
+
+pub async fn begin_session_home_move(
+    pool: &SqlitePool,
+    session_id: &str,
+    target: &str,
+    clean_up_remote: bool,
+) -> Result<HomeMove, NoteHomeError> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let home = known_home(&mut transaction, target).await?;
+    let from: String =
+        sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = ? AND deleted_at IS NULL")
+            .bind(session_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or(NoteHomeError::UnknownNote)?;
+    known_home(&mut transaction, &from).await?;
+    sqlx::query("DELETE FROM note_home_moves WHERE session_id = ? AND phase = 'attachments'")
+        .bind(session_id)
+        .execute(&mut *transaction)
+        .await?;
+    if home.kind != NoteHomeKind::Device {
+        move_session(&mut transaction, session_id, &home.workspace_id).await?;
+        restore_attachment_backups(&mut transaction, session_id).await?;
+        transaction.commit().await?;
+        return Ok(HomeMove::Moved);
+    }
+    if from != home.workspace_id
+        && has_backups(&mut transaction, session_id, ATTACHMENT_BACKUPS_SQL).await?
+    {
+        if has_backups(&mut transaction, session_id, LIBRARY_ATTACHMENT_BACKUPS_SQL).await? {
+            return Err(NoteHomeError::AttachmentBackups);
+        }
+        if is_shared(&mut transaction, session_id).await? {
+            return Err(NoteHomeError::Shared);
+        }
+        if not_on_this_device(&mut transaction, session_id).await? {
+            return Err(NoteHomeError::NotOnThisDevice);
+        }
+        turn_off_attachment_backups(&mut transaction, session_id, "").await?;
+        if has_backups(&mut transaction, session_id, ATTACHMENT_BACKUPS_SQL).await? {
+            if !clean_up_remote {
+                return Err(NoteHomeError::AttachmentBackups);
+            }
+            sqlx::query(
+                "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
+                 VALUES (?, ?, ?, ?, 'attachments')",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(session_id)
+            .bind(&from)
+            .bind(&home.workspace_id)
+            .execute(&mut *transaction)
+            .await?;
+            transaction.commit().await?;
+            return Ok(HomeMove::Pending);
+        }
+    }
+    move_session(&mut transaction, session_id, &home.workspace_id).await?;
+    transaction.commit().await?;
+    Ok(HomeMove::Moved)
+}
+
+pub async fn resume_session_home_moves(pool: &SqlitePool) -> Result<usize, NoteHomeError> {
+    let pending: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, session_id, to_workspace_id FROM note_home_moves
+         WHERE phase = 'attachments' ORDER BY created_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut moved = 0;
+    for (id, session_id, target) in pending {
+        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM note_home_moves WHERE id = ? AND phase = 'attachments')
+               AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)",
+        )
+        .bind(&id)
+        .bind(&session_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if live && not_on_this_device(&mut transaction, &session_id).await? {
+            transaction.commit().await?;
+            continue;
+        }
+        if live {
+            turn_off_attachment_backups(
+                &mut transaction,
+                &session_id,
+                "AND cloud_sync_enabled = 1",
+            )
+            .await?;
+            match move_session(&mut transaction, &session_id, &target).await {
+                Ok(()) => moved += 1,
+                Err(
+                    NoteHomeError::Shared
+                    | NoteHomeError::AttachmentBackups
+                    | NoteHomeError::NotOnThisDevice
+                    | NoteHomeError::UnknownHome,
+                ) => {
+                    transaction.commit().await?;
+                    continue;
+                }
+                Err(NoteHomeError::UnknownNote) => {
+                    forget_backups_off(&mut transaction, &session_id).await?
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            forget_backups_off(&mut transaction, &session_id).await?;
+        }
+        sqlx::query(
+            "UPDATE note_home_moves SET phase = 'done',
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ? AND phase = 'attachments'",
+        )
+        .bind(&id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+    }
+    Ok(moved)
+}
+
+pub async fn cancel_session_home_move(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<usize, sqlx::Error> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM note_home_moves WHERE session_id = ? AND phase = 'attachments'")
+        .bind(session_id)
+        .execute(&mut *transaction)
+        .await?;
+    let restored = restore_attachment_backups(&mut transaction, session_id).await?;
+    transaction.commit().await?;
+    Ok(restored)
+}
+
+async fn restore_attachment_backups(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<usize, sqlx::Error> {
+    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .fetch_one(&mut *conn)
+        .await?;
+    let attachments: Vec<String> = sqlx::query_scalar(
+        "SELECT attachment.id FROM note_home_backups_off AS off
+         JOIN session_attachments AS attachment
+           ON attachment.id = off.attachment_id AND attachment.session_id = off.session_id
+         WHERE off.session_id = ? AND attachment.deleted_at IS NULL
+           AND attachment.cloud_sync_enabled = 0
+         ORDER BY attachment.id",
+    )
+    .bind(session_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut restored = 0;
+    for attachment in attachments {
+        if crate::set_attachment_cloud_sync_enabled_in_tx(conn, session_id, &attachment, true, &now)
+            .await?
+        {
+            restored += 1;
+        }
+    }
+    forget_backups_off(conn, session_id).await?;
+    Ok(restored)
+}
+
+async fn forget_backups_off(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM note_home_backups_off WHERE session_id = ?")
+        .bind(session_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn pending_session_home_move(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT to_workspace_id FROM note_home_moves
+         WHERE session_id = ? AND phase = 'attachments'
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(session_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+async fn turn_off_attachment_backups(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    filter: &'static str,
+) -> Result<(), sqlx::Error> {
+    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .fetch_one(&mut *conn)
+        .await?;
+    let attachments: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM session_attachments
+         WHERE session_id = ? AND deleted_at IS NULL
+           AND (cloud_sync_enabled = 1 OR cloud_object_key <> '') {filter}
+         ORDER BY id"
+    )))
+    .bind(session_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for attachment in attachments {
+        let was_on: bool = sqlx::query_scalar(
+            "SELECT cloud_sync_enabled = 1 FROM session_attachments WHERE id = ?",
+        )
+        .bind(&attachment)
+        .fetch_one(&mut *conn)
+        .await?;
+        crate::set_attachment_cloud_sync_enabled_in_tx(conn, session_id, &attachment, false, &now)
+            .await?;
+        if was_on {
+            sqlx::query(
+                "INSERT OR IGNORE INTO note_home_backups_off (session_id, attachment_id)
+                 VALUES (?, ?)",
+            )
+            .bind(session_id)
+            .bind(&attachment)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 async fn move_session(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -250,34 +569,16 @@ async fn move_session(
     if from == target {
         return Ok(());
     }
-    let backed_up: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM session_attachments
-           WHERE session_id = ?1 AND deleted_at IS NULL
-             AND (cloud_sync_enabled = 1 OR cloud_object_key <> ''))
-         OR EXISTS(SELECT 1 FROM attachment_transfer_jobs
-           WHERE session_id = ?1 AND phase <> 'completed')
-         OR EXISTS(SELECT 1 FROM local_library_attachment_state AS state
-           JOIN session_attachments AS attachment ON attachment.id = state.attachment_id
-           WHERE attachment.session_id = ?1 AND attachment.deleted_at IS NULL
-             AND (state.cloud_sync_enabled = 1 OR state.cloud_object_key <> ''))",
-    )
-    .bind(session_id)
-    .fetch_one(&mut *conn)
-    .await?;
-    if backed_up {
+    if has_backups(conn, session_id, ATTACHMENT_BACKUPS_SQL).await?
+        || has_backups(conn, session_id, LIBRARY_ATTACHMENT_BACKUPS_SQL).await?
+    {
         return Err(NoteHomeError::AttachmentBackups);
     }
-    if kind == NoteHomeKind::Device {
-        let shared: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM shared_session_cache
-               WHERE session_id = ? AND manage_access = 1)",
-        )
-        .bind(session_id)
-        .fetch_one(&mut *conn)
-        .await?;
-        if shared {
-            return Err(NoteHomeError::Shared);
-        }
+    if kind == NoteHomeKind::Device && is_shared(conn, session_id).await? {
+        return Err(NoteHomeError::Shared);
+    }
+    if kind == NoteHomeKind::Device && not_on_this_device(conn, session_id).await? {
+        return Err(NoteHomeError::NotOnThisDevice);
     }
 
     let humans: Vec<String> = sqlx::query_scalar(
@@ -1061,5 +1362,567 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(uploads, ["synced-file"]);
+    }
+
+    async fn note_with_recording(
+        key: &str,
+        upload_phase: Option<&str>,
+    ) -> (anlg_db_core::Db, String) {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        crate::claim_cloudsync_workspace(db.pool(), "me")
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id) VALUES ('note', 'me', 'me');
+             INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes, cloud_sync_enabled, cloud_object_key
+             ) VALUES ('audio', 'me', 'note', ?1, 1, 1, ?2);
+             INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+               VALUES ('audio', 'note', 'audio.wav')",
+        )
+        .bind("a".repeat(64))
+        .bind(key)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        if let Some(phase) = upload_phase {
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, phase
+                 ) VALUES ('upload', 'audio', 'note', 'me', 'upload', ?, 1, ?)",
+            )
+            .bind("a".repeat(64))
+            .bind(phase)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+        (db, device)
+    }
+
+    async fn note_home_of(db: &anlg_db_core::Db) -> String {
+        sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = 'note'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap()
+    }
+
+    async fn pending_of(db: &anlg_db_core::Db) -> Option<String> {
+        pending_session_home_move(&mut db.pool().acquire().await.unwrap(), "note")
+            .await
+            .unwrap()
+    }
+
+    async fn finish_cloud_deletes(db: &anlg_db_core::Db) {
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs SET phase = 'completed';
+             UPDATE session_attachments SET cloud_object_key = '', storage_kind = 'local_file'",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+    }
+
+    async fn add_attachment(db: &anlg_db_core::Db, id: &str, enabled: i64, key: &str, local: bool) {
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes, cloud_sync_enabled, cloud_object_key
+             ) VALUES (?1, 'me', 'note', ?2, 1, ?3, ?4)",
+        )
+        .bind(id)
+        .bind("b".repeat(64))
+        .bind(enabled)
+        .bind(key)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        if local {
+            sqlx::query(
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+                 VALUES (?1, 'note', ?1 || '.bin')",
+            )
+            .bind(id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+        if !key.is_empty() && enabled == 0 {
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, object_key, attempt_count, phase
+                 ) VALUES (?1 || '-delete', ?1, 'note', 'me', 'delete', ?2, 1, ?3, 1, 'retry_wait')",
+            )
+            .bind(id)
+            .bind("b".repeat(64))
+            .bind(key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn backup_flags(db: &anlg_db_core::Db) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT id || ':' || cloud_sync_enabled FROM session_attachments ORDER BY id",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    async fn unfinished_jobs(db: &anlg_db_core::Db) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT attachment_id || ':' || direction FROM attachment_transfer_jobs
+             WHERE phase <> 'completed' ORDER BY attachment_id, direction",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn keeping_a_backed_up_note_on_this_device_waits_for_its_cloud_copies() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", &device, true)
+                .await
+                .unwrap(),
+            HomeMove::Pending
+        );
+        let jobs: Vec<(String, String, String, i64)> = sqlx::query_as(
+            "SELECT job.direction, job.workspace_id, job.object_key, attachment.cloud_sync_enabled
+             FROM attachment_transfer_jobs AS job
+             JOIN session_attachments AS attachment ON attachment.id = job.attachment_id
+             WHERE job.phase <> 'completed'",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            jobs,
+            [(
+                "delete".to_string(),
+                "me".to_string(),
+                "objects/audio".to_string(),
+                0
+            )]
+        );
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+
+        finish_cloud_deletes(&db).await;
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, device);
+        assert_eq!(pending_of(&db).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_flagged_recording_that_never_uploaded_moves_at_once() {
+        let (db, device) = note_with_recording("", Some("retry_wait")).await;
+
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", &device, false)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        let jobs: Vec<(String, String)> =
+            sqlx::query_as("SELECT direction, phase FROM attachment_transfer_jobs")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(jobs, [("upload".to_string(), "completed".to_string())]);
+        assert_eq!(note_home_of(&db).await, device);
+        assert_eq!(pending_of(&db).await, None);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_pending_move_turns_backup_back_on_only_where_it_was_on() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        add_attachment(&db, "kept-off", 0, "objects/kept-off", true).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            unfinished_jobs(&db).await,
+            ["audio:delete", "kept-off:delete"]
+        );
+
+        assert_eq!(
+            cancel_session_home_move(db.pool(), "note").await.unwrap(),
+            1
+        );
+
+        assert_eq!(pending_of(&db).await, None);
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(backup_flags(&db).await, ["audio:1", "kept-off:0"]);
+        assert_eq!(unfinished_jobs(&db).await, ["kept-off:delete"]);
+        finish_cloud_deletes(&db).await;
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+    }
+
+    #[tokio::test]
+    async fn moving_back_to_personal_turns_backup_back_on_for_what_the_move_turned_off() {
+        let (db, device) = note_with_recording("", None).await;
+        add_attachment(&db, "kept-off", 0, "", true).await;
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", &device, true)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        assert_eq!(backup_flags(&db).await, ["audio:0", "kept-off:0"]);
+
+        begin_session_home_move(db.pool(), "note", "me", true)
+            .await
+            .unwrap();
+
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(backup_flags(&db).await, ["audio:1", "kept-off:0"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_only_on_another_device_blocks_the_move_and_changes_nothing() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        add_attachment(&db, "elsewhere", 1, "", false).await;
+        let before = (backup_flags(&db).await, unfinished_jobs(&db).await);
+
+        assert!(matches!(
+            begin_session_home_move(db.pool(), "note", &device, true).await,
+            Err(NoteHomeError::NotOnThisDevice)
+        ));
+        assert_eq!(
+            (backup_flags(&db).await, unfinished_jobs(&db).await),
+            before
+        );
+        assert_eq!(note_home_of(&db).await, "me");
+
+        sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 0, cloud_object_key = ''")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert!(matches!(
+            move_session_home(db.pool(), "note", &device).await,
+            Err(NoteHomeError::NotOnThisDevice)
+        ));
+        assert_eq!(note_home_of(&db).await, "me");
+    }
+
+    #[tokio::test]
+    async fn a_recording_only_in_cloud_backup_downloads_before_its_cloud_copy_goes() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        sqlx::query("UPDATE attachment_local_state SET availability = 'absent'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", &device, true)
+                .await
+                .unwrap(),
+            HomeMove::Pending
+        );
+        assert_eq!(unfinished_jobs(&db).await, ["audio:download"]);
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs SET phase = 'completed';
+             UPDATE session_attachments SET cloud_object_key = ''",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+
+        sqlx::query("UPDATE attachment_local_state SET availability = 'present'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_move_waits_while_offline_or_signed_into_another_account() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs SET phase = 'retry_wait', attempt_count = 3,
+               last_error = 'offline'",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+
+        finish_cloud_deletes(&db).await;
+        let binding = |account: &'static str| {
+            sqlx::query(
+                "UPDATE app_settings SET value_json = json_set(value_json, '$.workspace_id', ?)
+                 WHERE id = 'cloudsync_workspace_binding'",
+            )
+            .bind(account)
+            .execute(db.pool())
+        };
+        binding("someone-else").await.unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        assert_eq!(note_home_of(&db).await, "me");
+
+        binding("me").await.unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_move_waits_while_signed_out() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        finish_cloud_deletes(&db).await;
+        let binding: String = sqlx::query_scalar(
+            "SELECT value_json FROM app_settings WHERE id = 'cloudsync_workspace_binding'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM app_settings WHERE id = 'cloudsync_workspace_binding'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        assert_eq!(note_home_of(&db).await, "me");
+
+        sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES ('cloudsync_workspace_binding', ?)",
+        )
+        .bind(binding)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_recording_another_device_adds_while_waiting_downloads_before_the_move() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        finish_cloud_deletes(&db).await;
+        add_attachment(&db, "synced", 1, "objects/synced", false).await;
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        assert_eq!(backup_flags(&db).await, ["audio:0", "synced:0"]);
+        assert_eq!(unfinished_jobs(&db).await, ["synced:download"]);
+
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+             VALUES ('synced', 'note', 'synced.bin')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        finish_cloud_deletes(&db).await;
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", "me", true)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        assert_eq!(backup_flags(&db).await, ["audio:1", "synced:1"]);
+    }
+
+    #[tokio::test]
+    async fn a_recording_another_device_has_not_uploaded_keeps_its_backup_while_the_move_waits() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        finish_cloud_deletes(&db).await;
+        add_attachment(&db, "elsewhere", 1, "", false).await;
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        assert_eq!(backup_flags(&db).await, ["audio:0", "elsewhere:1"]);
+        assert!(unfinished_jobs(&db).await.is_empty());
+
+        sqlx::query("UPDATE session_attachments SET cloud_object_key = 'objects/elsewhere' WHERE id = 'elsewhere'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(backup_flags(&db).await, ["audio:0", "elsewhere:0"]);
+        assert_eq!(unfinished_jobs(&db).await, ["elsewhere:download"]);
+    }
+
+    #[tokio::test]
+    async fn a_pending_move_survives_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let device = {
+            let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+            crate::prepare_schema(&db).await.unwrap();
+            crate::claim_cloudsync_workspace(db.pool(), "me")
+                .await
+                .unwrap();
+            let device = ensure_device_home(db.pool()).await.unwrap();
+            sqlx::query(
+                "INSERT INTO sessions (id, workspace_id, owner_user_id) VALUES ('note', 'me', 'me');
+                 INSERT INTO session_attachments (
+                   id, workspace_id, session_id, sha256, size_bytes, cloud_sync_enabled, cloud_object_key
+                 ) VALUES ('audio', 'me', 'note', ?1, 1, 1, 'objects/audio');
+                 INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+                   VALUES ('audio', 'note', 'audio.wav')",
+            )
+            .bind("a".repeat(64))
+            .execute(db.pool())
+            .await
+            .unwrap();
+            begin_session_home_move(db.pool(), "note", &device, true)
+                .await
+                .unwrap();
+            db.pool().close().await;
+            device
+        };
+
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        finish_cloud_deletes(&db).await;
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_note_deleted_while_waiting_closes_its_pending_move() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+
+        sqlx::query("UPDATE sessions SET deleted_at = '2026-12-19T00:00:00Z'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        let phases: Vec<String> = sqlx::query_scalar("SELECT phase FROM note_home_moves")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(phases, ["done"]);
+    }
+
+    #[tokio::test]
+    async fn moving_into_personal_never_waits_and_replaces_a_pending_move() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", "me", true)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        assert_eq!(pending_of(&db).await, None);
+        finish_cloud_deletes(&db).await;
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", &device, true)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        assert_eq!(
+            begin_session_home_move(db.pool(), "note", "me", true)
+                .await
+                .unwrap(),
+            HomeMove::Moved
+        );
+        assert_eq!(note_home_of(&db).await, "me");
+    }
+
+    #[tokio::test]
+    async fn a_recording_added_while_waiting_stays_out_of_backup_too() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        finish_cloud_deletes(&db).await;
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes, cloud_sync_enabled
+             ) VALUES ('later', 'me', 'note', ?1, 1, 1);
+             INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes
+             ) VALUES ('later-upload', 'later', 'note', 'me', 'upload', ?1, 1)",
+        )
+        .bind("a".repeat(64))
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+             VALUES ('later', 'note', 'later.wav')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
+        assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_local_only_move_that_needs_cloud_cleanup_changes_nothing() {
+        let (db, device) = note_with_recording("objects/audio", Some("failed")).await;
+        let snapshot = || async {
+            sqlx::query_as::<_, (String, String, String, i64)>(
+                "SELECT
+                   (SELECT workspace_id FROM sessions WHERE id = 'note'),
+                   (SELECT group_concat(id || ':' || cloud_sync_enabled || ':' || cloud_object_key || ':' || updated_at)
+                      FROM session_attachments),
+                   (SELECT group_concat(id || ':' || direction || ':' || phase) FROM attachment_transfer_jobs),
+                   (SELECT count(*) FROM note_home_moves)",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap()
+        };
+        let before = snapshot().await;
+
+        assert!(matches!(
+            begin_session_home_move(db.pool(), "note", &device, false).await,
+            Err(NoteHomeError::AttachmentBackups)
+        ));
+        assert_eq!(snapshot().await, before);
     }
 }
