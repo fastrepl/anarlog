@@ -467,15 +467,6 @@ impl Snapshot {
         } else {
             object.entry("api_key").or_insert(json!(""));
         }
-        if kind == ProviderKind::Llm && provider == litellm::PROVIDER && !self.managed.contains(key)
-        {
-            let origin = litellm::origin(base);
-            if clear_inline_key && has_api_key {
-                object.insert(litellm::KEY_ORIGIN.into(), json!(origin));
-            } else if object.get(litellm::KEY_ORIGIN).and_then(Value::as_str) != origin.as_deref() {
-                object.remove(litellm::KEY_ORIGIN);
-            }
-        }
         Ok(config)
     }
 
@@ -1858,13 +1849,8 @@ impl ProviderView {
         let saved_api_key = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.provider_api_key(key_kind, &provider));
-        let key_allowed = provider != litellm::PROVIDER
-            || self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot
-                    .provider_config_value(key_kind, &provider)
-                    .is_some_and(|config| litellm::key_matches(config, &base_url))
-            });
+            .filter(|_| provider != litellm::PROVIDER)
+            .and_then(|snapshot| snapshot.provider_api_key(kind, &provider));
         let signature = self.discovery_signature(&provider, cx);
         if let Some(existing) = self.fetched_models.get(&(kind, provider.clone()))
             && !force
@@ -1905,14 +1891,20 @@ impl ProviderView {
                         .filter(|token| !token.is_empty());
                     (None, token, None, false)
                 } else {
-                    let raw_key = (services.secret)(key_kind, provider_for_task.clone())
+                    let stored = (services.secret)(key_kind, provider_for_task.clone())
                         .await
                         .ok()
-                        .flatten()
-                        .map(|key| key.trim().to_owned())
-                        .filter(|key| !key.is_empty())
-                        .or(saved_api_key)
-                        .filter(|_| key_allowed);
+                        .flatten();
+                    let raw_key = if provider_for_task == litellm::PROVIDER {
+                        stored.and_then(|stored| {
+                            litellm::key_for(&stored, &base_for_task).ok().flatten()
+                        })
+                    } else {
+                        stored
+                            .map(|key| key.trim().to_owned())
+                            .filter(|key| !key.is_empty())
+                            .or(saved_api_key)
+                    };
                     if kind == ProviderKind::Llm
                         && subscription::is_oauth_provider(&provider_for_task)
                     {
@@ -2188,20 +2180,29 @@ impl ProviderView {
         }
         let wrote_secret = !secret.is_empty();
         let kind = self.kind;
-        let forget_key = kind == ProviderKind::Llm
-            && provider == litellm::PROVIDER
+        let gateway = kind == ProviderKind::Llm && provider == litellm::PROVIDER;
+        let stored_secret = if gateway && wrote_secret {
+            match litellm::bind_key(&base, &secret) {
+                Some(bound) => bound,
+                None => {
+                    self.status = "Enter the LiteLLM gateway URL before its key.".into();
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            secret.clone()
+        };
+        let gateway_changed = gateway
             && !wrote_secret
-            && litellm::origin(&self.stored_base(provider))
-                .is_some_and(|saved| Some(saved) != litellm::origin(&base));
+            && litellm::endpoint(&self.stored_base(provider))
+                .is_some_and(|saved| Some(saved) != litellm::endpoint(&base));
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
         let reply = self.services.runtime.service(move |_| async move {
-            if forget_key {
-                writer(kind, provider.to_owned(), String::new()).await?;
-            }
-            let known_key = !secret.trim().is_empty()
-                || (!forget_key && snapshot.has_stored_api_key(kind, provider));
+            let known_key =
+                !secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider);
             let has_keyring_key = if !known_key && needs_keyring_check(kind, provider, &base) {
                 match secret_reader(kind, provider.to_owned()).await {
                     Ok(Some(key)) => !key.trim().is_empty(),
@@ -2211,16 +2212,11 @@ impl ProviderView {
             } else {
                 false
             };
-            let has_api_key = known_key || (!forget_key && has_keyring_key);
-            let statement = snapshot.provider_statement(
-                kind,
-                provider,
-                &base,
-                has_api_key,
-                wrote_secret || forget_key,
-            )?;
+            let has_api_key = known_key || has_keyring_key;
+            let statement =
+                snapshot.provider_statement(kind, provider, &base, has_api_key, wrote_secret)?;
             if !secret.is_empty() {
-                writer(kind, provider.to_owned(), secret).await?;
+                writer(kind, provider.to_owned(), stored_secret).await?;
             }
             runtime
                 .submit(move |services| async move {
@@ -2238,10 +2234,10 @@ impl ProviderView {
             reply,
             Saved::Card {
                 provider,
-                wrote_secret: wrote_secret || forget_key,
+                wrote_secret,
             },
-            if forget_key {
-                "Gateway changed. The previous key was removed; enter this gateway's key if it needs one."
+            if gateway_changed {
+                "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
             } else {
                 "Provider saved. API keys are stored in the system keyring."
             },
@@ -7203,34 +7199,49 @@ mod tests {
             )
             .unwrap()
         };
-        let key_origin = |cx: &mut TestAppContext| {
-            fixture.view.read_with(cx, |view, _| {
-                view.snapshot.as_ref().unwrap().parsed["ai_provider:llm:litellm"]
-                    [litellm::KEY_ORIGIN]
-                    .clone()
-            })
-        };
+        let key_for = |base: &str| litellm::key_for(&saved_key().unwrap_or_default(), base);
+        let status =
+            |cx: &mut TestAppContext| fixture.view.read_with(cx, |view, _| view.status.clone());
 
         save(
             "https://gw.example.com/litellm/v1",
             "sk-virtual-fixture",
             cx,
         );
-        assert_eq!(saved_key().as_deref(), Some("sk-virtual-fixture"));
-        assert_eq!(key_origin(cx), json!("https://gw.example.com"));
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/v1"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
+        assert!(!saved_key().unwrap().starts_with("sk-"));
+        let row = fixture.view.read_with(cx, |view, _| {
+            view.snapshot.as_ref().unwrap().parsed["ai_provider:llm:litellm"].clone()
+        });
+        assert_eq!(
+            row,
+            json!({"type": "llm", "base_url": "https://gw.example.com/litellm/v1", "api_key": ""})
+        );
 
-        save("https://gw.example.com/v1", "", cx);
-        assert_eq!(saved_key().as_deref(), Some("sk-virtual-fixture"));
-        assert_eq!(key_origin(cx), json!("https://gw.example.com"));
+        save("https://gw.example.com/litellm/", "", cx);
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
 
         save("https://other.example.net/v1", "", cx);
-        assert_eq!(saved_key(), None);
-        assert_eq!(key_origin(cx), Value::Null);
         assert_eq!(
-            fixture
-                .view
-                .read_with(cx, |view, _| view.stored_base(litellm::PROVIDER)),
-            "https://other.example.net/v1"
+            key_for("https://other.example.net/v1"),
+            Err(litellm::KEY_FOR_OTHER_GATEWAY)
+        );
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/v1"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
+        assert!(status(cx).contains("never sent here"));
+
+        save("https://other.example.net/v1", "sk-other-fixture", cx);
+        assert_eq!(
+            key_for("https://other.example.net"),
+            Ok(Some("sk-other-fixture".into()))
         );
         fixture.shutdown();
     }

@@ -1759,6 +1759,7 @@ mod tests {
         for (model, status, error_type) in [
             ("denied", 403, "key_model_access_denied"),
             ("spent", 400, "budget_exceeded"),
+            ("responses-only", 400, "invalid_request_error"),
         ] {
             Mock::given(method("POST"))
                 .and(path("/v1/chat/completions"))
@@ -1808,7 +1809,9 @@ mod tests {
         assert!(denied.contains("can't use the selected model"), "{denied}");
         let spent = failure("spent").await;
         assert!(spent.contains("budget"), "{spent}");
-        for message in [denied, spent] {
+        let rejected = failure("responses-only").await;
+        assert!(rejected.contains("Responses API"), "{rejected}");
+        for message in [denied, spent, rejected] {
             assert!(!message.contains("sk-"));
             assert!(!message.contains("10.0.0.9"));
         }

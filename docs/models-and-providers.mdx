@@ -146,7 +146,7 @@ To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** 
 
 1. Open **Settings → Intelligence**, select **Add model**, and choose **LiteLLM**.
 2. Enter the proxy URL, including any path prefix your reverse proxy adds, such as `https://llm.example.com/litellm/v1`. URLs with or without `/v1` both work. Plain `http://` is accepted on loopback and private network addresses, or for a public gateway used without a key.
-3. Enter a virtual key if your gateway requires one, then press Return. You don't need the master key. The key stays in your operating system's credential store and is only sent to the gateway it was saved for: saving a different host removes it.
+3. Enter a virtual key if your gateway requires one, then press Return. You don't need the master key. The key stays in your operating system's credential store together with the gateway URL you entered it for, and is only sent to that gateway. URLs that differ only by `/v1` or a trailing slash count as the same gateway. After you change the gateway, or your administrator pins a different one, enter that gateway's key.
 4. Pick one of the chat models your key can use, or enter a model name yourself when the gateway doesn't list models.
 
 To transcribe through the same gateway, open **Settings → Voice**, choose **LiteLLM**, and pick a model your key lists for `audio_transcription`. Anarlog sends the saved recording to `/audio/transcriptions` after the meeting ends; live transcription through LiteLLM isn't supported. Choosing LiteLLM for Intelligence never changes where audio goes.

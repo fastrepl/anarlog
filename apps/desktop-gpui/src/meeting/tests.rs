@@ -9169,19 +9169,31 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
     let fixture = Fixture::new().await;
     fixture.setting("ai_language", json!("en")).await;
     let reads: Arc<std::sync::Mutex<Vec<ProviderKind>>> = Arc::default();
+    let stored = Arc::new(std::sync::Mutex::new(super::litellm::bind_key(
+        "https://gw.example.com/litellm/v1",
+        "sk-virtual-fixture",
+    )));
     let mut services = fixture.providers("http://127.0.0.1:9");
     {
-        let reads = reads.clone();
+        let (reads, stored) = (reads.clone(), stored.clone());
         services.secret = Arc::new(move |kind, _| {
             reads.lock().unwrap().push(kind);
-            Box::pin(async { Ok(Some("sk-virtual-fixture".into())) })
+            let stored = stored.lock().unwrap().clone();
+            Box::pin(async move { Ok(stored) })
         });
     }
+    let gateway = |base: &str| json!({"type": "llm", "base_url": base, "api_key": ""});
     fixture
         .setting("current_stt_provider", json!("litellm"))
         .await;
     fixture
         .setting("current_stt_model", json!("team-transcribe"))
+        .await;
+    fixture
+        .setting("current_llm_provider", json!("litellm"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("team-summary"))
         .await;
     let error = services
         .capture(fixture.session.clone())
@@ -9193,7 +9205,7 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
     fixture
         .setting(
             "ai_provider:llm:litellm",
-            json!({"type": "llm", "base_url": "https://gw.example.com/litellm/v1", "api_key": "", "key_origin": "https://gw.example.com"}),
+            gateway("https://gw.example.com/litellm/v1"),
         )
         .await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
@@ -9221,24 +9233,66 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
             .all(|kind| *kind == ProviderKind::Llm)
     );
 
-    fixture
-        .setting(
-            "ai_provider:llm:litellm",
-            json!({"type": "llm", "base_url": "https://other.example.net/v1", "api_key": "", "key_origin": "https://gw.example.com"}),
-        )
-        .await;
+    let llm_key = |base: &'static str| {
+        let services = &services;
+        let fixture = &fixture;
+        async move {
+            fixture
+                .setting("ai_provider:llm:litellm", gateway(base))
+                .await;
+            let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+            services
+                .connection(&prefs, ProviderKind::Llm, false)
+                .await
+                .map(|connection| connection.api_key)
+                .map_err(|error| error.to_string())
+        }
+    };
+    assert_eq!(
+        llm_key("https://gw.example.com/litellm/").await,
+        Ok("sk-virtual-fixture".into())
+    );
+    let refused = Err(super::litellm::KEY_FOR_OTHER_GATEWAY.to_owned());
+    assert_eq!(llm_key("https://gw.example.com/v1").await, refused);
+    assert_eq!(
+        llm_key("https://other.example.net/litellm/v1").await,
+        refused
+    );
     let error = services
         .capture(fixture.session.clone())
         .await
         .err()
         .unwrap();
     assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
-    fixture
-        .setting("current_llm_provider", json!("litellm"))
-        .await;
-    fixture
-        .setting("current_llm_model", json!("team-summary"))
-        .await;
+
+    for (base, expected) in [
+        ("https://gw.example.org/litellm/v1", refused.clone()),
+        (
+            "https://gw.example.com/litellm/v1",
+            Ok("sk-virtual-fixture".into()),
+        ),
+    ] {
+        for table in ["managed_app_settings", "app_settings"] {
+            fixture
+                .sql(
+                    &format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"),
+                    vec![
+                        json!("ai_provider:llm:litellm"),
+                        json!(gateway(base).to_string()),
+                    ],
+                )
+                .await;
+        }
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let key = services
+            .connection(&prefs, ProviderKind::Llm, false)
+            .await
+            .map(|connection| connection.api_key)
+            .map_err(|error| error.to_string());
+        assert_eq!(key, expected, "{base}");
+    }
+
+    *stored.lock().unwrap() = Some("sk-unbound".into());
     let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
     let error = services
         .connection(&prefs, ProviderKind::Llm, false)
@@ -9246,23 +9300,5 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
         .err()
         .unwrap();
     assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
-
-    let pinned =
-        json!({"type": "llm", "base_url": "https://gw.example.org/v1", "api_key": ""}).to_string();
-    for table in ["app_settings", "managed_app_settings"] {
-        fixture
-            .sql(
-                &format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"),
-                vec![json!(super::litellm::SETTING), json!(pinned)],
-            )
-            .await;
-    }
-    let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
-    let connection = services
-        .connection(&prefs, ProviderKind::Llm, false)
-        .await
-        .unwrap();
-    assert_eq!(connection.base_url, "https://gw.example.org/v1");
-    assert_eq!(connection.api_key, "sk-virtual-fixture");
     fixture.close().await;
 }
