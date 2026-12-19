@@ -39,7 +39,7 @@ impl Home {
 
 #[derive(Default)]
 pub(super) struct HomeState {
-    confirm: bool,
+    confirm: Option<i64>,
     moving: Option<Task<()>>,
 }
 
@@ -73,15 +73,10 @@ fn moving_label() -> &'static str {
     }
 }
 
-fn device_description() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Stays on this Mac. Never synced."
-    } else if cfg!(target_os = "windows") {
-        "Stays on this PC. Never synced."
-    } else {
-        "Stays on this computer. Never synced."
-    }
-}
+const DEVICE_DESCRIPTION: &str = "Not synced to your other devices or backed up.";
+
+const NOT_ON_THIS_DEVICE: &str =
+    "Some of this note's recordings or files aren't on this device, so it stays in Personal.";
 
 impl NoteView {
     fn shows_home(&self, cx: &gpui::App) -> bool {
@@ -122,23 +117,52 @@ impl NoteView {
 
     pub(super) fn choose_home(&mut self, cx: &mut Context<Self>) {
         match self.details.home {
-            Home::Personal => {
-                self.home.confirm = true;
-                cx.notify();
-            }
+            Home::Personal => self.preview_home_move(cx),
             Home::Device => self.move_home(Home::Personal, cx),
             Home::Moving => self.cancel_home_move(cx),
             Home::Other => {}
         }
     }
 
+    fn preview_home_move(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            return;
+        };
+        let reply = self.runtime.submit(move |services| async move {
+            let mut conn = services.db.pool().acquire().await.map_err(failure)?;
+            anlg_db_app::preview_session_home_move(&mut conn, &session.0)
+                .await
+                .map_err(failure)
+        });
+        self.home.moving = Some(cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.home.moving = None;
+                match result {
+                    Ok(preview) if preview.shared => {
+                        toasts::error(i18n::t("Stop sharing this note first.", cx), cx)
+                    }
+                    Ok(preview) if preview.not_on_this_device => {
+                        toasts::error(i18n::t(NOT_ON_THIS_DEVICE, cx), cx)
+                    }
+                    Ok(preview) => this.home.confirm = Some(preview.backed_up_attachments),
+                    Err(error) => {
+                        tracing::error!(%error, "note home preview failed");
+                        toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn close_home_confirm(&mut self, cx: &mut Context<Self>) {
-        self.home.confirm = false;
+        self.home.confirm = None;
         cx.notify();
     }
 
     fn move_home(&mut self, target: Home, cx: &mut Context<Self>) {
-        self.home.confirm = false;
+        self.home.confirm = None;
         let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
             return;
         };
@@ -167,6 +191,7 @@ impl NoteView {
                     "Remove this note's attachments from cloud backup first.",
                 )),
                 Err(anlg_db_app::NoteHomeError::Shared) => Ok(Err("Stop sharing this note first.")),
+                Err(anlg_db_app::NoteHomeError::NotOnThisDevice) => Ok(Err(NOT_ON_THIS_DEVICE)),
                 Err(error) => Err(failure(error)),
             }
         });
@@ -177,14 +202,14 @@ impl NoteView {
                 match result {
                     Ok(Ok(anlg_db_app::HomeMove::Moved)) => toasts::success(
                         match target {
-                            Home::Device => i18n::t(device_description(), cx),
+                            Home::Device => i18n::t(DEVICE_DESCRIPTION, cx),
                             _ => i18n::t("Moved to Personal.", cx),
                         },
                         cx,
                     ),
                     Ok(Ok(anlg_db_app::HomeMove::Pending)) => toasts::success(
                         i18n::t(
-                            "Removing its files from cloud backup. The note moves once that's done.",
+                            "Deleting its files from cloud backup. The note moves once that's done.",
                             cx,
                         ),
                         cx,
@@ -213,7 +238,14 @@ impl NoteView {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |_, cx| match result {
-                Ok(()) => toasts::success(i18n::t("This note stays in Personal.", cx), cx),
+                Ok(0) => toasts::success(i18n::t("This note stays in Personal.", cx), cx),
+                Ok(_) => toasts::success(
+                    i18n::t(
+                        "This note stays in Personal. Backup is back on for its files, and any already deleted upload again.",
+                        cx,
+                    ),
+                    cx,
+                ),
                 Err(error) => {
                     tracing::error!(%error, "note home move cancel failed");
                     toasts::error(i18n::t("Couldn't move this note.", cx), cx)
@@ -231,7 +263,7 @@ impl NoteView {
             Home::Device => (
                 "product/CloudOffIcon.svg",
                 device_name(),
-                device_description(),
+                DEVICE_DESCRIPTION,
             ),
             Home::Moving => (
                 "product/CloudOffIcon.svg",
@@ -274,9 +306,7 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.home.confirm {
-            return None;
-        }
+        let backed_up = self.home.confirm?;
         let title = i18n::t(
             if cfg!(target_os = "macos") {
                 "Keep this note only on this Mac?"
@@ -287,10 +317,21 @@ impl NoteView {
             },
             cx,
         );
-        let body = i18n::t(
-            "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while.",
+        let mut body = i18n::t(
+            "It stops syncing and is removed from your other devices. Earlier encrypted copies of the note can stay in sync history for a while. AI, transcription and integrations you've turned on still use it.",
             cx,
-        );
+        )
+        .to_string();
+        if backed_up > 0 {
+            body = format!(
+                "{} {body}",
+                i18n::tf(
+                    "Its {count} backed-up recordings and files are deleted from cloud backup first, which can't be undone. They stay on this device, and the note moves once that's done.",
+                    &[("count", &backed_up.to_string())],
+                    cx,
+                )
+            );
+        }
         let dialog = list::glass_dialog(colors)
             .debug_selector(|| "note-home-confirm".into())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -473,7 +514,9 @@ mod tests {
         window.update_view(|note, _, cx| note.choose_home(cx));
         let (before, device) = workspace_of(&runtime, &session.0);
         assert_ne!(before, device);
-        assert!(window.update_view(|note, _, _| note.home.confirm));
+        block_until("the confirm", || {
+            window.update_view(|note, _, _| note.home.confirm == Some(0))
+        });
 
         window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
         settle(&window, Home::Device);
@@ -510,6 +553,10 @@ mod tests {
         let window = open(&runtime, &session, true);
         settle(&window, Home::Personal);
 
+        window.update_view(|note, _, cx| note.choose_home(cx));
+        block_until("the confirm", || {
+            window.update_view(|note, _, _| note.home.confirm == Some(1))
+        });
         window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
         settle(&window, Home::Moving);
         assert_eq!(workspace_of(&runtime, &session.0).0, personal);
@@ -518,6 +565,24 @@ mod tests {
         window.update_view(|note, _, cx| note.choose_home(cx));
         settle(&window, Home::Personal);
         assert_eq!(workspace_of(&runtime, &session.0).0, personal);
+        let backup = futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'audio'"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(backup[0]["cloud_sync_enabled"], json!(1));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
