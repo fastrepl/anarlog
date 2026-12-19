@@ -1410,10 +1410,7 @@ impl Uploads {
                 }
                 self.slots.remove(session);
             }
-            (None, JobEvent::Finish(_, Ok(()))) => {
-                self.transcribed(session.clone(), true, cx);
-                return false;
-            }
+            (None, JobEvent::Finish(_, Ok(()))) => self.transcribed(session.clone(), true, cx),
             (_, JobEvent::ClearFailed) if matches!(self.job(session), Some(Job::Failed(_))) => {
                 self.jobs.remove(session);
             }
@@ -3106,7 +3103,7 @@ mod tests {
             (
                 "idle",
                 JobEvent::Finish(1, Ok(())),
-                false,
+                true,
                 None,
                 idle,
                 Some(true),
