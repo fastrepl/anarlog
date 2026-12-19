@@ -145,7 +145,7 @@ binary for every step.
 ## Webhooks
 
 Launch the exact desktop candidate and add a temporary receiver under
-**Settings → Developers → Webhooks**.
+**Settings → Integrations → Advanced → Webhooks**.
 
 1. Adding an endpoint must return a `whsec_` secret exactly once, and a
    non-HTTP URL must be rejected.
