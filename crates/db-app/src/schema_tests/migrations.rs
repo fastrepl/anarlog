@@ -186,6 +186,7 @@ async fn migrations_apply_cleanly() {
             "migration_import_runs",
             "migration_import_targets",
             "note_home_backups_off",
+            "note_home_folder_rules",
             "note_home_moves",
             "note_home_rules",
             "organizations",

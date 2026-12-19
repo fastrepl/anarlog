@@ -36,6 +36,7 @@ pub enum FoldersEvent {
     HasFolders(bool),
     Navigate(crate::workspace::navigation::Route),
     OpenNote(desktop_runtime::SessionId),
+    NewNote(Arc<str>),
 }
 
 impl EventEmitter<FoldersEvent> for FoldersView {}
@@ -1357,22 +1358,46 @@ impl FoldersView {
                                         button.child(dropdown(
                                             Anchor::TopRight,
                                             floating::ring(colors).w(px(128.)).child(
-                                                floating::menu(colors).child(
-                                                    menu_item(
-                                                        "delete-folder",
-                                                        crate::i18n::t("Delete", cx),
-                                                        true,
-                                                        false,
-                                                        window,
-                                                        colors,
+                                                floating::menu(colors)
+                                                    .child(
+                                                        menu_item(
+                                                            "new-note-in-folder",
+                                                            crate::i18n::t("New note", cx),
+                                                            false,
+                                                            false,
+                                                            window,
+                                                            colors,
+                                                        )
+                                                        .on_click(cx.listener({
+                                                            let path = path.clone();
+                                                            move |this, _, _, cx| {
+                                                                this.actions_open = false;
+                                                                cx.emit(FoldersEvent::NewNote(
+                                                                    path.clone(),
+                                                                ));
+                                                                cx.notify();
+                                                            }
+                                                        })),
                                                     )
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.actions_open = false;
-                                                        this.dialog =
-                                                            Some(Dialog::Delete(path.clone()));
-                                                        cx.notify();
-                                                    })),
-                                                ),
+                                                    .child(
+                                                        menu_item(
+                                                            "delete-folder",
+                                                            crate::i18n::t("Delete", cx),
+                                                            true,
+                                                            false,
+                                                            window,
+                                                            colors,
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.actions_open = false;
+                                                                this.dialog = Some(Dialog::Delete(
+                                                                    path.clone(),
+                                                                ));
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                    ),
                                             ),
                                             cx,
                                         ))
