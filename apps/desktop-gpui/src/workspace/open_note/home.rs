@@ -2,7 +2,11 @@ use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Task, Window, div, p
 
 use super::{MenuAction, MenuItem, NoteView, Theme, icon};
 use crate::{
-    application::toasts, i18n, meeting::live::SessionMode, product::account, ui::a11y::Accessible,
+    application::toasts,
+    i18n,
+    meeting::live::SessionMode,
+    product::{account, cloud::cloud_api::CloudApi},
+    ui::a11y::Accessible,
     workspace::resource_list as list,
 };
 
@@ -325,6 +329,15 @@ impl NoteView {
             },
             cx,
         );
+        let cloud_api = cx
+            .try_global::<CloudApi>()
+            .is_some_and(CloudApi::may_have_copies)
+            .then(|| {
+                i18n::t(
+                    "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API.",
+                    cx,
+                )
+            });
         let dialog = list::glass_dialog(colors)
             .debug_selector(|| "note-home-confirm".into())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -355,7 +368,16 @@ impl NoteView {
                             .line_height(px(17.7))
                             .text_color(colors.muted_foreground)
                             .child(body),
-                    ),
+                    )
+                    .children(cloud_api.map(|text| {
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(13.))
+                            .line_height(px(17.7))
+                            .text_color(colors.muted_foreground)
+                            .child(text)
+                    })),
             )
             .child(
                 div()
