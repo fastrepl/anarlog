@@ -22,7 +22,7 @@ use crate::platform::{
 };
 
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
-const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_millis(1500);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
 const STAGE_LOCK_FILE: &str = "stage.lock";
 const STAGING_ROOT_LOCK_FILE: &str = "anarlog-updater-staging.lock";
@@ -332,14 +332,15 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
         .enable_all()
         .build()
         .map_err(failure)?;
-    let offered = match block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, updater.check_now()) {
-        Some(Ok(offered)) => offered,
-        Some(Err(error)) => {
-            tracing::info!(%error, "the pending update waits for the feed");
-            return Ok(None);
-        }
-        None => return Ok(None),
-    };
+    let (runtime, offered) =
+        match block_on_within(runtime, LAUNCH_CHECK_TIMEOUT, updater.check_now()) {
+            Some((runtime, Ok(offered))) => (runtime, offered),
+            Some((_, Err(error))) => {
+                tracing::info!(%error, "the pending update waits for the feed");
+                return Ok(None);
+            }
+            None => return Ok(None),
+        };
     let Some(release) = offered.filter(|release| release.version.to_string() == version) else {
         return Err(failure("The feed no longer offers this update"));
     };
@@ -350,11 +351,17 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
 }
 
 fn block_on_within<T>(
-    runtime: &tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
     limit: Duration,
     future: impl Future<Output = T>,
-) -> Option<T> {
-    runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() })
+) -> Option<(tokio::runtime::Runtime, T)> {
+    match runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() }) {
+        Some(value) => Some((runtime, value)),
+        None => {
+            runtime.shutdown_background();
+            None
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -731,18 +738,25 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_feed_check_gives_up_after_its_time_limit() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+    fn the_launch_feed_check_gives_up_after_its_time_limit_even_while_dns_is_stuck() {
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
         let silent_feed = std::future::pending::<()>();
+        assert!(block_on_within(runtime(), Duration::from_millis(10), silent_feed).is_none());
+
+        let stuck_resolver = async {
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(5))).await
+        };
+        let started = std::time::Instant::now();
+        assert!(block_on_within(runtime(), Duration::from_millis(10), stuck_resolver).is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+
         assert_eq!(
-            block_on_within(&runtime, Duration::from_millis(10), silent_feed),
-            None
-        );
-        assert_eq!(
-            block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, async { 1 }),
+            block_on_within(runtime(), LAUNCH_CHECK_TIMEOUT, async { 1 }).map(|(_, value)| value),
             Some(1)
         );
     }

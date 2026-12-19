@@ -205,7 +205,8 @@ channel's cache folder (`pending-update`, the profile in a sandbox), and quit wa
 to finish; a download that finishes once quit has begun is saved only if that quit is refused.
 The next launch installs a saved update before the library opens or any window shows, and the
 new version starts instead. That launch waits at most
-5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
+1.5 seconds for the feed, including name lookup, and otherwise opens as usual and keeps the
+saved update for the next launch; a launch that carries links and a managed
 `automatic_updates: false` skip it. macOS hands over the links that start the app only once it
 runs, so there the install waits for them, after the library has started but before any window
 opens, and a launch that brought one opens it instead. A deb package never installs on its
