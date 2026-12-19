@@ -9470,7 +9470,7 @@ async fn openrouter_summarizes_and_streams_chat_without_choosing_routes_for_the_
 }
 
 #[tokio::test]
-async fn openrouter_voice_uses_the_intelligence_key_only_when_picked_and_only_after_recording() {
+async fn openrouter_voice_uses_the_intelligence_key_only_when_shared_picked_and_after_recording() {
     use super::config::ProviderKind;
 
     let fixture = Fixture::new().await;
@@ -9508,6 +9508,16 @@ async fn openrouter_voice_uses_the_intelligence_key_only_when_picked_and_only_af
         .await;
     fixture
         .setting("current_stt_model", json!("openai/whisper-large-v3"))
+        .await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.setup, Some(super::config::Setup::ApiKey));
+    assert!(capture.params.api_key.is_empty());
+
+    fixture
+        .setting(
+            "ai_provider:stt:openrouter",
+            json!({"base_url": "", super::openrouter::SHARED: true}),
+        )
         .await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.provider, "openrouter");

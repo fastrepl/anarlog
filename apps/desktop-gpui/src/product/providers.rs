@@ -381,11 +381,24 @@ impl Snapshot {
                 {
                     continue;
                 }
-                let has_key = self.has_stored_api_key(kind, info.id)
-                    || matches!(
-                        secret_reader(kind, info.id.to_owned()).await,
-                        Ok(Some(key)) if !key.trim().is_empty()
-                    );
+                let has_key = if info.id == openrouter::PROVIDER {
+                    let row = |kind| {
+                        self.provider_config_value(kind, openrouter::PROVIDER)
+                            .cloned()
+                            .unwrap_or_default()
+                    };
+                    let (llm, stt) = (row(ProviderKind::Llm), row(ProviderKind::Stt));
+                    matches!(
+                        openrouter::key(kind, &llm, &stt, secret_reader).await,
+                        Ok(key) if !key.is_empty()
+                    )
+                } else {
+                    self.has_stored_api_key(kind, info.id)
+                        || matches!(
+                            secret_reader(kind, info.id.to_owned()).await,
+                            Ok(Some(key)) if !key.trim().is_empty()
+                        )
+                };
                 if has_key {
                     keyed.insert(format!("ai_provider:{}:{}", kind.key(), info.id));
                 }
@@ -461,6 +474,25 @@ impl Snapshot {
         let key = format!("ai_provider:{}:{provider}", kind.key());
         let config =
             self.provider_config(kind, provider, &key, base, has_api_key, clear_inline_key)?;
+        Ok(self.upsert(key, config))
+    }
+
+    fn openrouter_voice_statement(
+        &self,
+        base: &str,
+        shared: bool,
+        clear_inline_key: bool,
+    ) -> Result<TransactionStatement> {
+        let key = format!("ai_provider:stt:{}", openrouter::PROVIDER);
+        let mut config = self.provider_config(
+            ProviderKind::Stt,
+            openrouter::PROVIDER,
+            &key,
+            base,
+            true,
+            clear_inline_key,
+        )?;
+        config[openrouter::SHARED] = json!(shared);
         Ok(self.upsert(key, config))
     }
 
@@ -622,6 +654,42 @@ enum Saved {
         inline: bool,
     },
     Effort,
+}
+
+const OPENROUTER_INTELLIGENCE_KEY_ADDED: &str = "Intelligence saved an OpenRouter key meanwhile, so nothing was changed. Press Save again to keep a separate key for Voice.";
+
+#[derive(Clone, Copy)]
+struct OpenRouterVoice {
+    shared: bool,
+    keep_sharing: bool,
+    new_connection: bool,
+}
+
+impl OpenRouterVoice {
+    fn statements(
+        self,
+        snapshot: &Snapshot,
+        base: &str,
+        clear_inline_key: bool,
+    ) -> Result<Vec<TransactionStatement>> {
+        if !self.new_connection {
+            return Ok(vec![snapshot.openrouter_voice_statement(
+                base,
+                self.keep_sharing,
+                clear_inline_key,
+            )?]);
+        }
+        Ok(vec![
+            snapshot.openrouter_voice_statement("", true, true)?,
+            snapshot.provider_statement(
+                ProviderKind::Llm,
+                openrouter::PROVIDER,
+                base,
+                true,
+                true,
+            )?,
+        ])
+    }
 }
 
 #[derive(Clone, Default)]
@@ -1960,17 +2028,21 @@ impl ProviderView {
                     .map(|(id, ..)| id.clone())
             })
             .or_else(|| {
-                (self.kind == ProviderKind::Stt && !is_local_stt_provider(self.kind, provider))
-                    .then(|| provider_catalog::default_stt_model(provider))
-                    .flatten()
-                    .filter(|model| {
-                        !super::catalog_remote::effective().is_retired(
-                            super::catalog_remote::Kind::Stt,
-                            provider,
-                            model,
-                        )
-                    })
-                    .map(str::to_owned)
+                (self.kind == ProviderKind::Stt
+                    && !is_local_stt_provider(self.kind, provider)
+                    && self
+                        .openrouter_listed(provider, &self.discovery_signature(provider, cx))
+                        .is_none())
+                .then(|| provider_catalog::default_stt_model(provider))
+                .flatten()
+                .filter(|model| {
+                    !super::catalog_remote::effective().is_retired(
+                        super::catalog_remote::Kind::Stt,
+                        provider,
+                        model,
+                    )
+                })
+                .map(str::to_owned)
             })
             .unwrap_or_default()
     }
@@ -2080,6 +2152,16 @@ impl ProviderView {
                         (raw_key, None, None, false)
                     }
                 };
+                if provider_for_task == openrouter::PROVIDER {
+                    let listed = super::provider_models::fetch_openrouter_models(
+                        kind,
+                        &base_for_task,
+                        api_key.as_deref(),
+                    )
+                    .await;
+                    let unavailable = listed.is_none();
+                    return Ok((listed.unwrap_or_default(), None, unavailable));
+                }
                 let fetched = if reauth_reason.is_some() || retryable_failure {
                     Vec::new()
                 } else {
@@ -2140,8 +2222,10 @@ impl ProviderView {
         let signature = self.discovery_signature(provider, cx);
         match self.kind {
             ProviderKind::Stt => {
-                let mut entries =
-                    super::provider_models::fallback_models(ProviderKind::Stt, provider);
+                let mut entries = match self.openrouter_listed(provider, &signature) {
+                    Some(listed) => listed,
+                    None => super::provider_models::fallback_models(ProviderKind::Stt, provider),
+                };
                 if let Some(fetched) = self
                     .fetched_models
                     .get(&(ProviderKind::Stt, provider.to_owned()))
@@ -2184,6 +2268,12 @@ impl ProviderView {
                     .and_then(|status| status.apple_foundation_unavailable.clone())
                     .map(SharedString::from),
             )],
+            ProviderKind::Llm if self.openrouter_listed(provider, &signature).is_some() => self
+                .openrouter_listed(provider, &signature)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| (entry.id, entry.label, None))
+                .collect(),
             ProviderKind::Llm => {
                 let entries = self
                     .fetched_models
@@ -2199,6 +2289,18 @@ impl ProviderView {
                     .collect()
             }
         }
+    }
+
+    fn openrouter_listed(
+        &self,
+        provider: &str,
+        signature: &str,
+    ) -> Option<Vec<super::provider_models::ModelEntry>> {
+        self.fetched_models
+            .get(&(self.kind, provider.to_owned()))
+            .filter(|slot| provider == openrouter::PROVIDER && slot.loaded)
+            .filter(|slot| slot.signature == signature)
+            .map(|slot| slot.models.clone())
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
@@ -2318,7 +2420,6 @@ impl ProviderView {
         let base = self.base.read(cx).buffer.text.trim().to_owned();
         let secret = self.secret.read(cx).buffer.text.clone();
         if self.adding == Some(provider)
-            && !(provider == openrouter::PROVIDER && self.openrouter_connected_elsewhere())
             && let Some(missing) = missing_field(self.kind, provider, &base, &secret)
         {
             self.status = missing.into();
@@ -2353,19 +2454,40 @@ impl ProviderView {
         if inline && !remove {
             self.submitted_keys.insert((kind, provider), secret.clone());
         }
+        let voice = (provider == openrouter::PROVIDER && kind == ProviderKind::Stt)
+            .then(|| self.openrouter_voice_save(&base, !secret.is_empty(), remove));
+        let key_kind = if voice.is_some_and(|voice| voice.new_connection) {
+            ProviderKind::Llm
+        } else {
+            kind
+        };
+        let shared_voice = voice.is_some_and(|voice| voice.shared && remove);
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
         let reply = if inline {
             self.services.runtime.service(move |_| async move {
-                let statement =
-                    snapshot.provider_statement(kind, provider, &base, !remove, true)?;
+                let statements = match voice {
+                    Some(voice) => voice.statements(&snapshot, &base, true)?,
+                    None => {
+                        vec![snapshot.provider_statement(kind, provider, &base, !remove, true)?]
+                    }
+                };
+                if key_kind != kind
+                    && secret_reader(key_kind, provider.to_owned())
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|key| !key.trim().is_empty())
+                {
+                    return Err(failure(OPENROUTER_INTELLIGENCE_KEY_ADDED));
+                }
                 let apply = move || async move {
                     runtime
                         .submit(move |services| async move {
                             services
                                 .executor
-                                .execute_transaction(vec![statement])
+                                .execute_transaction(statements)
                                 .await
                                 .map_err(failure)?;
                             Ok(())
@@ -2373,7 +2495,20 @@ impl ProviderView {
                         .receive()
                         .await
                 };
-                store_inline_key(kind, provider, secret, remove, secret_reader, writer, apply).await
+                store_inline_key(
+                    key_kind,
+                    provider,
+                    secret,
+                    remove,
+                    secret_reader,
+                    writer,
+                    apply,
+                )
+                .await?;
+                if provider == openrouter::PROVIDER {
+                    openrouter::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(())
             })
         } else {
             self.services.runtime.service(move |_| async move {
@@ -2390,21 +2525,24 @@ impl ProviderView {
                         false
                     };
                 let has_api_key = known_key || has_keyring_key;
-                let statement = snapshot.provider_statement(
-                    kind,
-                    provider,
-                    &base,
-                    has_api_key,
-                    wrote_secret,
-                )?;
+                let statements = match voice {
+                    Some(voice) => voice.statements(&snapshot, &base, wrote_secret)?,
+                    None => vec![snapshot.provider_statement(
+                        kind,
+                        provider,
+                        &base,
+                        has_api_key,
+                        wrote_secret,
+                    )?],
+                };
                 if wrote_secret {
-                    writer(kind, provider.to_owned(), secret).await?;
+                    writer(key_kind, provider.to_owned(), secret).await?;
                 }
                 runtime
                     .submit(move |services| async move {
                         services
                             .executor
-                            .execute_transaction(vec![statement])
+                            .execute_transaction(statements)
                             .await
                             .map_err(failure)?;
                         Ok(())
@@ -2420,11 +2558,99 @@ impl ProviderView {
                 wrote_secret,
                 inline,
             },
-            if remove {
+            if shared_voice {
+                "Voice no longer uses the OpenRouter key from Intelligence."
+            } else if remove {
                 "API key removed."
             } else {
                 "Provider saved. API keys are stored in the system keyring."
             },
+            cx,
+        );
+    }
+
+    fn openrouter_voice_save(&self, base: &str, new_key: bool, remove: bool) -> OpenRouterVoice {
+        let (llm, stt) = self.openrouter_rows();
+        let llm_base = openrouter::row_base(&llm);
+        let shared = openrouter::shares_intelligence(&stt);
+        if remove {
+            return OpenRouterVoice {
+                shared,
+                keep_sharing: false,
+                new_connection: false,
+            };
+        }
+        if !new_key {
+            return OpenRouterVoice {
+                shared,
+                keep_sharing: shared && openrouter::same_endpoint(base, llm_base),
+                new_connection: false,
+            };
+        }
+        let new_connection = !self.openrouter_keyed(ProviderKind::Llm)
+            && !self.openrouter_keyed(ProviderKind::Stt)
+            && !self.managed(&format!("ai_provider:llm:{}", openrouter::PROVIDER))
+            && openrouter::official_endpoint(base).is_some()
+            && (llm_base.is_empty() || openrouter::same_endpoint(base, llm_base));
+        OpenRouterVoice {
+            shared,
+            keep_sharing: new_connection,
+            new_connection,
+        }
+    }
+
+    fn openrouter_keyed(&self, kind: ProviderKind) -> bool {
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.keyed.contains(&format!(
+                "ai_provider:{}:{}",
+                kind.key(),
+                openrouter::PROVIDER
+            ))
+        })
+    }
+
+    fn openrouter_shareable(&self) -> bool {
+        let (llm, stt) = self.openrouter_rows();
+        self.kind == ProviderKind::Stt
+            && !openrouter::shares_intelligence(&stt)
+            && !self.openrouter_keyed(ProviderKind::Stt)
+            && self.openrouter_keyed(ProviderKind::Llm)
+            && openrouter::official_endpoint(openrouter::row_base(&llm)).is_some()
+    }
+
+    fn share_openrouter_key(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            return;
+        };
+        if !self.openrouter_shareable() || self.card_managed(openrouter::PROVIDER) || self.busy(cx)
+        {
+            return;
+        }
+        let runtime = self.services.runtime.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            let statement = snapshot.openrouter_voice_statement("", true, false)?;
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute_transaction(vec![statement])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })?
+                .receive()
+                .await?;
+            openrouter::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+        self.finish(
+            reply,
+            Saved::Card {
+                provider: openrouter::PROVIDER,
+                wrote_secret: false,
+                inline: true,
+            },
+            "Voice now uses the OpenRouter key and region from Intelligence.",
             cx,
         );
     }
@@ -4594,8 +4820,14 @@ impl ProviderView {
             let input = input.read(cx);
             !input.buffer.text.is_empty() || input.buffer.marked.is_some()
         });
+        let openrouter_voice_shared = id == openrouter::PROVIDER
+            && self.kind == ProviderKind::Stt
+            && openrouter::shares_intelligence(&self.openrouter_rows().1);
+        let openrouter_shareable = id == openrouter::PROVIDER && self.openrouter_shareable();
         let detail: Option<SharedString> = if managed {
             None
+        } else if id == openrouter::PROVIDER {
+            self.openrouter_detail(connected, openrouter_voice_shared, openrouter_shareable, cx)
         } else if connected && !inline && !info.needs_api_key {
             Some(host_of(&self.stored_base(id)).into())
         } else if connected {
@@ -4644,7 +4876,14 @@ impl ProviderView {
                     ButtonVariant::Outline,
                     colors,
                 )
-                .label(crate::i18n::t("Remove key", cx))
+                .label(crate::i18n::t(
+                    if openrouter_voice_shared {
+                        "Disconnect"
+                    } else {
+                        "Remove key"
+                    },
+                    cx,
+                ))
                 .disabled(saving)
                 .debug_selector(move || format!("provider-remove-{id}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, cx)))
@@ -4656,6 +4895,19 @@ impl ProviderView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(openrouter_shareable && !typed, |view| {
+                        view.child(
+                            Button::new(
+                                "provider-share-openrouter",
+                                ButtonVariant::Outline,
+                                colors,
+                            )
+                            .label(crate::i18n::t("Use Intelligence key", cx))
+                            .disabled(saving)
+                            .debug_selector(|| "provider-share-openrouter".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.share_openrouter_key(cx))),
+                        )
+                    })
                     .when(typed, |view| {
                         view.child(
                             Button::new(
@@ -4800,6 +5052,40 @@ impl ProviderView {
                         }),
                 )
             })
+    }
+
+    fn openrouter_detail(
+        &self,
+        connected: bool,
+        voice_shared: bool,
+        shareable: bool,
+        cx: &gpui::App,
+    ) -> Option<SharedString> {
+        let (llm, stt) = self.openrouter_rows();
+        let region = || host_of(&openrouter::base(self.kind, &llm, &stt));
+        let text = match self.kind {
+            ProviderKind::Stt if connected && voice_shared => format!(
+                "Uses the key and region from Intelligence ({}). After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
+                region()
+            ),
+            ProviderKind::Stt if connected => crate::i18n::t("Key saved", cx).to_owned(),
+            ProviderKind::Stt if shareable => "Use the key from Intelligence, or enter a separate key that Voice alone uses. After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.".into(),
+            ProviderKind::Stt
+                if !self.openrouter_keyed(ProviderKind::Llm)
+                    && !voice_shared
+                    && openrouter::official_endpoint(&self.stored_base(openrouter::PROVIDER))
+                        .is_some() =>
+            {
+                "A key saved here also connects OpenRouter for Intelligence, so one key serves both. After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.".into()
+            }
+            ProviderKind::Stt => provider_catalog::stt_description(openrouter::PROVIDER)?.into(),
+            ProviderKind::Llm if connected && openrouter::shares_intelligence(&stt) => {
+                "Key saved. Voice also uses this key and region.".into()
+            }
+            ProviderKind::Llm if connected => crate::i18n::t("Key saved", cx).to_owned(),
+            ProviderKind::Llm => "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set https://eu.openrouter.ai/api/v1 or https://us.openrouter.ai/api/v1 as the base URL. OpenRouter and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
+        };
+        Some(text.into())
     }
 
     fn connected_by_id(&self, provider: &str) -> bool {
@@ -6777,23 +7063,31 @@ mod tests {
     }
 
     #[gpui::test]
-    fn one_openrouter_connection_serves_intelligence_and_an_explicit_voice_pick(
-        cx: &mut TestAppContext,
-    ) {
+    fn openrouter_voice_shares_the_intelligence_key_only_when_asked(cx: &mut TestAppContext) {
         use crate::meeting::config::preferences;
 
         let fixture = fixture(cx);
         let eu = "https://eu.openrouter.ai/api/v1";
-        let save = |kind: ProviderKind, base: &str, key: &str, cx: &mut TestAppContext| {
-            let (base, key) = (base.to_owned(), key.to_owned());
-            fixture.view.update(cx, |view, cx| {
-                view.select_kind(kind, cx);
-                view.add_provider(openrouter::PROVIDER, cx);
-                view.base.update(cx, |input, cx| input.set_text(base, cx));
-                view.secret.update(cx, |input, cx| input.set_text(key, cx));
-                view.save_provider(cx);
-            });
-            fixture.settle(cx);
+        let key = |kind: ProviderKind| {
+            let secret = fixture.services.secret.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(
+                        move |_| async move { secret(kind, openrouter::PROVIDER.into()).await },
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let set_key = |kind: ProviderKind, value: &str| {
+            futures::executor::block_on((fixture.services.secret_write)(
+                kind,
+                openrouter::PROVIDER.into(),
+                value.into(),
+            ))
+            .unwrap();
         };
         let connect = |kind: ProviderKind| {
             let services = fixture.services.clone();
@@ -6808,49 +7102,287 @@ mod tests {
                         .map(|connection| (connection.base_url, connection.api_key))
                 })
                 .unwrap();
-            futures::executor::block_on(pending.receive())
+            futures::executor::block_on(pending.receive()).map_err(|error| error.to_string())
         };
-
+        let reload = |cx: &mut TestAppContext| {
+            fixture
+                .view
+                .update(cx, |view, cx| view.reload(ReloadRestore::None, cx));
+            fixture.settle(cx);
+        };
+        let save_key = |kind: ProviderKind, value: &str, cx: &mut TestAppContext| {
+            let value = value.to_owned();
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(kind, cx);
+                view.keys[&(kind, openrouter::PROVIDER)]
+                    .update(cx, |input, cx| input.set_text(value, cx));
+                view.save_key(openrouter::PROVIDER, cx);
+            });
+            fixture.settle(cx);
+        };
+        let remove_key = |kind: ProviderKind, cx: &mut TestAppContext| {
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(kind, cx);
+                view.remove_key(openrouter::PROVIDER, cx);
+            });
+            fixture.settle(cx);
+        };
+        let voice_row = |cx: &mut TestAppContext| {
+            fixture.view.read_with(cx, |view, _| {
+                view.snapshot.as_ref().unwrap().parsed["ai_provider:stt:openrouter"].clone()
+            })
+        };
+        let status =
+            |cx: &mut TestAppContext| fixture.view.read_with(cx, |view, _| view.status.clone());
         let stt_before = fixture.setting("current_stt_provider");
-        save(ProviderKind::Llm, eu, "sk-or-v1-fixture", cx);
-        fixture.pick(openrouter::PROVIDER, cx);
-        assert_eq!(
-            fixture.setting("current_llm_provider").as_deref(),
-            Some(openrouter::PROVIDER)
-        );
-        assert_eq!(
-            connect(ProviderKind::Llm).unwrap(),
-            (eu.to_owned(), "sk-or-v1-fixture".to_owned())
-        );
+
+        save_key(ProviderKind::Stt, "sk-or-v1-new", cx);
+        assert_eq!(key(ProviderKind::Llm).as_deref(), Some("sk-or-v1-new"));
+        assert_eq!(key(ProviderKind::Stt), None);
         assert_eq!(fixture.setting("current_stt_provider"), stt_before);
+        seed(
+            &fixture,
+            vec![
+                ("current_llm_provider", json!(openrouter::PROVIDER)),
+                ("current_llm_model", json!("anthropic/claude-sonnet-5")),
+                ("current_stt_provider", json!(openrouter::PROVIDER)),
+                ("current_stt_model", json!("openai/whisper-large-v3")),
+            ],
+        );
+        for kind in [ProviderKind::Llm, ProviderKind::Stt] {
+            assert_eq!(
+                connect(kind),
+                Ok((openrouter::DEFAULT_BASE.into(), "sk-or-v1-new".into()))
+            );
+        }
+
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:openrouter",
+                    json!({"type": "llm", "base_url": "https://proxy.example.com/v1", "api_key": ""}),
+                ),
+                (
+                    "ai_provider:stt:openrouter",
+                    json!({"type": "stt", "base_url": "", "api_key": "", openrouter::SHARED: true}),
+                ),
+            ],
+        );
+        assert_eq!(
+            connect(ProviderKind::Stt),
+            Err(openrouter::NOT_OFFICIAL.into())
+        );
+
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:openrouter",
+                    json!({"type": "llm", "base_url": openrouter::DEFAULT_BASE, "api_key": ""}),
+                ),
+                (
+                    "ai_provider:stt:openrouter",
+                    json!({"type": "stt", "base_url": eu, "api_key": ""}),
+                ),
+            ],
+        );
+        set_key(ProviderKind::Llm, "sk-or-v1-intelligence");
+        set_key(ProviderKind::Stt, "sk-or-v1-voice");
+        reload(cx);
+        assert_eq!(
+            connect(ProviderKind::Stt),
+            Ok((eu.into(), "sk-or-v1-voice".into()))
+        );
+        assert_eq!(
+            connect(ProviderKind::Llm),
+            Ok((
+                openrouter::DEFAULT_BASE.into(),
+                "sk-or-v1-intelligence".into()
+            ))
+        );
+
+        save_key(ProviderKind::Stt, "sk-or-v1-voice-2", cx);
+        assert_eq!(
+            key(ProviderKind::Llm).as_deref(),
+            Some("sk-or-v1-intelligence")
+        );
+        assert_eq!(
+            connect(ProviderKind::Stt),
+            Ok((eu.into(), "sk-or-v1-voice-2".into()))
+        );
+
+        remove_key(ProviderKind::Stt, cx);
+        assert_eq!(key(ProviderKind::Stt), None);
+        assert_eq!(
+            key(ProviderKind::Llm).as_deref(),
+            Some("sk-or-v1-intelligence")
+        );
+        assert!(connect(ProviderKind::Stt).is_err());
+        assert_eq!(voice_row(cx)["base_url"], eu);
 
         fixture.view.update(cx, |view, cx| {
             view.select_kind(ProviderKind::Stt, cx);
-            let info = provider_catalog::STT
-                .iter()
-                .find(|info| info.id == openrouter::PROVIDER)
-                .unwrap();
-            assert!(view.listed(info, ""));
-            assert_eq!(view.stored_base(openrouter::PROVIDER), eu);
+            assert!(view.openrouter_shareable());
+            view.share_openrouter_key(cx);
         });
-        save(ProviderKind::Stt, eu, "", cx);
-        fixture.pick(openrouter::PROVIDER, cx);
+        fixture.settle(cx);
+        assert_eq!(voice_row(cx)[openrouter::SHARED], true);
         assert_eq!(
-            fixture.setting("current_stt_provider").as_deref(),
-            Some(openrouter::PROVIDER)
-        );
-        assert_eq!(
-            connect(ProviderKind::Stt).unwrap(),
-            (eu.to_owned(), "sk-or-v1-fixture".to_owned())
+            connect(ProviderKind::Stt),
+            Ok((
+                openrouter::DEFAULT_BASE.into(),
+                "sk-or-v1-intelligence".into()
+            ))
         );
 
-        save(ProviderKind::Stt, eu, "sk-or-v1-rotated", cx);
+        save_key(ProviderKind::Stt, "sk-or-v1-voice-3", cx);
+        assert_eq!(
+            key(ProviderKind::Llm).as_deref(),
+            Some("sk-or-v1-intelligence")
+        );
+        assert_eq!(voice_row(cx)[openrouter::SHARED], false);
+        assert_eq!(
+            connect(ProviderKind::Stt),
+            Ok((openrouter::DEFAULT_BASE.into(), "sk-or-v1-voice-3".into()))
+        );
+
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:stt:openrouter",
+                json!({"type": "stt", "base_url": "", "api_key": "", openrouter::SHARED: true}),
+            )],
+        );
+        reload(cx);
+        remove_key(ProviderKind::Stt, cx);
+        assert_eq!(
+            key(ProviderKind::Llm).as_deref(),
+            Some("sk-or-v1-intelligence")
+        );
+        assert_eq!(voice_row(cx)[openrouter::SHARED], false);
+        assert!(status(cx).contains("no longer uses"), "{}", status(cx));
+        assert!(connect(ProviderKind::Stt).is_err());
+
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn an_openrouter_listing_that_approves_nothing_offers_no_public_models(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        fixture.settle(cx);
         for kind in [ProviderKind::Llm, ProviderKind::Stt] {
-            assert_eq!(
-                connect(kind).unwrap(),
-                (eu.to_owned(), "sk-or-v1-rotated".to_owned())
-            );
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(kind, cx);
+                let listing =
+                    |view: &mut ProviderView, loaded: bool, cx: &mut Context<ProviderView>| {
+                        let signature = view.discovery_signature(openrouter::PROVIDER, cx);
+                        view.fetched_models.insert(
+                            (kind, openrouter::PROVIDER.into()),
+                            FetchedModels {
+                                signature,
+                                request_id: 0,
+                                models: Vec::new(),
+                                loading: false,
+                                loaded,
+                            },
+                        );
+                    };
+                let remember = |view: &mut ProviderView, model: &str, from_catalog: bool| {
+                    view.remembered.insert(
+                        (kind, openrouter::PROVIDER.into()),
+                        (model.into(), from_catalog),
+                    );
+                };
+
+                listing(view, false, cx);
+                assert!(!view.models(openrouter::PROVIDER, cx).is_empty());
+                remember(view, "vendor/private-model", false);
+                assert_eq!(
+                    view.next_model(openrouter::PROVIDER, cx),
+                    "vendor/private-model"
+                );
+
+                listing(view, true, cx);
+                assert!(view.models(openrouter::PROVIDER, cx).is_empty());
+                assert_eq!(
+                    view.next_model(openrouter::PROVIDER, cx),
+                    "vendor/private-model"
+                );
+                if kind == ProviderKind::Stt {
+                    remember(view, "openai/whisper-large-v3", true);
+                    assert_eq!(view.next_model(openrouter::PROVIDER, cx), "");
+                }
+            });
         }
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_failed_or_raced_openrouter_voice_save_changes_no_key(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let key = |kind: ProviderKind| {
+            let secret = fixture.services.secret.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(
+                        move |_| async move { secret(kind, openrouter::PROVIDER.into()).await },
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let type_key = |value: &str, cx: &mut TestAppContext| {
+            let value = value.to_owned();
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(ProviderKind::Stt, cx);
+                view.keys[&(ProviderKind::Stt, openrouter::PROVIDER)]
+                    .update(cx, |input, cx| input.set_text(value, cx));
+            });
+        };
+        let save = |cx: &mut TestAppContext| {
+            fixture
+                .view
+                .update(cx, |view, cx| view.save_key(openrouter::PROVIDER, cx));
+            fixture.settle(cx);
+            fixture.view.read_with(cx, |view, _| view.status.clone())
+        };
+        fixture.settle(cx);
+
+        type_key("sk-or-v1-new", cx);
+        fixture.view.update(cx, |view, _| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                "ai_provider:stt:openrouter".into(),
+                r#"{"type":"stt","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        });
+        let status = save(cx);
+        assert!(status.contains("was not saved"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert_eq!(key(ProviderKind::Llm), None);
+        assert_eq!(key(ProviderKind::Stt), None);
+        assert_eq!(fixture.setting("ai_provider:stt:openrouter"), None);
+
+        type_key("sk-or-v1-new", cx);
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            openrouter::PROVIDER.into(),
+            "sk-or-v1-intelligence".into(),
+        ))
+        .unwrap();
+        let status = save(cx);
+        assert_eq!(status, OPENROUTER_INTELLIGENCE_KEY_ADDED);
+        assert_eq!(
+            key(ProviderKind::Llm).as_deref(),
+            Some("sk-or-v1-intelligence")
+        );
+        assert_eq!(key(ProviderKind::Stt), None);
+        assert_eq!(fixture.setting("ai_provider:stt:openrouter"), None);
+
         fixture.shutdown();
     }
 

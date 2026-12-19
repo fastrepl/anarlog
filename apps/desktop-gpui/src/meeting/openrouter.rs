@@ -1,73 +1,77 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use desktop_runtime::Result;
 use serde_json::Value;
 
 use super::config::{ProviderKind, SecretResolver};
-use super::subscription::SecretWriter;
+use super::model::failure;
 
 pub const PROVIDER: &str = "openrouter";
 pub const DEFAULT_BASE: &str = "https://openrouter.ai/api/v1";
+pub const SHARED: &str = "shared_with_intelligence";
 pub static KEY_REVISION: AtomicU64 = AtomicU64::new(0);
+pub const NOT_OFFICIAL: &str = "Voice shares the Intelligence OpenRouter key only with openrouter.ai, eu.openrouter.ai or us.openrouter.ai. Enter a separate key for Voice in Settings → Voice.";
 
-pub fn is_openrouter_url(base: &str) -> bool {
-    reqwest::Url::parse(base.trim()).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.port().is_none()
-            && url.host_str().is_some_and(|host| {
-                let host = host.trim_end_matches('.').to_ascii_lowercase();
-                host == "openrouter.ai" || host.ends_with(".openrouter.ai")
-            })
-    })
+const ENDPOINTS: [&str; 3] = [
+    DEFAULT_BASE,
+    "https://eu.openrouter.ai/api/v1",
+    "https://us.openrouter.ai/api/v1",
+];
+
+pub fn official_endpoint(base: &str) -> Option<&'static str> {
+    let base = base.trim();
+    if base.is_empty() {
+        return Some(DEFAULT_BASE);
+    }
+    let url = reqwest::Url::parse(base).ok()?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let normalized = format!(
+        "{}://{}{}",
+        url.scheme(),
+        url.host_str()?,
+        url.path().trim_end_matches('/')
+    );
+    ENDPOINTS
+        .into_iter()
+        .find(|endpoint| *endpoint == normalized)
 }
 
-fn row_base(row: &Value) -> &str {
+pub fn row_base(row: &Value) -> &str {
     row["base_url"].as_str().unwrap_or_default().trim()
 }
 
-fn row_key(row: &Value) -> &str {
-    row["api_key"].as_str().unwrap_or_default().trim()
+pub fn shares_intelligence(stt: &Value) -> bool {
+    stt[SHARED].as_bool() == Some(true)
 }
 
-fn official_or_unset(base: &str) -> bool {
-    base.is_empty() || is_openrouter_url(base)
+pub fn same_endpoint(left: &str, right: &str) -> bool {
+    official_endpoint(left).is_some_and(|endpoint| official_endpoint(right) == Some(endpoint))
 }
 
-pub fn shared(llm: &Value, stt: &Value) -> bool {
-    official_or_unset(row_base(llm)) && official_or_unset(row_base(stt))
-}
-
-fn rows<'a>(kind: ProviderKind, llm: &'a Value, stt: &'a Value) -> (&'a Value, &'a Value) {
-    match kind {
-        ProviderKind::Llm => (llm, stt),
-        ProviderKind::Stt => (stt, llm),
+fn source(kind: ProviderKind, stt: &Value) -> ProviderKind {
+    if kind == ProviderKind::Stt && shares_intelligence(stt) {
+        ProviderKind::Llm
+    } else {
+        kind
     }
-}
-
-fn other(kind: ProviderKind) -> ProviderKind {
-    match kind {
-        ProviderKind::Llm => ProviderKind::Stt,
-        ProviderKind::Stt => ProviderKind::Llm,
-    }
-}
-
-pub fn shares_with(kind: ProviderKind, llm: &Value, stt: &Value, base: &str) -> bool {
-    official_or_unset(base.trim()) && official_or_unset(row_base(rows(kind, llm, stt).1))
 }
 
 pub fn base(kind: ProviderKind, llm: &Value, stt: &Value) -> String {
-    let candidates = if shared(llm, stt) {
-        [row_base(llm), row_base(stt)]
-    } else {
-        [row_base(rows(kind, llm, stt).0), ""]
+    let row = match source(kind, stt) {
+        ProviderKind::Llm => llm,
+        ProviderKind::Stt => stt,
     };
-    candidates
-        .into_iter()
-        .find(|base| !base.is_empty())
-        .unwrap_or(DEFAULT_BASE)
-        .to_owned()
+    match row_base(row) {
+        "" => DEFAULT_BASE.to_owned(),
+        base => base.to_owned(),
+    }
 }
 
 pub async fn key(
@@ -76,45 +80,24 @@ pub async fn key(
     stt: &Value,
     secret: &SecretResolver,
 ) -> Result<String> {
-    let (own, other_row) = rows(kind, llm, stt);
-    let read = |kind: ProviderKind, row: &Value| {
-        let inline = row_key(row).to_owned();
-        let pending = secret(kind, PROVIDER.to_owned());
-        async move {
-            Ok::<_, desktop_runtime::ServiceError>(
-                pending
-                    .await?
-                    .map(|key| key.trim().to_owned())
-                    .filter(|key| !key.is_empty())
-                    .unwrap_or(inline),
-            )
-        }
+    let source = source(kind, stt);
+    let row = match source {
+        ProviderKind::Llm => llm,
+        ProviderKind::Stt => stt,
     };
-    let key = read(kind, own).await?;
-    if !key.is_empty() || !shared(llm, stt) {
-        return Ok(key);
+    if source != kind && official_endpoint(row_base(llm)).is_none() {
+        return Err(failure(NOT_OFFICIAL));
     }
-    read(other(kind), other_row).await
-}
-
-pub async fn save_key(
-    writer: &SecretWriter,
-    kind: ProviderKind,
-    llm: &Value,
-    stt: &Value,
-    base: &str,
-    secret: String,
-) -> Result<()> {
-    if !shares_with(kind, llm, stt, base) {
-        writer(kind, PROVIDER.to_owned(), secret).await?;
-    } else {
-        writer(ProviderKind::Llm, PROVIDER.to_owned(), secret).await?;
-        if kind == ProviderKind::Stt {
-            writer(ProviderKind::Stt, PROVIDER.to_owned(), String::new()).await?;
-        }
-    }
-    KEY_REVISION.fetch_add(1, Ordering::Relaxed);
-    Ok(())
+    let inline = row["api_key"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Ok(secret(source, PROVIDER.to_owned())
+        .await?
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+        .unwrap_or(inline))
 }
 
 pub fn http_failure(status: u16) -> String {
@@ -132,31 +115,18 @@ mod tests {
 
     use super::*;
 
-    type Keyring = Arc<Mutex<HashMap<(&'static str, String), String>>>;
-
-    fn keyring(entries: &[(ProviderKind, &str)]) -> (Keyring, SecretResolver, SecretWriter) {
-        let store: Keyring = Arc::new(Mutex::new(
+    fn keyring(entries: &[(ProviderKind, &str)]) -> SecretResolver {
+        let store: Arc<Mutex<HashMap<&'static str, String>>> = Arc::new(Mutex::new(
             entries
                 .iter()
-                .map(|(kind, key)| ((kind.key(), PROVIDER.to_owned()), (*key).to_owned()))
+                .map(|(kind, key)| (kind.key(), (*key).to_owned()))
                 .collect(),
         ));
-        let read = store.clone();
-        let write = store.clone();
-        let resolver: SecretResolver = Arc::new(move |kind, provider| {
-            let value = read.lock().unwrap().get(&(kind.key(), provider)).cloned();
+        Arc::new(move |kind, provider| {
+            assert_eq!(provider, PROVIDER);
+            let value = store.lock().unwrap().get(kind.key()).cloned();
             Box::pin(async move { Ok(value) })
-        });
-        let writer: SecretWriter = Arc::new(move |kind, provider, value| {
-            let mut map = write.lock().unwrap();
-            if value.is_empty() {
-                map.remove(&(kind.key(), provider));
-            } else {
-                map.insert((kind.key(), provider), value);
-            }
-            Box::pin(async { Ok(()) })
-        });
-        (store, resolver, writer)
+        })
     }
 
     fn resolve(
@@ -164,136 +134,116 @@ mod tests {
         llm: &Value,
         stt: &Value,
         secret: &SecretResolver,
-    ) -> (String, String) {
-        (
-            base(kind, llm, stt),
-            futures::executor::block_on(key(kind, llm, stt, secret)).unwrap(),
-        )
+    ) -> std::result::Result<(String, String), String> {
+        futures::executor::block_on(key(kind, llm, stt, secret))
+            .map(|key| (base(kind, llm, stt), key))
+            .map_err(|error| error.to_string())
     }
 
     #[test]
-    fn only_https_openrouter_hosts_count_as_openrouter() {
-        for url in [
-            "https://openrouter.ai/api/v1",
-            "https://eu.openrouter.ai/api/v1",
-            "https://us.openrouter.ai/api/v1/",
+    fn only_the_documented_openrouter_endpoints_are_official() {
+        for (url, endpoint) in [
+            ("", DEFAULT_BASE),
+            ("https://openrouter.ai/api/v1", DEFAULT_BASE),
+            ("https://OpenRouter.ai:443/api/v1/", DEFAULT_BASE),
+            (
+                "https://eu.openrouter.ai/api/v1",
+                "https://eu.openrouter.ai/api/v1",
+            ),
+            (
+                "https://us.openrouter.ai/api/v1/",
+                "https://us.openrouter.ai/api/v1",
+            ),
         ] {
-            assert!(is_openrouter_url(url), "{url}");
+            assert_eq!(official_endpoint(url), Some(endpoint), "{url}");
         }
         for url in [
             "http://openrouter.ai/api/v1",
+            "https://openrouter.ai/api/v2",
+            "https://openrouter.ai/proxy/api/v1",
+            "https://openrouter.ai/api/v1?region=eu",
+            "https://gateway.openrouter.ai/api/v1",
             "https://openrouter.ai.example.com/api/v1",
             "https://evilopenrouter.ai/api/v1",
             "https://user:pass@openrouter.ai/api/v1",
             "https://openrouter.ai:8443/api/v1",
             "https://proxy.example.com/openrouter/v1",
-            "",
         ] {
-            assert!(!is_openrouter_url(url), "{url}");
+            assert_eq!(official_endpoint(url), None, "{url}");
         }
     }
 
     #[test]
-    fn one_key_and_region_serve_intelligence_and_voice() {
-        let (_, secret, _) = keyring(&[(ProviderKind::Llm, "sk-or-fixture")]);
-        let llm = json!({"base_url": "https://eu.openrouter.ai/api/v1", "api_key": ""});
-        let stt = json!({"base_url": "https://openrouter.ai/api/v1", "api_key": ""});
-        for kind in [ProviderKind::Llm, ProviderKind::Stt] {
-            assert_eq!(
-                resolve(kind, &llm, &stt, &secret),
-                (
-                    "https://eu.openrouter.ai/api/v1".into(),
-                    "sk-or-fixture".into()
-                )
-            );
-        }
-        let (_, voice_only, _) = keyring(&[(ProviderKind::Stt, "sk-or-voice")]);
-        assert_eq!(
-            resolve(ProviderKind::Llm, &Value::Null, &Value::Null, &voice_only),
-            (DEFAULT_BASE.into(), "sk-or-voice".into())
-        );
-    }
-
-    #[test]
-    fn a_separate_voice_key_keeps_its_billing_until_replaced_from_voice() {
-        let (store, secret, writer) = keyring(&[
+    fn a_separate_voice_key_and_region_stay_with_voice() {
+        let secret = keyring(&[
             (ProviderKind::Llm, "sk-or-intelligence"),
             (ProviderKind::Stt, "sk-or-voice"),
         ]);
-        let row = json!({"base_url": DEFAULT_BASE});
-        assert_eq!(
-            resolve(ProviderKind::Stt, &row, &row, &secret).1,
-            "sk-or-voice"
-        );
+        let global = json!({"base_url": DEFAULT_BASE});
+        let eu = json!({"base_url": "https://eu.openrouter.ai/api/v1"});
+        for (llm, stt) in [(&global, &eu), (&eu, &global)] {
+            assert_eq!(
+                resolve(ProviderKind::Llm, llm, stt, &secret),
+                Ok((row_base(llm).into(), "sk-or-intelligence".into()))
+            );
+            assert_eq!(
+                resolve(ProviderKind::Stt, llm, stt, &secret),
+                Ok((row_base(stt).into(), "sk-or-voice".into()))
+            );
+        }
+    }
 
-        futures::executor::block_on(save_key(
-            &writer,
-            ProviderKind::Llm,
-            &row,
-            &row,
-            DEFAULT_BASE,
-            "sk-or-new".into(),
-        ))
-        .unwrap();
+    #[test]
+    fn a_removed_key_never_falls_back_to_the_other_tab() {
+        let intelligence_only = keyring(&[(ProviderKind::Llm, "sk-or-intelligence")]);
+        let voice_only = keyring(&[(ProviderKind::Stt, "sk-or-voice")]);
+        let llm = json!({"base_url": DEFAULT_BASE});
+        let separate = json!({"base_url": "https://eu.openrouter.ai/api/v1"});
         assert_eq!(
-            resolve(ProviderKind::Llm, &row, &row, &secret).1,
-            "sk-or-new"
+            resolve(ProviderKind::Stt, &llm, &separate, &intelligence_only),
+            Ok(("https://eu.openrouter.ai/api/v1".into(), String::new()))
         );
         assert_eq!(
-            resolve(ProviderKind::Stt, &row, &row, &secret).1,
-            "sk-or-voice"
+            resolve(ProviderKind::Llm, &llm, &separate, &voice_only),
+            Ok((DEFAULT_BASE.into(), String::new()))
         );
-
-        futures::executor::block_on(save_key(
-            &writer,
-            ProviderKind::Stt,
-            &row,
-            &row,
-            DEFAULT_BASE,
-            "sk-or-both".into(),
-        ))
-        .unwrap();
+        let shared = json!({"base_url": "", SHARED: true});
         assert_eq!(
-            resolve(ProviderKind::Llm, &row, &row, &secret).1,
-            "sk-or-both"
-        );
-        assert_eq!(
-            resolve(ProviderKind::Stt, &row, &row, &secret).1,
-            "sk-or-both"
-        );
-        assert!(
-            !store
-                .lock()
-                .unwrap()
-                .contains_key(&("stt", PROVIDER.to_owned()))
+            resolve(ProviderKind::Stt, &llm, &shared, &voice_only),
+            Ok((DEFAULT_BASE.into(), String::new()))
         );
     }
 
     #[test]
-    fn a_key_is_never_shared_with_a_custom_host() {
-        let (store, secret, writer) = keyring(&[(ProviderKind::Llm, "sk-or-fixture")]);
-        let llm = json!({"base_url": DEFAULT_BASE});
-        let proxy = json!({"base_url": "https://proxy.example.com/v1"});
+    fn a_shared_voice_row_uses_the_intelligence_key_only_at_an_official_endpoint() {
+        let secret = keyring(&[
+            (ProviderKind::Llm, "sk-or-intelligence"),
+            (ProviderKind::Stt, "sk-or-old-voice"),
+        ]);
+        let shared = json!({"base_url": "https://proxy.example.com/v1", SHARED: true});
+        let eu = json!({"base_url": "https://eu.openrouter.ai/api/v1"});
         assert_eq!(
-            resolve(ProviderKind::Stt, &llm, &proxy, &secret),
-            ("https://proxy.example.com/v1".into(), String::new())
+            resolve(ProviderKind::Stt, &eu, &shared, &secret),
+            Ok((
+                "https://eu.openrouter.ai/api/v1".into(),
+                "sk-or-intelligence".into()
+            ))
         );
-        assert_eq!(
-            resolve(ProviderKind::Llm, &llm, &proxy, &secret),
-            (DEFAULT_BASE.into(), "sk-or-fixture".into())
-        );
-
-        futures::executor::block_on(save_key(
-            &writer,
-            ProviderKind::Stt,
-            &llm,
-            &proxy,
+        for custom in [
             "https://proxy.example.com/v1",
-            "sk-proxy".into(),
-        ))
-        .unwrap();
-        let store = store.lock().unwrap();
-        assert_eq!(store[&("llm", PROVIDER.to_owned())], "sk-or-fixture");
-        assert_eq!(store[&("stt", PROVIDER.to_owned())], "sk-proxy");
+            "https://openrouter.ai.example.com/api/v1",
+            "http://openrouter.ai/api/v1",
+        ] {
+            let llm = json!({"base_url": custom});
+            assert_eq!(
+                resolve(ProviderKind::Stt, &llm, &shared, &secret),
+                Err(NOT_OFFICIAL.into()),
+                "{custom}"
+            );
+            assert_eq!(
+                resolve(ProviderKind::Llm, &llm, &shared, &secret),
+                Ok((custom.into(), "sk-or-intelligence".into()))
+            );
+        }
     }
 }
