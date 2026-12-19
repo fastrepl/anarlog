@@ -36,6 +36,7 @@ use crate::{
 const SCHEDULE_HORIZON_DAYS: i64 = 7;
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const INSTALL_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const FEED_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const UNTITLED: [&str; 4] = [
     "untitled",
     "untitled event",
@@ -109,6 +110,23 @@ async fn automatic_updates(this: &WeakEntity<ApplicationView>, cx: &mut AsyncApp
         cx.background_executor().timer(Duration::from_secs(1)).await;
     }
     Some(false)
+}
+
+async fn within_feed_limit<T>(
+    check: impl Future<Output = desktop_runtime::Result<T>>,
+    timeout: impl Future<Output = ()>,
+    cancel: CancellationToken,
+) -> desktop_runtime::Result<T> {
+    futures::pin_mut!(check, timeout);
+    match futures::future::select(check, timeout).await {
+        futures::future::Either::Left((result, _)) => result,
+        futures::future::Either::Right(_) => {
+            cancel.cancel();
+            Err(ServiceError::Failed(
+                "The update feed didn't answer in time.".into(),
+            ))
+        }
+    }
 }
 
 async fn update_pass(
@@ -748,9 +766,11 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) -> Task<desktop_runtime::Result<Option<Arc<str>>>> {
         self.lifecycle.checking = true;
-        let reply = updater.check(&self.runtime, CancellationToken::new());
+        let cancel = CancellationToken::new();
+        let reply = updater.check(&self.runtime, cancel.clone());
+        let timeout = cx.background_executor().timer(FEED_CHECK_TIMEOUT);
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = within_feed_limit(async { reply?.receive().await }, timeout, cancel).await;
             this.update(cx, |this, cx| {
                 this.lifecycle.checking = false;
                 let release = result?;
@@ -3145,6 +3165,74 @@ mod tests {
         let main_window: gpui::AnyWindowHandle = window.into();
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[test]
+    fn a_silent_update_feed_is_dropped_at_its_limit_so_the_next_check_reaches_it() {
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+
+        let silent_feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = url::Url::parse(&format!(
+            "https://{}/update",
+            silent_feed.local_addr().unwrap()
+        ))
+        .unwrap();
+        let updater = NativeUpdater::new(desktop_runtime::updater::UpdateConfig::new(
+            vec![endpoint],
+            "1.0.0".parse().unwrap(),
+            "linux-x86_64",
+            "test-key",
+        ))
+        .unwrap();
+        let (accepted_tx, accepted) = std::sync::mpsc::channel::<()>();
+        let (closed_tx, closed) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            while let Ok((mut connection, _)) = silent_feed.accept() {
+                let _ = accepted_tx.send(());
+                let mut buffer = [0; 4096];
+                while matches!(std::io::Read::read(&mut connection, &mut buffer), Ok(read) if read > 0)
+                {
+                }
+                let _ = closed_tx.send(());
+            }
+        });
+
+        for attempt in 1..=2 {
+            let cancel = CancellationToken::new();
+            let reply = updater.check(&runtime, cancel.clone());
+            accepted
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("check {attempt} never reached the feed"));
+            let (expire, expired) = futures::channel::oneshot::channel::<()>();
+            expire.send(()).unwrap();
+            let result = futures::executor::block_on(within_feed_limit(
+                async { reply?.receive().await },
+                async {
+                    let _ = expired.await;
+                },
+                cancel,
+            ));
+            assert!(
+                matches!(&result, Err(ServiceError::Failed(message)) if message.contains("didn't answer in time")),
+                "check {attempt} ended with {result:?}"
+            );
+            closed
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("check {attempt} kept its request open"));
+        }
+
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
