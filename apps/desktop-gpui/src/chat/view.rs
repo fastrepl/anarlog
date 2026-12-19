@@ -761,14 +761,17 @@ impl ChatView {
             .bg(colors.app_floating_panel.opacity(progress))
             .shadow(vec![shadow(6., 16., 0.16 * progress)])
             .when(open, |panel| {
-                panel.on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.set_history_open(false, cx);
-                    if this.mode == ChatMode::FloatingOpen
-                        && !this.panel_bounds.get().contains(&event.position)
-                    {
-                        cx.stop_propagation();
-                    }
-                }))
+                panel.on_mouse_down_out(cx.listener(
+                    |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.set_history_open(false, cx);
+                        if this.mode != ChatMode::FloatingClosed
+                            && this.docked_width(window) == 0.
+                            && !this.panel_bounds.get().contains(&event.position)
+                        {
+                            cx.stop_propagation();
+                        }
+                    },
+                ))
             })
             .child(
                 self.history_menu(width, &colors, cx)

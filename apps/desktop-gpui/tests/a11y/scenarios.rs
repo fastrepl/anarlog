@@ -1730,6 +1730,27 @@ fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
 }
 
 #[test]
+fn dismissing_history_keeps_a_narrow_docked_chat_open_as_ask() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        window.resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+        window.bounds_changed(cx);
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        );
+    });
+    app.press(app.tree().find(Role::Button, "Chat history").id);
+    app.tree().find(Role::Menu, "Recent chats");
+    app.click(gpui::point(gpui::px(20.), gpui::px(420.)));
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+    tree.find(Role::MultilineTextInput, "Chat draft");
+}
+
+#[test]
 fn settings_navigation_and_controls_are_named() {
     let app = Harness::start();
     pin_language(&app, "en");
