@@ -1711,7 +1711,10 @@ mod tests {
             let tree = window.draw_tree();
             tree.all()
                 .into_iter()
-                .find(|node| node.role() == Role::ComboBox && node.value() == Some("This computer"))
+                .find(|node| {
+                    node.role() == Role::ComboBox
+                        && node.value() == Some(cloud::note_homes_view::device_name())
+                })
                 .map(|node| node.id)
         };
         block_until("the note home reset", || picker().is_some());

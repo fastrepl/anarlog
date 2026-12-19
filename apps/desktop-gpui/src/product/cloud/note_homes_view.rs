@@ -77,7 +77,7 @@ pub struct NoteHomesView {
     _load: Option<Task<()>>,
 }
 
-fn device_name() -> &'static str {
+pub(crate) fn device_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "This Mac"
     } else if cfg!(target_os = "windows") {
