@@ -23,8 +23,12 @@ if "$exe" --print-package >"$out/print-package.json" 2>"$out/print-package.err";
 else
   failures+=("--print-package failed")
 fi
-"$here/../desktop-e2e-linux/session.sh" "$out" "$python" "$here/linux.py" --app "$exe" --out "$out" ||
+if "$here/../desktop-e2e-linux/session.sh" "$out" "$python" "$here/linux.py" --app "$exe" --out "$out"; then
+  [[ "$(tail -n 1 "$out/title-bar-drag.txt")" == moved ]] ||
+    failures+=("dragging the title bar did not move the window (see title-bar-drag.txt)")
+else
   failures+=("the app did not launch to the first onboarding screen (see linux.log)")
+fi
 
 for failure in "${failures[@]}"; do echo "::error::$failure"; done
 [[ ${#failures[@]} -eq 0 ]]

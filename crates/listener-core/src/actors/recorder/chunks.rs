@@ -30,7 +30,6 @@ const RECOVERY_DIR: &str = "audio-recovery";
 pub const DELETE_ON_STOP: &str = ".delete-audio-on-stop";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RecoveryAudioChunk {
     pub id: String,
     pub path: String,

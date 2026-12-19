@@ -206,18 +206,18 @@ test("error reports carry the PostHog distinct id, and no account until auth res
   );
   const app = await launch("identity");
 
-  app.captureAnalytics("before_restore");
-  assert.equal((await sentEvent("before_restore")).distinct_id, accountA);
+  app.captureAnalytics("note_opened");
+  assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
   assert.equal((await report()).user, undefined);
 
-  for (const [step, userId] of [
-    ["restored", accountA],
-    ["switched", accountB],
-    ["signed_out", null],
+  for (const [step, userId, event] of [
+    ["restored", accountA, "note_created"],
+    ["switched", accountB, "note_edited"],
+    ["signed_out", null, "search_performed"],
   ]) {
     app.identifyAnalytics(userId);
-    app.captureAnalytics(step);
-    const distinctId = (await sentEvent(step)).distinct_id;
+    app.captureAnalytics(event);
+    const distinctId = (await sentEvent(event)).distinct_id;
     if (userId) assert.equal(distinctId, userId);
     assert.deepEqual((await report()).user, { id: distinctId }, step);
   }
@@ -259,11 +259,11 @@ test("a stored or restored id that is not a UUID never reaches PostHog or Sentry
   );
   const app = await launch("invalid-ids");
 
-  app.captureAnalytics("invalid_before_restore");
+  app.captureAnalytics("note_opened");
   app.identifyAnalytics(email);
-  app.captureAnalytics("invalid_after_restore");
-  await sentEvent("invalid_before_restore");
-  const after = await sentEvent("invalid_after_restore");
+  app.captureAnalytics("note_created");
+  await sentEvent("note_opened");
+  const after = await sentEvent("note_created");
   const event = await report();
 
   assert.match(after.distinct_id, UUID);
@@ -352,7 +352,7 @@ test("a malformed, empty or mistyped privacy record keeps usage data off until t
     for (const restart of [1, 2]) {
       app = await launch(`malformed-privacy-${index}-${restart}`);
       app.identifyAnalytics(null);
-      app.captureAnalytics("malformed_privacy_opened");
+      app.captureAnalytics("note_opened");
       assert.equal(await report(), null, record);
       await new Promise(setImmediate);
       assert.deepEqual(fixture.analytics, [], record);
@@ -363,7 +363,7 @@ test("a malformed, empty or mistyped privacy record keeps usage data off until t
     for (let tick = 0; fixture.starts === starts && tick < 100; tick++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    app.captureAnalytics("error_reports_chosen");
+    app.captureAnalytics("note_created");
     assert.equal((await report()).user, undefined, record);
     assert.deepEqual(fixture.analytics, [], record);
   }
@@ -374,8 +374,8 @@ test("an error captured under one account never goes out with the next account's
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
   const app = await launch("captured-under-a");
   app.identifyAnalytics(accountA);
-  app.captureAnalytics("captured_under_a");
-  assert.equal((await sentEvent("captured_under_a")).distinct_id, accountA);
+  app.captureAnalytics("note_opened");
+  assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
   let release;
   const processing = new Promise((resolve) => (release = resolve));
   Sentry.getClient().addEventProcessor(async (event) => {
@@ -400,11 +400,8 @@ test("a global JS error carries only the id of the identity it was raised under"
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
   await launch("global-errors");
   app.identifyAnalytics(accountA);
-  app.captureAnalytics("global_errors_signed_in");
-  assert.equal(
-    (await sentEvent("global_errors_signed_in")).distinct_id,
-    accountA,
-  );
+  app.captureAnalytics("note_opened");
+  assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
   const client = Sentry.getClient();
   const buildEvent = client.eventFromException.bind(client);
   const raise = async (whileBuilding = () => {}) => {
@@ -444,11 +441,8 @@ test("an error object raised again, or captured another way first, never takes a
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
   await launch("reused-errors");
   app.identifyAnalytics(accountA);
-  app.captureAnalytics("reused_errors_signed_in");
-  assert.equal(
-    (await sentEvent("reused_errors_signed_in")).distinct_id,
-    accountA,
-  );
+  app.captureAnalytics("note_opened");
+  assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
   let processing = Promise.resolve();
   Sentry.getClient().addEventProcessor(async (event) => {
     await processing;
@@ -547,11 +541,8 @@ test("a global error gets no user when the SDK builds its event after the handle
     );
     await launch("deferred-global-errors");
     app.identifyAnalytics(accountA);
-    app.captureAnalytics("deferred_global_errors_signed_in");
-    assert.equal(
-      (await sentEvent("deferred_global_errors_signed_in")).distinct_id,
-      accountA,
-    );
+    app.captureAnalytics("note_opened");
+    assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
 
     fixture.envelopes.length = 0;
     ErrorUtils.getGlobalHandler()(
@@ -572,11 +563,8 @@ test("a global error marks only the handler's own event, and only for an error o
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
   await launch("marked-global-errors");
   app.identifyAnalytics(accountA);
-  app.captureAnalytics("marked_global_errors_signed_in");
-  assert.equal(
-    (await sentEvent("marked_global_errors_signed_in")).distinct_id,
-    accountA,
-  );
+  app.captureAnalytics("note_opened");
+  assert.equal((await sentEvent("note_opened")).distinct_id, accountA);
   const client = Sentry.getClient();
   const users = async (error) => {
     fixture.envelopes.length = 0;

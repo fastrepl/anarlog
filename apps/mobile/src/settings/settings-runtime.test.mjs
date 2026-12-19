@@ -1655,13 +1655,45 @@ test("analytics opt-out aborts in-flight requests and prevents subsequent events
     );
   };
   try {
-    captureAnalytics("settings_test");
+    captureAnalytics("note_opened");
     await requestStarted;
     await setPrivacyPreference("analytics", false);
     assert.equal(signal.aborted, true);
-    captureAnalytics("must_not_send");
+    captureAnalytics("note_created");
     await new Promise(setImmediate);
     assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("analytics never send an event or property missing from the allowlist", async () => {
+  globalThis.__DEV__ = false;
+  const { captureAnalytics } = await import("../lib/analytics.ts");
+  const { setPrivacyPreference } = await import("./privacy-store.ts");
+  await setPrivacyPreference("analytics", true);
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: 200 });
+  };
+  try {
+    captureAnalytics("meeting_title_viewed", { entry_point: "mobile_note" });
+    captureAnalytics("note_opened", {
+      entry_point: "mobile_note",
+      word_count: 12,
+    });
+    for (let attempt = 0; attempt < 100 && sent.length === 0; attempt++) {
+      await new Promise(setImmediate);
+    }
+    await new Promise(setImmediate);
+    assert.deepEqual(
+      sent.map(({ event }) => event),
+      ["note_opened"],
+    );
+    assert.equal(sent[0].properties.entry_point, "mobile_note");
+    assert.equal("word_count" in sent[0].properties, false);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1689,19 +1721,19 @@ test("signed-in analytics join the account and sign-out starts a fresh anonymous
     assert.fail(`${name} was not sent`);
   };
   try {
-    captureAnalytics("before_sign_in");
-    const anonymousId = (await sentEvent("before_sign_in")).distinct_id;
+    captureAnalytics("note_opened");
+    const anonymousId = (await sentEvent("note_opened")).distinct_id;
 
     identifyAnalytics(userId);
-    captureAnalytics("while_signed_in");
+    captureAnalytics("note_created");
     const identify = await sentEvent("$identify");
     assert.equal(identify.distinct_id, userId);
     assert.equal(identify.$anon_distinct_id, anonymousId);
-    assert.equal((await sentEvent("while_signed_in")).distinct_id, userId);
+    assert.equal((await sentEvent("note_created")).distinct_id, userId);
 
     resetAnalytics();
-    captureAnalytics("after_sign_out");
-    const signedOutId = (await sentEvent("after_sign_out")).distinct_id;
+    captureAnalytics("note_edited");
+    const signedOutId = (await sentEvent("note_edited")).distinct_id;
     assert.notEqual(signedOutId, userId);
     assert.notEqual(signedOutId, anonymousId);
   } finally {
@@ -1745,7 +1777,7 @@ async function withRecordedAnalytics(run) {
 async function signInOnLaunch(launch, sentEvent, userId) {
   const analytics = await launchAnalytics(launch);
   analytics.identifyAnalytics(null);
-  analytics.captureAnalytics(`${launch}_opened`);
+  analytics.captureAnalytics("$app_opened");
   analytics.identifyAnalytics(userId);
   const identify = await sentEvent("$identify", userId);
   assert.ok(identify.$anon_distinct_id);
@@ -1758,14 +1790,14 @@ test("switching accounts without signing out does not reuse the previous account
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("switch");
     identifyAnalytics(null);
-    captureAnalytics("before_sign_in");
+    captureAnalytics("note_opened");
     identifyAnalytics(accountA);
     identifyAnalytics(accountB);
-    captureAnalytics("after_switch");
-    const beforeSignIn = await sentEvent("before_sign_in");
+    captureAnalytics("note_created");
+    const beforeSignIn = await sentEvent("note_opened");
     const first = await sentEvent("$identify", accountA);
     const second = await sentEvent("$identify", accountB);
-    const afterSwitch = await sentEvent("after_switch");
+    const afterSwitch = await sentEvent("note_created");
 
     assert.equal(first.$anon_distinct_id, beforeSignIn.distinct_id);
     assert.notEqual(second.$anon_distinct_id, first.$anon_distinct_id);
@@ -1786,11 +1818,11 @@ test("a warm relaunch with the account still signed in keeps every event on the 
 
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("warm-second");
-    captureAnalytics("warm_before_restore");
+    captureAnalytics("note_opened");
     identifyAnalytics(account);
-    captureAnalytics("warm_after_restore");
-    const beforeRestore = await sentEvent("warm_before_restore");
-    const afterRestore = await sentEvent("warm_after_restore");
+    captureAnalytics("note_created");
+    const beforeRestore = await sentEvent("note_opened");
+    const afterRestore = await sentEvent("note_created");
     for (let attempt = 0; attempt < 10; attempt++) {
       await new Promise(setImmediate);
     }
@@ -1819,15 +1851,15 @@ test("a signed-out launch never sends events under the anonymous id linked to th
     );
 
     const second = await launchAnalytics("signed-out-second");
-    second.captureAnalytics("signed_out_before_restore");
+    second.captureAnalytics("note_opened");
     second.identifyAnalytics(null);
-    second.captureAnalytics("signed_out_launch");
-    const beforeRestore = await sentEvent("signed_out_before_restore");
-    const signedOut = await sentEvent("signed_out_launch");
+    second.captureAnalytics("note_created");
+    const beforeRestore = await sentEvent("note_opened");
+    const signedOut = await sentEvent("note_created");
 
     const third = await launchAnalytics("signed-out-third");
-    third.captureAnalytics("signed_out_next_launch");
-    const nextLaunch = await sentEvent("signed_out_next_launch");
+    third.captureAnalytics("note_edited");
+    const nextLaunch = await sentEvent("note_edited");
 
     assert.equal(beforeRestore.distinct_id, account);
     assert.notEqual(signedOut.distinct_id, previous.$anon_distinct_id);
@@ -1858,8 +1890,8 @@ test("an anonymous id is linked to an account only after that link is saved", ()
     const [accountA, accountB] = [randomUUID(), randomUUID()];
     const first = await launchAnalytics("unsaved-first");
     first.identifyAnalytics(null);
-    first.captureAnalytics("unsaved_first_opened");
-    const anonymousId = (await sentEvent("unsaved_first_opened")).distinct_id;
+    first.captureAnalytics("note_opened");
+    const anonymousId = (await sentEvent("note_opened")).distinct_id;
     fixture.storage.set = () => {
       throw new Error("storage unavailable");
     };
@@ -1890,8 +1922,8 @@ test("an upgraded install keeps its legacy anonymous id and links it at the firs
 
     const upgraded = await launchAnalytics("legacy-upgrade");
     upgraded.identifyAnalytics(null);
-    upgraded.captureAnalytics("legacy_opened");
-    const opened = await sentEvent("legacy_opened");
+    upgraded.captureAnalytics("note_opened");
+    const opened = await sentEvent("note_opened");
     upgraded.identifyAnalytics(account);
     const identify = await sentEvent("$identify", account);
 
@@ -1941,7 +1973,7 @@ test("first-run usage data opt-out stops analytics and error reports in one writ
     published.push(sharing(getPrivacyPreferences())),
   );
   try {
-    captureAnalytics("first_run_test");
+    captureAnalytics("note_opened");
     await requestStarted;
     await setUsageDataSharing(false);
     assert.deepEqual(published, [{ analytics: false, errorReports: false }]);
@@ -1949,7 +1981,7 @@ test("first-run usage data opt-out stops analytics and error reports in one writ
     assert.equal(signal.aborted, true);
     assert.equal(fixture.sentry.client.getOptions().enabled, false);
     assert.equal(fixture.sentry.client.getOptions().beforeSend({}), null);
-    captureAnalytics("must_not_send");
+    captureAnalytics("note_created");
     await new Promise(setImmediate);
     assert.equal(calls, 1);
     assert.equal(fixture.sentry.nativeEnabled, false);

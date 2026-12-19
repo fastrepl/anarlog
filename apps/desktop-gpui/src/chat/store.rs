@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle};
 use serde_json::{Value, json};
 
 use crate::meeting::config::{ProviderKind, SecretResolver};
@@ -421,13 +421,6 @@ pub fn mention_context(
             MentionKind::Session => None,
         })
     })
-}
-
-pub fn closed(error: ServiceError) -> String {
-    match error {
-        ServiceError::Cancelled => String::new(),
-        error => error.to_string(),
-    }
 }
 
 #[cfg(test)]
