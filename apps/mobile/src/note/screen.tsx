@@ -54,8 +54,8 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { BodyEditor } from "./body-editor";
 import { NoteFiles } from "./note-files";
 import {
-  attachmentBackupsNotice,
   keepOnDeviceConfirmation,
+  moveRefusals,
   NoteHomeChip,
   noteHomeMoveLabel,
 } from "./note-home";
@@ -274,11 +274,8 @@ export function NoteScreen({
     await flush();
     try {
       const result = await moveHome.mutateAsync(moveTarget.workspaceId);
-      if (result === "attachment_backups") {
-        Alert.alert(
-          attachmentBackupsNotice.title,
-          attachmentBackupsNotice.message,
-        );
+      if (result !== "moved") {
+        Alert.alert(moveRefusals[result].title, moveRefusals[result].message);
       }
     } catch (error) {
       captureOperationalError(error, { operation: "note_home_move" });

@@ -671,9 +671,13 @@ export function setNoteHomeDefault(workspaceId: string): void {
 export function moveSessionHome(
   sessionId: string,
   workspaceId: string,
-): "moved" | "attachment_backups" {
+): "moved" | "attachment_backups" | "shared" {
   const result = getBridge().moveSessionHome(sessionId, workspaceId);
-  if (result !== "moved" && result !== "attachment_backups") {
+  if (
+    result !== "moved" &&
+    result !== "attachment_backups" &&
+    result !== "shared"
+  ) {
     throw new Error(`Unexpected note move result: ${result}`);
   }
   return result;

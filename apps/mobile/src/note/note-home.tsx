@@ -25,10 +25,15 @@ export const keepOnDeviceConfirmation = {
   message: `It will be removed from your other devices and stop syncing. Encrypted copies synced earlier can stay in your sync history for a while.`,
 };
 
-export const attachmentBackupsNotice = {
-  title: `Can’t keep this note on this ${deviceName} yet`,
-  message:
-    "It has recordings or files backed up to your account, and notes with backups can’t move yet. Nothing was changed.",
+export const moveRefusals = {
+  attachment_backups: {
+    title: `Can’t keep this note only on this ${deviceName}`,
+    message: `This note’s recordings or files are in cloud backup. To keep it only on this ${deviceName}, remove them from cloud backup first. You can do that from Anarlog on your computer.`,
+  },
+  shared: {
+    title: `Can’t keep this note only on this ${deviceName}`,
+    message: "Stop sharing this note first.",
+  },
 };
 
 export function NoteHomeChip({ home }: { home: NoteHome }) {

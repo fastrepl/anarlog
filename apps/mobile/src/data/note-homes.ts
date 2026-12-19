@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { requestMobileAttachmentUploads } from "@/attachment-sync/upload-runner";
 import { useAuth } from "@/auth/context";
 import {
   listNoteHomes,
@@ -45,6 +46,9 @@ export function useMoveSessionHome(sessionId: string) {
   return useMutation({
     mutationFn: async (workspaceId: string) =>
       moveSessionHome(sessionId, workspaceId),
+    onSuccess: (result) => {
+      if (result === "moved") requestMobileAttachmentUploads();
+    },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: ["note-homes"] }),
   });
