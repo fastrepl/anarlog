@@ -1876,18 +1876,20 @@ fn settings_navigation_and_controls_are_named() {
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
     app.open(Route::Settings("intelligence".into()));
-    app.tree().find(Role::TextInput, "Model");
-    app.open(Route::Settings("ai".into()));
-    app.press(app.tree().find(Role::Button, "Add model").id);
     let tree = app.tree();
-    let dialog = tree.find(Role::Dialog, "Add model");
-    let middle = center(dialog.raw().bounds().unwrap());
-    let custom = center(dialog.find(Role::Button, "Custom").raw().bounds().unwrap());
-    app.scroll_at(middle, f32::from(middle.y - custom.y));
+    tree.find(Role::ComboBox, "Default model");
+    let custom = center(
+        tree.find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    app.scroll(300. - f32::from(custom.y));
     app.press(
         app.tree()
-            .find(Role::Dialog, "Add model")
-            .find(Role::Button, "Custom")
+            .find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
             .id,
     );
     let tree = app.tree();

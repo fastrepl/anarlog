@@ -41,6 +41,8 @@ struct Model {
     route_ids: HashMap<String, Option<String>>,
     listed: Listed,
     retired: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    efforts: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -110,6 +112,19 @@ impl Catalog {
             models[..=index].rotate_right(1);
         }
         models
+    }
+
+    pub fn efforts(&self, kind: Kind, provider: &str, id: &str) -> Option<&[String]> {
+        self.models
+            .iter()
+            .find(|model| {
+                model.kind == kind
+                    && model
+                        .route_ids
+                        .get(provider)
+                        .is_some_and(|route| route.as_deref() == Some(id))
+            })
+            .map(|model| model.efforts.as_deref().unwrap_or_default())
     }
 
     pub fn label(&self, kind: Kind, provider: &str, id: &str) -> Option<&str> {

@@ -25,13 +25,33 @@ msgstr "(default)"
 msgid "(Unavailable — using current default)"
 msgstr "(Unavailable — using current default)"
 
+#: src/product/providers.rs
+msgid "API key"
+msgstr "API key"
+
+#: src/product/providers.rs
+msgid "API keys"
+msgstr "API keys"
+
 #: src/product/account_view.rs
 msgid "Calendars"
 msgstr "Calendars"
 
+#: src/product/providers.rs
+msgid "Cloud"
+msgstr "Cloud"
+
 #: src/product/account_view.rs
 msgid "Connected apps"
 msgstr "Connected apps"
+
+#: src/product/providers.rs
+msgid "Default model"
+msgstr "Default model"
+
+#: src/product/providers.rs
+msgid "Enter a model ID…"
+msgstr "Enter a model ID…"
 
 #: src/product/account_view.rs
 msgid "Import notes"
@@ -40,6 +60,46 @@ msgstr "Import notes"
 #: src/product/account_view.rs
 msgid "Integrations"
 msgstr "Integrations"
+
+#: src/product/providers.rs
+msgid "Key saved"
+msgstr "Key saved"
+
+#: src/product/providers.rs
+msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+msgstr "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+
+#: src/product/providers.rs
+msgid "No models found."
+msgstr "No models found."
+
+#: src/product/providers.rs
+msgid "On device"
+msgstr "On device"
+
+#: src/product/providers.rs
+msgid "Remove key"
+msgstr "Remove key"
+
+#: src/product/providers.rs
+msgid "Search models"
+msgstr "Search models"
+
+#: src/product/providers.rs
+msgid "Set up"
+msgstr "Set up"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
+
+#: src/product/providers.rs
+msgid "Subscription"
+msgstr "Subscription"
+
+#: src/product/providers.rs
+msgid "Subscriptions"
+msgstr "Subscriptions"
 
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
