@@ -19,103 +19,110 @@ pub(crate) struct RefreshOutcome {
     pub surface_error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refresh {
+    Healthy { recovering: bool },
+    Failing { failures: u32, delay: Duration },
+    Expired { failures: u32 },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Event<'a> {
+    Succeeded,
+    Failed(&'a ServiceError),
+    Reset { recovering: bool },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AccountRefreshState {
-    consecutive_failures: u32,
-    next_delay: Duration,
+    refresh: Refresh,
     last_surfaced_error: Option<String>,
-    needs_reauth: bool,
 }
 
 impl AccountRefreshState {
     pub(crate) fn new() -> Self {
         Self {
-            consecutive_failures: 0,
-            next_delay: BASE_INTERVAL,
+            refresh: Refresh::Healthy { recovering: false },
             last_surfaced_error: None,
-            needs_reauth: false,
         }
     }
 
     pub(crate) fn next_delay(&self) -> Duration {
-        self.next_delay
+        match self.refresh {
+            Refresh::Healthy { .. } => BASE_INTERVAL,
+            Refresh::Failing { delay, .. } => delay,
+            Refresh::Expired { .. } => MAX_BACKOFF,
+        }
     }
 
     pub(crate) fn consecutive_failures(&self) -> u32 {
-        self.consecutive_failures
+        match self.refresh {
+            Refresh::Healthy { .. } => 0,
+            Refresh::Failing { failures, .. } | Refresh::Expired { failures } => failures,
+        }
+    }
+
+    fn recovering(&self) -> bool {
+        self.refresh != Refresh::Healthy { recovering: false }
     }
 
     pub(crate) fn reset(&mut self) {
-        self.consecutive_failures = 0;
-        self.next_delay = BASE_INTERVAL;
-        self.last_surfaced_error = None;
-        self.needs_reauth = false;
+        self.step(Event::Reset {
+            recovering: self.recovering(),
+        });
     }
 
     pub(crate) fn record_success(&mut self) -> RefreshOutcome {
-        self.consecutive_failures = 0;
-        self.next_delay = BASE_INTERVAL;
-        self.needs_reauth = false;
-        RefreshOutcome {
-            next_delay: self.next_delay,
-            surface_error: None,
-        }
+        self.step(Event::Succeeded)
     }
 
     pub(crate) fn record_failure(&mut self, error: &ServiceError) -> RefreshOutcome {
-        if matches!(error, ServiceError::Cancelled | ServiceError::Closed) {
-            return RefreshOutcome {
-                next_delay: self.next_delay,
-                surface_error: None,
-            };
-        }
-        match classify_refresh_error(error) {
-            RefreshErrorKind::SignedOut => {
-                self.reset();
-                RefreshOutcome {
-                    next_delay: self.next_delay,
-                    surface_error: None,
-                }
-            }
-            RefreshErrorKind::AuthExpired => {
-                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                self.next_delay = MAX_BACKOFF;
-                if self.needs_reauth {
-                    return RefreshOutcome {
-                        next_delay: self.next_delay,
-                        surface_error: None,
-                    };
-                }
-                self.needs_reauth = true;
+        self.step(Event::Failed(error))
+    }
+
+    fn step(&mut self, event: Event<'_>) -> RefreshOutcome {
+        let failures = self.consecutive_failures().saturating_add(1);
+        let mut surface_error = None;
+        self.refresh = match (self.refresh, event) {
+            (_, Event::Succeeded) => Refresh::Healthy { recovering: false },
+            (refresh, Event::Failed(ServiceError::Cancelled | ServiceError::Closed)) => refresh,
+            (refresh, Event::Failed(error)) => {
                 let message = error.to_string();
-                self.last_surfaced_error = Some(message.clone());
-                RefreshOutcome {
-                    next_delay: self.next_delay,
-                    surface_error: Some(message),
+                match (refresh, classify_refresh_error(error)) {
+                    (_, RefreshErrorKind::SignedOut) => {
+                        self.last_surfaced_error = None;
+                        Refresh::Healthy { recovering: true }
+                    }
+                    (Refresh::Expired { .. }, _) => Refresh::Expired { failures },
+                    (
+                        Refresh::Healthy { .. } | Refresh::Failing { .. },
+                        RefreshErrorKind::AuthExpired,
+                    ) => {
+                        self.last_surfaced_error = Some(message.clone());
+                        surface_error = Some(message);
+                        Refresh::Expired { failures }
+                    }
+                    (
+                        Refresh::Healthy { .. } | Refresh::Failing { .. },
+                        RefreshErrorKind::Transient,
+                    ) => {
+                        if self.last_surfaced_error.as_deref() != Some(message.as_str()) {
+                            self.last_surfaced_error = Some(message.clone());
+                            surface_error = Some(message);
+                        }
+                        let delay = self.next_delay().saturating_mul(2).min(MAX_BACKOFF);
+                        Refresh::Failing { failures, delay }
+                    }
                 }
             }
-            RefreshErrorKind::Transient => {
-                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                self.next_delay = self.next_delay.saturating_mul(2).min(MAX_BACKOFF);
-                if self.needs_reauth {
-                    return RefreshOutcome {
-                        next_delay: self.next_delay,
-                        surface_error: None,
-                    };
-                }
-                let message = error.to_string();
-                let surface_error = if self.last_surfaced_error.as_deref() == Some(message.as_str())
-                {
-                    None
-                } else {
-                    self.last_surfaced_error = Some(message.clone());
-                    Some(message)
-                };
-                RefreshOutcome {
-                    next_delay: self.next_delay,
-                    surface_error,
-                }
+            (_, Event::Reset { recovering }) => {
+                self.last_surfaced_error = None;
+                Refresh::Healthy { recovering }
             }
+        };
+        RefreshOutcome {
+            next_delay: self.next_delay(),
+            surface_error,
         }
     }
 }
@@ -175,7 +182,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
         let mut state = AccountRefreshState::new();
         let mut run_now = true;
         let mut was_signed_in = identities.borrow().account_id.is_some();
-        let mut had_failure = false;
         let mut expired_generation = None;
         loop {
             let paused = this
@@ -189,8 +195,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                 cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
             }
             if identity_updated {
-                state.reset();
-                had_failure = false;
+                state.step(Event::Reset { recovering: false });
                 run_now = true;
             }
 
@@ -200,7 +205,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     let result = cloud.refresh(false).await;
                     let identity_changed = identities.has_changed().unwrap_or(false)
                         || cloud.identity().generation != identity.generation;
-                    let recovered = result.is_ok() && had_failure;
+                    let recovered = result.is_ok() && state.recovering();
                     if should_publish_account(&result, identity_changed) {
                         let _ = this.update(cx, |this, cx| {
                             let installed_client =
@@ -224,7 +229,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     }
                     match result {
                         Ok(()) => {
-                            had_failure = false;
                             state.record_success();
                             if expired_generation.take().is_some() {
                                 cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
@@ -233,20 +237,17 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                         Err(ServiceError::Closed) => break,
                         Err(ServiceError::Cancelled) => {}
                         Err(_) if identity_changed => {
-                            had_failure = false;
-                            state.reset();
+                            state.step(Event::Reset { recovering: false });
                             run_now = true;
                             continue;
                         }
                         Err(_) if refresh_signals.has_changed().unwrap_or(false) => {
                             let signal = *refresh_signals.borrow_and_update();
-                            had_failure = true;
-                            state.reset();
+                            state.step(Event::Reset { recovering: true });
                             run_now = signal.run_immediately;
                             continue;
                         }
                         Err(error) => {
-                            had_failure = true;
                             let outcome = state.record_failure(&error);
                             if let Some(message) = outcome.surface_error {
                                 if classify_refresh_error(&error) == RefreshErrorKind::AuthExpired {
@@ -273,8 +274,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                         let _ = cloud.refresh(false).await;
                         was_signed_in = false;
                     }
-                    had_failure = false;
-                    state.reset();
+                    state.step(Event::Reset { recovering: false });
                 }
             }
 
@@ -282,14 +282,6 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                 break;
             }
             if identities.has_changed().unwrap_or(false) {
-                state.reset();
-                run_now = true;
-                continue;
-            }
-            if refresh_signals.has_changed().unwrap_or(false) {
-                let signal = *refresh_signals.borrow_and_update();
-                state.reset();
-                run_now = signal.run_immediately;
                 continue;
             }
 
@@ -352,6 +344,40 @@ mod tests {
 
     fn failed(message: &str) -> ServiceError {
         ServiceError::Failed(message.into())
+    }
+
+    #[test]
+    fn only_a_success_or_a_fresh_identity_ends_a_recovery() {
+        let gateway = failed("Cloud service returned HTTP 502 Bad Gateway");
+        let expired = failed(SESSION_EXPIRED);
+        let signed_out = failed(SIGN_IN_TO_CONTINUE);
+        let cancelled = ServiceError::Cancelled;
+        let rows: [(&[&ServiceError], Event, bool); 10] = [
+            (&[], Event::Failed(&cancelled), false),
+            (&[], Event::Failed(&gateway), true),
+            (&[], Event::Failed(&expired), true),
+            (&[], Event::Failed(&signed_out), true),
+            (&[&expired], Event::Failed(&gateway), true),
+            (&[&gateway], Event::Failed(&cancelled), true),
+            (&[&gateway], Event::Succeeded, false),
+            (&[&expired], Event::Succeeded, false),
+            (&[&gateway], Event::Reset { recovering: false }, false),
+            (&[], Event::Reset { recovering: true }, true),
+        ];
+        for (before, event, recovering) in rows {
+            let mut state = AccountRefreshState::new();
+            for error in before {
+                state.record_failure(error);
+            }
+            state.step(event);
+            assert_eq!(state.recovering(), recovering, "{before:?} then {event:?}");
+        }
+
+        let mut state = AccountRefreshState::new();
+        state.record_failure(&gateway);
+        state.reset();
+        assert!(state.recovering());
+        assert_eq!(state.next_delay(), BASE_INTERVAL);
     }
 
     #[test]

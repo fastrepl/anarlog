@@ -173,6 +173,9 @@ impl NoteView {
                         }))
                         .child(folder),
                 )
+            })
+            .when_some(self.home_chip(colors, cx), |row, chip| {
+                row.child("·").child(chip)
             });
         div()
             .debug_selector(|| "note-body-header".into())

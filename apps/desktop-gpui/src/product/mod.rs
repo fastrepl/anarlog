@@ -54,6 +54,8 @@ use surface_view::SurfaceView;
 #[derive(Clone, Debug)]
 pub struct OpenWorkspaceSection(pub &'static str);
 
+pub struct OpenContact(pub Arc<str>);
+
 pub struct PlanRequired;
 
 pub struct OpenSettingsPage(pub &'static str);
@@ -81,7 +83,7 @@ pub struct ProductPane {
     profile: Option<(
         profile::ProfileKey,
         Entity<profile::ProfileCard>,
-        Subscription,
+        [Subscription; 2],
     )>,
     onboarding: Option<Entity<OnboardingView>>,
     onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
@@ -678,6 +680,7 @@ impl ProductPane {
 impl EventEmitter<ProductEvent> for ProductPane {}
 impl EventEmitter<Scope> for ProductPane {}
 impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
+impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 impl ProductPane {
@@ -894,6 +897,10 @@ impl ProductPane {
             .as_ref()
             .map(|(_, card, _)| card.read(cx).label(cx))
             .filter(|name| !name.is_empty());
+        let photo = self
+            .profile
+            .as_ref()
+            .and_then(|(_, card, _)| card.read(cx).photo().cloned());
         let (title, detail) = if account.signed_in() {
             let title = name
                 .clone()
@@ -937,6 +944,7 @@ impl ProductPane {
             )
             .child(profile::avatar(
                 name.as_deref().unwrap_or_default(),
+                photo.as_ref(),
                 32.,
                 colors,
             ))

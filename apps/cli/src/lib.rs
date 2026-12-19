@@ -94,9 +94,9 @@ pub async fn run(mut args: Args) -> Result<u8> {
             let db = db::open_write(&args).await?;
             commands::proposals::run(&db, command, json).await?
         }
-        cli::Command::Mcp => {
+        cli::Command::Mcp { meeting_id } => {
             let db = std::sync::Arc::new(db::open_write(&args).await?);
-            mcp::serve(db).await?
+            mcp::serve(db, meeting_id).await?
         }
     }
 

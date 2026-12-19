@@ -40,7 +40,6 @@ use crate::{
 pub enum WorkspaceAction {
     SidebarChanged,
     OpenShared(Arc<str>),
-    NewNoteWindow,
     OpenNoteWindow(SessionId),
     PinnedChanged(Arc<[Route]>),
     OpenFloatingPanel,

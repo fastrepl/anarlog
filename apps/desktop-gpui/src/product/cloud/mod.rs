@@ -30,7 +30,8 @@ pub mod view;
 pub use review::{ConflictDecision, ConflictReview};
 pub use secrets::{ChannelStore, SecretNames};
 pub use sharing::{
-    EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED, RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
+    DEVICE_HOME_SHARE_REFUSED, EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED,
+    RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
 };
 
 use std::{path::PathBuf, sync::Arc};
@@ -118,6 +119,7 @@ struct Core {
     mutations: Mutex<()>,
     notice: Mutex<Option<String>>,
     refresh_signal: watch::Sender<RefreshSignal>,
+    account_order: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64),
 }
 
 #[derive(Clone)]
@@ -164,6 +166,7 @@ impl CloudServices {
                     mutations: Mutex::new(()),
                     notice: Mutex::new(None),
                     refresh_signal,
+                    account_order: Default::default(),
                 }))
             })?
             .receive()

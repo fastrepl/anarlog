@@ -66,8 +66,9 @@ struct Form {
     icon: Glyph,
     pending: Changes,
     saving: Changes,
+    built: u64,
     latest_save: u64,
-    revision: u64,
+    _debounce: Task<()>,
     _subscriptions: [Subscription; 2],
     section_titles: Vec<Subscription>,
 }
@@ -321,8 +322,9 @@ impl TemplatesView {
             icon: template.icon.clone(),
             pending: Changes::default(),
             saving: Changes::default(),
+            built: self.saves,
             latest_save: 0,
-            revision: 0,
+            _debounce: Task::ready(()),
             _subscriptions: subscriptions,
             section_titles: Vec::new(),
         };
@@ -454,21 +456,10 @@ impl TemplatesView {
     fn edit(&mut self, changes: Changes, cx: &mut Context<Self>) {
         let Some(form) = &mut self.form else { return };
         form.pending.merge(changes);
-        form.revision += 1;
-        let revision = form.revision;
-        cx.spawn(async move |this, cx| {
+        form._debounce = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                if this
-                    .form
-                    .as_ref()
-                    .is_some_and(|form| form.revision == revision)
-                {
-                    this.flush(cx).detach();
-                }
-            });
-        })
-        .detach();
+            let _ = this.update(cx, |this, cx| this.flush(cx).detach());
+        });
         cx.notify();
     }
 
@@ -491,17 +482,19 @@ impl TemplatesView {
         cx.spawn(async move |this, cx| {
             let result = receive(reply).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(form) = this
-                    .form
-                    .as_mut()
-                    .filter(|form| form.id == id && form.latest_save <= save)
-                else {
-                    return;
-                };
-                form.saving = Changes::default();
+                let form = this.form.as_mut();
+                match form.filter(|form| form.id == id && form.built <= save) {
+                    Some(form) if form.latest_save > save => return,
+                    Some(form) => {
+                        form.saving = Changes::default();
+                        if result.is_err() {
+                            let newer = std::mem::replace(&mut form.pending, changes);
+                            form.pending.merge(newer);
+                        }
+                    }
+                    None => _ = crate::log_err!(result.as_ref()),
+                }
                 if let Err(error) = &result {
-                    let newer = std::mem::replace(&mut form.pending, changes);
-                    form.pending.merge(newer);
                     this.message = format!("Could not save the template: {error}");
                     cx.notify();
                 }
@@ -2080,6 +2073,129 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[gpui::test]
+    fn a_failed_save_after_switching_templates_is_reported(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let create = || block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let (first, second) = (create(), create());
+        let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply(library, cx);
+            view.select(Selection::Mine(first.clone()), cx);
+            view.edit(
+                Changes {
+                    title: Some("Weekly review".into()),
+                    ..Changes::default()
+                },
+                cx,
+            );
+        });
+        sql("DELETE FROM templates WHERE id=?", vec![json!(first)]);
+        view.update(cx, |view, cx| view.select(Selection::Mine(second), cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        assert!(
+            view.read_with(cx, |view, _| view.message.clone())
+                .starts_with("Could not save the template")
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_stale_save_from_a_replaced_form_does_not_revert_newer_edits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
+        let row = sql("SELECT * FROM templates WHERE id=?", vec![json!(id)]);
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply(library, cx);
+            view.select(Selection::Mine(id.clone()), cx);
+        });
+        sql("DELETE FROM templates WHERE id=?", vec![json!(id)]);
+        for title in ["Draft", "Final"] {
+            view.update(cx, |view, cx| {
+                view.edit(
+                    Changes {
+                        title: Some(title.into()),
+                        ..Changes::default()
+                    },
+                    cx,
+                );
+                view.flush(cx).detach();
+            });
+        }
+        view.update(cx, |view, cx| {
+            view.select(Selection::Auto, cx);
+            view.select(Selection::Mine(id.clone()), cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        sql(
+            "INSERT INTO templates (id,title,description,pinned,icon_json,targets_json,sections_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            [
+                "id",
+                "title",
+                "description",
+                "pinned",
+                "icon_json",
+                "targets_json",
+                "sections_json",
+                "created_at",
+                "updated_at",
+            ]
+            .iter()
+            .map(|column| row[0][*column].clone())
+            .collect(),
+        );
+        let flush = view.update(cx, |view, cx| view.flush(cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        assert!(flush.now_or_never().expect("the save finished").is_ok());
+        assert_eq!(
+            sql("SELECT title FROM templates WHERE id=?", vec![json!(id)])[0]["title"],
+            "Final"
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
 
     #[gpui::test]
     fn template_edits_are_flushed_on_demand_and_kept_until_they_persist(

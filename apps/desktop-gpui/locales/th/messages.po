@@ -150,10 +150,6 @@ msgstr ""
 msgid "1 month"
 msgstr ""
 
-#: src/settings/sync/health.tsx
-msgid "1 note has a version from another device"
-msgstr ""
-
 #: src/session/components/pending-proposals-banner.tsx
 msgid "1 pending edit"
 msgstr ""
@@ -599,14 +595,6 @@ msgstr ""
 
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
-msgstr ""
-
-#: src/onboarding/index.tsx
-msgid "Anarlog needs access to your microphone and system audio to record and transcribe your meetings"
-msgstr ""
-
-#: src/onboarding/index.tsx
-msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus Accessibility to read meeting controls, visible chat."
 msgstr ""
 
 #. placeholder {0}: statuses[0].displayName
@@ -2085,10 +2073,6 @@ msgid "ends {formattedTrialEnd}"
 msgstr ""
 
 #: src/session/components/outer-header/metadata/participants/chip.tsx
-msgid "Enhance contact"
-msgstr ""
-
-#: src/session/components/outer-header/metadata/participants/chip.tsx
 msgid "Enhance contact {label}"
 msgstr ""
 
@@ -2351,11 +2335,6 @@ msgstr ""
 
 #: src/session/components/note-input/enhanced/index.tsx
 msgid "Generate summary"
-msgstr ""
-
-#: src/session/components/note-input/enhanced/streaming.tsx
-#: src/session/components/title-input.tsx
-msgid "Generating title..."
 msgstr ""
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
@@ -3710,10 +3689,6 @@ msgstr ""
 #: src/folders/sidebar.tsx
 #: src/settings/general/default-share-access.tsx
 msgid "People in the meeting"
-msgstr ""
-
-#: src/settings/team/email-auto-join.tsx
-msgid "People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
 msgstr ""
 
 #: src/session-sharing/draft-panel.tsx
@@ -5213,10 +5188,6 @@ msgstr ""
 msgid "This note is already recording."
 msgstr "โน้ตนี้กำลังบันทึกเสียงอยู่แล้ว"
 
-#: src/session/components/note-conflict-banner.tsx
-msgid "This note was edited on another device at the same time. The later edit was kept."
-msgstr ""
-
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
 msgstr ""
@@ -5538,10 +5509,6 @@ msgstr ""
 msgid "Use a stable filename in the configured export directory."
 msgstr ""
 
-#: src/settings/team/email-auto-join.tsx
-msgid "Use a verified work email to enable automatic joining. Personal email providers such as Gmail are excluded."
-msgstr ""
-
 #: src/settings/general/e2ee-setup.tsx
 msgid "Use an existing key"
 msgstr ""
@@ -5797,10 +5764,6 @@ msgstr ""
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Pro will continue automatically when it ends."
-msgstr ""
-
-#: src/settings/general/account.tsx
-msgid "Your Account"
 msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
