@@ -430,6 +430,12 @@ impl Render for WorkspaceView {
             )
         };
         let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
+        let folder_dialog = (!matches!(route, Route::Folders | Route::Folder(_)))
+            .then(|| {
+                self.folders
+                    .update(cx, |folders, cx| folders.dialog_overlay(window, cx))
+            })
+            .flatten();
         if matches!(route, Route::Session(_)) {
             let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
             self.note
@@ -551,7 +557,8 @@ impl Render for WorkspaceView {
                     }),
             )
             .children(title_controls)
-            .children(overlay);
+            .children(overlay)
+            .children(folder_dialog);
         div()
             .id("workspace")
             .size_full()

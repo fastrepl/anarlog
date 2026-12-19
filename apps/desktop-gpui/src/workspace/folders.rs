@@ -464,6 +464,114 @@ pub fn folder_tree(
     nodes
 }
 
+pub const NOTES_SQL: &str = "SELECT id, title, folder_path FROM sessions
+    WHERE deleted_at IS NULL AND folder_path != ''
+    ORDER BY created_at DESC, id DESC LIMIT 5000";
+
+pub type FolderNotes = std::collections::HashMap<Arc<str>, Vec<(SessionId, Arc<str>)>>;
+
+pub fn decode_notes(rows: &[Value]) -> FolderNotes {
+    let mut notes = FolderNotes::new();
+    for row in rows {
+        let (Some(id), Some(folder)) = (
+            row["id"].as_str(),
+            row["folder_path"]
+                .as_str()
+                .and_then(|path| normalize_folder_path(path).ok())
+                .filter(|path| !path.is_empty()),
+        ) else {
+            continue;
+        };
+        notes.entry(folder.into()).or_default().push((
+            SessionId(id.into()),
+            row["title"].as_str().unwrap_or_default().into(),
+        ));
+    }
+    notes
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OutlineRow {
+    Folder {
+        path: Arc<str>,
+        depth: usize,
+        expanded: bool,
+    },
+    Note {
+        id: SessionId,
+        title: Arc<str>,
+        depth: usize,
+    },
+    Empty {
+        folder: Arc<str>,
+        depth: usize,
+    },
+}
+
+pub fn outline(
+    paths: &[Arc<str>],
+    expanded: &std::collections::HashSet<Arc<str>>,
+    notes: &FolderNotes,
+    flat: bool,
+) -> Vec<OutlineRow> {
+    let nodes = if flat {
+        paths
+            .iter()
+            .map(|path| FolderNode {
+                path: path.clone(),
+                depth: 0,
+                has_children: false,
+            })
+            .collect()
+    } else {
+        let collapsed = paths
+            .iter()
+            .filter(|path| !expanded.contains(*path))
+            .cloned()
+            .collect();
+        folder_tree(paths, &collapsed)
+    };
+    let close = |rows: &mut Vec<OutlineRow>, node: FolderNode| {
+        let depth = node.depth + 1;
+        match notes.get(&node.path).filter(|notes| !notes.is_empty()) {
+            Some(notes) => rows.extend(notes.iter().map(|(id, title)| OutlineRow::Note {
+                id: id.clone(),
+                title: title.clone(),
+                depth,
+            })),
+            None if !node.has_children => rows.push(OutlineRow::Empty {
+                folder: node.path,
+                depth,
+            }),
+            None => {}
+        }
+    };
+    let mut rows = Vec::new();
+    let mut open: Vec<FolderNode> = Vec::new();
+    for node in nodes {
+        while let Some(parent) = open.pop() {
+            if !flat && is_in_folder(&node.path, &parent.path) {
+                open.push(parent);
+                break;
+            }
+            close(&mut rows, parent);
+        }
+        let is_expanded = expanded.contains(&node.path);
+        rows.push(OutlineRow::Folder {
+            path: node.path.clone(),
+            depth: node.depth,
+            expanded: is_expanded,
+        });
+        if is_expanded {
+            open.push(node);
+        }
+    }
+    while let Some(parent) = open.pop() {
+        close(&mut rows, parent);
+    }
+    rows
+}
+
 fn insert_folder(path: &str, expected: Option<u64>) -> TransactionStatement {
     statement(
         format!(
@@ -921,5 +1029,52 @@ mod tests {
         );
         assert_eq!(library.ids.get("work").map(AsRef::as_ref), Some("f-work"));
         assert_eq!(library.ids.get("work/Projects"), None);
+    }
+
+    #[test]
+    fn outline_lists_notes_after_subfolders_only_inside_expanded_folders() {
+        let library = decode_library(&[
+            json!({"folder_path": "work/Projects", "icon_json": null}),
+            json!({"folder_path": "Empty", "icon_json": null}),
+        ]);
+        let notes = decode_notes(&[
+            json!({"id": "plan", "title": "Planning", "folder_path": "work"}),
+            json!({"id": "kickoff", "title": "", "folder_path": "work/Projects"}),
+            json!({"id": "loose", "title": "Loose", "folder_path": ""}),
+        ]);
+        let outline = |expanded: &[&str], flat: bool| {
+            let expanded = expanded.iter().map(|path| Arc::from(*path)).collect();
+            outline(&library.paths, &expanded, &notes, flat)
+                .into_iter()
+                .map(|row| match row {
+                    OutlineRow::Folder { path, depth, .. } => {
+                        format!("{}{path}", "  ".repeat(depth))
+                    }
+                    OutlineRow::Note { id, depth, .. } => {
+                        format!("{}- {}", "  ".repeat(depth), id.0)
+                    }
+                    OutlineRow::Empty { depth, .. } => format!("{}(empty)", "  ".repeat(depth)),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outline(&[], false), ["Empty", "work"]);
+        assert_eq!(
+            outline(&["Empty", "work"], false),
+            ["Empty", "  (empty)", "work", "  work/Projects", "  - plan"]
+        );
+        assert_eq!(
+            outline(&["work", "work/Projects"], false),
+            [
+                "Empty",
+                "work",
+                "  work/Projects",
+                "    - kickoff",
+                "  - plan"
+            ]
+        );
+        assert_eq!(
+            outline(&["work"], true),
+            ["Empty", "work", "  - plan", "work/Projects"]
+        );
     }
 }

@@ -98,7 +98,6 @@ pub struct WorkspaceView {
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
-    pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
@@ -449,6 +448,7 @@ impl WorkspaceView {
             FoldersEvent::Navigate(route) => {
                 this.navigate(Navigate::Open(route.clone(), false), cx)
             }
+            FoldersEvent::OpenNote(id) => this.open_folder_note(id.clone(), cx),
         });
         let workspace = cx.weak_entity();
         let leading: AnyView = cx
@@ -659,7 +659,6 @@ impl WorkspaceView {
             creating: false,
             ready: false,
             picker_open: false,
-            collapsed_folders: std::collections::HashSet::new(),
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
             return_focus: None,
@@ -1256,6 +1255,7 @@ impl WorkspaceView {
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
         self.sidebar.set_route(&route);
+        self.keep_sidebar_for_folder_note(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1764,7 +1764,11 @@ impl WorkspaceView {
             if self.focus.is_focused(window) {
                 self.new_folder_focus.focus(window, cx);
             } else if self.new_folder_focus.is_focused(window) {
-                self.focus.focus(window, cx);
+                if modifiers.shift {
+                    self.focus.focus(window, cx);
+                } else {
+                    window.focus_next(cx);
+                }
             } else {
                 return;
             }
