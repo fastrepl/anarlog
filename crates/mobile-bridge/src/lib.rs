@@ -7,6 +7,7 @@ mod db;
 mod error;
 mod listener;
 mod live_transcription;
+mod note_home;
 mod transcript;
 mod transcription;
 
@@ -769,6 +770,43 @@ impl MobileDbBridge {
             ),
         )
         .map_err(cloudsync_error)
+    }
+
+    pub fn list_note_homes(&self) -> Result<String, BridgeError> {
+        let (runtime, db) =
+            self.with_state(|state| Ok((Arc::clone(&state.runtime), Arc::clone(&state.db))))?;
+        block_on(&runtime, note_home::list_note_homes(db.pool()))
+    }
+
+    pub fn session_note_home(&self, session_id: String) -> Result<String, BridgeError> {
+        let (runtime, db) =
+            self.with_state(|state| Ok((Arc::clone(&state.runtime), Arc::clone(&state.db))))?;
+        block_on(
+            &runtime,
+            note_home::session_note_home(db.pool(), &session_id),
+        )
+    }
+
+    pub fn set_note_home_default(&self, workspace_id: String) -> Result<(), BridgeError> {
+        let (runtime, db) =
+            self.with_state(|state| Ok((Arc::clone(&state.runtime), Arc::clone(&state.db))))?;
+        block_on(
+            &runtime,
+            note_home::set_note_home_default(db.pool(), &workspace_id),
+        )
+    }
+
+    pub fn move_session_home(
+        &self,
+        session_id: String,
+        workspace_id: String,
+    ) -> Result<String, BridgeError> {
+        let (runtime, db) =
+            self.with_state(|state| Ok((Arc::clone(&state.runtime), Arc::clone(&state.db))))?;
+        block_on(
+            &runtime,
+            note_home::move_session_home(db.pool(), &session_id, &workspace_id),
+        )
     }
 
     pub fn start_cloudsync(&self) -> Result<(), BridgeError> {
@@ -1766,5 +1804,86 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, BridgeError::ParamsMustBeArray));
+    }
+
+    #[test]
+    fn note_homes_route_new_notes_and_move_notes_through_db_app() {
+        let (_dir, bridge) = new_bridge(None);
+        let homes: serde_json::Value =
+            serde_json::from_str(&bridge.list_note_homes().unwrap()).unwrap();
+        let home = |kind: &str| {
+            homes
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|home| home["kind"] == kind)
+                .unwrap()["workspaceId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let (personal, device) = (home("personal"), home("device"));
+        assert_eq!(
+            homes,
+            serde_json::json!([
+                {"workspaceId": personal, "kind": "personal", "isDefault": true},
+                {"workspaceId": device, "kind": "device", "isDefault": false},
+            ])
+        );
+
+        bridge.set_note_home_default(device.clone()).unwrap();
+        let new_note_home: serde_json::Value = serde_json::from_str(
+            &bridge
+                .execute(
+                    "SELECT workspace_id FROM new_note_homes WHERE event_id = ''".to_string(),
+                    "[]".to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(new_note_home[0]["workspace_id"], device.as_str());
+        bridge.set_note_home_default(personal.clone()).unwrap();
+        assert!(
+            bridge
+                .set_note_home_default("elsewhere".to_string())
+                .is_err()
+        );
+
+        bridge
+            .execute(
+                "INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+                 VALUES ('plain', ?1, 'me', 'Plain'), ('recorded', ?1, 'me', 'Recorded');
+                 INSERT INTO session_attachments (id, workspace_id, session_id, cloud_sync_enabled)
+                 VALUES ('audio', ?1, 'recorded', 1)"
+                    .to_string(),
+                serde_json::json!([personal]).to_string(),
+            )
+            .unwrap();
+        let note_home = |session_id: &str| -> serde_json::Value {
+            serde_json::from_str(&bridge.session_note_home(session_id.to_string()).unwrap())
+                .unwrap()
+        };
+        assert_eq!(note_home("plain")["kind"], "personal");
+        assert_eq!(note_home("missing"), serde_json::Value::Null);
+
+        assert_eq!(
+            bridge
+                .move_session_home("plain".to_string(), device.clone())
+                .unwrap(),
+            "moved"
+        );
+        assert_eq!(note_home("plain")["workspaceId"], device.as_str());
+        assert_eq!(
+            bridge
+                .move_session_home("recorded".to_string(), device.clone())
+                .unwrap(),
+            "attachment_backups"
+        );
+        assert_eq!(note_home("recorded")["kind"], "personal");
+        assert!(
+            bridge
+                .move_session_home("plain".to_string(), "elsewhere".to_string())
+                .is_err()
+        );
     }
 }
