@@ -54,15 +54,18 @@ impl AnarlogMcpServer {
     }
 
     fn scoped(db: Arc<anlg_db_core::Db>, meeting_id: &str) -> Self {
-        let mut tool_router = Self::tool_router();
-        let hidden = tool_router
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .filter(|name| !SCOPED_TOOLS.contains(&name.as_str()))
-            .collect::<Vec<_>>();
-        for name in hidden {
-            tool_router.remove_route(&name);
+        let mut tool_router = ToolRouter::new();
+        for mut route in Self::tool_router() {
+            if !SCOPED_TOOLS.contains(&route.name()) {
+                continue;
+            }
+            if route.name() == "list_proposals" {
+                route.attr.description = Some(
+                    "List this meeting's pending proposals. Pass next_offset as offset to continue."
+                        .into(),
+                );
+            }
+            tool_router.add_route(route);
         }
         Self {
             db,
