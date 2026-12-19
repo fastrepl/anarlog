@@ -4542,6 +4542,142 @@ mod attachment_pause_tests {
     }
 
     #[gpui::test]
+    fn a_meeting_or_leaving_the_window_cancels_the_update_restart_countdown(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{application::toasts::is_showing, test_support::wait_until};
+        use futures::executor::block_on;
+
+        let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_capture(&app, None, cx);
+        block_on(
+            app.runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('restart_for_updates', 'true')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(crate::meeting::model::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let window = cx.read(|cx| app.app_entity.read(cx).window);
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        visual.update(|window, _| window.activate_window());
+        let ready = "desktop-update:9.9.9:ready";
+        let failed = format!(
+            "Failed to install update: {}",
+            crate::platform::updater::NativeInstaller::current().unwrap_err()
+        );
+        let wait = |seconds: u64, visual: &mut gpui::VisualTestContext| {
+            for _ in 0..seconds * 2 {
+                visual.executor().advance_clock(Duration::from_millis(500));
+                visual.run_until_parked();
+            }
+        };
+        let counting = |visual: &mut gpui::VisualTestContext| {
+            visual.run_until_parked();
+            visual.debug_bounds("record-countdown").is_some()
+        };
+        let restarted = |visual: &mut gpui::VisualTestContext| {
+            visual.read(|cx| is_showing(&failed, cx) || app.app_entity.read(cx).update_installing())
+        };
+        let live = |visual: &mut gpui::VisualTestContext| {
+            visual.update(|_, cx| {
+                app.app_entity.update(cx, |app, cx| {
+                    app.native_tick(cx);
+                    app.meeting_live()
+                })
+            })
+        };
+
+        wait_until(visual.executor(), "the restart opt-in", || {
+            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.read(|cx| app.app_entity.read(cx).notifications.restart_for_updates())
+        });
+        visual.update(|_, cx| {
+            app.app_entity
+                .update(cx, |app, cx| app.show_ready_update("9.9.9", cx))
+        });
+        wait_until(visual.executor(), "the countdown", || {
+            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.read(|cx| is_showing(ready, cx))
+        });
+        assert!(counting(&mut visual));
+        wait(20, &mut visual);
+
+        block_on(capture.start(app.session_id.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture).0, Phase::Listening);
+        assert!(live(&mut visual));
+        wait_until(
+            visual.executor(),
+            "the toast to hide for the meeting",
+            || visual.read(|cx| !is_showing(ready, cx)),
+        );
+        wait(40, &mut visual);
+        assert!(
+            !restarted(&mut visual),
+            "the original deadline passes during the meeting without a restart"
+        );
+        assert!(visual.read(|cx| !is_showing(ready, cx)));
+
+        block_on(capture.stop().unwrap()).unwrap().unwrap();
+        wait_until(visual.executor(), "the meeting to finish", || {
+            visual.executor().advance_clock(Duration::from_millis(50));
+            !live(&mut visual)
+        });
+        assert!(
+            !restarted(&mut visual),
+            "no restart while the recording finalizes"
+        );
+        wait_until(visual.executor(), "a fresh countdown", || {
+            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.read(|cx| is_showing(ready, cx))
+        });
+        assert!(counting(&mut visual));
+        wait(25, &mut visual);
+        assert!(
+            !restarted(&mut visual),
+            "the countdown starts over from 30 seconds"
+        );
+
+        visual.deactivate_window();
+        visual.run_until_parked();
+        assert!(
+            !counting(&mut visual),
+            "no countdown while the window isn't in front"
+        );
+        wait(40, &mut visual);
+        assert!(!restarted(&mut visual));
+        assert!(visual.read(|cx| is_showing(ready, cx)));
+
+        visual.update(|window, _| window.activate_window());
+        wait_until(visual.executor(), "the countdown to return", || {
+            visual.executor().advance_clock(Duration::from_millis(50));
+            counting(&mut visual)
+        });
+        wait(25, &mut visual);
+        assert!(
+            !restarted(&mut visual),
+            "a fresh countdown after the window returns"
+        );
+        let later = visual.debug_bounds("cancel-countdown").unwrap();
+        visual.simulate_click(later.center(), Default::default());
+        wait(60, &mut visual);
+        assert!(!restarted(&mut visual), "Later cancels the countdown");
+        assert!(visual.read(|cx| !is_showing(ready, cx)));
+        block_on(app.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn stop_confirmation_after_recording_changed_stops_nothing(cx: &mut gpui::TestAppContext) {
         let _capture_lock =
             futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());

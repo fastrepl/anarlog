@@ -16,6 +16,7 @@ import {
   buildDesktopAuthCallbackPath,
   buildDesktopAuthCodeDeeplink,
   buildDesktopAuthDeeplink,
+  nextDesktopHandoff,
   resolveDesktopAuthCallbackMethod,
   useDesktopAppAutoOpen,
 } from "./desktop-auth-handoff.ts";
@@ -461,6 +462,29 @@ test("hands download labels to the desktop app and forgets them once a hand-off 
     restoreGlobal("document", previousDocument);
     restoreGlobal("navigator", previousNavigator);
     restoreGlobal("IS_REACT_ACT_ENVIRONMENT", previousActEnvironment);
+  }
+});
+
+test("the desktop handoff page leaves connecting once, to ready or retry", () => {
+  const link = "anarlog://auth/callback?code=one-time";
+  const rows = [
+    [{ status: "connecting" }, link, { status: "ready", deeplink: link }],
+    [{ status: "connecting" }, null, { status: "failed" }],
+    [
+      { status: "ready", deeplink: link },
+      null,
+      { status: "ready", deeplink: link },
+    ],
+    [
+      { status: "ready", deeplink: link },
+      "other",
+      { status: "ready", deeplink: link },
+    ],
+    [{ status: "failed" }, link, { status: "failed" }],
+    [{ status: "failed" }, null, { status: "failed" }],
+  ] as const;
+  for (const [state, deeplink, next] of rows) {
+    assert.deepEqual(nextDesktopHandoff(state, deeplink), next);
   }
 });
 

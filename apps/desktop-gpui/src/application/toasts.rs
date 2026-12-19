@@ -839,6 +839,9 @@ impl Toasts {
                         &colors,
                     )
                     .a11y_language(dismiss.locale)
+                    .when(!item.automatic(), |button| {
+                        button.debug_selector(|| "toast-dismiss".into())
+                    })
                     .when(item.automatic(), |button| {
                         let id = id.clone();
                         button

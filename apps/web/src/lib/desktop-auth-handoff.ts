@@ -11,6 +11,24 @@ import {
 
 const autoOpenAttempts = new WeakMap<Document, Set<string>>();
 
+export type DesktopHandoff =
+  | { status: "connecting" }
+  | { status: "ready"; deeplink: string }
+  | { status: "failed" };
+
+export function nextDesktopHandoff(
+  state: DesktopHandoff,
+  deeplink: string | null,
+): DesktopHandoff {
+  switch (state.status) {
+    case "connecting":
+      return deeplink ? { status: "ready", deeplink } : { status: "failed" };
+    case "ready":
+    case "failed":
+      return state;
+  }
+}
+
 export function resolveDesktopAuthCallbackMethod(
   requestedMethod: AuthSignInMethod | undefined,
   rememberedMethod: AuthSignInMethod | null,

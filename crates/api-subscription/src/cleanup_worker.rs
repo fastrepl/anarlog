@@ -19,6 +19,12 @@ const ATTACHMENT_BACKUP_BUCKET: &str = "attachment-backups";
 const SHARED_ATTACHMENT_BUCKET: &str = "shared-note-attachments";
 const PROFILE_AVATAR_BUCKET: &str = "profile-avatars";
 const AUDIO_BUCKET: &str = "audio-files";
+const ACCOUNT_BUCKETS: [&str; 4] = [
+    ATTACHMENT_BACKUP_BUCKET,
+    AUDIO_BUCKET,
+    SHARED_ATTACHMENT_BUCKET,
+    PROFILE_AVATAR_BUCKET,
+];
 const ATTACHMENT_BATCH_SIZE: usize = 32;
 const ATTACHMENT_CONCURRENCY: usize = 4;
 const ATTACHMENT_LEASE_SECONDS: i32 = 300;
@@ -84,6 +90,35 @@ struct AccountLeaseRow {
     e2ee_purged: bool,
     lease_id: String,
     lease_expires_at: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeletionStep {
+    Claimed,
+    DeleteStripeCustomer,
+    MarkStripeDeleted,
+    SweepBucket(usize),
+    MarkPrefixSwept,
+    MarkE2eePurged,
+    DeleteAuthUser,
+    Done,
+}
+
+impl DeletionStep {
+    fn next(self, row: &AccountLeaseRow) -> Self {
+        use DeletionStep::*;
+        match self {
+            Claimed if !row.stripe_deleted => DeleteStripeCustomer,
+            DeleteStripeCustomer => MarkStripeDeleted,
+            Claimed | MarkStripeDeleted if !row.cleanup_ready => Done,
+            Claimed | MarkStripeDeleted if !row.prefix_swept => SweepBucket(0),
+            SweepBucket(index) if index + 1 < ACCOUNT_BUCKETS.len() => SweepBucket(index + 1),
+            SweepBucket(_) => MarkPrefixSwept,
+            Claimed | MarkStripeDeleted | MarkPrefixSwept if !row.e2ee_purged => MarkE2eePurged,
+            Claimed | MarkStripeDeleted | MarkPrefixSwept | MarkE2eePurged => DeleteAuthUser,
+            DeleteAuthUser | Done => Done,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -374,164 +409,110 @@ impl CleanupWorker {
         row: AccountLeaseRow,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        if !row.stripe_deleted {
+        let mut step = DeletionStep::Claimed;
+        loop {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            if let Some(customer_id) = row.stripe_customer_id.as_deref() {
-                tokio::time::timeout(
-                    STRIPE_DELETE_TIMEOUT,
-                    self.delete_stripe_customer(&row.owner_user_id, customer_id),
-                )
-                .await
-                .map_err(|_| {
-                    SubscriptionError::Stripe("Stripe customer deletion timed out".to_string())
-                })??;
+            match step {
+                DeletionStep::Claimed => {}
+                DeletionStep::DeleteStripeCustomer => {
+                    if let Some(customer_id) = row.stripe_customer_id.as_deref() {
+                        tokio::time::timeout(
+                            STRIPE_DELETE_TIMEOUT,
+                            self.delete_stripe_customer(&row.owner_user_id, customer_id),
+                        )
+                        .await
+                        .map_err(|_| {
+                            SubscriptionError::Stripe(
+                                "Stripe customer deletion timed out".to_string(),
+                            )
+                        })??;
+                    }
+                }
+                DeletionStep::MarkStripeDeleted => {
+                    let marked: bool = self
+                        .supabase
+                        .admin_rpc(
+                            "mark_account_deletion_stripe_deleted",
+                            &StripeDeleteRequest {
+                                p_owner_user_id: &row.owner_user_id,
+                                p_lease_id: &row.lease_id,
+                                p_stripe_customer_id: row.stripe_customer_id.as_deref(),
+                            },
+                        )
+                        .await?;
+                    if !marked {
+                        return Err(invalid_upstream("account deletion Stripe checkpoint"));
+                    }
+                }
+                DeletionStep::SweepBucket(index) => {
+                    match self
+                        .storage
+                        .clear_prefix_until(
+                            ACCOUNT_BUCKETS[index],
+                            &format!("{}/", row.owner_user_id),
+                            MAX_ACCOUNT_PREFIX_OBJECTS,
+                            || cancellation.is_cancelled(),
+                        )
+                        .await
+                    {
+                        Ok(_) => {}
+                        Err(anlg_supabase_storage::Error::Cancelled) => return Ok(()),
+                        Err(error) => return Err(storage_error(error)),
+                    }
+                }
+                DeletionStep::MarkPrefixSwept => {
+                    let marked: bool = self
+                        .supabase
+                        .admin_rpc(
+                            "mark_account_deletion_prefix_swept",
+                            &AccountLeaseRequest {
+                                p_owner_user_id: &row.owner_user_id,
+                                p_lease_id: &row.lease_id,
+                            },
+                        )
+                        .await?;
+                    if !marked {
+                        return Err(invalid_upstream("account deletion sweep checkpoint"));
+                    }
+                }
+                DeletionStep::MarkE2eePurged => {
+                    let marked: bool = self
+                        .supabase
+                        .admin_rpc(
+                            "mark_account_deletion_e2ee_purged",
+                            &E2eePurgeRequest {
+                                p_owner_user_id: &row.owner_user_id,
+                                p_lease_id: &row.lease_id,
+                                p_workspace_ids: &row.e2ee_workspace_ids,
+                            },
+                        )
+                        .await?;
+                    if !marked {
+                        return Err(invalid_upstream("account deletion E2EE checkpoint"));
+                    }
+                }
+                DeletionStep::DeleteAuthUser => {
+                    self.supabase.admin_delete_user(&row.owner_user_id).await?;
+                    let finished: bool = self
+                        .supabase
+                        .admin_rpc(
+                            "finish_account_deletion",
+                            &AccountLeaseRequest {
+                                p_owner_user_id: &row.owner_user_id,
+                                p_lease_id: &row.lease_id,
+                            },
+                        )
+                        .await?;
+                    if !finished {
+                        tracing::info!("account_deletion_already_finished");
+                    }
+                }
+                DeletionStep::Done => return Ok(()),
             }
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            let marked: bool = self
-                .supabase
-                .admin_rpc(
-                    "mark_account_deletion_stripe_deleted",
-                    &StripeDeleteRequest {
-                        p_owner_user_id: &row.owner_user_id,
-                        p_lease_id: &row.lease_id,
-                        p_stripe_customer_id: row.stripe_customer_id.as_deref(),
-                    },
-                )
-                .await?;
-            if !marked {
-                return Err(invalid_upstream("account deletion Stripe checkpoint"));
-            }
+            step = step.next(&row);
         }
-
-        if cancellation.is_cancelled() || !row.cleanup_ready {
-            return Ok(());
-        }
-
-        if !row.prefix_swept {
-            let prefix = format!("{}/", row.owner_user_id);
-            match self
-                .storage
-                .clear_prefix_until(
-                    ATTACHMENT_BACKUP_BUCKET,
-                    &prefix,
-                    MAX_ACCOUNT_PREFIX_OBJECTS,
-                    || cancellation.is_cancelled(),
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(anlg_supabase_storage::Error::Cancelled) => return Ok(()),
-                Err(error) => return Err(storage_error(error)),
-            }
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            match self
-                .storage
-                .clear_prefix_until(AUDIO_BUCKET, &prefix, MAX_ACCOUNT_PREFIX_OBJECTS, || {
-                    cancellation.is_cancelled()
-                })
-                .await
-            {
-                Ok(_) => {}
-                Err(anlg_supabase_storage::Error::Cancelled) => return Ok(()),
-                Err(error) => return Err(storage_error(error)),
-            }
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            match self
-                .storage
-                .clear_prefix_until(
-                    SHARED_ATTACHMENT_BUCKET,
-                    &prefix,
-                    MAX_ACCOUNT_PREFIX_OBJECTS,
-                    || cancellation.is_cancelled(),
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(anlg_supabase_storage::Error::Cancelled) => return Ok(()),
-                Err(error) => return Err(storage_error(error)),
-            }
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            match self
-                .storage
-                .clear_prefix_until(
-                    PROFILE_AVATAR_BUCKET,
-                    &prefix,
-                    MAX_ACCOUNT_PREFIX_OBJECTS,
-                    || cancellation.is_cancelled(),
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(anlg_supabase_storage::Error::Cancelled) => return Ok(()),
-                Err(error) => return Err(storage_error(error)),
-            }
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            let marked: bool = self
-                .supabase
-                .admin_rpc(
-                    "mark_account_deletion_prefix_swept",
-                    &AccountLeaseRequest {
-                        p_owner_user_id: &row.owner_user_id,
-                        p_lease_id: &row.lease_id,
-                    },
-                )
-                .await?;
-            if !marked {
-                return Err(invalid_upstream("account deletion sweep checkpoint"));
-            }
-        }
-
-        if !row.e2ee_purged {
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            let marked: bool = self
-                .supabase
-                .admin_rpc(
-                    "mark_account_deletion_e2ee_purged",
-                    &E2eePurgeRequest {
-                        p_owner_user_id: &row.owner_user_id,
-                        p_lease_id: &row.lease_id,
-                        p_workspace_ids: &row.e2ee_workspace_ids,
-                    },
-                )
-                .await?;
-            if !marked {
-                return Err(invalid_upstream("account deletion E2EE checkpoint"));
-            }
-        }
-
-        if cancellation.is_cancelled() {
-            return Ok(());
-        }
-
-        self.supabase.admin_delete_user(&row.owner_user_id).await?;
-        let finished: bool = self
-            .supabase
-            .admin_rpc(
-                "finish_account_deletion",
-                &AccountLeaseRequest {
-                    p_owner_user_id: &row.owner_user_id,
-                    p_lease_id: &row.lease_id,
-                },
-            )
-            .await?;
-        if !finished {
-            tracing::info!("account_deletion_already_finished");
-        }
-        Ok(())
     }
 
     async fn delete_stripe_customer(&self, owner_user_id: &str, customer_id: &str) -> Result<()> {

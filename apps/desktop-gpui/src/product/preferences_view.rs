@@ -30,6 +30,7 @@ use crate::ui::a11y::Accessible;
 pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "autostart",
     "automatic_updates",
+    "restart_for_updates",
     "auto_join_scheduled_meetings",
     "auto_start_scheduled_meetings",
     "auto_pre_meeting_brief",

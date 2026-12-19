@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { z } from "zod";
 
 import { Check, Copy } from "@anlg/ui/components/icons";
@@ -37,6 +37,7 @@ import {
   buildDesktopAuthCodeDeeplink,
   buildDesktopAuthDeeplink,
   getDesktopAppOpenLinkProps,
+  nextDesktopHandoff,
   useDesktopAppAutoOpen,
 } from "@/lib/desktop-auth-handoff";
 import { completeOAuthCallback } from "@/lib/desktop-oauth-callback";
@@ -159,48 +160,37 @@ export const Route = createFileRoute("/_view/callback/auth")({
 function Component() {
   const search = Route.useSearch();
   const { country } = Route.useRouteContext();
-  const [storedHandoff, setStoredHandoff] =
-    useState<ReturnType<typeof consumeDesktopAuthHandoff>>(null);
   const [downloadAttribution] = useState(() => readDownloadAttribution());
+  const [handoff, dispatch] = useReducer(nextDesktopHandoff, {
+    status: "connecting",
+  });
 
   const codeMutation = useMutation({
-    mutationFn: (handoff: {
+    mutationFn: async (tokens: {
       accessToken: string;
       refreshToken: string;
       codeChallenge: string;
-    }) =>
-      createDesktopAuthCode({
+    }) => {
+      const data = await createDesktopAuthCode({
         data: {
-          access_token: handoff.accessToken,
-          refresh_token: handoff.refreshToken,
-          code_challenge: handoff.codeChallenge,
+          access_token: tokens.accessToken,
+          refresh_token: tokens.refreshToken,
+          code_challenge: tokens.codeChallenge,
         },
-      }),
+      });
+      return data
+        ? buildDesktopAuthCodeDeeplink(
+            search.scheme,
+            data.code,
+            search.method,
+            search.desktop_state,
+            country,
+            downloadAttribution,
+          )
+        : null;
+    },
+    onSettled: (deeplink) => dispatch(deeplink ?? null),
   });
-
-  const accessToken = search.access_token ?? storedHandoff?.accessToken;
-  const refreshToken = search.refresh_token ?? storedHandoff?.refreshToken;
-  const deeplink = search.code_challenge
-    ? codeMutation.data
-      ? buildDesktopAuthCodeDeeplink(
-          search.scheme,
-          codeMutation.data.code,
-          search.method,
-          search.desktop_state,
-          country,
-          downloadAttribution,
-        )
-      : null
-    : buildDesktopAuthDeeplink(
-        search.scheme,
-        accessToken,
-        refreshToken,
-        search.method,
-        search.desktop_state,
-        country,
-      );
-  const codeFailed =
-    codeMutation.isError || (codeMutation.isSuccess && !codeMutation.data);
 
   useMountEffect(() => {
     prepareAuthRoutePrivacy();
@@ -208,22 +198,30 @@ function Component() {
       search.handoff === "stored" ||
       (search.access_token && search.refresh_token)
     ) {
-      const handoff = consumeDesktopAuthHandoff(
+      const stored = consumeDesktopAuthHandoff(
         Date.now(),
         search.desktop_state,
       );
-      if (handoff && search.code_challenge) {
+      if (!search.code_challenge) {
+        const deeplink = buildDesktopAuthDeeplink(
+          search.scheme,
+          search.access_token ?? stored?.accessToken,
+          search.refresh_token ?? stored?.refreshToken,
+          search.method,
+          search.desktop_state,
+          country,
+        );
+        if (deeplink) dispatch(deeplink);
+      } else if (stored) {
         codeMutation.mutate({
-          ...handoff,
+          ...stored,
           codeChallenge: search.code_challenge,
         });
-      } else if (handoff) {
-        setStoredHandoff(handoff);
       }
     }
   });
 
-  if (search.error || codeFailed) {
+  if (search.error || handoff.status === "failed") {
     const retrySearch = toAuthFlowSearch(resolveAuthFlowContext(search));
     const retryParams = new URLSearchParams({ flow: retrySearch.flow });
     if (retrySearch.desktop_state)
@@ -256,48 +254,32 @@ function Component() {
     );
   }
 
-  if (search.flow === "desktop") {
-    return (
-      <AuthShell
-        title={deeplink ? "You’re signed in" : "Finishing sign-in"}
-        description={
-          deeplink
-            ? search.scheme.startsWith("anarlog-dev") ||
-              search.scheme === "anarlog"
-              ? "Return to the Anarlog app to keep going."
-              : "Return to the desktop app to keep going."
-            : "Please wait while we complete the secure handoff."
-        }
-      >
-        <div className="flex flex-col gap-4">
-          {deeplink && <DesktopAuthHandoffActions deeplink={deeplink} />}
+  const deeplink = handoff.status === "ready" ? handoff.deeplink : null;
+  return (
+    <AuthShell
+      title={deeplink ? "You’re signed in" : "Finishing sign-in"}
+      description={
+        deeplink
+          ? search.scheme.startsWith("anarlog-dev") ||
+            search.scheme === "anarlog"
+            ? "Return to the Anarlog app to keep going."
+            : "Return to the desktop app to keep going."
+          : "Please wait while we complete the secure handoff."
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {deeplink && <DesktopAuthHandoffActions deeplink={deeplink} />}
 
-          {!deeplink && (
-            <div className={authNoticeClassName}>
-              <p className="text-sm font-medium text-[#4f4940]">
-                Connecting your account...
-              </p>
-            </div>
-          )}
-        </div>
-      </AuthShell>
-    );
-  }
-
-  if (search.flow === "web") {
-    return (
-      <AuthShell
-        title="Taking you back"
-        description="Your sign-in is complete."
-      >
-        <div className={authNoticeClassName}>
-          <p className="text-sm font-medium text-[#4f4940]">
-            Opening your account...
-          </p>
-        </div>
-      </AuthShell>
-    );
-  }
+        {!deeplink && (
+          <div className={authNoticeClassName}>
+            <p className="text-sm font-medium text-[#4f4940]">
+              Connecting your account...
+            </p>
+          </div>
+        )}
+      </div>
+    </AuthShell>
+  );
 }
 
 function DesktopAuthHandoffActions({ deeplink }: { deeplink: string }) {

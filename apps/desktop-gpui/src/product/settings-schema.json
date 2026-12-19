@@ -95,6 +95,14 @@
     ],
     "default": true
   },
+  "restart_for_updates": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "restart_for_updates"
+    ],
+    "default": false
+  },
   "model_catalog_updates": {
     "type": "boolean",
     "path": [

@@ -5401,6 +5401,101 @@ async fn cancelling_during_a_background_refresh_keeps_the_device_from_asking_aga
 }
 
 #[tokio::test]
+async fn cancelling_while_the_code_is_revealed_keeps_the_request_cancelled() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate()
+        .unwrap()
+        .public_key();
+    device.respond(|response| response["approverPublicKey"] = json!(approver));
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/sync/e2ee/device-enrollments/{}/reveal",
+            device.id
+        )))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(409)
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+
+    let (polled, ()) = tokio::join!(device.cloud.poll_enrollment(), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    polled.unwrap();
+
+    let state = device.state().await;
+    assert_eq!(
+        (state.block, state.approval),
+        (Some(SyncBlock::ApprovalCancelled), None)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_during_a_failed_code_reveal_in_a_refresh_shows_cancelled() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate()
+        .unwrap()
+        .public_key();
+    device.respond(|response| response["approverPublicKey"] = json!(approver));
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/sync/e2ee/device-enrollments/{}/reveal",
+            device.id
+        )))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(500)
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+
+    let (refreshed, ()) = tokio::join!(device.cloud.refresh(false), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+
+    assert!(refreshed.is_err());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn reviewing_device_keeps_its_approver_key_through_a_failed_check() {
     use super::calls::{CloudCalls, SyncCommand};
     let server = MockServer::start().await;

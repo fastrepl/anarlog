@@ -120,8 +120,24 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "automatic_updates",
-                        i18n::t_resolved("Install updates automatically", cx),
-                        None,
+                        i18n::t_resolved("Download updates automatically", cx),
+                        crate::platform::updater::installs_automatically().then(|| {
+                            i18n::t(
+                                "Downloaded updates install the next time you open Anarlog.",
+                                cx,
+                            )
+                        }),
+                        true,
+                        &colors,
+                        cx,
+                    ))
+                    .child(self.switch_row(
+                        "restart_for_updates",
+                        i18n::t_resolved("Restart automatically to install updates", cx),
+                        Some(i18n::t(
+                            "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                            cx,
+                        )),
                         true,
                         &colors,
                         cx,

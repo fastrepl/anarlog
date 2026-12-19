@@ -34,7 +34,9 @@ pub const PAGES: &[Page] = &[
         "product/Settings02Icon.svg",
         &[
             "Start Anarlog at login",
+            "Download updates automatically",
             "Install updates automatically",
+            "Restart automatically to install updates",
             "Automatically install updates",
             "Show in Dock",
             "Show app in Dock",
@@ -283,6 +285,8 @@ pub const PAGES: &[Page] = &[
         &[
             "Notes and sync",
             "Cloud sync",
+            "Where notes are kept",
+            "New notes",
             "Devices",
             "Sync now",
             "Use recovery key instead",

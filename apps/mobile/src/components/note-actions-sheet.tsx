@@ -16,11 +16,13 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export type NoteActionsSheetProps = {
   hasRecordingHistory: boolean;
+  homeAction: { label: string; target: "personal" | "device" } | null;
   listening: boolean;
   onClose: () => void;
   onDelete: () => void;
   onExport: () => void;
   onImportRecording: () => void;
+  onMoveHome: () => void;
   onSelectFolder: () => void;
   onStartListening: () => void;
   onStopListening: () => void;
@@ -30,11 +32,13 @@ export type NoteActionsSheetProps = {
 
 export function NoteActionsSheet({
   hasRecordingHistory,
+  homeAction,
   listening,
   onClose,
   onDelete,
   onExport,
   onImportRecording,
+  onMoveHome,
   onSelectFolder,
   onStartListening,
   onStopListening,
@@ -52,6 +56,7 @@ export function NoteActionsSheet({
 
   const handlers = {
     selectFolder: onSelectFolder,
+    moveHome: onMoveHome,
     export: onExport,
     versionHistory: onVersionHistory,
     importRecording: onImportRecording,
@@ -167,6 +172,28 @@ export function NoteActionsSheet({
             <Text style={styles.actionLabel}>Folder</Text>
             <Ionicons name="chevron-forward" size={18} color={Colors.muted} />
           </Pressable>
+          {homeAction && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => select("moveHome")}
+              testID="note-action-moveHome"
+              style={({ pressed }) => [
+                styles.action,
+                pressed && styles.actionPressed,
+              ]}
+            >
+              <Ionicons
+                name={
+                  homeAction.target === "device"
+                    ? "phone-portrait-outline"
+                    : "cloud-outline"
+                }
+                size={20}
+                color={Colors.ink}
+              />
+              <Text style={styles.actionLabel}>{homeAction.label}</Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             onPress={() => select("export")}

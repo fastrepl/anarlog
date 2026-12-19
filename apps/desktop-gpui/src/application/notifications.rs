@@ -20,6 +20,7 @@ const DISMISSALS_KEY: &str = "gpui_toast_dismissals";
 const CAPTURE_SETUP_TOAST: &str = "capture-setup";
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 const RESTART_COUNTDOWN: Duration = Duration::from_secs(3);
+const AUTOMATIC_RESTART_COUNTDOWN: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct Notifications {
@@ -31,6 +32,7 @@ pub(super) struct Notifications {
     downloading: bool,
     downloads: Vec<(String, u8)>,
     pub(super) updated: Option<&'static str>,
+    pub(super) restart_held: Option<Arc<str>>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -141,6 +143,7 @@ enum Act {
     Intelligence,
     Download,
     Install,
+    AutomaticRestart,
     WhatsNew,
 }
 
@@ -155,6 +158,7 @@ struct Notice {
     lifecycle: Lifecycle,
     error: bool,
     loading: bool,
+    sticky: bool,
 }
 
 impl Notice {
@@ -175,6 +179,7 @@ impl Notice {
             lifecycle,
             error: false,
             loading: false,
+            sticky: false,
         }
     }
 
@@ -184,7 +189,7 @@ impl Notice {
             .map(|(label, _)| (label.text, label.locale))
             .unwrap_or_default();
         format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{:?}",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{}",
             self.id,
             self.message,
             self.locale,
@@ -193,7 +198,9 @@ impl Notice {
             self.loading,
             action_label,
             action_locale,
+            self.action.map(|(_, act)| act),
             self.lifecycle,
+            self.sticky,
         )
     }
 }
@@ -209,6 +216,7 @@ struct Inputs<'a> {
     update: &'a UpdateMenu,
     installing: bool,
     automatic: bool,
+    restart: bool,
     updated: Option<&'a str>,
     locale: &'static str,
 }
@@ -232,7 +240,12 @@ fn configured_stt(provider: &str, model: &str) -> bool {
     }
 }
 
-fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<Notice> {
+fn update_notice(
+    update: &UpdateMenu,
+    installing: bool,
+    restart: bool,
+    locale: &str,
+) -> Option<Notice> {
     Some(match update {
         UpdateMenu::CheckForUpdate => return None,
         UpdateMenu::RestartToApply(version) => {
@@ -241,9 +254,15 @@ fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<
                 "Anarlog {0} is ready to install",
                 &[("0", version.as_ref())],
             );
+            let act = if restart {
+                Act::AutomaticRestart
+            } else {
+                Act::Install
+            };
             Notice {
                 action: (!installing)
-                    .then_some((crate::i18n::t_resolved_for(locale, "Restart"), Act::Install)),
+                    .then_some((crate::i18n::t_resolved_for(locale, "Restart"), act)),
+                sticky: true,
                 ..Notice::new(
                     format!("desktop-update:{version}:ready"),
                     message,
@@ -355,7 +374,8 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             ..Notice::new("downloading-model", message, msg_locale, Lifecycle::Session)
         });
     }
-    let update = update_notice(inputs.update, inputs.installing, locale).filter(|_| !inputs.live);
+    let update = update_notice(inputs.update, inputs.installing, inputs.restart, locale)
+        .filter(|_| !inputs.live);
     notices.extend(match inputs.update {
         _ if !inputs.automatic => update,
         UpdateMenu::RestartToApply(version) => update.map(|notice| Notice {
@@ -448,6 +468,14 @@ fn now_ms() -> i64 {
 }
 
 impl Notifications {
+    pub(super) fn restart_for_updates(&self) -> bool {
+        self.preferences
+            .as_ref()
+            .and_then(|preferences| preferences.get("restart_for_updates"))
+            .and_then(|setting| setting.value.as_bool())
+            .unwrap_or(false)
+    }
+
     pub(super) fn automatic_updates(&self) -> Option<bool> {
         let preferences = self.preferences.as_ref()?;
         Some(
@@ -664,8 +692,11 @@ impl ApplicationView {
         }
         self.notifications.downloading = !downloads.is_empty();
         let locale = crate::i18n::current_locale(cx);
+        let restart = self.notifications.restart_for_updates()
+            && self.main_window_active
+            && !matches!(&update, UpdateMenu::RestartToApply(version) if self.notifications.restart_held.as_ref() == Some(version));
         let notices = if self.startup_error.is_some() {
-            update_notice(&update, self.update_installing(), locale)
+            update_notice(&update, self.update_installing(), restart, locale)
                 .into_iter()
                 .collect()
         } else {
@@ -689,6 +720,7 @@ impl ApplicationView {
                 update: &update,
                 installing: self.update_installing(),
                 automatic: self.notifications.automatic_updates() == Some(true),
+                restart,
                 updated: self.notifications.updated,
                 locale,
             })
@@ -696,16 +728,27 @@ impl ApplicationView {
         self.notifications.current(notices, now_ms())
     }
 
+    pub(super) fn hold_automatic_restart(&mut self) {
+        if let UpdateMenu::RestartToApply(version) = self.update_menu() {
+            self.notifications.restart_held = Some(version);
+        }
+    }
+
     pub(super) fn sync_notice(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some((shown, _)) = &self.notifications.shown
-            && shown.lifecycle == Lifecycle::UntilNewer
+        let mut notice = self.notice(cx);
+        if let Some((shown, presentation)) = &self.notifications.shown
             && !toasts::is_showing(&shown.id, cx)
         {
-            let version = shown.dismissal.clone();
-            self.notifications.shown = None;
-            self.update_toast_shown(&version, cx);
+            if matches!(shown.action, Some((_, Act::AutomaticRestart))) {
+                if notice.as_ref().map(Notice::presentation).as_ref() == Some(presentation) {
+                    self.notifications.shown = None;
+                    self.hold_automatic_restart();
+                    notice = self.notice(cx);
+                }
+            } else if shown.sticky {
+                self.notifications.shown = None;
+            }
         }
-        let notice = self.notice(cx);
         let presentation = notice.as_ref().map(Notice::presentation);
         if self.notifications.shown.as_ref().map(|(_, shown)| shown) == presentation.as_ref() {
             return;
@@ -758,15 +801,17 @@ impl ApplicationView {
             toasts::Toast::loading(notice.message.clone())
         } else if notice.error {
             toasts::Toast::error(notice.message.clone())
-        } else if notice.lifecycle == Lifecycle::UntilNewer {
-            toasts::Toast::info(notice.message.clone())
-                .dismiss_label(crate::i18n::t_resolved("Later", cx))
         } else {
             toasts::Toast::info(notice.message.clone())
         }
         .id(SharedString::from(notice.id.clone()))
         .locale(notice.locale)
         .dismissible(notice.lifecycle != Lifecycle::Condition);
+        if notice.sticky {
+            toast = toast
+                .sticky()
+                .dismiss_label(crate::i18n::t_resolved("Later", cx));
+        }
         if let Some(detail) = notice.detail.clone() {
             toast = toast.description(detail);
         }
@@ -775,22 +820,28 @@ impl ApplicationView {
                 toast = toast.keep_on_action();
             }
             let view = view.clone();
-            toast = if act == Act::Install {
-                let locale = crate::i18n::current_locale(cx);
-                toast.countdown_action(
-                    label,
-                    RESTART_COUNTDOWN,
-                    move |seconds| {
-                        crate::i18n::tf_resolved_for(
-                            locale,
-                            "Restarting in {0}s",
-                            &[("0", &seconds.to_string())],
-                        )
-                    },
-                    move |cx| {
-                        let _ = view.update(cx, |this, cx| this.apply_update(false, cx));
-                    },
+            let locale = crate::i18n::current_locale(cx);
+            let restarting = move |seconds: u64| {
+                crate::i18n::tf_resolved_for(
+                    locale,
+                    "Restarting in {0}s",
+                    &[("0", &seconds.to_string())],
                 )
+            };
+            toast = if act == Act::AutomaticRestart {
+                let version = match self.update_menu() {
+                    UpdateMenu::RestartToApply(version) => Some(version),
+                    _ => None,
+                };
+                toast.automatic_countdown(AUTOMATIC_RESTART_COUNTDOWN, restarting, move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.restart_for_ready_update(version.as_deref(), cx)
+                    });
+                })
+            } else if act == Act::Install {
+                toast.countdown_action(label, RESTART_COUNTDOWN, restarting, move |cx| {
+                    let _ = view.update(cx, |this, cx| this.apply_update(false, cx));
+                })
             } else {
                 toast.localized_action(label, move |window, cx| {
                     let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
@@ -885,7 +936,7 @@ impl ApplicationView {
             Act::Transcription => self.open_product(ProductRoute::Transcription, window, cx),
             Act::Intelligence => self.open_product(ProductRoute::Intelligence, window, cx),
             Act::Download => self.download_update(false, cx),
-            Act::Install => self.apply_update(false, cx),
+            Act::Install | Act::AutomaticRestart => self.apply_update(false, cx),
             Act::WhatsNew => super::release_notes::open_whats_new(self, cx),
         }
     }
@@ -992,6 +1043,7 @@ mod tests {
             update: &UpdateMenu::CheckForUpdate,
             installing: false,
             automatic: false,
+            restart: false,
             updated: None,
             locale: crate::i18n::SOURCE_LOCALE,
         }
@@ -1175,7 +1227,7 @@ mod tests {
     #[test]
     fn update_toast_follows_the_lifecycle_update_state() {
         let notice = |update: UpdateMenu, installing| {
-            update_notice(&update, installing, crate::i18n::SOURCE_LOCALE)
+            update_notice(&update, installing, false, crate::i18n::SOURCE_LOCALE)
         };
         assert_eq!(notice(UpdateMenu::CheckForUpdate, false), None);
         let downloading = notice(UpdateMenu::Downloading("1.2.0".into(), Some(58)), false).unwrap();
@@ -1305,6 +1357,51 @@ mod tests {
             current(&ready("1.3.0-rc.1")),
             Some("desktop-update:1.3.0-rc.1:ready".into())
         );
+    }
+
+    #[test]
+    fn a_ready_update_stays_until_dismissed_and_counts_down_only_when_opted_in() {
+        for automatic in [false, true] {
+            let update = ready("1.2.0");
+            let manual = Inputs {
+                automatic,
+                update: &update,
+                ..inputs(
+                    ("anarlog", "soniqo-parakeet-streaming"),
+                    ("openai", "gpt-4o"),
+                )
+            };
+            let notices = registry(&manual);
+            assert_eq!(ids(&notices), ["desktop-update:1.2.0:ready"]);
+            assert!(notices[0].sticky, "automatic: {automatic}");
+            assert_eq!(notices[0].action.map(|(_, act)| act), Some(Act::Install));
+
+            let opted_in = Inputs {
+                restart: true,
+                ..manual
+            };
+            let notices = registry(&opted_in);
+            assert!(notices[0].sticky);
+            assert_eq!(
+                notices[0].action.map(|(_, act)| act),
+                Some(Act::AutomaticRestart)
+            );
+            assert!(
+                registry(&Inputs {
+                    live: true,
+                    ..opted_in
+                })
+                .is_empty()
+            );
+            assert_eq!(
+                registry(&Inputs {
+                    installing: true,
+                    ..opted_in
+                })[0]
+                    .action,
+                None
+            );
+        }
     }
 
     #[test]
