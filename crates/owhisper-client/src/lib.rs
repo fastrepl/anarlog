@@ -33,8 +33,8 @@ pub use adapter::{
     OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RealtimeSttAdapter, RevAiAdapter,
     ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter,
     TogetherAdapter, WhisperCppAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter,
-    ZoomScribeAdapter, append_provider_param, documented_language_codes_batch,
-    documented_language_codes_live, is_anarlog_proxy, is_local_host, normalize_languages,
+    ZoomScribeAdapter, append_provider_param, documented_language_codes_live, is_anarlog_proxy,
+    is_local_host, normalize_languages,
 };
 pub use adapter::{StreamingBatchEvent, StreamingBatchStream};
 

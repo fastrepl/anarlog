@@ -110,9 +110,6 @@ use gpui::{
 pub enum WindowIdentity {
     Main,
     Note(SessionId),
-    Composer,
-    FloatingBar,
-    LiveCaption,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,23 +196,10 @@ pub fn restore(
 }
 
 impl WindowIdentity {
-    pub fn label(&self) -> String {
-        match self {
-            Self::Main => "main".into(),
-            Self::Note(id) => format!("note-{}", id.0),
-            Self::Composer => "composer".into(),
-            Self::FloatingBar => "floating-bar".into(),
-            Self::LiveCaption => "live-caption".into(),
-        }
-    }
-
     pub fn options(&self, restored_logical: Option<Frame>, cx: &App) -> Result<WindowOptions> {
-        let (width, height, minimum, kind) = match self {
-            Self::Main => (910.0, 600.0, (500.0, 500.0), WindowKind::Normal),
-            Self::Note(_) => (720.0, 820.0, (420.0, 500.0), WindowKind::Normal),
-            Self::Composer => (640.0, 180.0, (400.0, 120.0), WindowKind::Floating),
-            Self::FloatingBar => (320.0, 64.0, (280.0, 64.0), WindowKind::PopUp),
-            Self::LiveCaption => (640.0, 180.0, (320.0, 100.0), WindowKind::Floating),
+        let (width, height, minimum) = match self {
+            Self::Main => (910.0, 600.0, (500.0, 500.0)),
+            Self::Note(_) => (720.0, 820.0, (420.0, 500.0)),
         };
         let bounds = match restored_logical {
             Some(frame) if frame.valid() => frame.bounds(),
@@ -232,10 +216,10 @@ impl WindowIdentity {
                     WindowDecorations::Client
                 },
             ),
-            kind,
-            focus: !matches!(self, Self::FloatingBar | Self::LiveCaption),
-            is_resizable: !matches!(self, Self::FloatingBar),
-            is_minimizable: matches!(self, Self::Main | Self::Note(_)),
+            kind: WindowKind::Normal,
+            focus: true,
+            is_resizable: true,
+            is_minimizable: true,
             titlebar: if matches!(self, Self::Main) && cfg!(target_os = "windows") {
                 None
             } else {
@@ -243,13 +227,11 @@ impl WindowIdentity {
                     title: (matches!(self, Self::Main) && cfg!(target_os = "linux"))
                         .then(|| "Anarlog".into()),
                     appears_transparent: cfg!(target_os = "macos"),
-                    traffic_light_position: matches!(self, Self::Main | Self::Note(_))
-                        .then(|| point(px(12.), px(16.))),
+                    traffic_light_position: Some(point(px(12.), px(16.))),
                 })
             },
             app_id: crate::platform::package::window_app_id(),
-            app_owns_titlebar_drag: cfg!(target_os = "macos")
-                && matches!(self, Self::Main | Self::Note(_)),
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             ..Default::default()
         })
     }

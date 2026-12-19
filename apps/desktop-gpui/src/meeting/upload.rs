@@ -1,9 +1,3 @@
-//! Shipping's audio and transcript file flows (`stt/useUploadFile.ts`, `stt/useRunBatch.ts`,
-//! `transcript/actions.ts` and the audio player's `deleteRecording`). Uploaded or dropped audio
-//! is imported into the session folder and batch-transcribed with the configured provider,
-//! replacing the session's transcript; subtitle files import as a transcript; a recording can be
-//! re-transcribed, shown in its folder or deleted.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -46,7 +40,6 @@ const NO_PROVIDER: &str =
     "STT connection is not available. Please configure your speech-to-text provider.";
 const MISSING_RECORDING: &str = "Recording not found. It may have been deleted.";
 const SYNTHETIC_TEXT_WORD_SECONDS: f64 = 0.4;
-/// Shipping's `ChannelProfile.MixedCapture`, the channel of imported subtitle cues.
 const MIXED_CAPTURE: f64 = 2.;
 
 fn extension(path: &Path) -> String {
@@ -60,7 +53,6 @@ pub fn is_audio(path: &Path) -> bool {
     AUDIO_EXTENSIONS.contains(&extension(path).as_str())
 }
 
-/// Shipping's `hasSingleAudioUploadDrag`: exactly one audio file (QuickTime audio included).
 pub fn single_audio(paths: &ExternalPaths) -> Option<PathBuf> {
     match paths.paths() {
         [path] if is_audio(path) || extension(path) == "qta" => Some(path.clone()),
@@ -74,8 +66,6 @@ fn is_transcript(path: &Path) -> bool {
 
 pub type Progress = Arc<dyn Fn(f64) + Send + Sync>;
 
-/// Receives shipping's "Using a batch transcription provider" description when the selected
-/// provider cannot transcribe the file and the fallback runs instead.
 pub type Warn = Arc<dyn Fn(String) + Send + Sync>;
 
 pub struct Transcription {
@@ -85,7 +75,6 @@ pub struct Transcription {
     pub coverage: Option<anlg_listener2_core::CoverageCounts>,
 }
 
-/// Batch transcription of one session's audio file; a fake replaces the provider in tests.
 pub type Transcriber = Arc<
     dyn Fn(
             SessionId,
@@ -98,11 +87,9 @@ pub type Transcriber = Arc<
         + Sync,
 >;
 
-/// Overrides the configured provider (tests use a fake transcriber).
 pub struct TranscriberGlobal(pub Transcriber);
 impl Global for TranscriberGlobal {}
 
-/// The file picker and folder reveal, behind an adapter so tests never open OS dialogs.
 pub trait Files {
     fn pick(
         &self,
@@ -137,8 +124,6 @@ fn files(cx: &App) -> Rc<dyn Files> {
         .unwrap_or_else(|| Rc::new(SystemFiles))
 }
 
-/// The selected provider, falling back to Pro cloud or the on-device model as shipping's
-/// `useRunBatch` does; session title, participants and dictionary terms are the keywords.
 pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
     Arc::new(
         move |session: SessionId,
@@ -280,7 +265,6 @@ impl anlg_fs_sync_core::runtime::AudioImportRuntime for ImportProgress {
     }
 }
 
-/// Shipping's `fsSyncCommands.audioImport` then `catalogLocalSessionAudio`.
 pub async fn import_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -298,8 +282,6 @@ pub async fn import_audio(
             &source,
         )
         .map_err(failure)?;
-        // A newly imported recording is governed by current retention, not a leftover
-        // zero-retention live-capture marker from an earlier interrupted recording.
         match std::fs::remove_file(target.join(".delete-audio-on-stop")) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -309,12 +291,10 @@ pub async fn import_audio(
     })
     .await
     .map_err(failure)??;
-    // Shipping keeps imported audio when cataloguing fails.
     let _ = catalog_session_audio(runtime, directory, session).await;
     Ok(path)
 }
 
-/// The catalog's size and sha256 of an audio file's bytes.
 fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
@@ -373,9 +353,6 @@ fn audio_file_metadata(
     })
 }
 
-/// Shipping's `catalogLocalSessionAudio` (`plugins/session/src/attachments.rs::catalog_session_audio`):
-/// hashes the retained recording in `directory` and catalogs `session-audio:{session_id}` as
-/// locally present with `transcript_status = 'processing'` inside one `BEGIN IMMEDIATE` transaction.
 pub(crate) async fn catalog_session_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -390,9 +367,6 @@ pub(crate) async fn catalog_session_audio(
     catalog_session_audio_metadata(runtime, metadata, session, false).await
 }
 
-/// Catalogs a specific validated finalized recording file path as `session-audio:{session_id}`.
-/// `untranscribed` records, in the same transaction, that the archive holds audio recorded
-/// without transcription.
 pub(crate) async fn catalog_session_audio_file(
     runtime: &RuntimeHandle,
     audio_path: PathBuf,
@@ -495,10 +469,6 @@ async fn catalog_session_audio_metadata(
         .await
 }
 
-/// Shipping's `markSessionAudioTranscriptionComplete`: marks the catalogued `session_audio` row's
-/// `metadata_json.transcript_status` as `'complete'` once live or batch transcription finishes.
-/// A capture transcribes only its own part of the archive, so an archive holding audio recorded
-/// without transcription stays `processing` until the whole archive is transcribed.
 pub(crate) async fn mark_session_audio_transcription_complete(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -530,14 +500,8 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
-/// Completes a session's archive. One holding audio recorded without transcription completes only
-/// if it is still the version with this sha256; any other completes as before. Binds the session
-/// twice, then the sha256.
 const MARK_ARCHIVE_TRANSCRIBED: &str = "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND (sha256 = ? OR COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1)";
 
-/// Marks the whole archive transcribed. Audio recorded without transcription counts only when the
-/// transcribed bytes are the catalogued version: sync can replace the row or the file with a newer
-/// one holding untranscribed audio. False when a newer version stays to be transcribed.
 async fn mark_session_audio_archive_transcribed(
     transaction: &mut sqlx::SqliteConnection,
     session: &str,
@@ -566,9 +530,6 @@ async fn mark_session_audio_archive_transcribed(
 
 const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1)";
 
-/// Resolves the specific primary audio version (`sha256`) targeted for eviction on this device,
-/// preferring the on-disk recording's hash so an empty or stale sweep never overwrites an earlier
-/// eviction marker with a newer replacement catalog hash.
 pub(crate) async fn resolve_session_audio_eviction_sha(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -614,7 +575,6 @@ pub(crate) async fn resolve_session_audio_eviction_sha(
     }))
 }
 
-/// Commits the pre-unlink restore fence for `expected_sha256` before removing local audio files.
 pub(crate) async fn begin_session_audio_unlink(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -635,7 +595,6 @@ pub(crate) async fn begin_session_audio_unlink(
         .await
 }
 
-/// Clears `pending_unlink` once local audio files have been removed or confirmed missing.
 pub(crate) async fn finish_session_audio_unlink(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -665,9 +624,6 @@ async fn read_source_metadata(
         .flatten()
 }
 
-/// Shipping's `applyEstimatedAudioNoteDate` (picked files: created or modified time less the
-/// duration) and `applyDroppedAudioNoteDate` (dropped files: modified time). Notes linked to a
-/// calendar event keep their date.
 async fn date_note(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -688,9 +644,6 @@ async fn date_note(
         let duration = if dropped {
             0
         } else {
-            // Prefer the decoded/normalized MP3's duration over container metadata so chained
-            // Ogg links and WebM/video files whose container timeline differs from the audio
-            // track date the note by the actual imported audio length.
             normalized
                 .as_deref()
                 .and_then(|path| anlg_fs_sync_core::audio::source_metadata(path).ok())
@@ -721,8 +674,6 @@ async fn date_note(
     }
 }
 
-/// Shipping's `useRunBatch` with `promotion: whole_session`: the new words replace every
-/// transcript in the session unless they would drop most of the saved text.
 pub async fn transcribe(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -750,7 +701,6 @@ pub async fn transcribe(
         cancellation.clone(),
     )
     .await?;
-    // The transcript covers these bytes only if the file didn't change while it was read.
     let after = digest(audio).await;
     let audio_sha256 = before.filter(|before| after.as_ref() == Some(before));
     if cancellation.is_cancelled() {
@@ -861,8 +811,6 @@ pub async fn transcribe(
     Ok(())
 }
 
-/// The transcription plugin's `save_batch_transcript` for a whole-session promotion; false
-/// when refinement refuses a truncated replacement.
 #[allow(clippy::too_many_arguments)]
 async fn save_whole_session(
     pool: &sqlx::SqlitePool,
@@ -962,7 +910,6 @@ async fn save_whole_session(
     Ok(true)
 }
 
-/// Shipping's `getBatchResponseTimingSource` and its per-channel override.
 fn timing_source(response: &Response, channel: usize, start: f64) -> Option<&str> {
     let metadata = &response.metadata;
     metadata["timing_segments_by_channel"][channel]
@@ -986,9 +933,6 @@ fn timing_source(response: &Response, channel: usize, start: f64) -> Option<&str
         })
 }
 
-/// Shipping's `transformBatch`: each channel's first alternative, provider words spaced as in the
-/// transcript (or evenly timed tokens when a provider returns only text), and a
-/// `provider_speaker_index` hint per diarized word.
 fn stored_words(
     response: &Response,
     provider: &str,
@@ -1070,7 +1014,6 @@ fn stored_words(
     (words, hints)
 }
 
-/// Shipping's `fixSpacingForWords`: each word keeps the whitespace before it in the transcript.
 fn spaced(words: Vec<&str>, transcript: &str) -> Vec<String> {
     let mut position = 0;
     words
@@ -1095,15 +1038,11 @@ fn spaced(words: Vec<&str>, transcript: &str) -> Vec<String> {
         .collect()
 }
 
-/// Shipping's subtitle upload: each cue becomes a word on the mixed channel of a new
-/// `subtitle_import` transcript. Returns the cue count; an empty file adds nothing.
 pub async fn import_subtitle(
     runtime: &RuntimeHandle,
     session: SessionId,
     path: PathBuf,
 ) -> Result<usize> {
-    // The transcript covers the audio there was when the import began, not a version synced
-    // while it was read.
     let archive = session.clone();
     let audio_sha256 = runtime
         .submit(move |services| async move {
@@ -1166,10 +1105,6 @@ pub async fn import_subtitle(
         .await
 }
 
-/// Shipping's `deleteSessionAudio`: tombstones the catalogued audio, removes every local recording
-/// format and capture artifact on this device, and clears `pending_unlink` only after session-wide
-/// cleanup succeeds. Callers must hold the per-session audio lock so a concurrent restore cannot
-/// publish into `directory` during deletion.
 pub async fn delete_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -1213,9 +1148,6 @@ pub async fn delete_audio(
     Ok(())
 }
 
-/// Commits the pre-unlink restore fence, removes local audio files on this device without
-/// tombstoning `session_attachments`, and clears `pending_unlink` only after unlink succeeds
-/// (matching `plugins/transcription/src/audio_retention.rs`).
 async fn delete_local_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -1238,8 +1170,6 @@ async fn delete_local_audio(
     Ok(())
 }
 
-/// Shipping's `deleteProcessedAudioForRetention`: with "Don't save audio", the transcribed
-/// recording is deleted locally once processing completes.
 async fn apply_retention(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -1256,7 +1186,6 @@ async fn apply_retention(
     let processed = runtime
         .submit(move |services| async move {
             let pool = services.db.pool();
-            // Audio recorded without transcription is kept until it is transcribed.
             let untranscribed: bool = sqlx::query_scalar(HAS_UNTRANSCRIBED_AUDIO)
                 .bind(session_for_check.0.as_ref())
                 .fetch_one(pool)
@@ -1305,7 +1234,6 @@ pub enum Phase {
     Transcribing,
 }
 
-/// A session's batch state (shipping's listener `batch[sessionId]`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     Running { phase: Phase, percentage: f64 },
@@ -1313,10 +1241,7 @@ pub enum Job {
 }
 
 pub enum UploadEvent {
-    /// The session's saved recording appeared or went away.
     AudioChanged(SessionId),
-    /// A transcript landed from an upload, re-transcription or import; a note view claims
-    /// its summary with [`Uploads::claim_summary`].
     Transcribed(SessionId),
 }
 
@@ -1330,19 +1255,14 @@ enum Update {
 struct Run {
     id: u64,
     cancellation: CancellationToken,
-    /// Shipping toasts a failed re-transcription; a failed upload only shows in the transcript.
     retranscribe: bool,
 }
 
-/// Every session's upload, transcription and deletion state, shared by the note's transcript,
-/// header and menus.
 #[derive(Default)]
 pub struct Uploads {
     jobs: HashMap<SessionId, Job>,
     runs: HashMap<SessionId, Run>,
     deleting: HashSet<SessionId>,
-    /// Summaries to generate after a transcript landed, by whether only an empty summary is
-    /// replaced (shipping's `queueAutoEnhanceIfSummaryEmpty`).
     summaries: HashMap<SessionId, bool>,
     next_run: u64,
 }
@@ -1352,7 +1272,6 @@ impl Global for UploadsGlobal {}
 
 impl EventEmitter<UploadEvent> for Uploads {}
 
-/// What a run needs from the started meeting services.
 struct Host {
     runtime: RuntimeHandle,
     directory: PathBuf,
@@ -1396,7 +1315,6 @@ impl Uploads {
         self.jobs.get(session)
     }
 
-    /// Shipping's `running_batch` session mode.
     pub fn running(&self, session: &SessionId) -> bool {
         matches!(self.jobs.get(session), Some(Job::Running { .. }))
     }
@@ -1405,12 +1323,10 @@ impl Uploads {
         self.deleting.contains(session)
     }
 
-    /// Takes the session's pending summary once; `Some(true)` keeps a summary with content.
     pub fn claim_summary(&mut self, session: &SessionId) -> Option<bool> {
         self.summaries.remove(session)
     }
 
-    /// Requests automatic summary generation once live capture has persisted its transcript.
     pub fn capture_transcribed(&mut self, session: SessionId, cx: &mut Context<Self>) {
         self.transcribed(session, true, cx);
     }
@@ -1420,7 +1336,6 @@ impl Uploads {
         cx.emit(UploadEvent::Transcribed(session));
     }
 
-    /// Shipping's `stopTranscription`: the transcript returns to what it showed before.
     pub fn stop(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         if let Some(run) = self.runs.remove(session) {
             run.cancellation.cancel();
@@ -1500,7 +1415,6 @@ impl Uploads {
         .detach();
     }
 
-    /// Shipping's `processAudioFile` for a file dropped on the note.
     pub fn drop_audio(
         &mut self,
         runtime: &RuntimeHandle,
@@ -1560,7 +1474,6 @@ impl Uploads {
         );
     }
 
-    /// Shipping's `useRegenerateTranscript`.
     pub fn retranscribe(
         &mut self,
         runtime: &RuntimeHandle,
@@ -1774,8 +1687,6 @@ impl Uploads {
         .detach();
     }
 
-    /// The audio player's `deleteRecording`: stops playback, then deletes once the session's
-    /// audio is idle.
     pub fn delete_recording(
         &mut self,
         runtime: &RuntimeHandle,
@@ -1815,7 +1726,6 @@ impl Uploads {
         .detach();
     }
 
-    /// Shipping's "Show Audio in Finder": opens the session's audio folder.
     pub fn show_audio(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
@@ -1838,8 +1748,6 @@ impl Uploads {
     }
 }
 
-/// Shipping's `AudioDropTarget` around the memo and summary: dragging one audio file over the
-/// note shows the drop overlay; dropping it uploads and transcribes it.
 pub fn audio_drop_target(
     content: gpui::AnyElement,
     colors: Theme,
@@ -1851,8 +1759,6 @@ pub fn audio_drop_target(
     let active = window.use_keyed_state("audio-drop-target", cx, |_, _| false);
     let over = *active.read(cx) && cx.has_active_drag();
     let hover = active.clone();
-    // A column like the note body it wraps: the summary editor fills it with `flex_1`, which
-    // collapses to nothing in a block container.
     div()
         .id("audio-drop-target")
         .relative()
@@ -1891,7 +1797,6 @@ pub fn audio_drop_target(
         .when(over, |view| view.child(drop_overlay(colors)))
 }
 
-/// The overlay's dashed frame over an 18px dot grid, and its centered card.
 fn drop_overlay(colors: Theme) -> impl IntoElement {
     let formats = AUDIO_EXTENSIONS.map(str::to_uppercase);
     let (last, rest) = formats.split_last().unwrap_or((&formats[0], &[]));
@@ -1914,7 +1819,6 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                     let step = 18.;
                     let (width, height) =
                         (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                    // `radial-gradient(circle at center, ...)` tiles from the element's center.
                     let offset = |extent: f32| (extent / 2.) % step - step / 2.;
                     let mut y = offset(height) + step / 2.;
                     while y < height {
@@ -2001,7 +1905,6 @@ async fn transcribe_and_retain(
         cancellation,
     )
     .await?;
-    // Shipping logs a failed retention deletion; the transcript is already saved.
     let _audio_guard = host.activities.lock_session_audio(session.0.as_ref()).await;
     if apply_retention(&host.runtime, host.directory.clone(), session)
         .await
@@ -2412,8 +2315,6 @@ mod tests {
             .await
             .unwrap();
 
-        // A durable retention exemption scoped to the current recording SHA-256 blocks
-        // `apply_retention` until cleared.
         {
             let s_id = session_id.clone();
             let att_id = attachment_id.clone();
@@ -2584,7 +2485,6 @@ mod tests {
             let (runtime, session, appended) = (runtime.clone(), session.clone(), appended.clone());
             let transcribed = words(id, path, progress, warn, cancellation);
             Box::pin(async move {
-                // Another device appends audio recorded without transcription meanwhile.
                 std::fs::write(&appended, b"RIFF-appended-audio-only").unwrap();
                 catalog_session_audio_file(&runtime, appended, session, true).await?;
                 transcribed.await
@@ -2668,7 +2568,6 @@ mod tests {
         )
         .await
         .unwrap();
-        // Sync brings the row of a newer version with untranscribed audio before its file.
         fixture
             .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
             .await;
@@ -2731,7 +2630,6 @@ mod tests {
         catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), false)
             .await
             .unwrap();
-        // A pipe holds the import inside its read until the newer version has synced.
         let path = fixture.directory.join("meeting.srt");
         assert!(
             crate::platform::process::command("mkfifo")
@@ -2744,7 +2642,6 @@ mod tests {
         let (synced, sync_done) = std::sync::mpsc::channel::<()>();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (pipe, finished) = (path.clone(), done.clone());
-        // The parser opens the file once per pass, so each open gets its own write.
         let writer = std::thread::spawn(move || {
             let mut first = true;
             loop {
@@ -2778,7 +2675,6 @@ mod tests {
             .await;
         synced.send(()).unwrap();
         assert_eq!(import.await.unwrap().unwrap(), 1);
-        // A reader held until the writer stops lets its next open return, and it stops.
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         let reader = std::fs::File::open(&path).unwrap();
         writer.join().unwrap();
@@ -2929,7 +2825,6 @@ mod tests {
             out
         }
 
-        // 1. Chained Ogg Opus: two 3s links (~6s total decoded audio).
         let chained_fixture = Fixture::new().await;
         let link_1 = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2984,7 +2879,6 @@ mod tests {
             "expected ~6000ms full chained Opus duration subtracted, got {chained_delta_ms}ms"
         );
 
-        // 2. WebM Opus with container Info.Duration (60s) exceeding the Opus audio track (~0.5s).
         let webm_fixture = Fixture::new().await;
         let mut webm_bytes = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3022,8 +2916,6 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        // Even if pre-decode metadata carries a longer container duration, date_note must
-        // prefer the normalized MP3's decoded audio duration.
         webm_meta.duration_ms = Some(60_000);
         date_note(
             &webm_fixture.runtime,

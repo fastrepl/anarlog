@@ -1,7 +1,6 @@
 use aspasia::{Subtitle as SubtitleTrait, TimedSubtitleFile, WebVttSubtitle};
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Token {
     text: String,
     start_time: u64,
@@ -10,7 +9,6 @@ pub struct Token {
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Subtitle {
     tokens: Vec<Token>,
 }
