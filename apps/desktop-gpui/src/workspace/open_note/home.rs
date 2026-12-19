@@ -1,0 +1,548 @@
+use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Task, Window, div, prelude::*, px};
+
+use super::{MenuAction, MenuItem, NoteView, Theme, icon};
+use crate::{
+    application::toasts, i18n, meeting::live::SessionMode, product::account, ui::a11y::Accessible,
+    workspace::resource_list as list,
+};
+
+pub(super) const HOME_SQL: &str = "(SELECT CASE
+       WHEN EXISTS(SELECT 1 FROM note_home_moves
+             WHERE session_id = sessions.id AND phase = 'attachments') THEN 'moving'
+       ELSE CASE sessions.workspace_id
+       WHEN (SELECT json_extract(value_json, '$') FROM app_settings
+             WHERE id = 'device_home_workspace_id') THEN 'device'
+       WHEN (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
+             WHERE id = 'cloudsync_workspace_binding') THEN 'personal'
+       ELSE '' END END
+     FROM sessions WHERE sessions.id = s.id) AS home";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Home {
+    #[default]
+    Other,
+    Personal,
+    Device,
+    Moving,
+}
+
+impl Home {
+    pub(super) fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("personal") => Self::Personal,
+            Some("device") => Self::Device,
+            Some("moving") => Self::Moving,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct HomeState {
+    confirm: bool,
+    moving: Option<Task<()>>,
+}
+
+pub(super) fn device_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "This Mac"
+    } else if cfg!(target_os = "windows") {
+        "This PC"
+    } else {
+        "This computer"
+    }
+}
+
+fn moving_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Moving to this Mac"
+    } else if cfg!(target_os = "windows") {
+        "Moving to this PC"
+    } else {
+        "Moving to this computer"
+    }
+}
+
+fn device_description() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Stays on this Mac. Never synced."
+    } else if cfg!(target_os = "windows") {
+        "Stays on this PC. Never synced."
+    } else {
+        "Stays on this computer. Never synced."
+    }
+}
+
+impl NoteView {
+    fn shows_home(&self, cx: &gpui::App) -> bool {
+        let account = account::current(cx);
+        match self.details.home {
+            Home::Device | Home::Moving => account.signed_in(),
+            Home::Personal => account.is_pro(account::now()),
+            Home::Other => false,
+        }
+    }
+
+    pub(super) fn home_menu_item(&self, cx: &gpui::App) -> Option<MenuItem> {
+        if !self.shows_home(cx) {
+            return None;
+        }
+        let busy = self.home.moving.is_some() || self.mode != SessionMode::Inactive;
+        Some(
+            match self.details.home {
+                Home::Device => MenuItem::new(
+                    MenuAction::Home,
+                    "catalog/CloudIcon.svg",
+                    i18n::t("Move to Personal", cx),
+                ),
+                Home::Moving => MenuItem::new(
+                    MenuAction::Home,
+                    "catalog/CloudIcon.svg",
+                    i18n::t("Keep in Personal", cx),
+                ),
+                _ => MenuItem::new(
+                    MenuAction::Home,
+                    "product/CloudOffIcon.svg",
+                    i18n::t(
+                        if cfg!(target_os = "macos") {
+                            "Keep on this Mac"
+                        } else if cfg!(target_os = "windows") {
+                            "Keep on this PC"
+                        } else {
+                            "Keep on this computer"
+                        },
+                        cx,
+                    ),
+                ),
+            }
+            .disabled(busy),
+        )
+    }
+
+    pub(super) fn choose_home(&mut self, cx: &mut Context<Self>) {
+        match self.details.home {
+            Home::Personal => {
+                self.home.confirm = true;
+                cx.notify();
+            }
+            Home::Device => self.move_home(Home::Personal, cx),
+            Home::Moving => self.cancel_home_move(cx),
+            Home::Other => {}
+        }
+    }
+
+    fn close_home_confirm(&mut self, cx: &mut Context<Self>) {
+        self.home.confirm = false;
+        cx.notify();
+    }
+
+    fn move_home(&mut self, target: Home, cx: &mut Context<Self>) {
+        self.home.confirm = false;
+        let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            return;
+        };
+        if self.home.moving.is_some() {
+            return;
+        }
+        let reply = self.runtime.submit(move |services| async move {
+            let pool = services.db.pool();
+            let mut conn = pool.acquire().await.map_err(failure)?;
+            let kind = match target {
+                Home::Device => anlg_db_app::NoteHomeKind::Device,
+                _ => anlg_db_app::NoteHomeKind::Personal,
+            };
+            let home = anlg_db_app::list_note_homes(&mut conn)
+                .await
+                .map_err(failure)?
+                .into_iter()
+                .find(|home| home.kind == kind)
+                .ok_or_else(|| failure(anlg_db_app::NoteHomeError::UnknownHome))?;
+            drop(conn);
+            match anlg_db_app::begin_session_home_move(pool, &session.0, &home.workspace_id, true)
+                .await
+            {
+                Ok(moved) => Ok(Ok(moved)),
+                Err(anlg_db_app::NoteHomeError::AttachmentBackups) => Ok(Err(
+                    "Remove this note's attachments from cloud backup first.",
+                )),
+                Err(anlg_db_app::NoteHomeError::Shared) => Ok(Err("Stop sharing this note first.")),
+                Err(error) => Err(failure(error)),
+            }
+        });
+        self.home.moving = Some(cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.home.moving = None;
+                match result {
+                    Ok(Ok(anlg_db_app::HomeMove::Moved)) => toasts::success(
+                        match target {
+                            Home::Device => i18n::t(device_description(), cx),
+                            _ => i18n::t("Moved to Personal.", cx),
+                        },
+                        cx,
+                    ),
+                    Ok(Ok(anlg_db_app::HomeMove::Pending)) => toasts::success(
+                        i18n::t(
+                            "Removing its files from cloud backup. The note moves once that's done.",
+                            cx,
+                        ),
+                        cx,
+                    ),
+                    Ok(Err(refusal)) => toasts::error(i18n::t(refusal, cx), cx),
+                    Err(error) => {
+                        tracing::error!(%error, "note home move failed");
+                        toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn cancel_home_move(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            return;
+        };
+        let reply = self.runtime.submit(move |services| async move {
+            anlg_db_app::cancel_session_home_move(services.db.pool(), &session.0)
+                .await
+                .map_err(failure)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |_, cx| match result {
+                Ok(()) => toasts::success(i18n::t("This note stays in Personal.", cx), cx),
+                Err(error) => {
+                    tracing::error!(%error, "note home move cancel failed");
+                    toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn home_chip(&self, colors: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.shows_home(cx) {
+            return None;
+        }
+        let (glyph, label, tooltip) = match self.details.home {
+            Home::Device => (
+                "product/CloudOffIcon.svg",
+                device_name(),
+                device_description(),
+            ),
+            Home::Moving => (
+                "product/CloudOffIcon.svg",
+                moving_label(),
+                "Waiting for its files to leave cloud backup.",
+            ),
+            _ => (
+                "catalog/CloudIcon.svg",
+                "Personal",
+                if crate::product::cloud::attachments::cloud_sync_enabled(cx) {
+                    "Synced to your devices, end-to-end encrypted."
+                } else {
+                    "Syncs to your devices when Cloud Sync is on."
+                },
+            ),
+        };
+        let label: SharedString = i18n::t(label, cx).into();
+        let tooltip = i18n::t(tooltip, cx);
+        Some(
+            div()
+                .id("note-home")
+                .debug_selector(|| "note-home".into())
+                .a11y_button(label.clone())
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .hover(|s| s.text_color(colors.foreground))
+                .tooltip(crate::ui::components::tooltip(tooltip))
+                .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)))
+                .child(icon(glyph, 14., colors.muted_foreground))
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn home_dialog(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.home.confirm {
+            return None;
+        }
+        let title = i18n::t(
+            if cfg!(target_os = "macos") {
+                "Keep this note only on this Mac?"
+            } else if cfg!(target_os = "windows") {
+                "Keep this note only on this PC?"
+            } else {
+                "Keep this note only on this computer?"
+            },
+            cx,
+        );
+        let body = i18n::t(
+            "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while.",
+            cx,
+        );
+        let dialog = list::glass_dialog(colors)
+            .debug_selector(|| "note-home-confirm".into())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_home_confirm(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_home_confirm(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .font(crate::ui::theme::heading_font())
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(13.))
+                            .line_height(px(17.7))
+                            .text_color(colors.muted_foreground)
+                            .child(body),
+                    ),
+            )
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap_2()
+                    .child(
+                        list::dialog_button("dialog-cancel", i18n::t("Cancel", cx), false, colors)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_home_confirm(cx))),
+                    )
+                    .child(
+                        list::dialog_button(
+                            "dialog-confirm",
+                            i18n::t(
+                                if cfg!(target_os = "macos") {
+                                    "Keep on this Mac"
+                                } else if cfg!(target_os = "windows") {
+                                    "Keep on this PC"
+                                } else {
+                                    "Keep on this computer"
+                                },
+                                cx,
+                            ),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.move_home(Home::Device, cx))),
+                    ),
+            );
+        Some(list::modal(window, dialog.into_any_element()))
+    }
+}
+
+fn failure(error: impl ToString) -> desktop_runtime::ServiceError {
+    desktop_runtime::ServiceError::Failed(error.to_string().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use desktop_runtime::RuntimeHandle;
+    use gpui::TestAppContext;
+    use serde_json::json;
+
+    use super::*;
+
+    fn account(pro: bool) -> account::Account {
+        account::Account {
+            user: Some(account::User {
+                id: "user-1".into(),
+                email: Some("owner@example.com".into()),
+                created_at: None,
+            }),
+            claims: pro.then(|| account::Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn workspace_of(runtime: &RuntimeHandle, session: &str) -> (String, String) {
+        let session = session.to_owned();
+        let rows = futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT workspace_id,
+                               (SELECT json_extract(value_json, '$') FROM app_settings
+                                WHERE id = 'device_home_workspace_id') AS device
+                             FROM sessions WHERE id = ?"
+                                .into(),
+                            vec![json!(session)],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let text = |key: &str| rows[0][key].as_str().unwrap_or_default().to_owned();
+        (text("workspace_id"), text("device"))
+    }
+
+    #[gpui::test]
+    fn keeping_a_note_on_this_device_asks_first_and_moves_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("Therapy".into()).unwrap().receive())
+                .unwrap();
+        let session = open.summary.id.clone();
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            account::set(account(false), cx);
+        });
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        let settle = |cx: &mut gpui::VisualTestContext, done: &dyn Fn(&NoteView) -> bool| {
+            for _ in 0..400 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                if note.read_with(cx, |note, _| done(note)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the note never settled");
+        };
+        settle(cx, &|note| note.details.home == Home::Personal);
+        let home_item = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.home_menu_item(cx)
+                    .map(|item| (item.label, item.disabled))
+            })
+        };
+        assert_eq!(home_item(cx), None);
+
+        cx.update(|_, cx| account::set(account(true), cx));
+        assert_eq!(home_item(cx), Some(("Keep on this computer", false)));
+        note.update(cx, |note, cx| note.choose_home(cx));
+        let (before, device) = workspace_of(&runtime, &session.0);
+        assert_ne!(before, device);
+        assert!(note.read_with(cx, |note, _| note.home.confirm));
+
+        note.update(cx, |note, cx| note.move_home(Home::Device, cx));
+        settle(cx, &|note| note.details.home == Home::Device);
+        assert_eq!(workspace_of(&runtime, &session.0), (device.clone(), device));
+        assert_eq!(home_item(cx), Some(("Move to Personal", false)));
+
+        cx.update(|_, cx| account::set(account(false), cx));
+        assert_eq!(home_item(cx), Some(("Move to Personal", false)));
+        note.update(cx, |note, cx| note.choose_home(cx));
+        settle(cx, &|note| note.details.home == Home::Personal);
+        assert_eq!(workspace_of(&runtime, &session.0).0, before);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_backed_up_note_waits_for_its_cloud_copies_and_can_stay(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("Recording".into()).unwrap().receive())
+                .unwrap();
+        let session = open.summary.id.clone();
+        let personal = workspace_of(&runtime, &session.0).0;
+        for (sql, params) in [
+            (
+                "INSERT INTO session_attachments (
+                   id, workspace_id, session_id, sha256, size_bytes,
+                   cloud_sync_enabled, cloud_object_key
+                 ) VALUES ('audio', ?, ?, ?, 1, 1, 'objects/audio')",
+                vec![json!(personal), json!(session.0), json!("a".repeat(64))],
+            ),
+            (
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+                 VALUES ('audio', ?, 'audio.wav')",
+                vec![json!(session.0)],
+            ),
+        ] {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            account::set(account(true), cx);
+        });
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        let settle = |cx: &mut gpui::VisualTestContext, home: Home| {
+            for _ in 0..400 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                if note.read_with(cx, |note, _| note.details.home == home) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("the note never settled");
+        };
+        settle(cx, Home::Personal);
+
+        note.update(cx, |note, cx| note.move_home(Home::Device, cx));
+        settle(cx, Home::Moving);
+        assert_eq!(workspace_of(&runtime, &session.0).0, personal);
+        let item = note.read_with(cx, |note, cx| {
+            note.home_menu_item(cx)
+                .map(|item| (item.label, item.disabled))
+        });
+        assert_eq!(item, Some(("Keep in Personal", false)));
+
+        note.update(cx, |note, cx| note.choose_home(cx));
+        settle(cx, Home::Personal);
+        assert_eq!(workspace_of(&runtime, &session.0).0, personal);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+}
