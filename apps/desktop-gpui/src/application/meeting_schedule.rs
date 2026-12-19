@@ -1638,7 +1638,14 @@ fn spawn_post_disclosure(
 }
 
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
-    super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
+    let message = crate::i18n::t_resolved(message, cx);
+    super::toasts::show(
+        super::toasts::Toast::warning(message.text)
+            .locale(message.locale)
+            .id(id)
+            .sticky(),
+        cx,
+    );
 }
 
 async fn calls(apps: &Arc<dyn MeetingApps>, cx: &gpui::AsyncApp) -> Option<Vec<String>> {

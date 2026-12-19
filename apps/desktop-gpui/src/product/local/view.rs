@@ -236,6 +236,9 @@ impl LocalSettingsView {
                         }
                         if this.surface == Surface::Permissions {
                             for row in panel.rows.iter() {
+                                if row.id.as_ref() == "screen_recording" {
+                                    continue;
+                                }
                                 let status = permission_status_label(&row.detail);
                                 let changed = this
                                     .permission_statuses
@@ -383,16 +386,17 @@ impl LocalSettingsView {
                 .iter()
                 .find(|operation| operation.id.as_ref() == format!("{id}:{action}"))
                 .cloned();
-            let tint = if granted {
-                colors.foreground
-            } else {
+            let warning = !granted && id != "screen_recording";
+            let tint = if warning {
                 gpui::rgb(0xef4444).into()
+            } else {
+                colors.foreground
             };
             let green: gpui::Hsla = gpui::rgb(0x16a34a).into();
             let (title_text, title_locale) = i18n::tf_resolved(&found.title, &[], cx);
             let open_settings = i18n::t_resolved("Open System Settings", cx);
             let request_access = i18n::t_resolved("Request access", cx);
-            let action_label = if granted {
+            let action_label = if action == "settings" {
                 &open_settings
             } else {
                 &request_access
@@ -402,6 +406,10 @@ impl LocalSettingsView {
             } else {
                 i18n::SOURCE_LOCALE
             };
+            let status = i18n::t_resolved_for(
+                button_locale,
+                if granted { "Granted" } else { "Not granted" },
+            );
             Some(
                 div()
                     .flex()
@@ -415,7 +423,7 @@ impl LocalSettingsView {
                             .items_center()
                             .gap_2()
                             .text_color(tint)
-                            .when(!granted, |view| {
+                            .when(warning, |view| {
                                 view.child(controls::icon("product/AlertCircleIcon.svg", 16., tint))
                             })
                             .child(
@@ -430,7 +438,7 @@ impl LocalSettingsView {
                         div()
                             .id(SharedString::from(format!("permission-{id}")))
                             .a11y_button(format!("{title_text}, {}", action_label.text))
-                            .aria_description(if granted { "Granted" } else { "Not granted" })
+                            .aria_description(status.text)
                             .a11y_disabled_language(busy || operation.is_none(), button_locale)
                             .size(px(32.))
                             .flex_shrink_0()
@@ -460,15 +468,17 @@ impl LocalSettingsView {
                                 };
                                 view.cursor_pointer().on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        crate::telemetry::track(
-                                            "permission_requested",
-                                            &[
-                                                ("permission", serde_json::json!(id)),
-                                                ("previous_status", serde_json::json!(prev)),
-                                                ("entry_point", serde_json::json!("settings")),
-                                                ("action", serde_json::json!(action_name)),
-                                            ],
-                                        );
+                                        if id != "screen_recording" {
+                                            crate::telemetry::track(
+                                                "permission_requested",
+                                                &[
+                                                    ("permission", serde_json::json!(id)),
+                                                    ("previous_status", serde_json::json!(prev)),
+                                                    ("entry_point", serde_json::json!("settings")),
+                                                    ("action", serde_json::json!(action_name)),
+                                                ],
+                                            );
+                                        }
                                         this.choose(operation.clone(), cx)
                                     },
                                 ))
@@ -502,8 +512,13 @@ impl LocalSettingsView {
             .gap_8()
             .child(audio)
             .when(cfg!(target_os = "macos"), |view| {
-                view.children(row("accessibility", cx))
-                    .child(group("OTHERS", row("calendar", cx).into_iter().collect()))
+                view.children(row("accessibility", cx)).child(group(
+                    "OTHERS",
+                    [row("calendar", cx), row("screen_recording", cx)]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                ))
             })
     }
 }
@@ -925,20 +940,24 @@ mod tests {
 
     #[test]
     fn a_denied_permission_opens_system_settings_instead_of_a_prompt_that_cannot_show() {
-        let denied = "Microphone access denied in System Settings";
         let expected = if cfg!(target_os = "macos") {
             "settings"
         } else {
             "request"
         };
-        assert_eq!(
-            super::permission_action("microphone", denied, false),
-            expected
-        );
-        assert_eq!(
-            super::permission_action("microphone", NOT_REQUESTED, false),
-            "request"
-        );
+        for (id, denied) in [
+            ("microphone", "Microphone access denied in System Settings"),
+            (
+                "screen_recording",
+                "Enable Screen Recording for Anarlog in System Settings",
+            ),
+        ] {
+            assert_eq!(super::permission_action(id, denied, false), expected);
+            assert_eq!(
+                super::permission_action(id, NOT_REQUESTED, false),
+                "request"
+            );
+        }
     }
 
     #[test]
@@ -1032,12 +1051,17 @@ mod tests {
 
     #[test]
     fn permissions_idle_polling_skips_redraws_until_a_grant_changes() {
+        let (id, title) = if cfg!(target_os = "macos") {
+            ("screen_recording", "Screen recording (optional)")
+        } else {
+            ("microphone", "Microphone")
+        };
         let make_panel = |detail: &str| Panel {
             scope: Scope::default(),
             status: "".into(),
             rows: Arc::from([Row {
-                id: "microphone".into(),
-                title: "Microphone".into(),
+                id: id.into(),
+                title: title.into(),
                 detail: detail.into(),
             }]),
             fields: Arc::from([]),
