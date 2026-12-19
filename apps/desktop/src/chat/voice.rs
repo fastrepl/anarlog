@@ -5,7 +5,7 @@ use std::{
 
 use desktop_runtime::Result;
 use futures::future::BoxFuture;
-use gpui::Global;
+use gpui::{Global, Task};
 
 pub const MAX_RECORDING: Duration = Duration::from_secs(5 * 60);
 
@@ -24,13 +24,22 @@ pub struct Voice(pub Arc<dyn VoiceInput>);
 
 impl Global for Voice {}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Default)]
 pub enum VoicePhase {
     #[default]
     Idle,
-    Starting,
-    Recording(Instant),
-    Transcribing,
+    Starting(Box<dyn VoiceRecording>, Task<()>),
+    Recording(Box<dyn VoiceRecording>, Instant, Task<()>),
+    Transcribing(Task<()>),
+    Discarding(Task<()>),
+}
+
+pub enum VoiceEvent {
+    Start,
+    Started(Result<()>),
+    Stop,
+    Transcribed(Result<String>, u64),
+    Cancel,
 }
 
 impl VoicePhase {
