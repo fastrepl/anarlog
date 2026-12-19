@@ -369,7 +369,7 @@ impl PreferencesView {
                         i18n::t_resolved(label, cx),
                         None,
                         false,
-                        controls::outline_button(
+                        controls::text_button(
                             SharedString::from(format!("settings-help:{label}")),
                             open.text,
                             true,
@@ -642,6 +642,7 @@ impl PreferencesView {
         button_id: &'static str,
         title: i18n::LocalizedText,
         location: &std::path::Path,
+        repeated: bool,
         colors: &Theme,
         cx: &Context<Self>,
     ) -> Div {
@@ -696,7 +697,11 @@ impl PreferencesView {
                 div().w(px(144.)).flex().child(i18n::locale_scope(
                     SharedString::from(format!("locale:{button_id}")),
                     open_folder.locale,
-                    controls::outline_button(
+                    (if repeated {
+                        controls::text_button
+                    } else {
+                        controls::outline_button
+                    })(
                         button_id,
                         open_folder.text,
                         true,
@@ -712,20 +717,23 @@ impl PreferencesView {
         let Some(locations) = self.storage_locations.as_ref() else {
             return Vec::new();
         };
+        let database_dir = locations.separate_database_dir();
         let mut rows = vec![self.folder_location_row(
             "open-data-location",
             "open-data-folder",
             i18n::t_resolved("Data location", cx),
             &locations.data_dir,
+            database_dir.is_some(),
             colors,
             cx,
         )];
-        if let Some(database_dir) = locations.separate_database_dir() {
+        if let Some(database_dir) = database_dir {
             rows.push(self.folder_location_row(
                 "open-database-location",
                 "open-database-folder",
                 i18n::t_resolved("Notes database", cx),
                 database_dir,
+                true,
                 colors,
                 cx,
             ));

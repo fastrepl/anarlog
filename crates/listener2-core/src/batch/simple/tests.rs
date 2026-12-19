@@ -1159,8 +1159,6 @@ fn take_channel_uploads(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Answers with the level of the uploaded mono file, so a test can tell which
-/// recorded channel each upload carried.
 #[derive(Clone, Default)]
 struct ChannelLevelAdapter;
 
@@ -1259,9 +1257,7 @@ fn only_downmixing_providers_upload_channels_separately() {
         );
     }
     for kind in [
-        // May diarize itself, so its labels must keep the hosted post-pass.
         AdapterKind::OpenRouter,
-        // May answer with text but no word timings to diarize.
         AdapterKind::SiliconFlow,
         AdapterKind::Zai,
     ] {
@@ -1272,8 +1268,6 @@ fn only_downmixing_providers_upload_channels_separately() {
     }
 }
 
-/// 10 s stereo: a silent mic, and remote speech only in a short burst. The
-/// mean channel difference stays under the local collapse threshold.
 fn write_sparse_remote_speech_wav(path: &Path) {
     let spec = hound::WavSpec {
         channels: 2,
@@ -1323,8 +1317,6 @@ fn hosted_split_keeps_sparse_remote_channel() {
 
 #[test]
 fn hosted_split_keeps_distinct_speech_under_shared_audio() {
-    // Both channels carry the same loud audio (speaker bleed into the mic);
-    // only channel 1 adds a short quiet burst of its own.
     let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
     let spec = hound::WavSpec {
         channels: 2,
@@ -1609,7 +1601,6 @@ async fn channel_split_drop_aborts_in_flight_split_and_cleans_up_temp_files() {
         fn emit(&self, _event: crate::BatchEvent) {}
         fn is_cancelled(&self) -> bool {
             let call_num = self.calls.fetch_add(1, Ordering::AcqRel) + 1;
-            // Call 1: pre-open check, Call 2: pre-resample check, Call 3: first resampled block.
             if call_num == 3 {
                 if let Some(tx) = self.entered_split.lock().unwrap().take() {
                     let _ = tx.send(());
@@ -1680,7 +1671,6 @@ async fn channel_split_drop_aborts_in_flight_split_and_cleans_up_temp_files() {
         _ = entered_rx => {}
     }
 
-    // Dropping the future must flip CancelOnDrop so the blocking split stops on this block.
     drop(fut);
     release_tx.send(()).unwrap();
 

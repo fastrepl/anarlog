@@ -7,6 +7,7 @@ use std::{
 };
 
 use anlg_agent_access::MeetingExport;
+use anlg_db_execute::DbExecutor;
 use desktop_runtime::{
     CancellationToken, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
 };
@@ -435,30 +436,22 @@ pub fn run(
         if steps.len() > 32 {
             return Err(failure("Automation exceeds 32 steps"));
         }
-        let record = |status: &'static str, detail: String, reserve: bool| {
-            record_run(
-                &database,
-                workflow_id.clone(),
-                session.clone(),
-                status,
-                detail,
-                reserve,
-            )
+        let record = |event: RunEvent| {
+            Ledger::Workflow(workflow_id.clone()).submit(&database, session.clone(), event)
         };
         let mut results = Vec::new();
         if client.is_none() && steps.iter().any(|step| step["type"] != "markdown_export") {
-            record("error", "Sign in to run this automation".into(), false).await?;
+            record(RunEvent::Record("error", "Sign in to run this automation".into())).await?;
             return Err(failure("Sign in to run this automation"));
         }
         let quitting = || database.shutdown_requested.is_cancelled();
         if quitting() {
             return Err(failure("Anarlog is quitting; run the automation again later"));
         }
-        record(
+        record(RunEvent::Reserve(Some((
             "running",
             "Dispatch started; verify destinations before retrying an interrupted run".into(),
-            true,
-        )
+        ))))
         .await?;
         for (index, step) in steps.iter().enumerate() {
             let result = if quitting() {
@@ -480,12 +473,7 @@ pub fn run(
                 Ok(detail) => results.push(detail),
                 Err(step_failure) => {
                     if index == 0 && step_failure.retryable_before_write {
-                        let _ = release_workflow_session(
-                            &database,
-                            workflow_id.clone(),
-                            session.clone(),
-                        )
-                        .await;
+                        let _ = record(RunEvent::Release).await;
                     }
                     let detail = format!(
                         "Step {}: {}. Completed: {}. Verify destinations before allowing a retry.",
@@ -493,62 +481,120 @@ pub fn run(
                         step_failure.error,
                         results.join(" · ")
                     );
-                    record("error", detail.clone(), false).await?;
+                    record(RunEvent::Record("error", detail.clone())).await?;
                     return Err(failure(detail));
                 }
             }
         }
-        record("success", results.join(" · "), false).await?;
+        record(RunEvent::Record("success", results.join(" · "))).await?;
         Ok(results.join(" · "))
     })
 }
 
-fn record_run(
-    runtime: &Services,
-    id: Arc<str>,
-    session: SessionId,
-    status: &'static str,
-    detail: String,
-    reserve: bool,
-) -> impl Future<Output = Result<()>> + 'static {
-    let reply = runtime.submit(move |services| async move {
-        let rows = services
-            .executor
+enum Delivery {
+    Open,
+    Reserved,
+}
+
+enum RunEvent {
+    Reserve(Option<(&'static str, String)>),
+    Record(&'static str, String),
+    Release,
+}
+
+fn transition(ids: &mut Vec<Value>, session: &SessionId, event: &RunEvent) -> Option<bool> {
+    let delivery = if ids.iter().any(|id| id.as_str() == Some(&session.0)) {
+        Delivery::Reserved
+    } else {
+        Delivery::Open
+    };
+    match (delivery, event) {
+        (Delivery::Reserved, RunEvent::Reserve(_)) => return None,
+        (Delivery::Open, RunEvent::Reserve(_)) => {
+            ids.push(json!(session.0));
+            ids.drain(..ids.len().saturating_sub(50));
+        }
+        (Delivery::Reserved, RunEvent::Release) => ids.retain(|id| id.as_str() != Some(&session.0)),
+        (Delivery::Open, RunEvent::Release) | (_, RunEvent::Record(..)) => return Some(false),
+    }
+    Some(true)
+}
+
+enum Ledger {
+    Workflow(Arc<str>),
+    Starter(&'static str),
+}
+
+impl Ledger {
+    fn submit(
+        self,
+        runtime: &Services,
+        session: SessionId,
+        event: RunEvent,
+    ) -> impl Future<Output = Result<()>> + 'static {
+        let reply = runtime.submit(move |services| async move {
+            self.apply(&services.executor, session, event).await
+        });
+        async move { reply?.receive().await }
+    }
+
+    async fn apply(self, executor: &DbExecutor, session: SessionId, event: RunEvent) -> Result<()> {
+        let key = match &self {
+            Self::Workflow(_) => "automation_workflows",
+            Self::Starter(key) => key,
+        };
+        let rows = executor
             .execute(
-                "SELECT value_json FROM app_settings WHERE id='automation_workflows'".into(),
-                vec![],
+                "SELECT value_json FROM app_settings WHERE id=?".into(),
+                vec![json!(key)],
             )
             .await
             .map_err(failure)?;
-        let raw = rows
-            .first()
-            .and_then(|row| row["value_json"].as_str())
-            .ok_or(ServiceError::Conflict)?;
+        let raw = rows.first().and_then(|row| row["value_json"].as_str());
+        let id = match self {
+            Self::Workflow(id) => id,
+            Self::Starter(key) => {
+                let stored = raw.and_then(|raw| serde_json::from_str(raw).ok());
+                let mut ids = nested(stored.unwrap_or_default())
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                return match transition(&mut ids, &session, &event) {
+                    None => Err(failure("This automation already ran for the note")),
+                    Some(false) => Ok(()),
+                    Some(true) => {
+                        super::automations::set_settings(
+                            executor,
+                            vec![(key, json!(Value::Array(ids).to_string()))],
+                        )
+                        .await
+                    }
+                };
+            }
+        };
+        let raw = raw.ok_or(ServiceError::Conflict)?;
         let mut workflows = decode_json_text(raw)?;
         let workflow = workflows
             .as_array_mut()
             .and_then(|rows| rows.iter_mut().find(|row| row["id"] == id.as_ref()))
             .ok_or(ServiceError::Conflict)?;
-        let date = services
-            .executor
-            .execute(format!("SELECT {NOW} AS value"), vec![])
-            .await
-            .map_err(failure)?;
-        if reserve && already_processed(workflow, &session.0) {
-            return Err(ServiceError::Conflict);
-        }
-        workflow["lastRun"] =
-            json!({"at":date[0]["value"],"status":status,"detail":detail,"sessionId":session.0});
-        if reserve {
-            let mut ids = workflow["processedSessionIds"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            ids.retain(|id| id.as_str() != Some(&session.0));
-            ids.push(json!(session.0));
-            if ids.len() > 50 {
-                ids.drain(..ids.len() - 50);
+        let mut ids = workflow["processedSessionIds"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let changed = transition(&mut ids, &session, &event).ok_or(ServiceError::Conflict)?;
+        match event {
+            RunEvent::Reserve(Some((status, detail))) | RunEvent::Record(status, detail) => {
+                let date = executor
+                    .execute(format!("SELECT {NOW} AS value"), vec![])
+                    .await
+                    .map_err(failure)?;
+                workflow["lastRun"] = json!({"at":date[0]["value"],"status":status,"detail":detail,"sessionId":session.0});
             }
+            RunEvent::Reserve(None) | RunEvent::Release if !changed => return Ok(()),
+            RunEvent::Reserve(None) | RunEvent::Release => {}
+        }
+        if changed {
             workflow["processedSessionIds"] = json!(ids);
         }
         let encoded = serde_json::to_string(&workflows).map_err(failure)?;
@@ -557,9 +603,8 @@ fn record_run(
         } else {
             encoded
         };
-        transaction(&services.executor,vec![statement(format!("UPDATE app_settings SET value_json=?,updated_at={NOW} WHERE id='automation_workflows' AND value_json=?"),vec![json!(encoded),json!(raw)],Some(1))]).await
-    });
-    async move { reply?.receive().await }
+        transaction(executor,vec![statement(format!("UPDATE app_settings SET value_json=?,updated_at={NOW} WHERE id='automation_workflows' AND value_json=?"),vec![json!(encoded),json!(raw)],Some(1))]).await
+    }
 }
 
 pub fn allow_retry(
@@ -568,70 +613,11 @@ pub fn allow_retry(
     session: SessionId,
 ) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        let _guard=RunGuard::acquire(&workflow_id,&session)?;
-        let rows=services.executor.execute("SELECT value_json FROM app_settings WHERE id='automation_workflows'".into(),vec![]).await.map_err(failure)?;
-        let raw=rows.first().and_then(|row| row["value_json"].as_str()).ok_or(ServiceError::Conflict)?;
-        let mut workflows=decode_json_text(raw)?;
-        let workflow=workflows.as_array_mut().and_then(|rows| rows.iter_mut().find(|row| row["id"]==workflow_id.as_ref())).ok_or(ServiceError::Conflict)?;
-        if let Some(ids)=workflow["processedSessionIds"].as_array_mut() {ids.retain(|id| id.as_str()!=Some(&session.0));}
-        let encoded=serde_json::to_string(&workflows).map_err(failure)?;
-        let encoded=if serde_json::from_str::<Value>(raw).is_ok_and(|value| value.is_string()) {json!(encoded).to_string()} else {encoded};
-        transaction(&services.executor,vec![statement(format!("UPDATE app_settings SET value_json=?,updated_at={NOW} WHERE id='automation_workflows' AND value_json=?"),vec![json!(encoded),json!(raw)],Some(1))]).await
-    })
-}
-
-async fn release_workflow_session(
-    runtime: &Services,
-    workflow_id: Arc<str>,
-    session: SessionId,
-) -> Result<()> {
-    runtime
-        .submit(move |services| async move {
-            let rows = services
-                .executor
-                .execute(
-                    "SELECT value_json FROM app_settings WHERE id='automation_workflows'".into(),
-                    vec![],
-                )
-                .await
-                .map_err(failure)?;
-            let raw = rows
-                .first()
-                .and_then(|row| row["value_json"].as_str())
-                .ok_or(ServiceError::Conflict)?;
-            let mut workflows = decode_json_text(raw)?;
-            let workflow = workflows
-                .as_array_mut()
-                .and_then(|rows| rows.iter_mut().find(|row| row["id"] == workflow_id.as_ref()))
-                .ok_or(ServiceError::Conflict)?;
-            if let Some(ids) = workflow["processedSessionIds"].as_array_mut() {
-                let before = ids.len();
-                ids.retain(|id| id.as_str() != Some(&session.0));
-                if ids.len() == before {
-                    return Ok(());
-                }
-            } else {
-                return Ok(());
-            }
-            let encoded = serde_json::to_string(&workflows).map_err(failure)?;
-            let encoded = if serde_json::from_str::<Value>(raw).is_ok_and(|value| value.is_string())
-            {
-                json!(encoded).to_string()
-            } else {
-                encoded
-            };
-            transaction(
-                &services.executor,
-                vec![statement(
-                    format!("UPDATE app_settings SET value_json=?,updated_at={NOW} WHERE id='automation_workflows' AND value_json=?"),
-                    vec![json!(encoded), json!(raw)],
-                    Some(1),
-                )],
-            )
+        let _guard = RunGuard::acquire(&workflow_id, &session)?;
+        Ledger::Workflow(workflow_id)
+            .apply(&services.executor, session, RunEvent::Release)
             .await
-        })?
-        .receive()
-        .await
+    })
 }
 
 struct StepFailure {
@@ -681,11 +667,15 @@ struct StarterReservation {
 
 impl StarterReservation {
     async fn reserve(&self) -> Result<()> {
-        reserve_starter(&self.runtime, self.key, self.session.clone()).await
+        Ledger::Starter(self.key)
+            .submit(&self.runtime, self.session.clone(), RunEvent::Reserve(None))
+            .await
     }
 
     async fn release(&self) -> Result<()> {
-        release_starter(&self.runtime, self.key, self.session.clone()).await
+        Ledger::Starter(self.key)
+            .submit(&self.runtime, self.session.clone(), RunEvent::Release)
+            .await
     }
 }
 
@@ -1506,12 +1496,9 @@ async fn record_brief_outcome(
             BriefSource::Starter => {
                 if reserve
                     && let Some(session) = session
-                    && let Err(error) = reserve_starter(
-                        database,
-                        "automation_pre_meeting_brief_processed",
-                        session.clone(),
-                    )
-                    .await
+                    && let Err(error) = Ledger::Starter("automation_pre_meeting_brief_processed")
+                        .submit(database, session.clone(), RunEvent::Reserve(None))
+                        .await
                 {
                     tracing::warn!(%error, "failed to reserve pre-meeting brief starter");
                 }
@@ -1528,15 +1515,17 @@ async fn record_brief_outcome(
             }
             BriefSource::Workflow(workflow_id) => {
                 if let Some(session) = session
-                    && let Err(error) = record_run(
-                        database,
-                        workflow_id.clone(),
-                        session.clone(),
-                        status,
-                        detail.to_owned(),
-                        reserve,
-                    )
-                    .await
+                    && let Err(error) = Ledger::Workflow(workflow_id.clone())
+                        .submit(
+                            database,
+                            session.clone(),
+                            if reserve {
+                                RunEvent::Reserve(Some((status, detail.to_owned())))
+                            } else {
+                                RunEvent::Record(status, detail.to_owned())
+                            },
+                        )
+                        .await
                 {
                     tracing::warn!(
                         %error,
@@ -1930,64 +1919,6 @@ fn delivered(processed: &Value, session: &SessionId) -> bool {
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(&session.0)))
 }
 
-async fn reserve_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
-    runtime
-        .submit(move |services| async move {
-            let rows = services
-                .executor
-                .execute(
-                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
-                    vec![json!(key)],
-                )
-                .await
-                .map_err(failure)?;
-            let processed = starter_setting(&rows, key);
-            if delivered(&processed, &session) {
-                return Err(failure("This automation already ran for the note"));
-            }
-            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
-            seen.push(json!(session.0));
-            if seen.len() > 50 {
-                seen.drain(..seen.len() - 50);
-            }
-            super::automations::set_settings(
-                &services.executor,
-                vec![(key, json!(Value::Array(seen).to_string()))],
-            )
-            .await
-        })?
-        .receive()
-        .await
-}
-
-async fn release_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
-    runtime
-        .submit(move |services| async move {
-            let rows = services
-                .executor
-                .execute(
-                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
-                    vec![json!(key)],
-                )
-                .await
-                .map_err(failure)?;
-            let processed = starter_setting(&rows, key);
-            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
-            let before = seen.len();
-            seen.retain(|id| id.as_str() != Some(&session.0));
-            if seen.len() == before {
-                return Ok(());
-            }
-            super::automations::set_settings(
-                &services.executor,
-                vec![(key, json!(Value::Array(seen).to_string()))],
-            )
-            .await
-        })?
-        .receive()
-        .await
-}
-
 fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     let directory = step["directory"]
         .as_str()
@@ -2287,6 +2218,80 @@ mod tests {
                 AutomationClient::new(rejected, "tok".into(), "Sender".into()).is_err(),
                 "expected rejected automation base URL: {rejected}"
             );
+        }
+    }
+
+    #[test]
+    fn ledger_transitions_reserve_once_release_on_request_and_keep_order_on_record() {
+        let note = SessionId("note".into());
+        let ids = |ids: &[&str]| ids.iter().map(|id| json!(id)).collect::<Vec<_>>();
+        let older: Vec<String> = (0..50).map(|n| format!("older-{n}")).collect();
+        let older: Vec<&str> = older.iter().map(String::as_str).collect();
+        let capped: Vec<&str> = older[1..].iter().copied().chain(["note"]).collect();
+        let record = || RunEvent::Record("success", "done".into());
+        for (row, (from, event, outcome, to)) in [
+            (
+                ids(&[]),
+                RunEvent::Reserve(None),
+                Some(true),
+                ids(&["note"]),
+            ),
+            (
+                ids(&["other"]),
+                RunEvent::Reserve(Some(("running", "started".into()))),
+                Some(true),
+                ids(&["other", "note"]),
+            ),
+            (
+                ids(&["note"]),
+                RunEvent::Reserve(None),
+                None,
+                ids(&["note"]),
+            ),
+            (
+                ids(&["note"]),
+                RunEvent::Reserve(Some(("running", "started".into()))),
+                None,
+                ids(&["note"]),
+            ),
+            (
+                ids(&older),
+                RunEvent::Reserve(None),
+                Some(true),
+                ids(&capped),
+            ),
+            (
+                ids(&["note", "other"]),
+                record(),
+                Some(false),
+                ids(&["note", "other"]),
+            ),
+            (ids(&["other"]), record(), Some(false), ids(&["other"])),
+            (
+                ids(&["other", "note"]),
+                RunEvent::Release,
+                Some(true),
+                ids(&["other"]),
+            ),
+            (
+                ids(&["note", "other", "note"]),
+                RunEvent::Release,
+                Some(true),
+                ids(&["other"]),
+            ),
+            (
+                ids(&["other"]),
+                RunEvent::Release,
+                Some(false),
+                ids(&["other"]),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut ids = from;
+            assert_eq!(transition(&mut ids, &note, &event), outcome, "row {row}");
+            assert_eq!(ids, to, "row {row}");
         }
     }
 

@@ -80,6 +80,27 @@ pub struct Credential {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Fresh,
+    NeedsRefresh,
+    Reauth(String),
+}
+
+impl Credential {
+    pub fn status(&self, now: u64) -> Status {
+        match &self.reauth_required {
+            Some(reason) => Status::Reauth(reason.clone()),
+            None if self.access.is_empty()
+                || self.expires <= now.saturating_add(REFRESH_SKEW_MS) =>
+            {
+                Status::NeedsRefresh
+            }
+            None => Status::Fresh,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pkce {
     pub verifier: String,
     pub challenge: String,
@@ -777,12 +798,6 @@ enum RefreshCommit {
     Superseded(Result<String>),
 }
 
-fn is_fresh_credential(credential: &Credential, now: u64) -> bool {
-    credential.reauth_required.is_none()
-        && !credential.access.is_empty()
-        && credential.expires > now.saturating_add(REFRESH_SKEW_MS)
-}
-
 async fn read_stored_credential(
     services: &ProviderServices,
     runtime_services: &desktop_runtime::Services,
@@ -859,37 +874,23 @@ async fn verify_refresh_commit(
     {
         return Ok(RefreshCommit::Proceed);
     }
-    let now = now_ms();
-    match current_stored {
-        Some(StoredCredential::Keyring(latest)) if is_fresh_credential(&latest, now) => {
-            Ok(RefreshCommit::Superseded(serialize(&latest)))
+    let name = provider_display_name(provider);
+    let status = match &current_stored {
+        Some(StoredCredential::LegacyRow(_)) if current_epoch != start_epoch => None,
+        stored => stored
+            .as_ref()
+            .map(|stored| stored.credential().status(now_ms())),
+    };
+    Ok(RefreshCommit::Superseded(match (status, current_stored) {
+        (Some(Status::Fresh), Some(latest)) => serialize(latest.credential()),
+        (Some(Status::Reauth(reason)), Some(StoredCredential::Keyring(_))) => {
+            Err(failure(reauth_error_message(provider, Some(&reason))))
         }
-        Some(StoredCredential::Keyring(latest)) if latest.reauth_required.is_some() => {
-            Ok(RefreshCommit::Superseded(Err(failure(
-                reauth_error_message(provider, latest.reauth_required.as_deref()),
-            ))))
-        }
-        Some(StoredCredential::Keyring(_)) => Ok(RefreshCommit::Superseded(Err(failure(format!(
-            "{} subscription changed while refreshing. Try again.",
-            provider_display_name(provider)
-        ))))),
-        Some(StoredCredential::LegacyRow(latest)) if current_epoch == start_epoch => {
-            if is_fresh_credential(&latest, now) {
-                Ok(RefreshCommit::Superseded(serialize(&latest)))
-            } else {
-                Ok(RefreshCommit::Superseded(Err(failure(format!(
-                    "{} subscription changed while refreshing. Try again.",
-                    provider_display_name(provider)
-                )))))
-            }
-        }
-        Some(StoredCredential::LegacyRow(_)) | None => {
-            Ok(RefreshCommit::Superseded(Err(failure(format!(
-                "{} subscription was disconnected.",
-                provider_display_name(provider)
-            )))))
-        }
-    }
+        (Some(_), _) => Err(failure(format!(
+            "{name} subscription changed while refreshing. Try again."
+        ))),
+        (None, _) => Err(failure(format!("{name} subscription was disconnected."))),
+    }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1468,7 +1469,7 @@ pub async fn resolve_in_service(
 
 fn needs_refresh(provider: &str, secret: &str) -> bool {
     is_oauth_provider(provider)
-        && parse(secret).is_some_and(|credential| !is_fresh_credential(&credential, now_ms()))
+        && parse(secret).is_some_and(|credential| credential.status(now_ms()) != Status::Fresh)
 }
 
 async fn refresh_stored_credential(
@@ -1491,17 +1492,13 @@ async fn refresh_stored_credential(
                 provider_display_name(provider)
             )));
         };
-        let mut current = stored.into_credential();
-        if is_fresh_credential(&current, now) {
-            return serialize(&current);
-        }
-        if let Some(reason) = current.reauth_required.as_deref() {
-            return Err(failure(reauth_error_message(provider, Some(reason))));
-        }
-        if current.refresh.is_empty() {
-            let reason = "Missing refresh token".to_owned();
-            mark_reauth_required(services, provider, &mut current, reason.clone()).await;
-            return Err(failure(reauth_error_message(provider, Some(&reason))));
+        let current = stored.into_credential();
+        match current.status(now) {
+            Status::Fresh => return serialize(&current),
+            Status::Reauth(reason) => {
+                return Err(failure(reauth_error_message(provider, Some(&reason))));
+            }
+            Status::NeedsRefresh => {}
         }
         let started_from = current.clone();
         (epoch, current, started_from)
@@ -1702,6 +1699,10 @@ fn report_refresh_refusal(
         Some(oauth_error_code(body)),
     );
     Some(oauth_error_detail(body).unwrap_or_else(|| status.to_string()))
+}
+
+pub fn asks_to_reconnect(error: &str) -> bool {
+    error.contains("Reconnect ") && error.contains(" in Settings → Intelligence.")
 }
 
 pub fn reauth_error_message(provider: &str, detail: Option<&str>) -> String {
@@ -1934,6 +1935,31 @@ mod tests {
             grok_device_code_url: format!("{base}/oauth2/device/code"),
             grok_token_url: format!("{base}/oauth2/token"),
             strict_verification_hosts: false,
+        }
+    }
+
+    #[test]
+    fn credential_status_follows_marker_then_expiry() {
+        let now = 1_000_000;
+        let credential = |access: &str, expires: u64, reauth: Option<&str>| Credential {
+            kind: "oauth".into(),
+            refresh: "refresh".into(),
+            access: access.into(),
+            expires,
+            account_id: None,
+            reauth_required: reauth.map(str::to_owned),
+        };
+        let skew_edge = now + REFRESH_SKEW_MS;
+        for (case, expected) in [
+            (credential("a", skew_edge + 1, None), Status::Fresh),
+            (credential("a", skew_edge, None), Status::NeedsRefresh),
+            (credential("", skew_edge + 1, None), Status::NeedsRefresh),
+            (
+                credential("a", skew_edge + 1, Some("revoked")),
+                Status::Reauth("revoked".into()),
+            ),
+        ] {
+            assert_eq!(case.status(now), expected, "{case:?}");
         }
     }
 
@@ -4561,5 +4587,21 @@ mod tests {
             assert!(!sent.contains("private_code_123"), "{sent}");
             assert!(!sent.contains("private message"), "{sent}");
         }
+    }
+
+    #[test]
+    fn reconnect_prompt_is_recognized_only_for_subscription_sign_in_failures() {
+        assert!(asks_to_reconnect(&reauth_error_message("claude", None)));
+        assert!(asks_to_reconnect(&reauth_error_message(
+            "chatgpt",
+            Some("Refresh token expired")
+        )));
+        assert!(asks_to_reconnect(
+            "Provider returned HTTP 401. Reconnect ChatGPT in Settings → Intelligence."
+        ));
+        assert!(!asks_to_reconnect(
+            "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+        ));
+        assert!(!asks_to_reconnect("Provider returned HTTP 500."));
     }
 }

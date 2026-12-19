@@ -2,9 +2,11 @@ use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
-    Context, Div, Entity, FontWeight, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use serde_json::{Value, json};
+use sqlx::Row;
 
 use super::controls;
 use crate::ui::{
@@ -21,14 +23,6 @@ const OWNER_SQL: &str = "SELECT user_id FROM (
       WHERE owner_user_id <> '' AND deleted_at IS NULL
   ) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1";
 
-const FIELDS: [(&str, &str, &str); 5] = [
-    ("name", "Name", ""),
-    ("job_title", "Job Title", ""),
-    ("email", "Contact email", ""),
-    ("phone", "Phone", "+1 202 555 0123"),
-    ("linkedin_username", "LinkedIn", ""),
-];
-
 enum Load {
     Loading,
     Failed,
@@ -43,20 +37,26 @@ enum Save {
     Failed,
 }
 
+pub struct OpenOwnContact(pub Arc<str>);
+
 pub struct ProfileCard {
     runtime: RuntimeHandle,
     human_id: Option<Arc<str>>,
-    inputs: Vec<(&'static str, &'static str, Entity<TextInput>)>,
-    organizations: Vec<(String, String)>,
-    organization: String,
-    menu: bool,
+    name: Entity<TextInput>,
+    email: String,
+    photo: Option<SharedString>,
+    exists: bool,
+    open_after_save: bool,
+    name_edited: bool,
     load: Load,
     save: Save,
     loading: bool,
     dirty: bool,
     pending: Option<Task<()>>,
-    _subscriptions: Vec<Subscription>,
+    _subscription: Subscription,
 }
+
+impl EventEmitter<OpenOwnContact> for ProfileCard {}
 
 impl ProfileCard {
     #[cfg(test)]
@@ -69,40 +69,28 @@ impl ProfileCard {
         account: Option<(Arc<str>, Option<Arc<str>>)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = Vec::new();
-        let mut watch = |input: &Entity<TextInput>, cx: &mut Context<Self>| {
-            subscriptions.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Changed) && !this.loading {
-                    this.schedule_save(cx);
-                }
-            }));
-        };
-        let inputs = FIELDS
-            .iter()
-            .map(|(key, label, placeholder)| {
-                let localized_label = crate::i18n::t(label, cx);
-                let input = cx.new(|cx| {
-                    TextInput::new(*placeholder, cx)
-                        .inline()
-                        .label(localized_label)
-                });
-                watch(&input, cx);
-                (*key, *label, input)
-            })
-            .collect();
+        let label = crate::i18n::t("Name", cx);
+        let name = cx.new(|cx| TextInput::new(label, cx).inline().label(label));
+        let subscription = cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Changed) && !this.loading {
+                this.schedule_save(cx);
+            }
+        });
         let mut this = Self {
             runtime,
             human_id: None,
-            inputs,
-            organizations: Vec::new(),
-            organization: String::new(),
-            menu: false,
+            name,
+            email: String::new(),
+            photo: None,
+            exists: false,
+            open_after_save: false,
+            name_edited: false,
             load: Load::Loading,
             save: Save::Idle,
             loading: true,
             dirty: false,
             pending: None,
-            _subscriptions: subscriptions,
+            _subscription: subscription,
         };
         this.reload(account, cx);
         this
@@ -130,18 +118,12 @@ impl ProfileCard {
                     }
                 };
                 let human = execute(
-                    "SELECT name, email, phone, job_title, linkedin_username, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    "SELECT name, email, CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.avatarDataUrl') END AS avatar, deleted_at IS NULL AS live FROM humans WHERE id = ?",
                     vec![json!(id)],
                 )
                 .await
                 .map_err(failure)?;
-                let organizations = execute(
-                    "SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name, id",
-                    vec![],
-                )
-                .await
-                .map_err(failure)?;
-                Ok((id, email, human.into_iter().next(), organizations))
+                Ok((id, email, human.into_iter().next()))
             });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -149,7 +131,7 @@ impl ProfileCard {
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| match result {
-                Ok((id, email, human, organizations)) => {
+                Ok((id, email, human)) => {
                     this.loading = true;
                     let text = |key: &str| {
                         human
@@ -158,22 +140,16 @@ impl ProfileCard {
                             .unwrap_or_default()
                             .to_owned()
                     };
-                    for (key, _, input) in &this.inputs {
-                        let mut value = text(key);
-                        if *key == "email" && human.is_none() {
-                            value = email.as_deref().unwrap_or_default().to_owned();
-                        }
-                        input.update(cx, |input, cx| input.set_text(value, cx));
-                    }
-                    this.organization = text("organization_id");
-                    this.organizations = organizations
-                        .iter()
-                        .map(|row| {
-                            let field =
-                                |key: &str| row[key].as_str().unwrap_or_default().to_owned();
-                            (field("id"), field("name"))
-                        })
-                        .collect();
+                    this.name
+                        .update(cx, |input, cx| input.set_text(text("name"), cx));
+                    this.email = match &human {
+                        Some(_) => text("email"),
+                        None => email.as_deref().unwrap_or_default().to_owned(),
+                    };
+                    this.photo = Some(text("avatar"))
+                        .filter(|avatar| !avatar.is_empty())
+                        .map(SharedString::from);
+                    this.exists = human.as_ref().is_some_and(|row| row["live"] == 1);
                     this.human_id = Some(id.into());
                     this.load = Load::Ready;
                     this.loading = false;
@@ -189,23 +165,27 @@ impl ProfileCard {
     }
 
     pub fn label(&self, cx: &gpui::App) -> String {
-        ["name", "email"]
+        [self.name.read(cx).buffer.text.as_str(), self.email.as_str()]
             .into_iter()
-            .map(|key| self.value(key, cx).trim().to_owned())
+            .map(str::trim)
             .find(|value| !value.is_empty())
             .unwrap_or_default()
+            .to_owned()
     }
 
-    fn value(&self, key: &str, cx: &gpui::App) -> String {
-        self.inputs
-            .iter()
-            .find(|(name, _, _)| *name == key)
-            .map(|(_, _, input)| input.read(cx).buffer.text.clone())
-            .unwrap_or_default()
+    pub fn set_account_email(&mut self, email: &str) {
+        if !self.exists && self.email.is_empty() {
+            self.email = email.to_owned();
+        }
+    }
+
+    pub fn photo(&self) -> Option<&SharedString> {
+        self.photo.as_ref()
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
+        self.name_edited = true;
         self.save = Save::Saving;
         cx.notify();
         self.pending = Some(cx.spawn(async move |this, cx| {
@@ -222,16 +202,24 @@ impl ProfileCard {
         }
     }
 
+    fn open_in_contacts(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.load, Load::Ready) {
+            return;
+        }
+        self.open_after_save = true;
+        self.save_now(cx);
+    }
+
     fn save_now(&mut self, cx: &mut Context<Self>) {
+        let edited = self.name_edited;
         self.dirty = false;
         let Some(id) = self.human_id.clone() else {
             return;
         };
-        let values = ["name", "email", "phone", "job_title", "linkedin_username"]
-            .map(|key| self.value(key, cx));
-        let organization = self.organization.clone();
+        let name = self.name.read(cx).buffer.text.clone();
+        let email = self.email.clone();
+        let human_id = id.clone();
         let reply = self.runtime.submit(move |services| async move {
-            let [name, email, phone, job_title, linkedin] = values;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             let mut tx = services
                 .db
@@ -239,41 +227,113 @@ impl ProfileCard {
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(failure)?;
-            let memo: Option<String> =
-                sqlx::query_scalar("SELECT memo FROM humans WHERE id = ? AND deleted_at IS NULL")
-                    .bind(id.as_ref())
+            let stored = sqlx::query(
+                "SELECT name, email, phone, job_title, linkedin_username, memo, organization_id, deleted_at IS NULL AS live FROM humans WHERE id = ?",
+            )
+            .bind(human_id.as_ref())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failure)?;
+            let column = |key: &str| {
+                stored
+                    .as_ref()
+                    .and_then(|row| row.try_get::<Option<String>, _>(key).ok().flatten())
+                    .unwrap_or_default()
+            };
+            if !edited {
+                if stored
+                    .as_ref()
+                    .is_some_and(|row| row.try_get::<bool, _>("live").unwrap_or(false))
+                {
+                    return Ok((human_id, true));
+                }
+                let setting = |key: &'static str| {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT value_json FROM app_settings WHERE id = ?",
+                    )
+                    .bind(key)
+                };
+                let marked = setting(crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failure)?
+                    .as_deref()
+                    .and_then(crate::meeting::speaker::parse_self_human_id);
+                if let Some(marked) = marked {
+                    let live: Option<i64> = sqlx::query_scalar(
+                        "SELECT 1 FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    )
+                    .bind(&marked)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(failure)?;
+                    if live.is_some() {
+                        let binding = setting(crate::meeting::speaker::SELF_HUMAN_OWNER_SETTING_KEY)
+                            .fetch_optional(&mut *tx)
+                            .await
+                            .map_err(failure)?
+                            .and_then(|json| serde_json::from_str::<Value>(&json).ok());
+                        let bound = binding.is_some_and(|binding| {
+                            binding["owner"].as_str() == Some(human_id.as_ref())
+                                && binding["human"].as_str() == Some(marked.as_str())
+                        });
+                        return Ok(if bound {
+                            (Arc::from(marked), false)
+                        } else {
+                            (human_id, false)
+                        });
+                    }
+                }
+            }
+            let name = match &stored {
+                Some(_) if !edited => column("name"),
+                _ => name,
+            };
+            let email = if stored.is_some() {
+                column("email")
+            } else {
+                email
+            };
             anlg_db_app::upsert_personal_contact(
                 &mut tx,
-                &id,
+                &human_id,
                 &name,
                 &email,
-                &phone,
-                &job_title,
-                &linkedin,
-                &memo.unwrap_or_default(),
-                &organization,
+                &column("phone"),
+                &column("job_title"),
+                &column("linkedin_username"),
+                &column("memo"),
+                &column("organization_id"),
                 &anlg_db_app::AvatarChange::Keep,
                 &now,
             )
             .await
             .map_err(failure)?;
             tx.commit().await.map_err(failure)?;
-            Ok(())
+            Ok((human_id, true))
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
+            crate::log_err!(result.as_ref());
             let _ = this.update(cx, |this, cx| {
-                this.save = if result.is_ok() {
-                    Save::Saved
+                if let Ok((target, exists)) = result {
+                    if exists {
+                        this.exists = true;
+                        this.save = Save::Saved;
+                    }
+                    if !this.dirty {
+                        this.name_edited = false;
+                    }
+                    if std::mem::take(&mut this.open_after_save) && !this.dirty {
+                        cx.emit(OpenOwnContact(target));
+                    }
                 } else {
-                    Save::Failed
-                };
+                    this.open_after_save = false;
+                    this.save = Save::Failed;
+                }
                 cx.notify();
             });
         }));
@@ -284,17 +344,10 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-fn initials(label: &str) -> String {
-    label
-        .split_whitespace()
-        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
-        .take(2)
-        .collect::<String>()
-        .to_uppercase()
-}
-
-pub fn avatar(label: &str, size: f32, colors: &Theme) -> Div {
-    let initials = initials(label);
+pub fn avatar(label: &str, photo: Option<&SharedString>, size: f32, colors: &Theme) -> Div {
+    if photo.is_some() || !label.trim().is_empty() {
+        return crate::workspace::contacts::avatar::person(photo, label, size);
+    }
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -308,24 +361,14 @@ pub fn avatar(label: &str, size: f32, colors: &Theme) -> Div {
         .text_color(colors.muted_foreground)
         .text_size(px(size * 0.375))
         .font_weight(FontWeight::SEMIBOLD)
-        .map(|view| {
-            if initials.is_empty() {
-                view.child(controls::icon(
-                    "product/UserIcon.svg",
-                    size * 0.5,
-                    colors.muted_foreground,
-                ))
-            } else {
-                view.child(initials)
-            }
-        })
+        .child(controls::icon(
+            "product/UserIcon.svg",
+            size * 0.5,
+            colors.muted_foreground,
+        ))
 }
 
 pub type ProfileKey = Option<Arc<str>>;
-
-pub fn key(account: &super::account::Account) -> ProfileKey {
-    account.user.as_ref().map(|user| user.id.clone())
-}
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -356,129 +399,47 @@ impl Render for ProfileCard {
             Load::Ready => {}
         }
         let label = self.label(cx);
-        let field = |label: &'static str, control: gpui::AnyElement| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .text_sm()
-                .line_height(px(20.))
-                .child(label)
-                .child(control)
-        };
-        let input_box = |input: Entity<TextInput>| {
-            div()
-                .w_full()
-                .h(px(36.))
-                .items_center()
-                .px_3()
-                .flex()
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(colors.input)
-                .text_sm()
-                .child(div().w_full().child(input))
-                .into_any_element()
-        };
-        let organization = self
-            .organizations
-            .iter()
-            .find(|(id, _)| *id == self.organization)
-            .map(|(_, name)| SharedString::from(name.clone()));
-        let company_label = crate::i18n::t_resolved("Company", cx);
-        let company = div()
-            .relative()
-            .w(px(240.))
-            .child(crate::i18n::locale_scope(
-                "locale:profile-company",
-                company_label.locale,
-                controls::select_trigger(
-                    "profile-company",
-                    organization,
-                    "Select company",
-                    true,
-                    &colors,
-                )
-                .aria_label(company_label.text)
-                .aria_expanded(self.menu)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = !this.menu;
-                    cx.notify();
-                })),
-            ))
-            .child(controls::dropdown(
-                "profile-company-menu",
-                self.menu.then(|| {
-                    controls::menu_panel(&colors)
-                        .child(
-                            controls::menu_item(
-                                "profile-company-none",
-                                "No company",
-                                None,
-                                self.organization.is_empty(),
-                                &colors,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.organization.clear();
-                                this.menu = false;
-                                this.schedule_save(cx);
-                            })),
-                        )
-                        .children(self.organizations.iter().map(|(id, name)| {
-                            let value = id.clone();
-                            controls::menu_item(
-                                SharedString::from(format!("profile-company-{id}")),
-                                name.clone(),
-                                None,
-                                *id == self.organization,
-                                &colors,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.organization = value.clone();
-                                    this.menu = false;
-                                    this.schedule_save(cx);
-                                },
-                            ))
-                        }))
-                }),
-                false,
-                |this: &mut Self| this.menu = false,
-                window,
-                cx,
-            ));
+        let edit = crate::i18n::t_resolved("Edit in Contacts", cx);
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .text_sm()
-                    .line_height(px(20.))
-                    .font(crate::ui::theme::heading_font())
-                    .child(crate::i18n::t("Your info", cx)),
-            )
-            .child(muted(crate::i18n::t(
-                "Update your personal contact card. Your sign-in email is managed separately.",
-                cx,
-            )))
+            .child(controls::section_title(crate::i18n::t("Your info", cx)))
             .child(
                 div()
                     .min_w_0()
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap_4()
+                    .child(avatar(&label, self.photo.as_ref(), 48., &colors))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(36.))
+                            .px_3()
                             .flex()
                             .items_center()
-                            .gap_4()
-                            .child(avatar(&label, 64., &colors)),
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(colors.input)
+                            .text_sm()
+                            .child(div().w_full().child(self.name.clone())),
                     )
-                    .children(self.inputs.iter().map(|(_, label, input)| {
-                        field(crate::i18n::t(label, cx), input_box(input.clone()))
-                    }))
-                    .child(field(company_label.text, company.into_any_element())),
+                    .child(crate::i18n::locale_scope(
+                        "locale:profile-edit-in-contacts",
+                        edit.locale,
+                        controls::outline_button(
+                            "profile-edit-in-contacts",
+                            edit.text,
+                            true,
+                            &colors,
+                            Some(Box::new(
+                                cx.listener(|this, _, _, cx| this.open_in_contacts(cx)),
+                            )),
+                        )
+                        .debug_selector(|| "profile-edit-in-contacts".into()),
+                    )),
             )
             .when(self.save == Save::Failed, |view| {
                 let retry = crate::i18n::t_resolved("Retry", cx);
@@ -531,17 +492,39 @@ mod tests {
     use super::*;
     use crate::test_support::wait_until;
 
-    #[gpui::test]
-    fn an_edit_still_in_its_debounce_keeps_the_latest_memo_when_settings_close(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
+    fn start() -> (tempfile::TempDir, RuntimeHandle) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        (directory, runtime)
+    }
+
+    fn rows(runtime: &RuntimeHandle, sql: &'static str) -> Vec<Value> {
+        futures::executor::block_on(async {
+            runtime.flush()?.receive().await?;
+            runtime
+                .read(CancellationToken::new(), move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn an_edit_still_in_its_debounce_keeps_the_latest_memo_when_settings_close(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let (_directory, runtime) = start();
         futures::executor::block_on(async {
             runtime
                 .submit(|services| async move {
@@ -573,7 +556,252 @@ mod tests {
         futures::executor::block_on(async {
             runtime
                 .submit(|services| async move {
-                    sqlx::query("UPDATE humans SET memo = 'Met again in Berlin' WHERE id = 'me'")
+                    sqlx::query(
+                        "UPDATE humans SET memo = 'Met again in Berlin', job_title = 'Engineer' WHERE id = 'me'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| {
+            card.name
+                .update(cx, |input, cx| input.set_text("Ada".into(), cx));
+            card.schedule_save(cx);
+            card.flush(cx);
+        });
+        drop(card);
+        cx.run_until_parked();
+        let rows = rows(
+            &runtime,
+            "SELECT name, memo, job_title FROM humans WHERE id = 'me'",
+        );
+        assert_eq!(rows[0]["name"], "Ada");
+        assert_eq!(rows[0]["memo"], "Met again in Berlin");
+        assert_eq!(rows[0]["job_title"], "Engineer");
+
+        let card = cx.new(|cx| {
+            ProfileCard::new(
+                runtime.clone(),
+                Some(("you".into(), Some("ada@example.com".into()))),
+                cx,
+            )
+        });
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Arc<str>>::new()));
+        let recorded = opened.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the new profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open", || {
+            !opened.borrow().is_empty()
+        });
+        assert_eq!(*opened.borrow(), vec![Arc::<str>::from("you")]);
+        let created = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'you'");
+        assert_eq!(created[0]["email"], "ada@example.com");
+        let before = super::tests::rows(
+            &runtime,
+            "SELECT (SELECT COUNT(*) FROM humans) AS count, (SELECT updated_at FROM humans WHERE id = 'you') AS updated_at",
+        );
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open again", || {
+            opened.borrow().len() == 2
+        });
+        let after = super::tests::rows(
+            &runtime,
+            "SELECT (SELECT COUNT(*) FROM humans) AS count, (SELECT updated_at FROM humans WHERE id = 'you') AS updated_at",
+        );
+        assert_eq!(after, before);
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE humans SET deleted_at = '2026-02-01T00:00:00.000Z' WHERE id = 'me'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("me".into(), None)), cx));
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the deleted profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the restored card", || {
+            opened.borrow().len() == 3
+        });
+        let restored = super::tests::rows(
+            &runtime,
+            "SELECT name, memo, job_title, deleted_at FROM humans WHERE id = 'me'",
+        );
+        assert_eq!(restored[0]["name"], "Ada");
+        assert_eq!(restored[0]["memo"], "Met again in Berlin");
+        assert_eq!(restored[0]["job_title"], "Engineer");
+        assert_eq!(restored[0]["deleted_at"], Value::Null);
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "INSERT INTO humans (id, name) VALUES ('x', 'Sam'); INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '\"x\"')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("late".into(), None)), cx));
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the late profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+                    anlg_db_app::upsert_personal_contact(
+                        &mut connection,
+                        "late",
+                        "Grace",
+                        "grace@example.com",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        &anlg_db_app::AvatarChange::Keep,
+                        "2026-03-01T00:00:00.000Z",
+                    )
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the synced card", || {
+            opened.borrow().len() == 4
+        });
+        let synced = super::tests::rows(
+            &runtime,
+            "SELECT name, updated_at FROM humans WHERE id = 'late'",
+        );
+        assert_eq!(synced[0]["name"], "Grace");
+        assert_eq!(synced[0]["updated_at"], "2026-03-01T00:00:00.000Z");
+
+        let count = "SELECT COUNT(*) AS count FROM humans";
+        let before = super::tests::rows(&runtime, count);
+        let card = cx.new(|cx| {
+            ProfileCard::new(
+                runtime.clone(),
+                Some(("solo".into(), Some("solo@example.com".into()))),
+                cx,
+            )
+        });
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the solo profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the marked contact", || {
+            opened.borrow().len() == 5
+        });
+        assert_eq!(opened.borrow()[4], Arc::<str>::from("solo"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        let bind = |owner: &'static str| {
+            futures::executor::block_on(async {
+                runtime
+                    .submit(move |services| async move {
+                        let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+                        crate::meeting::speaker::bind_self_human_owner(
+                            &mut connection,
+                            owner,
+                            "x",
+                            "2026-04-01T00:00:00.000Z",
+                        )
+                        .await
+                    })?
+                    .receive()
+                    .await
+            })
+            .unwrap()
+        };
+        bind("solo");
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the bound contact", || {
+            opened.borrow().len() == 6
+        });
+        assert_eq!(opened.borrow()[5], Arc::<str>::from("x"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        bind("someone-else");
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open without a person", || {
+            opened.borrow().len() == 7
+        });
+        assert_eq!(opened.borrow()[6], Arc::<str>::from("solo"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE humans SET deleted_at = '2026-04-01T00:00:00.000Z' WHERE id = 'x'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the new owner card", || {
+            opened.borrow().len() == 8
+        });
+        assert_eq!(opened.borrow()[7], Arc::<str>::from("solo"));
+        let solo = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'solo'");
+        assert_eq!(solo[0]["email"], "solo@example.com");
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("UPDATE humans SET deleted_at = '2026-05-01T00:00:00.000Z' WHERE id = 'solo'")
                         .execute(services.db.pool())
                         .await
                         .map_err(failure)
@@ -582,34 +810,15 @@ mod tests {
                 .await
         })
         .unwrap();
-        card.update(cx, |card, cx| {
-            card.inputs[0]
-                .2
-                .update(cx, |input, cx| input.set_text("Ada".into(), cx));
-            card.schedule_save(cx);
-            card.flush(cx);
-        });
-        drop(card);
-        cx.run_until_parked();
-        let rows = futures::executor::block_on(async {
-            runtime.flush()?.receive().await?;
-            runtime
-                .read(CancellationToken::new(), |services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "SELECT name, memo FROM humans WHERE id = 'me'".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(failure)
-                })?
-                .receive()
-                .await
-        })
-        .unwrap();
-        assert_eq!(rows[0]["name"], "Ada");
-        assert_eq!(rows[0]["memo"], "Met again in Berlin");
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(
+            cx.executor(),
+            "Contacts to open the restored owner card",
+            || opened.borrow().len() == 9,
+        );
+        assert_eq!(opened.borrow()[8], Arc::<str>::from("solo"));
+        let solo = super::tests::rows(&runtime, "SELECT deleted_at FROM humans WHERE id = 'solo'");
+        assert_eq!(solo[0]["deleted_at"], Value::Null);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

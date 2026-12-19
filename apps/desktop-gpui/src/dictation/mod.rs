@@ -1751,7 +1751,7 @@ fn microphone_authorized() -> Result<()> {
     {
         Status::Granted | Status::NotRequired => Ok(()),
         Status::Denied(_) => Err(failed(
-            "Enable microphone permission in Settings > Permissions before dictating.",
+            "Enable microphone permission in Settings > Privacy and data > System permissions before dictating.",
         )),
     }
 }

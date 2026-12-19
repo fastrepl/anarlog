@@ -481,6 +481,44 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     app.tree().find(Role::Button, "Record");
 }
 
+#[test]
+fn the_end_of_a_long_note_clears_a_floating_record_bar_and_only_that() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-typography".into())));
+    let end = |event| {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(910.), gpui::px(400.)));
+            window.bounds_changed(cx);
+            chat.event(event, window, cx);
+        });
+        let editor = |tree: &crate::tree::Tree| {
+            tree.root().items(Role::MultilineTextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+        };
+        let at = center(editor(&app.tree()));
+        app.scroll_at(at, -2000.);
+        app.scroll_at(at, -2000.);
+        let tree = app.tree();
+        let code = tree
+            .find(Role::Code, "let note = open(session);\nnote.save();")
+            .raw()
+            .bounds()
+            .unwrap();
+        let record = tree.find(Role::Button, "Record").raw().bounds().unwrap();
+        (code.y1, editor(&tree).y1, record)
+    };
+
+    let (code, bottom, record) = end(ChatEvent::OpenRightPanel);
+    assert!(bottom <= record.y0, "{bottom} {record:?}");
+    let tail = bottom - code;
+    let (code, _, record) = end(ChatEvent::Close);
+    assert!(code + tail <= record.y0, "{code} + {tail} {record:?}");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_newer_note_or_page_drops_news_pending_microphone_read() {
@@ -1384,7 +1422,7 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             let chat = bounds(Role::Complementary, "Chat");
             assert!(more.x1 <= chat.x0);
             let mut edge = chat.x0;
-            for name in ["Chat history", "New chat", "Float chat", "Close chat"] {
+            for name in ["Chat history", "Close chat"] {
                 let control = bounds(Role::Button, name);
                 assert!(
                     control.x0 >= edge && control.x1 <= chat.x1,
@@ -1399,8 +1437,8 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
             #[cfg(target_os = "macos")]
             {
                 let history = bounds(Role::Button, "Chat history");
-                let new = bounds(Role::Button, "New chat");
-                let gap = gpui::px(((history.x1 + new.x0) / 2.) as f32);
+                let close = bounds(Role::Button, "Close chat");
+                let gap = gpui::px(((history.x1 + close.x0) / 2.) as f32);
                 let before = app.title_bar_double_clicks();
                 app.double_click(gpui::point(gap, center(history).y));
                 assert_eq!(app.title_bar_double_clicks(), before + 1);
@@ -1412,10 +1450,8 @@ fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
     let press = |name| app.press(app.tree().find(Role::Button, name).id);
     press("Chat history");
     app.tree().find(Role::Menu, "Recent chats");
-    press("New chat");
+    press("Chat history");
     assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
-    press("Float chat");
-    press("Open in right panel");
     press("Close chat");
     assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
 }
@@ -1607,14 +1643,22 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
     app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
     let tree = app.tree();
     let chat = tree.find(Role::Complementary, "Chat");
-    for name in ["New chat", "Open in right panel", "Chat history"] {
+    assert!(chat.try_find(Role::Button, "New chat").is_none());
+    for name in ["Open in right panel", "Chat history"] {
         chat.find(Role::Button, name);
     }
     let composer = chat.find(Role::MultilineTextInput, "Chat draft");
     assert_eq!(composer.raw().placeholder(), Some("Ask anything"));
     chat.find(Role::Button, "Start voice input");
 
-    app.chat(|chat, _, cx| chat.toggle_history(cx));
+    app.keys(&["x"]);
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::MultilineTextInput, "Chat draft").value(),
+        Some("x")
+    );
+    assert!(tree.try_find(Role::Button, "New chat").is_none());
+    app.press(tree.find(Role::Button, "Chat history").id);
     let tree = app.tree();
     assert_eq!(
         tree.find(Role::Button, "Chat history").expanded(),
@@ -1627,8 +1671,14 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
         history.outline()
     );
 
-    app.chat(|chat, _, cx| chat.select_group("g-launch".into(), cx));
+    app.press(
+        history
+            .find(Role::MenuItemCheckBox, "Launch plan follow-ups")
+            .id,
+    );
     let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+    tree.find(Role::Button, "New chat");
     let messages = tree.find(Role::List, "Messages");
     let items = messages.items(Role::ListItem);
     assert!(items.iter().any(|item| item.label() == "You"));
@@ -1639,6 +1689,103 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
                 .description()
                 .is_some_and(|text| !text.is_empty())
     }));
+
+    app.press(tree.find(Role::Button, "Open in right panel").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Close chat");
+    assert!(tree.try_find(Role::Button, "Float chat").is_none());
+    app.press(tree.find(Role::Button, "New chat").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Close chat");
+    assert!(tree.try_find(Role::Button, "New chat").is_none());
+}
+
+#[test]
+fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
+    use desktop_gpui::chat::{state::ChatEvent, store};
+
+    let app = Harness::start();
+    let group = store::create_group(&app.runtime, "g-roadmap".into(), "Roadmap".into()).unwrap();
+    futures::executor::block_on(group.receive()).unwrap();
+    app.open(Route::Task("github_issue:acme/app#42".into()));
+    for (mode, width) in [(ChatEvent::Open, 500.), (ChatEvent::OpenRightPanel, 910.)] {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(width), gpui::px(600.)));
+            window.bounds_changed(cx);
+            chat.event(mode, window, cx);
+        });
+        let tree = app.tree();
+        let trigger = tree
+            .find(Role::Button, "Chat history")
+            .raw()
+            .bounds()
+            .unwrap();
+        app.click(center(trigger));
+        let tree = app.tree();
+        let menu = tree
+            .find(Role::Menu, "Recent chats")
+            .raw()
+            .bounds()
+            .unwrap();
+        let messages = tree.find(Role::List, "Messages").raw().bounds().unwrap();
+        assert!(menu.y1 <= messages.y1, "{menu:?} overflows {messages:?}");
+        let header = tree
+            .find(Role::Button, "Chat history")
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(header, trigger);
+        assert!(menu.x1 <= f64::from(width));
+        app.key_press("escape");
+        let tree = app.tree();
+        assert_eq!(
+            tree.find(Role::Button, "Chat history").expanded(),
+            Some(false)
+        );
+        assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+        app.click(center(trigger));
+        app.click(center(trigger));
+        assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
+        app.click(center(trigger));
+        let tree = app.tree();
+        let action = if mode == ChatEvent::Open {
+            "Open in right panel"
+        } else {
+            "Close chat"
+        };
+        app.click(center(
+            tree.find(Role::Button, action).raw().bounds().unwrap(),
+        ));
+        let tree = app.tree();
+        assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+        if mode == ChatEvent::Open {
+            tree.find(Role::Button, "Close chat");
+            assert!(tree.try_find(Role::Button, "Float chat").is_none());
+        } else {
+            assert!(tree.try_find(Role::Complementary, "Chat").is_none());
+        }
+    }
+}
+
+#[test]
+fn dismissing_history_keeps_a_narrow_docked_chat_open_as_ask() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        window.resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+        window.bounds_changed(cx);
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        );
+    });
+    app.press(app.tree().find(Role::Button, "Chat history").id);
+    app.tree().find(Role::Menu, "Recent chats");
+    app.click(gpui::point(gpui::px(20.), gpui::px(420.)));
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+    tree.find(Role::MultilineTextInput, "Chat draft");
 }
 
 #[test]

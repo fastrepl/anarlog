@@ -109,6 +109,8 @@ type AttachmentStateRow = {
   local_availability: string | null;
 };
 
+const DEVICE_HOME_SQL =
+  "SELECT json_extract(value_json, '$') FROM app_settings WHERE id = 'device_home_workspace_id'";
 const ACTIVE_PHASES = "'preparing', 'ready', 'transferring', 'finalizing'";
 const BLIND_REF_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -132,6 +134,7 @@ export async function reconcileMobileAttachmentUploads(): Promise<number> {
       AND attachment.deleted_at IS NULL
       AND attachment.cloud_sync_enabled = 1
       AND attachment.cloud_object_key = ''
+      AND attachment.workspace_id IS NOT (${DEVICE_HOME_SQL})
       AND attachment.size_bytes > 0
       AND attachment.size_bytes <= 536870912
       AND length(attachment.sha256) = 64
@@ -287,7 +290,8 @@ export async function claimNextMobileAttachmentUpload(): Promise<
         job.expected_size_bytes,
         job.cache_id,
         job.attempt_count,
-        attachment.cloud_sync_enabled,
+        attachment.cloud_sync_enabled = 1
+          AND attachment.workspace_id IS NOT (${DEVICE_HOME_SQL}) AS cloud_sync_enabled,
         attachment.cloud_object_key AS current_object_key,
         attachment.deleted_at IS NOT NULL AS attachment_deleted,
         COALESCE(local.availability, 'absent') AS local_availability,
@@ -553,7 +557,8 @@ export async function inspectMobileAttachmentUploadEligibility(
   const [row] = await execute<AttachmentStateRow>(
     `
       SELECT
-        attachment.cloud_sync_enabled,
+        attachment.cloud_sync_enabled = 1
+          AND attachment.workspace_id IS NOT (${DEVICE_HOME_SQL}) AS cloud_sync_enabled,
         attachment.deleted_at,
         attachment.source_type,
         attachment.sha256,

@@ -35,6 +35,7 @@ jobs:
     permissions:
       actions: write
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,13 +45,26 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
+          DRY_RUN: ${{ inputs.dry_run }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "::error::The release train runs only from main, got $GITHUB_REF"
             exit 1
+          fi
+          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
+          echo "::add-mask::$jwt"
+          INFISICAL_TOKEN=$(printf %s "$jwt" | curl -sSf https://app.infisical.com/api/v1/auth/oidc-auth/login \
+            --data-urlencode identityId=98b3fb80-74f3-46d8-9e8b-d299894553d7 --data-urlencode jwt@- | jq -er .accessToken)
+          echo "::add-mask::$INFISICAL_TOKEN"
+          export INFISICAL_TOKEN
+          if [[ "$DRY_RUN" == "true" ]]; then
+            node --input-type=module -e 'import { desktopUsers, sentryToken } from "./scripts/desktop-release-watch.mjs"; if ((await desktopUsers(await sentryToken())).length === 0) process.exit(1)' >/dev/null || {
+              echo "::error::The dry run couldn't read desktop release health from Sentry"
+              exit 1
+            }
+            echo "Read desktop release health from Sentry"
           fi
           node scripts/desktop-release-train.mjs plan
       - id: ci

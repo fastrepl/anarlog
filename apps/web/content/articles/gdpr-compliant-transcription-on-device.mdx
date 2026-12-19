@@ -138,9 +138,9 @@ Do not query `app.db` while the app is running. The packet and the [privacy docs
 
 ### Apple Silicon Mac
 
-1. **Settings > Transcription.** Choose **Soniqo > Parakeet Streaming** (live, 25 European languages) or **Soniqo > Parakeet Batch** (after recording, speaker labels, the better fit for long calls, same language set). **Apple Speech** appears when macOS 26 reports the system assets, live, one supported language at a time. **On-device file** runs a whisper.cpp `.bin` you pick, after recording. Download the Soniqo model first. transcribe.cpp `.gguf` files are not supported.
+1. **Settings > Voice.** Choose **Soniqo > Parakeet Streaming** (live, 25 European languages) or **Soniqo > Parakeet Batch** (after recording, speaker labels, the better fit for long calls, same language set). **Apple Speech** appears when macOS 26 reports the system assets, live, one supported language at a time. **On-device file** runs a whisper.cpp `.bin` you pick, after recording. Download the Soniqo model first. transcribe.cpp `.gguf` files are not supported.
 2. **Settings > Intelligence.** Choose LM Studio, Ollama, Unsloth, or eligible Apple Intelligence. Start the local server before the call. Anarlog does not silently fall through to Anarlog Cloud if the local server is down; it reports a connection error.
-3. Confirm both **Model being used** rows point at those local selections. One local row does not make the other local.
+3. Confirm both **Model** rows point at those local selections. One local row does not make the other local.
 4. Avoid Cloud Sync, share links, Cloud API & Connectors, hosted providers, and Chat web search.
 5. Run a short test recording before a sensitive call. Quality depends on the machine.
 
@@ -148,7 +148,7 @@ The current on-device table lives in [Models and providers](https://docs.anarlog
 
 ### Windows, Linux, and Intel Macs
 
-Soniqo and Apple Speech are Mac-only. On these systems, check what **Settings > Transcription** offers on your build and confirm in a test recording that no hosted provider is selected. The documented way to keep audio on your own machine or network is a Deepgram-compatible local server:
+Soniqo and Apple Speech are Mac-only. On these systems, check what **Settings > Voice** offers on your build and confirm in a test recording that no hosted provider is selected. The documented way to keep audio on your own machine or network is a Deepgram-compatible local server:
 
 - Point **Custom**, or Deepgram's **Advanced** base URL, at a Deepgram-compatible endpoint running on the same PC or on a private LAN. Audio stays on that machine or network. Anarlog accepts `http://` on loopback and private addresses for these servers.
 - Bring your own key to an EU speech provider. Audio then leaves the laptop to a provider you contract with. That is no longer "never leaves the laptop." It can still be an EEA processing path under your DPA with that provider. Say the difference out loud in the DPIA.
