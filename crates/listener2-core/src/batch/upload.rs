@@ -55,8 +55,6 @@ pub(in crate::batch) fn temporary_audio_directory(
     if let Some(parent) = parent
         && is_recovery_directory(parent)
     {
-        // Derived audio must share the capture's deletion boundary, including
-        // cancellation while a blocking encoder is still finishing.
         tempfile::tempdir_in(parent)
     } else {
         tempfile::tempdir()
@@ -69,8 +67,6 @@ pub(super) fn audio_duration(file_path: &str) -> Option<Duration> {
         .and_then(|source| source.total_duration())
 }
 
-/// Recordings past a provider's upload cap or per-request duration cap are
-/// re-encoded as mono MP3 segments and sent one request at a time.
 pub(super) fn segment_plan(
     file_path: &str,
     audio_duration: Option<Duration>,

@@ -16,10 +16,6 @@ pub fn documented_language_codes_live() -> &'static [&'static str] {
     language::LIVE_LANGUAGES
 }
 
-pub fn documented_language_codes_batch() -> &'static [&'static str] {
-    language::BATCH_LANGUAGES
-}
-
 #[derive(Clone, Default)]
 pub struct SmallestAIAdapter;
 

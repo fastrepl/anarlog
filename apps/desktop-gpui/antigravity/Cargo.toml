@@ -17,7 +17,6 @@ sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
-tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]

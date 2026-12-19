@@ -96,8 +96,6 @@ impl BatchFailure {
     }
 }
 
-/// Why a batch failed, for error reports: a stable code that never carries a path, a provider
-/// message or transcript text. The codes match the desktop's analytics failure reasons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchFailureKind {
     InvalidBaseUrl,

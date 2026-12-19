@@ -129,8 +129,6 @@ impl WebSocketClient {
         self
     }
 
-    /// Adds headers chosen for each connection attempt from the handshake's destination, so a
-    /// retry sends what applies when it is made rather than what applied to the first attempt.
     pub fn with_request_headers(
         mut self,
         headers: impl Fn(&tokio_tungstenite::tungstenite::http::Uri) -> Vec<(String, String)>

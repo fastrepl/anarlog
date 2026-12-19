@@ -323,12 +323,6 @@ impl MeetingAutomation {
         Ok(shown)
     }
 
-    pub fn clear_notifications(&self) {
-        if let Some(platform) = &self.platform {
-            platform.clear();
-        }
-    }
-
     pub fn play_completion_sound(&self) {
         if let (Some(platform), Some(sound)) = (&self.platform, self.prefs().completion_sound()) {
             platform.play(sound);
