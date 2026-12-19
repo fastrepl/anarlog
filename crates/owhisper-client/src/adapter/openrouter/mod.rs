@@ -94,7 +94,7 @@ impl BatchSttAdapter for OpenRouterAdapter {
 
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
         &'a self,
-        client: &'a ClientWithMiddleware,
+        _client: &'a ClientWithMiddleware,
         api_base: &'a str,
         api_key: &'a str,
         params: &'a ListenParams,
@@ -102,7 +102,8 @@ impl BatchSttAdapter for OpenRouterAdapter {
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
         Box::pin(async move {
-            transcribe_openrouter(client, api_base, api_key, params, &path)
+            let client = crate::http_client::create_client_without_redirects(api_base);
+            transcribe_openrouter(&client, api_base, api_key, params, &path)
                 .await
                 .map_err(|error| match error {
                     Error::UnexpectedStatus { status, .. } => Error::UnexpectedStatus {
@@ -557,5 +558,47 @@ mod tests {
             assert!(body.starts_with("OpenRouter") || body.contains("OpenRouter"));
             assert!(!body.contains("sk-or") && !body.contains("meeting words"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_never_carries_the_key_or_audio_elsewhere() {
+        let elsewhere = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "text": "should not be reached"
+            })))
+            .mount(&elsewhere)
+            .await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/audio/transcriptions"))
+            .respond_with(ResponseTemplate::new(307).insert_header(
+                "location",
+                format!("{}/audio/transcriptions", elsewhere.uri()),
+            ))
+            .mount(&server)
+            .await;
+
+        for model in ["openai/whisper-large-v3", "deepgram/nova-3"] {
+            let error = OpenRouterAdapter
+                .transcribe_file(
+                    &crate::http_client::create_client(),
+                    &server.uri(),
+                    "sk-or-v1-fixture",
+                    &ListenParams {
+                        model: Some(model.into()),
+                        ..Default::default()
+                    },
+                    anlg_data::english_1::AUDIO_PATH,
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, Error::UnexpectedStatus { status, .. } if status.as_u16() == 307),
+                "{model}: {error:?}"
+            );
+        }
+        assert!(elsewhere.received_requests().await.unwrap().is_empty());
     }
 }
