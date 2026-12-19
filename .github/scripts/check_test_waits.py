@@ -14,10 +14,7 @@ import re
 import subprocess
 import sys
 
-DESKTOP = "apps/desktop-gpui"
 WAITS = r"thread::sleep|tokio::time::sleep|Instant::now|park_timeout\("
-TEST_FILES = [f"{DESKTOP}/tests/*.rs", f"{DESKTOP}/src/*tests.rs"]
-SOURCE_FILES = [f"{DESKTOP}/src/*.rs", f":!{DESKTOP}/src/*tests.rs"]
 TEST_MODULE = re.compile(
     r"^(?P<indent> *)#\[cfg\(test\)\]\n(?:(?P=indent)(?:#\[.*\]|//.*)\n)*"
     r"(?P=indent)(pub(\(\w+\))? )?mod \w+ \{$",
@@ -60,12 +57,25 @@ def inline_test_counts(rev, pattern, paths):
     return found
 
 
+def desktop(rev):
+    if git("ls-tree", "--name-only", rev, "apps/desktop/Cargo.toml"):
+        return "apps/desktop"
+    return "apps/desktop-gpui"
+
+
 CHECKS = [
-    ("allow_parking", lambda rev: counts(rev, r"allow_parking", [f"{DESKTOP}/*.rs"])),
-    ("wall-clock waits in test files", lambda rev: counts(rev, WAITS, TEST_FILES)),
+    ("allow_parking", lambda rev, app: counts(rev, r"allow_parking", [f"{app}/*.rs"])),
+    (
+        "wall-clock waits in test files",
+        lambda rev, app: counts(
+            rev, WAITS, [f"{app}/tests/*.rs", f"{app}/src/*tests.rs"]
+        ),
+    ),
     (
         "wall-clock waits in inline test modules",
-        lambda rev: inline_test_counts(rev, WAITS, SOURCE_FILES),
+        lambda rev, app: inline_test_counts(
+            rev, WAITS, [f"{app}/src/*.rs", f":!{app}/src/*tests.rs"]
+        ),
     ),
 ]
 
@@ -74,7 +84,7 @@ def main():
     base = sys.argv[1] if len(sys.argv) > 1 else "HEAD^1"
     grew = False
     for name, measure in CHECKS:
-        before, after = measure(base), measure("HEAD")
+        before, after = measure(base, desktop(base)), measure("HEAD", desktop("HEAD"))
         total_before, total_after = sum(before.values()), sum(after.values())
         print(f"{name}: {total_after} (base {total_before})")
         if total_after <= total_before:

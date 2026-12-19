@@ -17,7 +17,7 @@ If a change introduces new tracing fields, propagation behavior, or Sentry taggi
 This repo has multiple binaries and runtime surfaces, but the same conventions apply everywhere:
 
 - `apps/api` is one OTEL service
-- `apps/desktop-gpui` is one Sentry/desktop service
+- `apps/desktop` is one Sentry/desktop service
 - internal route groups or modules are not separate OTEL services
 - internal logical breakdowns use `anarlog.subsystem`
 
@@ -129,9 +129,9 @@ API ingress extraction and root HTTP span setup live in:
 
 Desktop telemetry and tracing setup live in:
 
-- [`apps/desktop-gpui/src/telemetry/mod.rs`](apps/desktop-gpui/src/telemetry/mod.rs)
-- [`apps/desktop-gpui/src/telemetry/sentry.rs`](apps/desktop-gpui/src/telemetry/sentry.rs)
-- [`apps/desktop-gpui/src/telemetry/analytics.rs`](apps/desktop-gpui/src/telemetry/analytics.rs)
+- [`apps/desktop/src/telemetry/mod.rs`](apps/desktop/src/telemetry/mod.rs)
+- [`apps/desktop/src/telemetry/sentry.rs`](apps/desktop/src/telemetry/sentry.rs)
+- [`apps/desktop/src/telemetry/analytics.rs`](apps/desktop/src/telemetry/analytics.rs)
 
 ### Baggage policy
 
@@ -526,10 +526,10 @@ The current implementation that this spec describes is centered in:
 - [`crates/llm-proxy/src/handler/streaming.rs`](crates/llm-proxy/src/handler/streaming.rs)
 - [`crates/transcribe-proxy/src/routes/streaming/mod.rs`](crates/transcribe-proxy/src/routes/streaming/mod.rs)
 - [`crates/transcribe-proxy/src/routes/streaming/session.rs`](crates/transcribe-proxy/src/routes/streaming/session.rs)
-- [`apps/desktop-gpui/src/telemetry/mod.rs`](apps/desktop-gpui/src/telemetry/mod.rs)
-- [`apps/desktop-gpui/src/telemetry/sentry.rs`](apps/desktop-gpui/src/telemetry/sentry.rs)
-- [`apps/desktop-gpui/src/telemetry/analytics.rs`](apps/desktop-gpui/src/telemetry/analytics.rs)
-- [`apps/desktop-gpui/src/main.rs`](apps/desktop-gpui/src/main.rs)
+- [`apps/desktop/src/telemetry/mod.rs`](apps/desktop/src/telemetry/mod.rs)
+- [`apps/desktop/src/telemetry/sentry.rs`](apps/desktop/src/telemetry/sentry.rs)
+- [`apps/desktop/src/telemetry/analytics.rs`](apps/desktop/src/telemetry/analytics.rs)
+- [`apps/desktop/src/main.rs`](apps/desktop/src/main.rs)
 
 ## Change Policy
 

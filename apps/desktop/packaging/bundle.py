@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bundle a prebuilt GPUI binary with native macOS/Linux/Windows packagers, and verify the result.
 
-Reads GPUI-owned configs from `apps/desktop-gpui/packaging/config/desktop.conf*.json` and assets
-from `apps/desktop-gpui/packaging/`. No `@tauri-apps/cli` or `apps/desktop` build is invoked.
+Reads GPUI-owned configs from `apps/desktop/packaging/config/desktop.conf*.json` and assets
+from `apps/desktop/packaging/`. No `@tauri-apps/cli` build is invoked.
 
   APP_VERSION=1.5.0 cargo build --locked --release
   bundle.py bundle --channel staging --target aarch64-apple-darwin \
@@ -327,7 +327,7 @@ def resolve_meeting_helpers(
         sys.exit(
             "Missing macOS direct-distribution meeting helpers: "
             + ", ".join(plan["missing"])
-            + ". Run apps/desktop-gpui/packaging/prepare-meeting-helpers.mjs first."
+            + ". Run apps/desktop/packaging/prepare-meeting-helpers.mjs first."
         )
     return plan
 
@@ -1978,11 +1978,11 @@ def main():
             type=Path,
             default=None,
             help="Directory of prepared macOS direct-distribution meeting helpers "
-            "(from apps/desktop-gpui/packaging/prepare-meeting-helpers.mjs)",
+            "(from apps/desktop/packaging/prepare-meeting-helpers.mjs)",
         )
     commands.choices["bundle"].add_argument("--binary", required=True, type=Path)
     commands.choices["bundle"].add_argument(
-        "--out", type=Path, default=REPO / "apps/desktop-gpui/target/packaging.noindex"
+        "--out", type=Path, default=REPO / "apps/desktop/target/packaging.noindex"
     )
     commands.choices["verify"].add_argument("bundle_dir", type=Path)
     args = parser.parse_args()

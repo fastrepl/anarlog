@@ -12,7 +12,7 @@ skill=.agents/skills/release-visuals
 job=$(mktemp -d)
 version=2.0.17
 git fetch origin tag "desktop_v$version"
-export CARGO_TARGET_DIR="$PWD/apps/desktop-gpui/target"
+export CARGO_TARGET_DIR="$PWD/apps/desktop/target"
 scene="$skill/desktop-$version"
 notes="packages/changelog/content/desktop/$version.md"
 python3 "$skill/capture.py" "$version" "$scene/scene.rs" "$job/raw"
@@ -46,7 +46,7 @@ Stills use the seeded grid at rest. GIFs slow down the homepage's pointer-trigge
 
 The newsletter pilot renders 2.0.15 receiving the 2.0.17 update. Before showing an update version, verify the latest published stable desktop release and change both `show_ready_update` and its alt text. The recording panels combine separate native header captures, not a timed recording. The attachment scene queues two local imports through the automatic backup service; the mock account never transfers them.
 
-- `capture.py` adds a temporary test target in a disposable tagged worktree. It reuses the release's headless startup, then runs your scene instead of the default library seed. Use `open`, `click`, `write` and `capture` from that tag's `apps/desktop-gpui/tests/screens.rs`. Recheck routes, shortcuts, coordinates and the seed hook when changing releases. Dates are relative to the capture day.
+- `capture.py` adds a temporary test target in a disposable tagged worktree. It reuses the release's headless startup, then runs your scene instead of the default library seed. Use `open`, `click`, `write` and `capture` from that tag's `tests/screens.rs` (under `apps/desktop`, or `apps/desktop-gpui` in releases before the rename). Recheck routes, shortcuts, coordinates and the seed hook when changing releases. Dates are relative to the capture day.
 - Inspect `$job/raw`. Each JSON entry names an output, heading, alt text, `still` (raw filename without `.png`), `crop` in source pixels `[left, top, width, height]`, scaled `width` and canvas `height`. Centered by default; `left`, `top` and `radius` are optional output pixels.
 - To show two moments together, `panels` maps a frame name to a list of `[raw name, placement]` pairs. Each placement overrides the section's crop or position for that panel. Use separate cards so the composition can't be mistaken for a single app window.
 - Optional `beats` are `[frame name, duration in milliseconds]`. Start and end on the still. The cursor is hidden unless a real click leads to the next captured state. For example, `["one", 650, {"click": [325, 222]}]` puts the pointer at the button for the final 200 ms before cancellation. Use the cropped, scaled click position in output pixels. Keep it stationary and hide it as soon as the result appears. There is no idle travel, repositioning or return path.

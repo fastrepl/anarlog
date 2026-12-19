@@ -118,7 +118,7 @@ jobs:
             exit 1
           fi
 
-          PUBKEY=$(jq -er '.updater.pubkey' apps/desktop-gpui/packaging/config/desktop.conf.json)
+          PUBKEY=$(jq -er '.updater.pubkey' apps/desktop/packaging/config/desktop.conf.json)
           echo "updater_pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
       - env:
           EXPECTED_SHA: ${{ steps.inputs.outputs.candidate_sha }}

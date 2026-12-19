@@ -7,7 +7,7 @@ macro_rules! icons {
     };
 }
 
-// Regenerate Hugeicons with `node apps/desktop-gpui/src/product/export-icons.mjs`. The brand
+// Regenerate Hugeicons with `node apps/desktop/src/product/export-icons.mjs`. The brand
 // logos copy `createBrandIcon` paths from packages/ui icons.tsx.
 icons!(
     "AlertCircleIcon",

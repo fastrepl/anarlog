@@ -16,7 +16,7 @@ macOS, exec on Linux) and reports, in milliseconds from that point:
   ready_frame  Anarlog's first presented frame with the note list loaded: the usable window
 
 Anarlog reports its own milestones when ANLG_STARTUP_TIMING names a file (see
-apps/desktop-gpui/src/startup_timing.rs). Builds without that hook report only 'window'.
+apps/desktop/src/startup_timing.rs). Builds without that hook report only 'window'.
 Anarlog always runs with an isolated '--profile'; never point it at real data.
 
 'seed' fills a profile with N meetings (default 5,000), like a real library: each has its

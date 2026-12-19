@@ -303,7 +303,7 @@ test("repository release workflows match the authored release plan", async () =>
   assert.doesNotMatch(cdWorkflow, /check-permissions\.swift/);
   assert.match(
     cdWorkflow,
-    /apps\/desktop-gpui\/packaging\/config\/desktop\.conf\.json/,
+    /apps\/desktop\/packaging\/config\/desktop\.conf\.json/,
   );
 });
 

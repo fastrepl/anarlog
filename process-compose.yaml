@@ -25,7 +25,7 @@ processes:
 
   desktop:
     description: Run the GPUI desktop app
-    command: pnpm exec dotenvx run --ignore MISSING_ENV_FILE -f .env.supabase -f apps/desktop-gpui/.env -- bash -c 'cd apps/desktop-gpui && exec cargo run --locked'
+    command: pnpm exec dotenvx run --ignore MISSING_ENV_FILE -f .env.supabase -f apps/desktop/.env -- bash -c 'cd apps/desktop && exec cargo run --locked'
     log_location: ${PC_LOG_DIR:-.process-compose/logs}/desktop.log
 
   web:

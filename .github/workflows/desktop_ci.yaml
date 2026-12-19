@@ -22,6 +22,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - apps/cli/**
+      - apps/desktop/**
       - apps/desktop-gpui/**
       - browser-meeting-extension/**
       - crates/**
@@ -39,6 +40,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - apps/cli/**
+      - apps/desktop/**
       - apps/desktop-gpui/**
       - browser-meeting-extension/**
       - crates/**
@@ -73,7 +75,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
-        working-directory: apps/desktop-gpui
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,12 +87,12 @@ jobs:
           rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop-gpui
+          workspaces: apps/desktop
           prefix-key: v0-gpui-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - working-directory: .
-        run: python3 -m unittest discover -s apps/desktop-gpui/packaging
+        run: python3 -m unittest discover -s apps/desktop/packaging
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.152
@@ -99,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gpui-macos-junit
-          path: apps/desktop-gpui/target/nextest/ci/junit.xml
+          path: apps/desktop/target/nextest/ci/junit.xml
           retention-days: 14
       - working-directory: .
         run: |
@@ -110,7 +112,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo check --locked
       - working-directory: .
-        run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
+        run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop/target/debug
 
   gpui_linux:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
@@ -120,7 +122,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
-        working-directory: apps/desktop-gpui
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,12 +141,12 @@ jobs:
           rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop-gpui
+          workspaces: apps/desktop
           prefix-key: v0-gpui-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - working-directory: .
-        run: python3 -m unittest discover -s apps/desktop-gpui/packaging
+        run: python3 -m unittest discover -s apps/desktop/packaging
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.152
@@ -153,7 +155,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gpui-linux-junit
-          path: apps/desktop-gpui/target/nextest/ci/junit.xml
+          path: apps/desktop/target/nextest/ci/junit.xml
           retention-days: 14
       - working-directory: .
         run: |
@@ -171,7 +173,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: apps/desktop-gpui
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,7 +185,7 @@ jobs:
           rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop-gpui
+          workspaces: apps/desktop
           prefix-key: v0-gpui-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
@@ -244,7 +246,7 @@ jobs:
       - uses: $/.github/actions/pnpm_install
       - run: pnpm -F @anlg/browser-meeting-extension typecheck
       - run: pnpm -F @anlg/browser-meeting-extension test
-      - run: node --test apps/desktop-gpui/packaging/prepare-meeting-helpers.test.mjs
+      - run: node --test apps/desktop/packaging/prepare-meeting-helpers.test.mjs
 
   macos_ci:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
@@ -381,7 +383,7 @@ jobs:
       - run: CI=1 swift test --package-path tools/meeting-capture
       - run: swift test --package-path tools/camera-watermark
       - run: swift test --package-path crates/dictation-ui-macos/swift-lib
-      - run: swift build --package-path apps/desktop-gpui/swift/local-llm-swift
+      - run: swift build --package-path apps/desktop/swift/local-llm-swift
 
   ci:
     if: always()
