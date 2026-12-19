@@ -302,17 +302,69 @@ struct Enrollment {
     public_key: String,
     nonce: DeviceEnrollmentNonce,
     commitment: String,
-    approver: Option<String>,
-    code: Option<String>,
-    confirmed: bool,
-    finishing: bool,
-    stopped: Option<&'static str>,
+    approval: Approval,
+}
+
+enum Approval {
+    Registered,
+    Locked(String),
+    Shown(String, String),
+    Confirmed(String, String),
+    Finishing(String, String),
+    Stopped(&'static str),
+}
+
+enum EnrollEvent<'a> {
+    Respond(Option<&'a str>, bool),
+    Reveal(&'a str),
+    Confirm(&'a str),
+    Finish,
+    Resume,
+    Stop(&'static str),
+    Cancel,
 }
 
 impl Enrollment {
-    fn stop(&mut self, reason: &'static str) {
-        self.stopped = Some(reason);
-        self.code = None;
+    fn apply(&mut self, event: EnrollEvent) -> std::result::Result<(), &'static str> {
+        use {Approval::*, EnrollEvent::*, std::mem::take};
+        self.approval = match (&mut self.approval, event) {
+            (Finishing(..), Cancel) => return Err(APPROVAL),
+            (_, Cancel) => Stopped(APPROVAL_CANCELLED),
+            (Stopped(reason), _) => return Err(reason),
+            (Registered, Respond(None, false)) => return Err(APPROVAL),
+            (Registered, Respond(Some(approver), false)) => Locked(approver.to_owned()),
+            (
+                Locked(locked) | Shown(locked, _) | Confirmed(locked, _) | Finishing(locked, _),
+                Respond(Some(approver), _),
+            ) if locked == approver => return Ok(()),
+            (_, Respond(..)) => {
+                self.approval = Stopped(APPROVAL_INTERRUPTED);
+                return Err(APPROVAL_INTERRUPTED);
+            }
+            (Locked(approver), Reveal(code)) => Shown(take(approver), code.to_owned()),
+            (Shown(_, code) | Confirmed(_, code) | Finishing(_, code), Reveal(revealed)) => {
+                *code = revealed.to_owned();
+                return Ok(());
+            }
+            (Shown(approver, code), Confirm(shown)) if code == shown => {
+                Confirmed(take(approver), take(code))
+            }
+            (Confirmed(approver, code) | Finishing(approver, code), Finish) => {
+                Finishing(take(approver), take(code))
+            }
+            (Finishing(approver, code), Resume) => Confirmed(take(approver), take(code)),
+            (_, Stop(reason)) => Stopped(reason),
+            (_, Reveal(_) | Confirm(_) | Finish | Resume) => return Err(APPROVAL),
+        };
+        Ok(())
+    }
+
+    fn code(&self) -> Option<(&str, bool)> {
+        match &self.approval {
+            Approval::Shown(_, code) => Some((code, false)),
+            Approval::Confirmed(_, code) | Approval::Finishing(_, code) => Some((code, true)),
+            _ => None,
+        }
     }
 }
 
@@ -1782,7 +1834,10 @@ impl Sync {
         self.lock_enrollment()
             .as_ref()
             .filter(|enrollment| enrollment.account == owner)
-            .and_then(|enrollment| enrollment.stopped)
+            .and_then(|enrollment| match enrollment.approval {
+                Approval::Stopped(reason) => Some(reason),
+                _ => None,
+            })
     }
 
     pub async fn poll_enrollment(
@@ -1837,28 +1892,28 @@ impl Sync {
             }
         };
         let public_key = key.public_key();
-        let commitment = {
+        let (commitment, nonce) = {
             let mut enrollment = self.lock_enrollment();
             match enrollment.as_ref().filter(|enrollment| {
                 enrollment.account == owner && enrollment.public_key == public_key
             }) {
-                Some(current) => current.commitment.clone(),
+                Some(current) => (
+                    current.commitment.clone(),
+                    zeroize::Zeroizing::new(current.nonce.encode()),
+                ),
                 None => {
                     let nonce = DeviceEnrollmentNonce::generate()
                         .map_err(|_| failure("Secure randomness unavailable"))?;
                     let commitment = key.commitment(&nonce);
+                    let encoded = zeroize::Zeroizing::new(nonce.encode());
                     *enrollment = Some(Enrollment {
                         account: owner.to_owned(),
                         public_key: public_key.clone(),
                         nonce,
                         commitment: commitment.clone(),
-                        approver: None,
-                        code: None,
-                        confirmed: false,
-                        finishing: false,
-                        stopped: None,
+                        approval: Approval::Registered,
                     });
-                    commitment
+                    (commitment, encoded)
                 }
             }
         };
@@ -1879,43 +1934,22 @@ impl Sync {
             .await?;
         let id = uuid(text(&result, "requestId")?)?;
         if result["status"] == "denied" {
-            if self
-                .attempt(owner, &commitment, |enrollment| {
-                    enrollment.stop(APPROVAL_DENIED)
-                })
-                .is_none()
-            {
-                return Err(self.superseded(owner));
-            }
+            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_DENIED))
+                .ok_or_else(|| self.superseded(owner))?
+                .map_err(failure)?;
             core.auth.store.remove(slot).await?;
             return Err(failure(APPROVAL_DENIED));
         }
         let sealed = result["status"] == "sealed";
         let approver = result["approverPublicKey"].as_str();
-        let (nonce, code, confirmed) = self
-            .attempt(owner, &commitment, |enrollment| {
-                match (enrollment.approver.as_deref(), approver) {
-                    (None, None) if !sealed => return Err(failure(APPROVAL)),
-                    (None, Some(approver)) if !sealed => {
-                        enrollment.approver = Some(approver.to_owned());
-                    }
-                    (Some(locked), Some(approver)) if locked == approver => {}
-                    _ => {
-                        enrollment.stop(APPROVAL_INTERRUPTED);
-                        return Err(failure(APPROVAL_INTERRUPTED));
-                    }
-                }
-                Ok((
-                    zeroize::Zeroizing::new(enrollment.nonce.encode()),
-                    enrollment.code.is_some(),
-                    enrollment.confirmed,
-                ))
-            })
-            .ok_or_else(|| self.superseded(owner))??;
+        let shown = self
+            .attempt(owner, &commitment, EnrollEvent::Respond(approver, sealed))
+            .ok_or_else(|| self.superseded(owner))?
+            .map_err(failure)?;
         let Some(approver) = approver else {
             return Err(failure(APPROVAL));
         };
-        if !code {
+        if shown.is_none() {
             if !sealed {
                 match core
                     .api(
@@ -1931,9 +1965,7 @@ impl Sync {
                 {
                     Ok(_) => {}
                     Err(ServiceError::Conflict) => {
-                        self.attempt(owner, &commitment, |enrollment| {
-                            enrollment.stop(APPROVAL_INTERRUPTED)
-                        });
+                        self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
                         return Err(failure(APPROVAL_INTERRUPTED));
                     }
                     Err(_) => return Err(failure(APPROVAL)),
@@ -1947,37 +1979,26 @@ impl Sync {
                 approver,
                 &nonce,
             ) else {
-                self.attempt(owner, &commitment, |enrollment| {
-                    enrollment.stop(APPROVAL_INTERRUPTED)
-                });
+                self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
                 return Err(failure(APPROVAL_INTERRUPTED));
             };
-            self.attempt(owner, &commitment, |enrollment| {
-                enrollment.code = Some(code)
-            });
+            self.attempt(owner, &commitment, EnrollEvent::Reveal(&code));
             return Err(failure(APPROVAL));
         }
-        if !sealed || !confirmed {
+        if !sealed || shown != Some(true) {
             return Err(failure(APPROVAL));
         }
         let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
             .map_err(|_| failure("Invalid sealed enrollment"))?;
-        if self
-            .attempt(owner, &commitment, |enrollment| enrollment.finishing = true)
-            .is_none()
-        {
-            return Err(self.superseded(owner));
-        }
+        self.attempt(owner, &commitment, EnrollEvent::Finish)
+            .ok_or_else(|| self.superseded(owner))?
+            .map_err(failure)?;
         let Ok(recovery) = key.open_approved_recovery_key(owner, id, approver, &package) else {
-            self.attempt(owner, &commitment, |enrollment| {
-                enrollment.stop(APPROVAL_INTERRUPTED)
-            });
+            self.attempt(owner, &commitment, EnrollEvent::Stop(APPROVAL_INTERRUPTED));
             return Err(failure(APPROVAL_INTERRUPTED));
         };
         if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
-            self.attempt(owner, &commitment, |enrollment| {
-                enrollment.finishing = false
-            });
+            self.attempt(owner, &commitment, EnrollEvent::Resume);
             return Err(error);
         }
         core.api(
@@ -1998,20 +2019,19 @@ impl Sync {
         Ok(())
     }
 
-    fn attempt<T>(
+    fn attempt(
         &self,
         owner: &str,
         commitment: &str,
-        update: impl FnOnce(&mut Enrollment) -> T,
-    ) -> Option<T> {
+        event: EnrollEvent,
+    ) -> Option<std::result::Result<Option<bool>, &'static str>> {
         self.lock_enrollment()
             .as_mut()
-            .filter(|enrollment| {
-                enrollment.account == owner
-                    && enrollment.commitment == commitment
-                    && enrollment.stopped.is_none()
+            .filter(|enrollment| enrollment.account == owner && enrollment.commitment == commitment)
+            .map(|enrollment| {
+                let applied = enrollment.apply(event);
+                applied.map(|()| enrollment.code().map(|(_, confirmed)| confirmed))
             })
-            .map(update)
     }
 
     fn superseded(&self, owner: &str) -> ServiceError {
@@ -2046,15 +2066,11 @@ impl Sync {
         let approval = self
             .lock_enrollment()
             .as_ref()
-            .filter(|enrollment| {
-                Some(enrollment.account.as_str()) == current_account.as_deref()
-                    && enrollment.stopped.is_none()
-            })
-            .and_then(|enrollment| {
-                Some(ApprovalCode {
-                    code: enrollment.code.as_deref()?.into(),
-                    confirmed: enrollment.confirmed,
-                })
+            .filter(|enrollment| Some(enrollment.account.as_str()) == current_account.as_deref())
+            .and_then(|enrollment| enrollment.code())
+            .map(|(code, confirmed)| ApprovalCode {
+                code: code.into(),
+                confirmed,
             });
         Ok(SyncState {
             enabled,
@@ -2210,12 +2226,12 @@ impl Sync {
                 self.start(core, services, lease).await?;
             }
             SyncCommand::ConfirmCode(code) => {
-                if let Some(enrollment) = self.lock_enrollment().as_mut().filter(|enrollment| {
-                    enrollment.account == owner
-                        && enrollment.stopped.is_none()
-                        && enrollment.code.as_deref() == Some(code.as_str())
-                }) {
-                    enrollment.confirmed = true;
+                if let Some(enrollment) = self
+                    .lock_enrollment()
+                    .as_mut()
+                    .filter(|enrollment| enrollment.account == owner)
+                {
+                    enrollment.apply(EnrollEvent::Confirm(&code)).ok();
                 }
             }
             SyncCommand::CancelApproval => {
@@ -2223,13 +2239,7 @@ impl Sync {
                     .lock_enrollment()
                     .as_mut()
                     .filter(|enrollment| enrollment.account == owner)
-                    .is_some_and(|enrollment| {
-                        if enrollment.finishing && enrollment.stopped.is_none() {
-                            return true;
-                        }
-                        enrollment.stop(APPROVAL_CANCELLED);
-                        false
-                    });
+                    .is_some_and(|enrollment| enrollment.apply(EnrollEvent::Cancel).is_err());
                 if !finishing && self.blocked_by(owner, &SyncBlock::ApprovalPending) {
                     self.block(owner, SyncBlock::ApprovalCancelled).await;
                 }
@@ -2531,4 +2541,232 @@ fn shared_keyrings_from_rpc(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        APPROVAL, APPROVAL_CANCELLED, APPROVAL_DENIED, APPROVAL_INTERRUPTED, Approval, EnrollEvent,
+        Enrollment,
+    };
+
+    fn enrollment(approval: Approval) -> Enrollment {
+        Enrollment {
+            account: "account".into(),
+            public_key: "public-key".into(),
+            nonce: anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap(),
+            commitment: "commitment".into(),
+            approval,
+        }
+    }
+
+    fn label(approval: &Approval) -> String {
+        match approval {
+            Approval::Registered => "registered".into(),
+            Approval::Locked(approver) => format!("locked by {approver}"),
+            Approval::Shown(approver, code) => format!("{approver} shows {code}"),
+            Approval::Confirmed(approver, code) => format!("{approver} confirmed {code}"),
+            Approval::Finishing(approver, code) => format!("{approver} finishing {code}"),
+            Approval::Stopped(reason) => format!("stopped: {reason}"),
+        }
+    }
+
+    #[test]
+    fn enrollment_transitions() {
+        use Approval::*;
+        use EnrollEvent::*;
+        const INTERRUPTED: &str = APPROVAL_INTERRUPTED;
+        let a = || "approver".to_owned();
+        let c = || "code".to_owned();
+        let cases = vec![
+            (Registered, Respond(None, false), Err(APPROVAL), Registered),
+            (
+                Registered,
+                Respond(Some("approver"), false),
+                Ok(()),
+                Locked(a()),
+            ),
+            (
+                Registered,
+                Respond(None, true),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Registered,
+                Respond(Some("approver"), true),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Locked(a()),
+                Respond(Some("approver"), false),
+                Ok(()),
+                Locked(a()),
+            ),
+            (
+                Locked(a()),
+                Respond(Some("other"), false),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Locked(a()),
+                Respond(None, false),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Shown(a(), c()),
+                Respond(Some("approver"), true),
+                Ok(()),
+                Shown(a(), c()),
+            ),
+            (
+                Confirmed(a(), c()),
+                Respond(Some("approver"), true),
+                Ok(()),
+                Confirmed(a(), c()),
+            ),
+            (
+                Finishing(a(), c()),
+                Respond(Some("approver"), true),
+                Ok(()),
+                Finishing(a(), c()),
+            ),
+            (
+                Finishing(a(), c()),
+                Respond(Some("other"), true),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (Registered, Reveal("code"), Err(APPROVAL), Registered),
+            (Locked(a()), Reveal("code"), Ok(()), Shown(a(), c())),
+            (
+                Confirmed(a(), "old".into()),
+                Reveal("code"),
+                Ok(()),
+                Confirmed(a(), c()),
+            ),
+            (Locked(a()), Confirm("code"), Err(APPROVAL), Locked(a())),
+            (
+                Shown(a(), c()),
+                Confirm("other"),
+                Err(APPROVAL),
+                Shown(a(), c()),
+            ),
+            (
+                Shown(a(), c()),
+                Confirm("code"),
+                Ok(()),
+                Confirmed(a(), c()),
+            ),
+            (
+                Confirmed(a(), c()),
+                Confirm("code"),
+                Err(APPROVAL),
+                Confirmed(a(), c()),
+            ),
+            (Shown(a(), c()), Finish, Err(APPROVAL), Shown(a(), c())),
+            (Confirmed(a(), c()), Finish, Ok(()), Finishing(a(), c())),
+            (Finishing(a(), c()), Finish, Ok(()), Finishing(a(), c())),
+            (
+                Confirmed(a(), c()),
+                Resume,
+                Err(APPROVAL),
+                Confirmed(a(), c()),
+            ),
+            (Finishing(a(), c()), Resume, Ok(()), Confirmed(a(), c())),
+            (
+                Locked(a()),
+                Stop(APPROVAL_DENIED),
+                Ok(()),
+                Stopped(APPROVAL_DENIED),
+            ),
+            (
+                Finishing(a(), c()),
+                Stop(INTERRUPTED),
+                Ok(()),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Stopped(APPROVAL_DENIED),
+                Stop(INTERRUPTED),
+                Err(APPROVAL_DENIED),
+                Stopped(APPROVAL_DENIED),
+            ),
+            (
+                Stopped(INTERRUPTED),
+                Respond(Some("approver"), true),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Stopped(INTERRUPTED),
+                Confirm("code"),
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (
+                Stopped(INTERRUPTED),
+                Finish,
+                Err(INTERRUPTED),
+                Stopped(INTERRUPTED),
+            ),
+            (Registered, Cancel, Ok(()), Stopped(APPROVAL_CANCELLED)),
+            (Shown(a(), c()), Cancel, Ok(()), Stopped(APPROVAL_CANCELLED)),
+            (
+                Confirmed(a(), c()),
+                Cancel,
+                Ok(()),
+                Stopped(APPROVAL_CANCELLED),
+            ),
+            (
+                Stopped(APPROVAL_DENIED),
+                Cancel,
+                Ok(()),
+                Stopped(APPROVAL_CANCELLED),
+            ),
+            (
+                Finishing(a(), c()),
+                Cancel,
+                Err(APPROVAL),
+                Finishing(a(), c()),
+            ),
+        ];
+        for (from, event, result, to) in cases {
+            let before = label(&from);
+            let mut enrollment = enrollment(from);
+            assert_eq!(
+                (enrollment.apply(event), label(&enrollment.approval)),
+                (result, label(&to)),
+                "from {before}"
+            );
+        }
+    }
+
+    #[test]
+    fn approval_code_is_shown_until_the_enrollment_stops() {
+        let code = |approval| {
+            enrollment(approval)
+                .code()
+                .map(|(code, confirmed)| (code.to_owned(), confirmed))
+        };
+        let shown = |confirmed| Some(("code".to_owned(), confirmed));
+        assert_eq!(code(Approval::Registered), None);
+        assert_eq!(code(Approval::Locked("approver".into())), None);
+        assert_eq!(
+            code(Approval::Shown("approver".into(), "code".into())),
+            shown(false)
+        );
+        assert_eq!(
+            code(Approval::Confirmed("approver".into(), "code".into())),
+            shown(true)
+        );
+        assert_eq!(
+            code(Approval::Finishing("approver".into(), "code".into())),
+            shown(true)
+        );
+        assert_eq!(code(Approval::Stopped(APPROVAL_INTERRUPTED)), None);
+    }
 }
