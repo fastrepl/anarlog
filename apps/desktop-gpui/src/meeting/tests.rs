@@ -9312,6 +9312,13 @@ async fn a_chatgpt_plan_connection_summarizes_and_answers_chat_with_local_tools(
             &json!("call_plan")
         )
     );
+    let output = followup["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(output["call_id"], "call_plan");
     drop(chat);
     drop(views);
     fixture.close().await;

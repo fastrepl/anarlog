@@ -23,6 +23,7 @@ use super::{
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+const PLAN_ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRIES: u32 = 4;
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -402,7 +403,12 @@ impl ProviderAdapter for HttpProvider {
             if !response.status().is_success() {
                 let code = response.status().as_u16();
                 if plan {
-                    let body = response.json::<Value>().await.unwrap_or_default();
+                    let body = tokio::select! {
+                        _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                        body = tokio::time::timeout(PLAN_ERROR_BODY_TIMEOUT, response.json::<Value>()) => {
+                            body.ok().and_then(std::result::Result::ok).unwrap_or_default()
+                        }
+                    };
                     return Err(super::subscription::chatgpt_plan::request_error(
                         code, &body,
                     ));
