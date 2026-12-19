@@ -488,6 +488,10 @@ impl Render for NoteWindow {
             let record = self
                 .note
                 .update(cx, |note, cx| note.dock_record(window, cx));
+            let overlay = crate::chat::overlay(&self.chat, &route, record, window, cx);
+            let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
+            self.note
+                .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
             div()
                 .id("note-window")
                 .relative()
@@ -555,9 +559,7 @@ impl Render for NoteWindow {
                                             .child(self.status.clone()),
                                     )
                                 })
-                                .children(crate::chat::overlay(
-                                    &self.chat, &route, record, window, cx,
-                                )),
+                                .children(overlay),
                         )
                         .children(chat_panel)
                         .when(input_blocked, |view| {

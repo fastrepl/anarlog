@@ -415,9 +415,9 @@ impl Render for WorkspaceView {
         };
         let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
         if matches!(route, Route::Session(_)) {
-            let inset = if overlay.is_some() { 80. } else { 0. };
+            let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
             self.note
-                .update(cx, |note, cx| note.set_bottom_inset(px(inset), cx));
+                .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
         }
         let surface = div()
             .flex_1()

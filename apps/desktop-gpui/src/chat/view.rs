@@ -3,7 +3,7 @@ use std::time::Duration;
 use chrono::Utc;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Background, BoxShadow, Context, Div, Entity, Hsla,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
+    KeyDownEvent, MouseButton, Pixels, Render, SharedString, Stateful, Svg, Transformation, Window,
     anchored, canvas, deferred, div, linear_color_stop, linear_gradient, percentage, point,
     prelude::*, px, rgb, rgba, svg,
 };
@@ -321,6 +321,19 @@ pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
         ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
             FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
         }
+    }
+}
+
+pub fn overlay_inset(
+    chat: &Entity<ChatView>,
+    overlay: &Option<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> Pixels {
+    if overlay.is_some() && reserved_width(chat, window, cx) == 0. {
+        px(80.)
+    } else {
+        px(0.)
     }
 }
 

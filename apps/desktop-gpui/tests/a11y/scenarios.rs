@@ -482,40 +482,41 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
 }
 
 #[test]
-fn the_end_of_a_long_note_scrolls_clear_of_the_record_bar() {
+fn the_end_of_a_long_note_clears_a_floating_record_bar_and_only_that() {
+    use desktop_gpui::chat::state::ChatEvent;
+
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-typography".into())));
-    app.app.update(|cx| {
-        app.window
-            .update(cx, |_, window, cx| {
-                window.resize(gpui::size(gpui::px(910.), gpui::px(400.)));
-                window.bounds_changed(cx);
-            })
-            .unwrap()
-    });
-    app.settle();
-    let editor = center(
-        app.tree().root().items(Role::MultilineTextInput)[0]
+    let end = |event| {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(910.), gpui::px(400.)));
+            window.bounds_changed(cx);
+            chat.event(event, window, cx);
+        });
+        let editor = |tree: &crate::tree::Tree| {
+            tree.root().items(Role::MultilineTextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+        };
+        let at = center(editor(&app.tree()));
+        app.scroll_at(at, -2000.);
+        app.scroll_at(at, -2000.);
+        let tree = app.tree();
+        let code = tree
+            .find(Role::Code, "let note = open(session);\nnote.save();")
             .raw()
             .bounds()
-            .unwrap(),
-    );
-    app.scroll_at(editor, -2000.);
-    app.scroll_at(editor, -2000.);
+            .unwrap();
+        let record = tree.find(Role::Button, "Record").raw().bounds().unwrap();
+        (code.y1, editor(&tree).y1, record)
+    };
 
-    let tree = app.tree();
-    let last = tree
-        .root()
-        .items(Role::TextRun)
-        .into_iter()
-        .find(|run| {
-            run.value()
-                .is_some_and(|value| value.contains("After the rule."))
-        })
-        .and_then(|run| run.raw().bounds())
-        .unwrap_or_else(|| panic!("{}", tree.outline()));
-    let record = tree.find(Role::Button, "Record").raw().bounds().unwrap();
-    assert!(last.y1 <= record.y0, "{last:?} {record:?}");
+    let (code, bottom, record) = end(ChatEvent::OpenRightPanel);
+    assert!(bottom <= record.y0, "{bottom} {record:?}");
+    let tail = bottom - code;
+    let (code, _, record) = end(ChatEvent::Close);
+    assert!(code + tail <= record.y0, "{code} + {tail} {record:?}");
 }
 
 #[cfg(debug_assertions)]
