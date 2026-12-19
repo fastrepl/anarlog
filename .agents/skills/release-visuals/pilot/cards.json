@@ -1,0 +1,65 @@
+{
+  "updates": {
+    "heading": "Updates that stay out of your way",
+    "alt": "Anarlog 2.0.17 is ready to install, with options to restart now or choose Later.",
+    "still": "toast",
+    "crop": [1156, 936, 624, 155],
+    "width": 960,
+    "height": 540,
+    "beats": [["toast", 4500]]
+  },
+  "home": {
+    "heading": "A simpler Home and sidebar",
+    "alt": "Home shows upcoming meetings above yesterday's notes, with folders in the sidebar.",
+    "still": "home",
+    "crop": [0, 81, 1220, 660],
+    "width": 1300,
+    "left": 78,
+    "top": 118,
+    "height": 720
+  },
+  "recording": {
+    "heading": "Recording that keeps going",
+    "alt": "Stop the Design review recording, then press Record in Studio standup while the first recording saves.",
+    "still": "handoff",
+    "crop": [0, 81, 1060, 99],
+    "width": 1000,
+    "height": 540,
+    "panels": {
+      "handoff": [["first", { "left": 52, "top": 115 }], ["record", { "left": 148, "top": 332 }]],
+      "finishing": [["saving", { "left": 52, "top": 115 }], ["record", { "left": 148, "top": 332 }]],
+      "started": [["saving", { "left": 52, "top": 115 }], ["second", { "left": 148, "top": 332 }]]
+    },
+    "beats": [
+      ["handoff", 1400],
+      ["finishing", 750],
+      ["started", 2400],
+      ["handoff", 450]
+    ]
+  },
+  "people": {
+    "heading": "Find notes by who was there",
+    "alt": "Searching for 'pip' finds Pip Example under People and two notes from meetings they attended.",
+    "still": "pip",
+    "crop": [438, 264, 952, 508],
+    "width": 986,
+    "height": 720,
+    "beats": [
+      ["pip", 1600],
+      ["pi", 150],
+      ["p", 100],
+      ["search", 1050],
+      ["p", 250],
+      ["pi", 250],
+      ["pip", 1600]
+    ]
+  },
+  "privacy": {
+    "heading": "Privacy and control",
+    "alt": "A palette image and Print brief.txt both show 'Syncing...' as Cloud Sync backs up the note's attachments.",
+    "still": "backup",
+    "crop": [0, 170, 1060, 444],
+    "width": 1010,
+    "height": 540
+  }
+}

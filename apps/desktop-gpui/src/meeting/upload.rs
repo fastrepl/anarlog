@@ -963,10 +963,19 @@ async fn save_whole_session(
 }
 
 /// Shipping's `getBatchResponseTimingSource` and its per-channel override.
-fn timing_source(response: &Response, channel: usize) -> Option<String> {
+fn timing_source(response: &Response, channel: usize, start: f64) -> Option<&str> {
     let metadata = &response.metadata;
-    metadata["timing_sources_by_channel"][channel]
-        .as_str()
+    metadata["timing_segments_by_channel"][channel]
+        .as_array()
+        .and_then(|segments| {
+            segments.iter().rev().find(|segment| {
+                segment["start"]
+                    .as_f64()
+                    .is_some_and(|offset| offset <= start)
+            })
+        })
+        .and_then(|segment| segment["source"].as_str())
+        .or_else(|| metadata["timing_sources_by_channel"][channel].as_str())
         .or_else(|| metadata["timing"]["source"].as_str())
         .or_else(|| metadata["timing_source"].as_str())
         .filter(|source| {
@@ -975,7 +984,6 @@ fn timing_source(response: &Response, channel: usize) -> Option<String> {
                 "provider_word" | "provider_segment_interpolated" | "synthetic_text"
             )
         })
-        .map(Into::into)
 }
 
 /// Shipping's `transformBatch`: each channel's first alternative, provider words spaced as in the
@@ -1025,18 +1033,17 @@ fn stored_words(
                 })
                 .collect()
         };
-        let source = timing_source(response, index).unwrap_or_else(|| {
-            if alternative.words.is_empty() {
-                "synthetic_text".into()
-            } else {
-                "provider_word".into()
-            }
-        });
+        let fallback = if alternative.words.is_empty() {
+            "synthetic_text"
+        } else {
+            "provider_word"
+        };
         let texts = spaced(
             entries.iter().map(|entry| entry.0.as_str()).collect(),
             transcript,
         );
         for ((_, start, end, channel, speaker), text) in entries.into_iter().zip(texts) {
+            let source = timing_source(response, index, start).unwrap_or(fallback);
             let id = uuid::Uuid::new_v4().to_string();
             if let Some(speaker) = speaker {
                 hints.push(StoredSpeakerHint {
@@ -3036,6 +3043,42 @@ mod tests {
             (200..=1_500).contains(&webm_delta_ms),
             "expected ~500ms decoded WebM audio duration subtracted (not 60000ms), got {webm_delta_ms}ms"
         );
+    }
+
+    #[test]
+    fn mixed_scaleway_chunks_keep_their_text_offsets_and_timing_sources() {
+        let word = |text: &str, start: f64| Word {
+            word: text.into(),
+            start,
+            end: start + 0.5,
+            confidence: 1.,
+            channel: 0,
+            speaker: None,
+            punctuated_word: None,
+        };
+        let response = Response {
+            metadata: json!({"timing_segments_by_channel": [[
+                {"start": 0., "source": "provider_word"},
+                {"start": 600., "source": "synthetic_text"}
+            ]]}),
+            results: Results {
+                channels: vec![Channel {
+                    alternatives: vec![Alternatives {
+                        transcript: "first last".into(),
+                        confidence: 1.,
+                        words: vec![word("first", 1.), word("last", 600.)],
+                    }],
+                }],
+            },
+        };
+        let (words, _) = stored_words(&response, "scaleway");
+        assert_eq!(words[1].text.as_deref(), Some(" last"));
+        assert_eq!(words[1].start_ms, Some(600_000.));
+        for (word, source) in words.iter().zip(["provider_word", "synthetic_text"]) {
+            let metadata: serde_json::Value =
+                serde_json::from_str(word.metadata.as_ref().unwrap().as_str().unwrap()).unwrap();
+            assert_eq!(metadata["timing"]["source"], source);
+        }
     }
 
     #[test]

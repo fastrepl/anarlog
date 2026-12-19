@@ -101,6 +101,26 @@ impl Transcript {
             }
             let mut value = hint_value(hint)?;
             if value["scope"] != "segment" {
+                if hint["word_id"]
+                    .as_str()
+                    .is_none_or(|id| replaced.contains(id))
+                    && let Some((channel, index)) = explicit_speaker(&value)
+                {
+                    let anchor = delta.new_words.iter().find(|word| {
+                        channel == i64::from(word.channel)
+                            && (index.is_none() || index == word.speaker_index.map(i64::from))
+                    });
+                    let mut anchor = anchor.map(|word| &word.id);
+                    if anchor.is_none() && value["scope"] == "speaker" {
+                        anchor = self
+                            .words
+                            .iter()
+                            .find(|word| !replaced.contains(word.id.as_str()))
+                            .map(|word| &word.id)
+                            .or_else(|| delta.new_words.first().map(|word| &word.id));
+                    }
+                    hint["word_id"] = json!(anchor);
+                }
                 continue;
             }
             let Some(ids) = value["word_ids"].as_array() else {
@@ -200,6 +220,10 @@ impl Transcript {
                         word_ids: serde_json::from_value(value["word_ids"].clone())
                             .map_err(failure)?,
                     }
+                } else if value["scope"].is_object()
+                    && let Ok(scope) = serde_json::from_value(value["scope"].clone())
+                {
+                    scope
                 } else {
                     let channel = value["channel"]
                         .as_i64()
@@ -209,7 +233,11 @@ impl Transcript {
                         .as_i64()
                         .map(|speaker| speaker as i32)
                         .or_else(|| {
-                            anchor.and_then(|word| speakers.get(&word.id).copied().flatten())
+                            if value["channel"].is_number() {
+                                None
+                            } else {
+                                anchor.and_then(|word| speakers.get(&word.id).copied().flatten())
+                            }
                         });
                     match (channel, speaker) {
                         (Some(channel), Some(speaker_index)) => IdentityScope::ChannelSpeaker {
@@ -246,6 +274,20 @@ impl Transcript {
             assignments,
         })
     }
+}
+
+pub(super) fn explicit_speaker(value: &Value) -> Option<(i64, Option<i64>)> {
+    if value["scope"].is_object() {
+        return match serde_json::from_value(value["scope"].clone()).ok()? {
+            IdentityScope::Channel { channel } => Some((channel as i64, None)),
+            IdentityScope::ChannelSpeaker {
+                channel,
+                speaker_index,
+            } => Some((channel as i64, Some(i64::from(speaker_index)))),
+            IdentityScope::Words { .. } => None,
+        };
+    }
+    Some((value["channel"].as_i64()?, value["speaker_index"].as_i64()))
 }
 
 pub fn hint_value(hint: &Value) -> Result<Value> {

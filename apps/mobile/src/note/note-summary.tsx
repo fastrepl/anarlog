@@ -148,6 +148,7 @@ export function NoteSummary({
   return (
     <ScrollView
       style={styles.summaryScroll}
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.summary}
     >
       {summary && (
@@ -240,6 +241,7 @@ export function NoteSummary({
 const useStyles = createStyleHook((Colors) => ({
   summary: {
     paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.lg,
     gap: Spacing.md,
   },

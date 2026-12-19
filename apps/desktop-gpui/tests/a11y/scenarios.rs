@@ -38,6 +38,9 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     let title = tree.root().items(Role::TextInput)[0];
     assert_eq!(title.value(), Some("Weekly product sync"));
     assert_eq!(title.raw().placeholder(), Some("Untitled"));
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(title.raw().bounds().unwrap().y0 >= more.y1);
+    tree.find(Role::Link, "Maya Chen");
 
     let editor = tree.root().items(Role::MultilineTextInput)[0];
     assert_eq!(editor.id, tree.focus, "{}", tree.outline());
@@ -1007,6 +1010,22 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .unwrap();
     drag(center(search), below);
     assert_eq!(window.borrow().moves, 2);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let tree = app.tree();
+    let title = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    drag(center(title), below);
+    assert_eq!(window.borrow().moves, 2);
+    drag(
+        gpui::point(gpui::px(home.x1 as f32 + 40.), center(home).y),
+        below,
+    );
+    assert_eq!(window.borrow().moves, 3);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -1282,12 +1301,225 @@ fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
 }
 
 #[test]
+fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let tree = app.tree();
+    let event = tree.find(Role::Button, "Hiring debrief");
+    assert!(
+        event.raw().bounds().unwrap().y0
+            > tree.find(Role::Button, "More").raw().bounds().unwrap().y1
+    );
+    app.press(event.id);
+    app.tree().find(Role::Group, "Meeting info");
+}
+
+#[test]
+fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    for (width, docked) in [
+        (540., false),
+        (620., false),
+        (1024., true),
+        (540., true),
+        (820., true),
+    ] {
+        #[cfg(target_os = "linux")]
+        if width == 820. {
+            decorate(
+                &app,
+                gpui::Decorations::Client {
+                    tiling: Default::default(),
+                },
+                gpui::WindowButtonLayout::linux_default(),
+                gpui::WindowControls::default(),
+            );
+        }
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        if width == 1024. {
+            app.chat(|chat, window, cx| {
+                chat.event(
+                    desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+                    window,
+                    cx,
+                )
+            });
+        }
+        app.settle();
+        let tree = app.tree();
+        let bounds = |role, name| tree.find(role, name).raw().bounds().unwrap();
+        let home = bounds(Role::Button, "Home");
+        let tabs = bounds(Role::TabList, "Session note views");
+        let share = bounds(Role::Button, "Share");
+        let more = bounds(Role::Button, "More");
+        assert!(
+            home.x1 < tabs.x0 && tabs.x1 <= share.x0 && share.x1 <= more.x0,
+            "{home:?} {tabs:?} {share:?} {more:?}"
+        );
+        for control in [tabs, share, more] {
+            assert!(
+                (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                "{width}: {home:?} {control:?}"
+            );
+        }
+        assert!(more.x1 <= width as f64);
+        if cfg!(target_os = "linux") && width == 820. {
+            for name in ["Minimize", "Maximize", "Close"] {
+                let control = bounds(Role::Button, name);
+                assert!(control.y1 <= home.y0 && control.y1 <= tabs.y0);
+            }
+        } else {
+            assert!(tree.try_find(Role::Button, "Minimize").is_none());
+            assert!(home.y0 < 32.);
+        }
+        if width >= 820. {
+            let chat = bounds(Role::Complementary, "Chat");
+            assert!(more.x1 <= chat.x0);
+            let mut edge = chat.x0;
+            for name in ["Chat history", "Close chat"] {
+                let control = bounds(Role::Button, name);
+                assert!(
+                    control.x0 >= edge && control.x1 <= chat.x1,
+                    "{name}: {control:?} beside {chat:?}"
+                );
+                assert!(
+                    (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                    "{name}: {home:?} {control:?}"
+                );
+                edge = control.x1;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let history = bounds(Role::Button, "Chat history");
+                let close = bounds(Role::Button, "Close chat");
+                let gap = gpui::px(((history.x1 + close.x0) / 2.) as f32);
+                let before = app.title_bar_double_clicks();
+                app.double_click(gpui::point(gap, center(history).y));
+                assert_eq!(app.title_bar_double_clicks(), before + 1);
+            }
+        } else if docked {
+            assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
+        }
+    }
+    let press = |name| app.press(app.tree().find(Role::Button, name).id);
+    press("Chat history");
+    app.tree().find(Role::Menu, "Recent chats");
+    press("Chat history");
+    assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
+    press("Close chat");
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn the_note_picker_blocks_docked_chat_actions() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let close = app
+        .tree()
+        .find(Role::Button, "Close chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    }]);
+    app.tree().find(Role::Dialog, "Search notes and pages...");
+    app.click(center(close));
+    app.tree().find(Role::Complementary, "Chat");
+}
+
+#[test]
+fn the_docked_chat_divider_resizes_from_the_note_title_row() {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let tree = app.tree();
+    let chat = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
+    let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
+    app.hover(start);
+    let motion = |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        })
+    };
+    app.pointer([
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+        motion(start - gpui::point(gpui::px(10.), gpui::px(0.))),
+        motion(end),
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: end,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ]);
+    let tree = app.tree();
+    let resized = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(resized.x0 < chat.x0 - 40., "{resized:?} was {chat:?}");
+    let history = tree
+        .find(Role::Button, "Chat history")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(history.x0 >= resized.x0 && history.x0 < resized.x0 + 12.);
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
     let tree = app.tree();
     let views = tree.find(Role::TabList, "Session note views");
     let tabs = views.items(Role::Tab);
+    assert!(tree.try_find(Role::TextInput, "Session title").is_none());
+    let editor = tree.root().items(Role::MultilineTextInput)[0];
+    assert_eq!(
+        editor.value().unwrap().matches("Design critique").count(),
+        1
+    );
+    tree.find(Role::Link, "Maya Chen");
+    tree.find(Role::Link, "Priya Patel");
     assert!(tabs.len() > 1, "{}", views.outline());
     assert_eq!(
         tabs.iter()
@@ -1295,9 +1527,19 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
             .count(),
         1
     );
-    let memos = views.find(Role::Tab, "Memos").id;
-    app.press(memos);
+    app.press(views.find(Role::Tab, "Transcript").id);
+    let transcript = app.tree();
+    assert_eq!(
+        transcript.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
+    transcript.find(Role::Link, "Maya Chen");
+    app.press(transcript.find(Role::Tab, "Memos").id);
     let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
     assert_eq!(
         tree.find(Role::TabList, "Session note views")
             .find(Role::Tab, "Memos")
@@ -2024,6 +2266,16 @@ fn a_standalone_note_window_locks_with_the_app() {
         "{}",
         app.window_tree(note).outline()
     );
+    let tree = app.window_tree(note);
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(home.x1 < more.x0 && center(home).y == center(more).y);
+    let bounds = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(bounds.y0 >= tree.find(Role::Button, "More").raw().bounds().unwrap().y1);
 
     app.app.update(lock::main_hidden);
     app.settle();
@@ -3006,17 +3258,17 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
         (
             WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
             all,
-            vec!["Close", "Minimize", "Maximize", "Hide sidebar"],
+            vec!["Close", "Minimize", "Maximize"],
         ),
         (
             WindowButtonLayout::linux_default(),
             all,
-            vec!["Hide sidebar", "Minimize", "Maximize", "Close"],
+            vec!["Minimize", "Maximize", "Close"],
         ),
         (
             WindowButtonLayout::linux_default(),
@@ -3025,12 +3277,26 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
                 maximize: false,
                 ..all
             },
-            vec!["Hide sidebar", "Close"],
+            vec!["Close"],
         ),
     ];
     for (layout, controls, expected) in cases {
         decorate(&app, client, layout, controls);
         assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        let sidebar = bounds("Hide sidebar");
+        assert!(sidebar.y0 >= 32.);
+        let mut previous = None;
+        for name in expected {
+            let control = bounds(name);
+            assert_eq!((control.y0, control.y1, control.width()), (0., 32., 46.));
+            assert_eq!(control.x0 < 200., layout.left[0].is_some());
+            if let Some(edge) = previous {
+                assert_eq!(control.x0, edge);
+            }
+            previous = Some(control.x1);
+        }
     }
 }
 
@@ -3082,11 +3348,55 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         gnome,
         WindowControls::default(),
     );
-    assert_eq!(title_row(&app), ["Hide sidebar", "Close"]);
+    assert_eq!(title_row(&app), ["Close"]);
+    let shifted = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(shifted.y0 - toggle.y0, 32.);
     press(beside_toggle, MouseButton::Left);
     assert_eq!(window.borrow().moves, 1);
     press(beside_toggle, MouseButton::Right);
     assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::linux_default(),
+        WindowControls::default(),
+    );
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
+    let restore = app
+        .tree()
+        .find(Role::Button, "Restore")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.click(center(restore));
+    assert!(!window.borrow().maximized);
+    assert_eq!(
+        app.tree().find(Role::Button, "Maximize").raw().bounds(),
+        Some(restore)
+    );
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::parse(":").unwrap(),
+        WindowControls::default(),
+    );
+    assert!(title_row(&app).is_empty());
+    let moves = window.borrow().moves;
+    press(beside_toggle, MouseButton::Left);
+    assert_eq!(window.borrow().moves, moves + 1);
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
 }
 
 #[cfg(target_os = "linux")]

@@ -5154,10 +5154,6 @@ msgstr "Обновить календари"
 msgid "Regenerate"
 msgstr "Создать заново"
 
-#: src/workspace/open_note.rs
-msgid "Regenerate brief"
-msgstr "Подготовить справку заново"
-
 #: src/chat/components/message/normal.tsx
 msgid "Regenerate message"
 msgstr "Создать сообщение заново"

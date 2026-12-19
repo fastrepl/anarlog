@@ -410,6 +410,11 @@ impl ProviderServices {
                 });
             }
         }
+        if connection.provider == "scaleway"
+            && !owhisper_client::ScalewayAdapter::is_valid_base(&connection.base_url)
+        {
+            return Err(failure("Use the HTTPS endpoint at api.scaleway.ai."));
+        }
         let url = reqwest::Url::parse(&connection.base_url)
             .map_err(|_| failure("Invalid provider URL."))?;
         let has_api_key = !connection.api_key.trim().is_empty();
@@ -779,6 +784,7 @@ fn stt_base(provider: &str) -> Option<String> {
         "gladia" => "https://api.gladia.io",
         "openrouter" => "https://openrouter.ai/api/v1",
         "siliconflow" => "https://api.siliconflow.com/v1",
+        "scaleway" => owhisper_client::ScalewayAdapter::API_BASE,
         "zai" => "https://api.z.ai/api/paas/v4",
         "wisprflow" => "https://platform-api.wisprflow.ai",
         "azure_speech" | "aws_transcribe" | "cloudflare_workers_ai" | "custom" => return None,

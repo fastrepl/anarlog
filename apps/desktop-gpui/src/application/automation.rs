@@ -15,6 +15,7 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) {
         match request {
+            Request::AskToRecord { key, app } => self.offer_recording(key, app, window, cx),
             Request::ShowMain => {
                 cx.activate(true);
                 window.activate_window();
@@ -71,7 +72,8 @@ impl ApplicationView {
             Observed::Notification { key, action, .. } => {
                 self.schedule_notification_action(key, *action, cx);
             }
-            Observed::Sleep(_) => {}
+            Observed::Sleep(true) => self.cancel_recording_reminder(cx),
+            Observed::Sleep(false) => {}
         }
     }
 }

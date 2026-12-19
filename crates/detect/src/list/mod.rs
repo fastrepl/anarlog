@@ -82,6 +82,14 @@ fn is_self_app(app: &InstalledApp) -> bool {
             .any(|segment| id.contains(segment))
 }
 
+pub fn mic_app_id(id: &str) -> &str {
+    if id.eq_ignore_ascii_case("com.microsoft.teams2.modulehost") {
+        crate::meeting_automation::NativeMeetingApp::Teams.bundle_id()
+    } else {
+        id
+    }
+}
+
 pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
     let apps = {
         #[cfg(target_os = "macos")]

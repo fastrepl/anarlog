@@ -144,11 +144,15 @@ impl Detection {
 }
 
 pub fn parse_ids(text: &str) -> Vec<String> {
-    serde_json::from_str::<Vec<serde_json::Value>>(text)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
+    let mut ids = Vec::new();
+    for item in serde_json::from_str::<Vec<serde_json::Value>>(text).unwrap_or_default() {
+        if let Some(id) = item.as_str().map(anlg_detect::mic_app_id)
+            && !ids.iter().any(|known| known == id)
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
 }
 
 fn excluded(id: &str, ignored: &[String], included: &[String]) -> bool {
@@ -218,6 +222,17 @@ mod tests {
 
     fn zoom() -> MicApp {
         MicApp::new("us.zoom.xos", "zoom.us")
+    }
+
+    #[test]
+    fn saved_modulehost_exclusion_can_be_removed_as_teams() {
+        let ignored = parse_ids(r#"["com.microsoft.teams2.modulehost","com.microsoft.teams2"]"#);
+        assert_eq!(ignored, ["com.microsoft.teams2"]);
+        assert!(
+            toggle_excluded("com.microsoft.teams2", &ignored, &[])
+                .0
+                .is_empty()
+        );
     }
 
     #[test]

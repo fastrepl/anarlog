@@ -206,10 +206,8 @@ impl NoteView {
         let new_template = crate::i18n::t_resolved("New template", cx);
         Some(
             div()
-                .absolute()
-                .top(px(40.))
-                .left(px(12.))
-                .right(px(12.))
+                .px(px(12.))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .items_start()

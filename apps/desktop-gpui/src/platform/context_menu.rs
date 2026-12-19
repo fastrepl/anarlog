@@ -1,5 +1,23 @@
+use std::rc::Rc;
+
 use futures::channel::oneshot;
-use gpui::{Pixels, Point, SharedString, Window};
+use gpui::{App, Pixels, Point, SharedString, Window};
+
+#[derive(Clone, Default)]
+pub(crate) struct NativeMenu(Rc<()>);
+
+impl gpui::Global for NativeMenu {}
+
+impl NativeMenu {
+    pub(crate) fn begin(cx: &mut App) -> Self {
+        cx.default_global::<Self>().clone()
+    }
+
+    pub(crate) fn active(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|menu| Rc::strong_count(&menu.0) > 1)
+    }
+}
 
 #[derive(Clone)]
 pub struct MenuItem {

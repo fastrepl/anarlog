@@ -9,8 +9,8 @@ use owhisper_client::{
     CartesiaAdapter, CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter,
     FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter,
     MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
-    SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter,
-    WisprFlowAdapter, XaiAdapter, ZaiAdapter, ZoomScribeAdapter,
+    ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter,
+    TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter, ZoomScribeAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -53,15 +53,12 @@ impl PreparedBatchUpload {
 /// unlabeled channels get the same on-device diarization as local providers.
 pub(in crate::batch) const CHANNEL_SPLIT_METADATA_KEY: &str = "channel_split";
 
-/// Whisper-based OpenAI-compatible providers downmix a multichannel upload to
-/// mono and return word timestamps without speaker labels, which collapses the
-/// direct mic and every remote participant into a single speaker. Uploading
-/// each recorded channel on its own keeps them apart. Providers that can
-/// diarize (OpenRouter models) or that may return text without word timings
-/// (SiliconFlow, Z.AI) keep the mixed upload: a split would gain nothing or
-/// bypass their speaker handling.
 pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u8) -> bool {
-    channels > 1 && matches!(adapter_kind, AdapterKind::Groq | AdapterKind::Together)
+    channels > 1
+        && matches!(
+            adapter_kind,
+            AdapterKind::Groq | AdapterKind::Scaleway | AdapterKind::Together
+        )
 }
 
 macro_rules! dispatch_batch {
@@ -113,6 +110,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         OpenAI => OpenAIAdapter,
         AmazonBedrock => AmazonBedrockAdapter,
         OpenRouter => OpenRouterAdapter,
+        Scaleway => ScalewayAdapter,
         SiliconFlow => SiliconFlowAdapter,
         Zai => ZaiAdapter,
         Gladia => GladiaAdapter,
@@ -364,6 +362,13 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
             }
             .into());
         }
+        if channel_file.is_digital_silence() {
+            responses.push(Response {
+                metadata: serde_json::Value::Null,
+                results: Results { channels: vec![] },
+            });
+            continue;
+        }
         let mut channel_params = params.clone();
         channel_params.file_path = channel_file.file.path().to_string_lossy().into_owned();
         let output =
@@ -387,8 +392,12 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
 pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
+    let mut timing_sources = Vec::with_capacity(responses.len());
+    let mut timing_segments = Vec::with_capacity(responses.len());
 
     for (index, response) in responses.into_iter().enumerate() {
+        timing_sources.push(response.metadata["timing_source"].clone());
+        timing_segments.push(response.metadata["timing_segments_by_channel"][0].clone());
         if metadata.is_null() {
             metadata = response.metadata;
         }
@@ -422,6 +431,12 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         metadata = serde_json::json!({});
     }
     metadata[CHANNEL_SPLIT_METADATA_KEY] = serde_json::Value::Bool(true);
+    if timing_sources.iter().any(serde_json::Value::is_string) {
+        metadata["timing_sources_by_channel"] = timing_sources.into();
+    }
+    if timing_segments.iter().any(serde_json::Value::is_array) {
+        metadata["timing_segments_by_channel"] = timing_segments.into();
+    }
 
     Response {
         metadata,
@@ -507,12 +522,26 @@ pub(super) fn merge_segment_responses(
     let mut metadata = serde_json::Value::Null;
     let mut speaker_labels = Vec::new();
     let mut speaker_segments = Vec::new();
+    let mut timing_segments = Vec::new();
     let mut speaker_offset = 0;
     let mut transcripts: Vec<String> = Vec::new();
     let mut words = Vec::new();
 
     for (index, response) in responses.into_iter().enumerate() {
         let offset = segment_duration.as_secs_f64() * index as f64;
+        if let Some(intervals) = response.metadata["timing_segments_by_channel"][0].as_array() {
+            for interval in intervals {
+                if let Some(start) = interval["start"].as_f64() {
+                    timing_segments.push(
+                        serde_json::json!({"start": start + offset, "source": interval["source"]}),
+                    );
+                }
+            }
+        } else if response.metadata["provider"] == "scaleway"
+            && let Some(source) = response.metadata["timing_source"].as_str()
+        {
+            timing_segments.push(serde_json::json!({"start": offset, "source": source}));
+        }
         let segment_speaker_labels = response
             .metadata
             .get("speaker_labels")
@@ -574,6 +603,12 @@ pub(super) fn merge_segment_responses(
     }
 
     if let Some(object) = metadata.as_object_mut() {
+        if !timing_segments.is_empty() {
+            object.insert(
+                "timing_segments_by_channel".into(),
+                serde_json::json!([timing_segments]),
+            );
+        }
         if !speaker_labels.is_empty() {
             object.insert(
                 "speaker_labels".to_string(),

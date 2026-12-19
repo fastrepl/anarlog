@@ -106,7 +106,7 @@ jobs:
           rustup show
           cargo test --locked -p transcribe-core
       - working-directory: .
-        run: cargo test --locked -p detect --lib --features mic,list
+        run: cargo test --locked -p detect --lib --features mic,list,screen
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo check --locked
       - working-directory: .

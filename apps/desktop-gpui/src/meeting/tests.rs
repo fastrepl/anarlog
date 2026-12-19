@@ -3859,6 +3859,72 @@ async fn speaker_creation_and_participant_assignment_commit_together() {
 }
 
 #[tokio::test]
+async fn deleting_the_last_word_keeps_its_speaker_for_later_capture() {
+    let fixture = Fixture::new().await;
+    fixture
+        .sql(
+            "INSERT INTO humans (id, name) VALUES ('human', 'Ada')",
+            vec![],
+        )
+        .await;
+    fixture.delta("op", delta("a", "hello", 0)).await;
+    fixture
+        .store
+        .assign(SpeakerAssignment {
+            transcript_id: fixture.transcript.clone(),
+            anchor: "a".into(),
+            human_id: "human".into(),
+            scope: SpeakerScope::All {
+                channel: 0,
+                speaker_index: 2,
+            },
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let snapshot = || {
+        fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+    };
+    let first = snapshot().await.unwrap().words.remove(0);
+    fixture
+        .store
+        .edit_word(fixture.transcript.clone(), first, None)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let mut empty = snapshot().await.unwrap();
+    assert!(empty.words.is_empty());
+    assert_eq!(empty.hints.len(), 1);
+    assert!(empty.hints[0]["word_id"].is_null());
+    empty.hints[0]["value"] = json!({
+        "human_id": "human",
+        "scope": {"kind":"channel_speaker", "channel":"DirectMic", "speaker_index":2}
+    });
+    empty.apply(&delta("b", "again", 500)).unwrap();
+    assert_eq!(empty.hints[0]["word_id"], "b");
+    fixture.delta("next", delta("b", "again", 500)).await;
+    let mut revised = delta("c", "again.", 500);
+    revised.replaced_ids.push("b".into());
+    fixture.delta("revision", revised).await;
+    let rendered = fixture
+        .store
+        .load(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rendered.segments[0].speaker_label, "Ada");
+    assert_eq!(rendered.transcripts[0].hints[0]["word_id"], "c");
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn speaker_assignment_is_anchor_scoped_and_survives_provider_correction() {
     let fixture = Fixture::new().await;
     fixture
@@ -8509,6 +8575,91 @@ async fn local_models_resolve_without_a_desktop_keyring() {
 }
 
 #[tokio::test]
+async fn scaleway_requires_its_own_key_and_keeps_requests_on_the_project_endpoint() {
+    use super::config::{ProviderKind, preferences};
+
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("https://example.org");
+    let secret = services.secret.clone();
+    for (kind, model) in [
+        (ProviderKind::Stt, "whisper-large-v3"),
+        (ProviderKind::Llm, "llama-3.3-70b-instruct"),
+    ] {
+        fixture
+            .setting(
+                &format!("current_{}_provider", kind.key()),
+                json!("scaleway"),
+            )
+            .await;
+        fixture
+            .setting(&format!("current_{}_model", kind.key()), json!(model))
+            .await;
+        let request = crate::dictation::transcribe::Request {
+            preferences: preferences(&fixture.runtime).await.unwrap(),
+        };
+        services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+        assert!(
+            services
+                .connection(&request.preferences, kind, false)
+                .await
+                .is_err()
+        );
+        if kind == ProviderKind::Stt {
+            let error = crate::dictation::transcribe::target(&services, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                super::config::Setup::of(&error),
+                Some(super::config::Setup::ApiKey)
+            );
+        }
+        services.secret = secret.clone();
+        let connection = services
+            .connection(&request.preferences, kind, false)
+            .await
+            .unwrap();
+        assert_eq!(connection.base_url, "https://api.scaleway.ai/v1");
+        assert_eq!(connection.api_key, "fixture-key");
+        if kind == ProviderKind::Stt {
+            let mut offline = services.clone();
+            offline.cloud = Arc::new(|| Box::pin(std::future::pending()));
+            let target = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                crate::dictation::transcribe::target(&offline, &request),
+            )
+            .await
+            .expect("ready dictation must not wait for cloud access")
+            .unwrap();
+            assert!(matches!(
+                target.provider,
+                anlg_listener2_core::BatchProvider::Scaleway
+            ));
+        }
+
+        let setting = format!("ai_provider:{}:scaleway", kind.key());
+        let project = "https://api.scaleway.ai/11111111-2222-3333-4444-555555555555/v1";
+        fixture
+            .setting(&setting, json!({"base_url": project}))
+            .await;
+        let prefs = preferences(&fixture.runtime).await.unwrap();
+        assert_eq!(
+            services
+                .connection(&prefs, kind, false)
+                .await
+                .unwrap()
+                .base_url,
+            project
+        );
+        fixture
+            .setting(&setting, json!({"base_url": "https://example.org/v1"}))
+            .await;
+        let prefs = preferences(&fixture.runtime).await.unwrap();
+        assert!(services.connection(&prefs, kind, false).await.is_err());
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
@@ -8602,6 +8753,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     ));
 
     for (provider, model, expected_base, expected_mode, expected_adapter) in [
+        (
+            "scaleway",
+            "whisper-large-v3",
+            "https://api.scaleway.ai/v1",
+            anlg_listener_core::TranscriptionMode::Batch,
+            owhisper_client::AdapterKind::Scaleway,
+        ),
         (
             "elevenlabs",
             "scribe_v3",

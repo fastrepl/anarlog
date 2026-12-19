@@ -333,6 +333,14 @@
     ],
     "default": true
   },
+  "auto_start_open_note": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "auto_start_open_note"
+    ],
+    "default": true
+  },
   "notification_summary_complete": {
     "type": "boolean",
     "path": [
@@ -508,6 +516,14 @@
       "custom_summary_instructions_token_aware"
     ],
     "default": false
+  },
+  "auto_summarize_meetings": {
+    "type": "boolean",
+    "path": [
+      "ai",
+      "auto_summarize_meetings"
+    ],
+    "default": true
   },
   "auto_summary_prompt": {
     "type": "string",

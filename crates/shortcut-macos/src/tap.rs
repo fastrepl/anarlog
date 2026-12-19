@@ -184,12 +184,13 @@ extern "C" fn tap_callback(
         }
         let fn_is_pressed = ctx.fn_pressed.load(Ordering::SeqCst);
 
-        let mut modifiers = decode_flags(flags, fn_is_pressed);
-        if CGEventSourceKeyState(1, 0x36) {
-            modifiers.insert(Modifier::RightCommand);
-        }
-        let modifier_release =
-            event_type == KCG_EVENT_FLAGS_CHANGED && !CGEventSourceKeyState(1, keycode);
+        let modifiers = decode_flags(flags, fn_is_pressed);
+        let modifier_release = event_type == KCG_EVENT_FLAGS_CHANGED
+            && if keycode == 0x36 {
+                flags & FLAG_RIGHT_COMMAND == 0
+            } else {
+                !CGEventSourceKeyState(1, keycode)
+            };
         let tap_event = match event_type {
             KCG_EVENT_KEY_DOWN => TapEvent::Key(KeyEvent::new(Some(keycode), modifiers)),
             KCG_EVENT_KEY_UP => TapEvent::KeyUp(KeyEvent::new(Some(keycode), modifiers)),
@@ -208,6 +209,9 @@ fn decode_flags(flags: u64, fn_pressed: bool) -> Modifiers {
     let mut m = Modifiers::empty();
     if flags & FLAG_COMMAND != 0 {
         m.insert(Modifier::Command);
+    }
+    if flags & FLAG_RIGHT_COMMAND != 0 {
+        m.insert(Modifier::RightCommand);
     }
     if flags & FLAG_ALTERNATE != 0 {
         m.insert(Modifier::Option);
@@ -243,6 +247,7 @@ const FLAG_SHIFT: u64 = 1 << 17;
 const FLAG_CONTROL: u64 = 1 << 18;
 const FLAG_ALTERNATE: u64 = 1 << 19;
 const FLAG_COMMAND: u64 = 1 << 20;
+const FLAG_RIGHT_COMMAND: u64 = 0x10;
 const FLAG_SECONDARY_FN: u64 = 1 << 23;
 
 type CGEventTapCallBack = extern "C" fn(
@@ -294,10 +299,68 @@ unsafe extern "C" {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+    use crate::{HotKey, HotKeyProcessor, Options, Output};
 
     unsafe extern "C" {
         fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+    }
+
+    #[test]
+    fn right_command_uses_the_event_state_before_the_session_state_updates() {
+        let mut processor = HotKeyProcessor::new(HotKey::modifier_only(Modifiers::from([
+            Modifier::RightCommand,
+        ])));
+        processor.set_options(Options {
+            double_tap_lock_enabled: false,
+            ..Default::default()
+        });
+        let processor = Mutex::new(processor);
+        let (send, received) = std::sync::mpsc::channel();
+        let ctx = TapContext {
+            callback: Arc::new(move |event| {
+                let TapEvent::Key(key) = event else {
+                    return false;
+                };
+                let output = processor.lock().unwrap().process_key(key);
+                send.send(output).unwrap();
+                output.is_some()
+            }),
+            tap_port: AtomicPtr::new(ptr::null_mut()),
+            fn_pressed: AtomicBool::new(false),
+        };
+        let user_info = (&ctx as *const TapContext).cast_mut().cast();
+        let left = FLAG_COMMAND | 0x08;
+        let right = FLAG_COMMAND | 0x10;
+        for (keycode, flags, expected) in [
+            (0x36, right, Some(Output::StartRecording)),
+            (0x36, 0, Some(Output::StopRecording)),
+            (0x37, left, None),
+            (0x37, 0, None),
+            (0x37, left, None),
+            (0x36, left | right, Some(Output::StartRecording)),
+            (0x36, left, Some(Output::StopRecording)),
+            (0x37, 0, None),
+            (0x36, right, Some(Output::StartRecording)),
+            (0x37, left | right, None),
+            (0x37, right, None),
+            (0x36, 0, Some(Output::StopRecording)),
+        ] {
+            let event = unsafe { CGEventCreateKeyboardEvent(ptr::null(), keycode, true) };
+            assert!(!event.is_null());
+            unsafe { CGEventSetFlags(event, flags) };
+            let forwarded =
+                tap_callback(ptr::null_mut(), KCG_EVENT_FLAGS_CHANGED, event, user_info);
+            unsafe { CFRelease(event) };
+            assert_eq!(received.try_recv().unwrap(), expected);
+            assert_eq!(
+                forwarded.is_null(),
+                expected == Some(Output::StartRecording)
+            );
+        }
     }
 
     #[test]

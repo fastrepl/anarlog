@@ -35,6 +35,7 @@ const BATCH_ONLY_PROVIDERS = new Set([
   "azure_speech",
   "speechmatics",
   "groq",
+  "scaleway",
   "revai",
   "together",
   "pyannote",

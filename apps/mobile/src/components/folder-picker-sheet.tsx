@@ -109,6 +109,7 @@ function FolderPicker({
           accessibilityLabel="Close folder picker"
           icon="close"
           onPress={onClose}
+          variant="glass"
         />
       </View>
       <TextInput

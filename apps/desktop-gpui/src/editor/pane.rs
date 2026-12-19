@@ -206,6 +206,8 @@ struct DropImportContext {
     target: Option<DropTarget>,
 }
 
+type FirstBlock = Rc<dyn Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement>;
+
 pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
@@ -228,7 +230,7 @@ pub struct EditorPane {
     pub(super) slash: Option<SlashMenu>,
     pub(super) slash_dismissed: Option<usize>,
     placeholder: Option<SharedString>,
-    title: Option<SharedString>,
+    pub(super) title: Option<SharedString>,
     pub(super) mention: Option<MentionMenu>,
     mention_results: MentionResults,
     mention_enabled: bool,
@@ -254,6 +256,7 @@ pub struct EditorPane {
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
     attachment_cancel: CancellationToken,
+    first_block: Option<FirstBlock>,
     footer: Option<gpui::AnyView>,
     attachment_previews: HashMap<String, CachedAttachmentPreview>,
     attachment_loading: HashSet<String>,
@@ -543,6 +546,7 @@ impl EditorPane {
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
+            first_block: None,
             footer: None,
             attachment_previews: HashMap::new(),
             attachment_loading: HashSet::new(),
@@ -904,6 +908,7 @@ impl EditorPane {
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
+            first_block: None,
             footer: None,
             attachment_previews: HashMap::new(),
             attachment_loading: HashSet::new(),
@@ -2232,10 +2237,6 @@ impl EditorPane {
             .map(|body| body.to_string())
     }
 
-    pub fn base_body(&self) -> &str {
-        &self.init.document.body
-    }
-
     pub fn saved_snapshot(&self) -> Option<(u64, DocumentSnapshot)> {
         self.journal.as_ref().and_then(SaveJournal::saved)
     }
@@ -2681,6 +2682,10 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn load_failed(&self) -> bool {
+        matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
+    }
+
     fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {
         if !self.pending_composition_publish || self.read_only || self.is_remotely_deleted() {
             return;
@@ -3100,6 +3105,13 @@ impl EditorPane {
         ]);
         let result = model.insert_block_atom(if image { "image" } else { "fileAttachment" }, attrs);
         self.edited(before, result, cx);
+    }
+
+    pub(crate) fn set_first_block(
+        &mut self,
+        render: impl Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement + 'static,
+    ) {
+        self.first_block = Some(Rc::new(render));
     }
 
     pub fn set_footer(&mut self, footer: Option<gpui::AnyView>, cx: &mut Context<Self>) {
@@ -6561,16 +6573,25 @@ impl Render for EditorPane {
         let weak_replace = cx.weak_entity();
         let weak_set_value = cx.weak_entity();
         let read_only = self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
-        div()
-            .id("native-note-editor")
-            .size_full()
-            .flex()
-            .flex_col()
-            .pt_2()
-            .relative()
-            .bg(colors.card)
-            .font_family(crate::ui::theme::system_font(cx))
-            .text_color(colors.foreground)
+        let container = || {
+            div()
+                .id("native-note-editor")
+                .size_full()
+                .flex()
+                .flex_col()
+                .pt_2()
+                .relative()
+                .bg(colors.card)
+                .font_family(crate::ui::theme::system_font(cx))
+                .text_color(colors.foreground)
+        };
+        let separate_title = self.first_block.is_some() && self.title.is_none();
+        let document_input = if separate_title {
+            div().id("memo-document-input").absolute().inset_0()
+        } else {
+            container()
+        };
+        let document_input = document_input
             .track_focus(&self.focus)
             .on_action(cx.listener(
                 |this, action: &crate::ui::input::TypeDictation, window, cx| {
@@ -6691,7 +6712,13 @@ impl Render for EditorPane {
                         }
                     })
             })
-            .on_key_down(cx.listener(Self::key))
+            .on_key_down(cx.listener(Self::key));
+        let editor = if separate_title {
+            container().child(document_input)
+        } else {
+            document_input
+        };
+        editor
             .on_drag_move(cx.listener(
                 |this, event: &gpui::DragMoveEvent<super::drop::SessionDrag>, _, cx| {
                     this.drag_over(event.event.position, event.bounds, false, false, cx)
@@ -7115,7 +7142,14 @@ impl Render for EditorPane {
                     .w_full()
                     .child(
                         list(self.list.clone(), move |index, window, cx| {
-                            entity.update(cx, |this, cx| this.render_block(index, window, cx))
+                            let block =
+                                entity.update(cx, |this, cx| this.render_block(index, window, cx));
+                            if index == 0
+                                && let Some(render) = entity.read(cx).first_block.clone()
+                            {
+                                return render(block, window, cx);
+                            }
+                            block
                         })
                         .size_full(),
                     )

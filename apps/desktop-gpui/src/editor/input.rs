@@ -241,7 +241,7 @@ impl EditorPane {
         }
 
         let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        if plain && raw_key == "up" {
+        if self.title.is_none() && plain && raw_key == "up" {
             let at_top = self.model.as_ref().is_some_and(|model| {
                 let head = model.normalize_endpoint(model.selection.head, false);
                 if !model.is_in_first_block() {
@@ -267,7 +267,7 @@ impl EditorPane {
             }
         }
 
-        if plain && raw_key == "left" {
+        if self.title.is_none() && plain && raw_key == "left" {
             let at_doc_start = self.model.as_ref().is_some_and(|model| {
                 model.selection.is_empty() && model.selection.head == model.document.first_caret()
             });
@@ -286,7 +286,10 @@ impl EditorPane {
             && !model.is_in_table()
             && !model.is_in_list()
         {
-            if model.is_in_first_block() && crate::ui::input::focus_title_at_end(window, cx) {
+            if self.title.is_none()
+                && model.is_in_first_block()
+                && crate::ui::input::focus_title_at_end(window, cx)
+            {
                 cx.stop_propagation();
                 return;
             }

@@ -15,6 +15,72 @@ pub fn headless() -> bool {
     HEADLESS.load(Ordering::Relaxed)
 }
 
+#[cfg(target_os = "linux")]
+pub fn screen_unlocked() -> bool {
+    use atspi::zbus::blocking::{Connection, Proxy};
+
+    let Ok(connection) = Connection::system() else {
+        return false;
+    };
+    let Ok(session) = Proxy::new(
+        &connection,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/self",
+        "org.freedesktop.login1.Session",
+    ) else {
+        return false;
+    };
+    matches!(session.get_property::<bool>("Active"), Ok(true))
+        && matches!(session.get_property::<bool>("LockedHint"), Ok(false))
+}
+
+#[cfg(target_os = "macos")]
+pub fn screen_unlocked() -> bool {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
+    }
+    unsafe {
+        let Some(session) = Retained::from_raw(CGSessionCopyCurrentDictionary()) else {
+            return false;
+        };
+        let flag = |name: &std::ffi::CStr| {
+            let key: Retained<AnyObject> =
+                msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
+            let value: Option<Retained<AnyObject>> = msg_send![&*session, objectForKey: &*key];
+            value.is_some_and(|value| msg_send![&*value, boolValue])
+        };
+        flag(c"kCGSSessionOnConsoleKey") && !flag(c"CGSSessionScreenIsLocked")
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn screen_unlocked() -> bool {
+    use windows::Win32::{Foundation::HANDLE, System::StationsAndDesktops::*};
+
+    unsafe {
+        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+        else {
+            return false;
+        };
+        let mut name = [0u16; 64];
+        let read = GetUserObjectInformationW(
+            HANDLE(desktop.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            std::mem::size_of_val(&name) as u32,
+            None,
+        );
+        crate::log_err!(CloseDesktop(desktop));
+        read.is_ok()
+            && String::from_utf16_lossy(&name)
+                .trim_end_matches('\0')
+                .eq_ignore_ascii_case("Default")
+    }
+}
+
 pub fn open(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     if headless() {
         return Ok(());

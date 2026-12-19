@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { RefreshControl, Text, View } from "react-native";
 import Animated, {
@@ -52,6 +52,7 @@ export default function HomeScreen() {
   const styles = useStyles();
   const Colors = useColors();
   const router = useRouter();
+  const navigation = useNavigation();
   const auth = useAuth();
   const { items, isLoading, error, hasMore, loadMore, retry } =
     useTimelineSessions(auth.session?.user.id ?? null);
@@ -180,7 +181,9 @@ export default function HomeScreen() {
       <View style={styles.header}>
         <UserAvatarButton
           accessibilityLabel="Open settings"
-          onPress={() => router.push("/settings")}
+          onPress={() => {
+            if (navigation.isFocused()) router.push("/settings");
+          }}
           testID="open-settings"
           user={auth.session?.user ?? null}
         />
@@ -190,12 +193,14 @@ export default function HomeScreen() {
             icon="new-note"
             onPress={() => void createAndOpen()}
             testID="new-note"
+            variant="glass"
           />
           <IconButton
             accessibilityLabel="Search meetings"
             icon="search"
             onPress={() => setSearching(true)}
             testID="search-notes"
+            variant="glass"
           />
         </View>
       </View>

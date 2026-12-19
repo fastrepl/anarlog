@@ -321,6 +321,22 @@ fn merges_segment_transcripts_onto_a_single_timeline() {
     assert_eq!(alternative.words[1].start, 602.0);
     assert_eq!(alternative.words[1].end, 602.5);
     assert_eq!(merged.metadata["provider"], "openrouter");
+
+    let mut first = segment("first", 1.);
+    first.metadata = serde_json::json!({"provider":"scaleway","timing_source":"provider_word"});
+    let mut last = segment("last", 0.);
+    last.metadata = serde_json::json!({"provider":"scaleway","timing_source":"synthetic_text"});
+    let mixed = merge_segment_responses(vec![first, last], Duration::from_secs(600));
+    let merged = merge_channel_responses(vec![segment("mic", 0.), mixed]);
+    let words = &merged.results.channels[1].alternatives[0].words;
+    assert_eq!(words[1].start, 600.);
+    assert_eq!(
+        merged.metadata["timing_segments_by_channel"][1],
+        serde_json::json!([
+            {"start":0.0,"source":"provider_word"},
+            {"start":600.0,"source":"synthetic_text"}
+        ])
+    );
 }
 
 #[test]
@@ -1231,7 +1247,11 @@ fn write_stereo_test_wav(path: &Path, samples: usize, mic: f32, system: f32) {
 fn only_downmixing_providers_upload_channels_separately() {
     use owhisper_client::AdapterKind;
 
-    for kind in [AdapterKind::Groq, AdapterKind::Together] {
+    for kind in [
+        AdapterKind::Groq,
+        AdapterKind::Scaleway,
+        AdapterKind::Together,
+    ] {
         assert!(uploads_channels_separately(kind, 2), "{kind} should split");
         assert!(
             !uploads_channels_separately(kind, 1),
@@ -1388,12 +1408,16 @@ fn merges_channel_responses_onto_their_recorded_channels() {
         },
     };
 
-    let merged = merge_channel_responses(vec![
-        response("mic", None, 0),
-        // A diarizing provider reports the mixed-capture channel.
-        response("system", Some(1), 2),
-    ]);
+    let mut mic = response("mic", None, 0);
+    mic.metadata["timing_source"] = "provider_word".into();
+    let mut system = response("system", Some(1), 2);
+    system.metadata["timing_source"] = "provider_segment_interpolated".into();
+    let merged = merge_channel_responses(vec![mic, system]);
 
+    assert_eq!(
+        merged.metadata["timing_sources_by_channel"],
+        serde_json::json!(["provider_word", "provider_segment_interpolated"])
+    );
     assert_eq!(merged.results.channels.len(), 2);
     assert_eq!(merged.metadata["provider"], "groq");
     assert_eq!(merged.metadata[CHANNEL_SPLIT_METADATA_KEY], true);
@@ -1462,6 +1486,58 @@ async fn stereo_recording_is_uploaded_one_channel_at_a_time() {
     assert_eq!(channels[1].alternatives[0].transcript, "system");
     assert_eq!(channels[1].alternatives[0].words[0].channel, 1);
     assert!(source.path().exists());
+}
+
+#[tokio::test]
+async fn channel_split_skips_a_digitally_silent_channel() {
+    use super::super::{BatchProvider, test_fixtures};
+
+    let upload_key = "channel-split-skips-silent-channel";
+    for (mic, system, uploads, expected) in [
+        (0.0, -0.5, 1, &["", "system"][..]),
+        (0.25, 0.0, 1, &["mic", ""]),
+        (0.0001, -0.0001, 2, &["mic", "system"]),
+        (0.0, 0.0, 0, &[""]),
+        (0.0, -0.00005, 0, &["", ""]),
+    ] {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, mic, system);
+        let mut params = test_fixtures::params(
+            BatchProvider::Groq,
+            "https://api.groq.com/openai/v1",
+            source.path().to_str().unwrap(),
+        );
+        params.api_key = upload_key.to_string();
+        let output = run_channel_split_batch::<ChannelLevelAdapter>(
+            Arc::new(test_fixtures::NeverCancelled),
+            "channel-level",
+            params,
+            owhisper_interface::ListenParams {
+                channels: 2,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            take_channel_uploads(upload_key).len(),
+            uploads,
+            "mic={mic}, system={system}"
+        );
+        let channels = &output.response.results.channels;
+        assert_eq!(channels.len(), expected.len());
+        for (index, &text) in expected.iter().enumerate() {
+            let alternative = &channels[index].alternatives[0];
+            assert_eq!(alternative.transcript, text);
+            if text.is_empty() {
+                assert!(alternative.words.is_empty());
+            } else {
+                assert_eq!(alternative.words[0].channel, index as i32);
+            }
+        }
+    }
 }
 
 #[tokio::test]

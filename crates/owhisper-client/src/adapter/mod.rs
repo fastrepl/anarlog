@@ -37,6 +37,7 @@ mod openrouter;
 mod owhisper;
 mod pyannote;
 mod revai;
+mod scaleway;
 mod siliconflow;
 pub(crate) mod smallestai;
 pub(crate) mod soniox;
@@ -79,6 +80,7 @@ pub use openai::*;
 pub use openrouter::*;
 pub use pyannote::*;
 pub use revai::*;
+pub use scaleway::*;
 pub use siliconflow::*;
 pub use smallestai::*;
 pub use soniox::*;
@@ -569,6 +571,8 @@ pub enum AdapterKind {
     OpenRouter,
     #[strum(serialize = "siliconflow")]
     SiliconFlow,
+    #[strum(serialize = "scaleway")]
+    Scaleway,
     #[strum(serialize = "zai")]
     Zai,
     #[strum(serialize = "gladia")]
@@ -699,6 +703,10 @@ impl AdapterKind {
             return Self::Zai;
         }
 
+        if host_matches(base_url, |host| host == "api.scaleway.ai") {
+            return Self::Scaleway;
+        }
+
         if host_matches(base_url, |host| {
             host == "generativelanguage.googleapis.com"
                 || host.ends_with(".generativelanguage.googleapis.com")
@@ -726,7 +734,7 @@ impl AdapterKind {
                 OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES,
                 openai_batch_max_duration(model),
             ),
-            Self::Groq | Self::Together | Self::Xai | Self::AmazonBedrock => (
+            Self::Groq | Self::Scaleway | Self::Together | Self::Xai | Self::AmazonBedrock => (
                 OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES,
                 OPENAI_COMPATIBLE_MAX_DURATION,
             ),
@@ -771,6 +779,7 @@ impl AdapterKind {
             | Self::GoogleCloud
             | Self::Groq
             | Self::OpenRouter
+            | Self::Scaleway
             | Self::SiliconFlow
             | Self::Zai
             | Self::RevAi
@@ -841,6 +850,7 @@ impl AdapterKind {
             | Self::GoogleCloud
             | Self::Groq
             | Self::RevAi
+            | Self::Scaleway
             | Self::Speechmatics
             | Self::Together => LanguageSupport::NotSupported,
             Self::Xai => XaiAdapter::language_support_live(languages),
@@ -890,6 +900,7 @@ impl AdapterKind {
             Self::GoogleCloud => GoogleCloudAdapter::language_support_batch(languages),
             Self::Groq => GroqAdapter::language_support_batch(languages),
             Self::RevAi => RevAiAdapter::language_support_batch(languages),
+            Self::Scaleway => ScalewayAdapter::language_support_batch(languages),
             Self::Speechmatics => SpeechmaticsAdapter::language_support_batch(languages),
             Self::Together => TogetherAdapter::language_support_batch(languages),
             Self::Xai => XaiAdapter::language_support_batch(languages),

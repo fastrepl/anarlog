@@ -1,7 +1,7 @@
 mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
-mod chrome;
+pub(crate) mod chrome;
 mod cloud_api;
 mod device_approval;
 mod enterprise_capture;
@@ -11,6 +11,7 @@ pub mod lock;
 mod meeting_schedule;
 mod note_windows;
 mod notifications;
+mod recording_reminder;
 mod release_notes;
 mod shared_notes;
 mod startup;
@@ -118,6 +119,7 @@ pub struct ApplicationView {
     pending_floating_bar: Option<gpui::Task<()>>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
+    recording_reminder: recording_reminder::Reminder,
     dictation: Option<Entity<crate::dictation::Dictation>>,
     _recording_shortcut: Entity<crate::recording_shortcut::RecordingShortcut>,
     product: Option<Entity<ProductPane>>,
@@ -232,6 +234,7 @@ impl ApplicationView {
                 let active = window.is_window_active();
                 if this.main_window_active != active {
                     this.main_window_active = active;
+                    this.sync_recording_reminder(cx);
                     if active {
                         this.floating_pinned_session = None;
                     } else if let Some(product) = &this.product {
@@ -267,6 +270,7 @@ impl ApplicationView {
                 this.workspace_event(event, window, cx)
             }),
             cx.observe(&workspace, |this, workspace, cx| {
+                this.sync_recording_reminder(cx);
                 if let Some(pending) = &this.pending_product
                     && workspace.read(cx).current_route() != pending.workspace_route
                 {
@@ -337,6 +341,16 @@ impl ApplicationView {
             ),
             cx.subscribe(&automation, |this, _, observed, cx| {
                 this.meeting_observed(observed, cx)
+            }),
+            cx.observe(&automation, |this, _, cx| this.sync_recording_reminder(cx)),
+            cx.observe_global::<lock::AppLock>(|this, cx| this.sync_recording_reminder(cx)),
+            cx.observe_global::<crate::platform::context_menu::NativeMenu>(|this, cx| {
+                this.cancel_recording_reminder(cx)
+            }),
+            cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                if !visibility.is_visible() {
+                    this.cancel_recording_reminder(cx);
+                }
             }),
         ];
         subscriptions.push(lock::install(&runtime, window, cx));
@@ -733,6 +747,7 @@ impl ApplicationView {
             pending_floating_bar: None,
             floating_pinned_session: None,
             automation,
+            recording_reminder: Default::default(),
             dictation,
             _recording_shortcut: recording_shortcut,
             product: None,
@@ -1009,13 +1024,22 @@ impl ApplicationView {
 
     fn capture_event(&mut self, event: &CaptureEvent, cx: &mut Context<Self>) {
         let (session, setup, background, outcome) = match event {
-            CaptureEvent::Changed(..) => return,
+            CaptureEvent::Changed(update, _) => {
+                if matches!(
+                    update.phase,
+                    Phase::Loading | Phase::Listening | Phase::Finalizing
+                ) {
+                    self.cancel_recording_reminder(cx);
+                }
+                return;
+            }
             CaptureEvent::Started {
                 session,
                 provider,
                 setup,
                 substituted,
             } => {
+                self.remember_recording(session, cx);
                 let provider = serde_json::json!(provider.as_ref());
                 crate::telemetry::track("recording_started", &[("provider", provider)]);
                 if let Some(setup) = *setup {
@@ -1034,6 +1058,7 @@ impl ApplicationView {
                 outcome,
             } => (session.clone(), setup, background, outcome),
         };
+        self.remember_recording(&session, cx);
         lock::capture_ended(&session, cx);
         let setup = setup.filter(|_| self.capture_notice.as_ref() == Some(&session));
         let audio_stopped_at_ms = match outcome {
@@ -1964,6 +1989,15 @@ impl ApplicationView {
     }
 
     fn open_meeting(&mut self, intent: MeetingIntent, window: &mut Window, cx: &mut Context<Self>) {
+        match &intent {
+            MeetingIntent::Start { .. } => self.cancel_recording_reminder(cx),
+            MeetingIntent::Stop { sessions } => {
+                for session in sessions {
+                    self.remember_recording(session, cx);
+                }
+            }
+            MeetingIntent::Open(_) => {}
+        }
         if matches!(intent, MeetingIntent::Start { .. })
             && (self.writers_paused || self.closing || self.drained || self.shutdown_begun())
         {
@@ -2622,6 +2656,9 @@ impl Render for ApplicationView {
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
         let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        if gate_active || input_blocked || self.product.is_some() || self.meeting_open {
+            self.cancel_recording_reminder(cx);
+        }
         self.toasts
             .update(cx, |toasts, cx| toasts.set_hidden(gate_active, cx));
         let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
@@ -4157,6 +4194,322 @@ mod attachment_pause_tests {
                 return (update.phase, update.session);
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    mod recording_reminders {
+        use super::*;
+        use crate::meeting::automation::{Installed, Signal, apps::MicApp, tests::Recorder};
+        use crate::test_support::wait_until;
+        use futures::executor::block_on;
+        use gpui::{TestAppContext, VisualTestContext};
+
+        fn setup(
+            cx: &mut TestAppContext,
+        ) -> (
+            PauseTestApp,
+            CaptureService,
+            Arc<Recorder>,
+            VisualTestContext,
+        ) {
+            let platform = Arc::new(Recorder::default());
+            cx.update(|cx| cx.set_global(Installed(platform.clone())));
+            let app = start_pause_test_app(cx);
+            let capture = install_capture(&app, None, cx);
+            block_on(app.runtime.submit(|services| async move {
+                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('mic_active_threshold', '1')".into(), vec![])
+                    .await.map_err(crate::meeting::model::failure)
+            }).unwrap().receive()).unwrap();
+            let window = cx.read(|cx| app.app_entity.read(cx).window);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            visual.deactivate_window();
+            visual.update(|window, cx| {
+                window.activate_window();
+                app.app_entity.update(cx, |view, cx| {
+                    view.leave_product(Route::Session(app.session_id.clone()), cx)
+                });
+            });
+            wait_until(
+                cx.executor(),
+                "the open note and detection threshold",
+                || {
+                    cx.executor().advance_clock(Duration::from_millis(50));
+                    cx.read(|cx| {
+                        let view = app.app_entity.read(cx);
+                        view.main_window_active
+                            && view.automation.read(cx).prefs().detection().threshold
+                                == Duration::from_secs(1)
+                            && view.workspace.read(cx).visible_session(cx).as_ref()
+                                == Some(&app.session_id)
+                            && lock::note_access(&app.session_id, cx) == lock::NoteAccess::Open
+                            && !lock::is_gated(cx)
+                    })
+                },
+            );
+            (app, capture, platform, visual)
+        }
+
+        fn detect(platform: &Recorder, id: &str, cx: &TestAppContext) -> MicApp {
+            let app = MicApp::new(id, "Zoom");
+            platform.send(Signal::MicStarted(vec![app.clone()]));
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            app
+        }
+
+        #[track_caller]
+        fn gauge(visual: &mut VisualTestContext) {
+            wait_until(visual.executor(), "record countdown", || {
+                visual.debug_bounds("record-countdown").is_some()
+            });
+        }
+
+        #[gpui::test]
+        fn the_five_second_gauge_replaces_the_os_prompt_and_records_only_the_open_note(
+            cx: &mut TestAppContext,
+        ) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            detect(&platform, "helper", cx);
+            cx.executor().advance_clock(Duration::from_millis(3999));
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            cx.executor().advance_clock(Duration::from_millis(101));
+            wait_until(cx.executor(), "recording the open note", || {
+                capture.is_active(&app.session_id)
+            });
+            assert_eq!(
+                settled(&capture),
+                (Phase::Listening, Some(app.session_id.clone()))
+            );
+            assert!(platform.shown.lock().unwrap().is_empty());
+            stop_and_settle(&capture);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn opting_out_disarms_the_gauge_and_restores_the_call_prompt(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            block_on(app.runtime.submit(|services| async move {
+                services.executor.execute("INSERT INTO app_settings (id, value_json) VALUES ('auto_start_open_note', 'false')".into(), vec![])
+                    .await.map_err(crate::meeting::model::failure)
+            }).unwrap().receive()).unwrap();
+            wait_until(cx.executor(), "dismissed recording countdown", || {
+                visual.debug_bounds("record-countdown").is_none()
+            });
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "meet", cx);
+            wait_until(cx.executor(), "ask-only call prompt", || {
+                !platform.shown.lock().unwrap().is_empty()
+            });
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn clicking_the_gauge_starts_now_and_does_not_restart_after_stop(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            let button = visual.debug_bounds("record-countdown").unwrap();
+            visual.simulate_click(button.center(), Default::default());
+            wait_until(cx.executor(), "immediate start", || {
+                capture.is_active(&app.session_id)
+            });
+            assert_eq!(settled(&capture).0, Phase::Listening);
+            stop_and_settle(&capture);
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "meet", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert_ne!(settled(&capture).0, Phase::Listening);
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn starting_elsewhere_cancels_the_gauge_and_blocks_new_ones(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let other = later_note(&app);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            visual.update(|window, cx| {
+                app.app_entity.update(cx, |view, cx| {
+                    view.open_meeting(
+                        MeetingIntent::Start {
+                            session_id: other.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                });
+            });
+            wait_until(cx.executor(), "manual recording", || {
+                capture.is_active(&other)
+            });
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "meet", cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            cx.executor().advance_clock(Duration::from_secs(5));
+            assert_eq!(settled(&capture), (Phase::Listening, Some(other)));
+            stop_and_settle(&capture);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn creating_a_note_immediately_disarms_the_previous_notes_gauge(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.create(false, cx);
+                assert!(workspace.visible_session(cx).is_none());
+            });
+            cx.run_until_parked();
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn native_menus_disarm_the_gauge_and_block_new_countdowns(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            let menu = cx.update(crate::platform::context_menu::NativeMenu::begin);
+            cx.run_until_parked();
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            platform.send(Signal::MicStopped(vec![mic]));
+            let mic = detect(&platform, "meet", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            assert!(platform.shown.lock().unwrap().is_empty());
+            drop(menu);
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "teams", cx);
+            gauge(&mut visual);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn an_export_overlay_blocking_cancel_disarms_the_recording_gauge(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            visual.update(|window, cx| {
+                let note = app.app_entity.read(cx).workspace.read(cx).note().clone();
+                note.update(cx, |note, cx| note.open_export(window, cx));
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            cx.executor().advance_clock(Duration::from_secs(5));
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn settings_keeps_the_ask_only_prompt_instead_of_auto_recording(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            visual.update(|window, cx| {
+                app.app_entity.update(cx, |view, cx| {
+                    view.open_product(ProductRoute::Settings, window, cx)
+                });
+            });
+            detect(&platform, "zoom", cx);
+            wait_until(cx.executor(), "ask-only call prompt", || {
+                !platform.shown.lock().unwrap().is_empty()
+            });
+            detect(&platform, "helper", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert_eq!(platform.shown.lock().unwrap().len(), 1);
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn locking_the_app_disarms_a_visible_recording_gauge(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            cx.update(|cx| {
+                lock::lock_for_test(cx);
+                lock::lock_app(cx);
+            });
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn losing_the_mic_screen_or_note_cancels_and_cancel_silences_later_calls(
+            cx: &mut TestAppContext,
+        ) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, mut visual) = setup(cx);
+            let mic = detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            platform.send(Signal::MicStopped(vec![mic]));
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            let mic = detect(&platform, "meet", cx);
+            gauge(&mut visual);
+            platform.locked.store(true, Ordering::Relaxed);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            platform.locked.store(false, Ordering::Relaxed);
+            platform.send(Signal::MicStopped(vec![mic]));
+            let mic = detect(&platform, "teams", cx);
+            gauge(&mut visual);
+            app.app_entity
+                .update(cx, |view, cx| view.leave_product(Route::Home, cx));
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            platform.send(Signal::MicStopped(vec![mic]));
+            app.app_entity.update(cx, |view, cx| {
+                view.leave_product(Route::Session(app.session_id.clone()), cx)
+            });
+            wait_until(cx.executor(), "return to the meeting", || {
+                cx.read(|cx| {
+                    app.app_entity
+                        .read(cx)
+                        .workspace
+                        .read(cx)
+                        .visible_session(cx)
+                        .as_ref()
+                        == Some(&app.session_id)
+                })
+            });
+            let mic = detect(&platform, "webex", cx);
+            gauge(&mut visual);
+            let button = visual.debug_bounds("cancel-countdown").unwrap();
+            visual.simulate_click(button.center(), Default::default());
+            platform.send(Signal::MicStopped(vec![mic]));
+            detect(&platform, "zoom-helper", cx);
+            cx.executor().advance_clock(Duration::from_secs(6));
+            assert!(visual.debug_bounds("record-countdown").is_none());
+            assert!(platform.shown.lock().unwrap().is_empty());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            block_on(app.runtime.shutdown()).unwrap();
         }
     }
 

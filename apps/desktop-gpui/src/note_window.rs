@@ -57,7 +57,7 @@ fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     }
 }
 
-const NOTE_MIN_WIDTH: f32 = 420.;
+pub(crate) const NOTE_MIN_WIDTH: f32 = 420.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 
 impl EventEmitter<EditorEvent> for NoteWindow {}
@@ -75,9 +75,12 @@ impl NoteWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let id = session.summary.id.clone();
+        let main = workspace
+            .upgrade()
+            .map(|workspace| workspace.read(cx).note().clone());
         let note = cx.new(|cx| {
             let mut note = NoteView::new(runtime.clone(), window, cx);
-            note.set_standalone();
+            note.set_standalone(main.as_ref(), cx);
             note
         });
         let toasts = crate::application::toasts::stack(cx);
@@ -492,7 +495,7 @@ impl Render for NoteWindow {
                 .flex()
                 .font_family(system_font(cx))
                 .text_color(colors.foreground)
-                .bg(colors.background)
+                .bg(colors.card)
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -535,9 +538,12 @@ impl Render for NoteWindow {
                                 .flex_col()
                                 .overflow_hidden()
                                 .bg(colors.card)
-                                .border_1()
-                                .when(chat_panel.is_some(), |card| card.border_r_0())
-                                .border_color(colors.border)
+                                .when(!cfg!(target_os = "macos"), |card| {
+                                    card.border_1()
+                                        .border_t_0()
+                                        .when(chat_panel.is_some(), |card| card.border_r_0())
+                                        .border_color(colors.border)
+                                })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
                                 .when(!self.status.is_empty(), |card| {
                                     card.child(
@@ -575,6 +581,20 @@ impl Render for NoteWindow {
                 .child(self.toasts.clone())
                 .children(crate::platform::windows::window_controls_area(cx))
                 .into_any_element()
+        };
+        let body = if cfg!(target_os = "linux")
+            && let Some(strip) =
+                crate::application::chrome::window_strip(None, Self::close, window, cx)
+        {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(strip)
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element()
+        } else {
+            body
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)
     }

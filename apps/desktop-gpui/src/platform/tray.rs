@@ -391,15 +391,17 @@ impl NativeTray {
         gtk::init().map_err(failure)?;
         let builder = tray_icon::TrayIconBuilder::new()
             .with_id(TRAY_ID)
-            .with_icon(native_icon(TrayIcon::Default)?)
             .with_tooltip("Anarlog")
             .with_menu_on_left_click(!cfg!(target_os = "windows"));
+        let icon = native_icon(TrayIcon::Default)?;
         #[cfg(target_os = "macos")]
-        let builder = builder.with_icon_as_template(icon_as_template(TrayIcon::Default));
+        let builder = builder.with_icon_templated(icon);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(icon);
         #[cfg(target_os = "linux")]
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
         let icon = builder.build().map_err(failure)?;
-        tray_icon::menu::MenuEvent::set_event_handler(Some(menu_event));
+        tray_icon::menu::MenuEvent::set_event_handler(Some(Arc::new(menu_event)));
         #[cfg(target_os = "macos")]
         restore_position(&icon);
         #[cfg(target_os = "macos")]
@@ -488,15 +490,14 @@ impl TrayAdapter for NativeTray {
         if previous.map(|previous| previous.icon) != Some(model.icon) {
             let icon = native_icon(model.icon)?;
             #[cfg(target_os = "macos")]
-            {
-                self.icon
-                    .set_icon_with_as_template(Some(icon), icon_as_template(model.icon))
-                    .map_err(failure)?;
-            }
+            let result = if icon_as_template(model.icon) {
+                self.icon.set_icon_templated(Some(icon))
+            } else {
+                self.icon.set_icon(Some(icon))
+            };
             #[cfg(not(target_os = "macos"))]
-            {
-                self.icon.set_icon(Some(icon)).map_err(failure)?;
-            }
+            let result = self.icon.set_icon(Some(icon));
+            result.map_err(failure)?;
         }
         self.model = Some(model.clone());
         Ok(())

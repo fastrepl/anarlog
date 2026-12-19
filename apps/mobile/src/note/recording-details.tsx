@@ -1,8 +1,7 @@
 import { useRouter } from "expo-router";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 
 import { useAuth } from "@/auth/context";
-import { AudioChip } from "@/components/audio-chip";
 import { RecordingSyncCard } from "@/components/recording-sync-card";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
 import { Spacing, Typography } from "@/constants/theme";
@@ -78,16 +77,10 @@ export function RecordingDetails({
   return (
     <>
       {audio.data && audio.availableLocally && audio.file && (
-        <View key={`${audio.file.uri}:${audio.data.createdAt}`}>
-          <AudioChip
-            sessionId={sessionId}
-            relativePath={audio.data.localRelativePath ?? audio.data.filename}
-            uri={audio.file.uri}
-            filename={audio.data.filename}
-            sizeBytes={audio.data.sizeBytes}
-          />
-          <RecordingSyncCard audio={audio.data} />
-        </View>
+        <RecordingSyncCard
+          key={`${audio.file.uri}:${audio.data.createdAt}`}
+          audio={audio.data}
+        />
       )}
       {audio.data && !audio.availableLocally && (
         <RemoteAudioCard {...audio.restore} />

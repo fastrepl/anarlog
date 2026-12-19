@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crate::{DetectEvent, InstalledApp};
 
 use super::WorkerSignal;
+use super::app::diff_apps;
 
 pub(super) struct DetectorState {
     pub(super) last_state: bool,
@@ -12,12 +13,11 @@ pub(super) struct DetectorState {
     last_change: Instant,
     debounce_duration: Duration,
     pending_change: Option<PendingMicChange>,
-    pub(super) active_apps: Vec<InstalledApp>,
+    active_apps: Vec<InstalledApp>,
 }
 
 struct PendingMicChange {
-    state: bool,
-    event: Option<DetectEvent>,
+    apps: Option<Vec<InstalledApp>>,
     emit_at: Instant,
 }
 
@@ -33,51 +33,57 @@ impl DetectorState {
         }
     }
 
+    fn reconcile_apps(&mut self, apps: Vec<InstalledApp>) -> Vec<DetectEvent> {
+        let events = diff_apps(&self.active_apps, &apps);
+        self.active_apps = apps;
+        events
+    }
+
     fn record_edge(
         &mut self,
         new_state: bool,
-        event: Option<DetectEvent>,
+        apps: Option<Vec<InstalledApp>>,
         now: Instant,
-    ) -> Option<DetectEvent> {
-        if new_state == self.last_state {
-            return None;
-        }
-
+    ) -> Vec<DetectEvent> {
         self.last_state = new_state;
         if new_state == self.emitted_state {
             self.pending_change = None;
-            return None;
+            return apps.map_or_else(Vec::new, |apps| self.reconcile_apps(apps));
         }
 
         if now.saturating_duration_since(self.last_change) < self.debounce_duration {
             self.pending_change = Some(PendingMicChange {
-                state: new_state,
-                event,
+                apps,
                 emit_at: self.last_change + self.debounce_duration,
             });
-            return None;
+            return Vec::new();
         }
 
-        self.emitted_state = new_state;
-        self.last_change = now;
-        self.pending_change = None;
-        event
+        self.commit_edge(apps, now)
     }
 
-    fn flush_pending(&mut self, now: Instant) -> Option<DetectEvent> {
-        let pending = self.pending_change.as_ref()?;
-        if now < pending.emit_at {
-            return None;
-        }
-
-        let pending = self.pending_change.take().unwrap();
-        if pending.state != self.last_state || pending.state == self.emitted_state {
-            return None;
-        }
-
-        self.emitted_state = pending.state;
+    fn commit_edge(&mut self, apps: Option<Vec<InstalledApp>>, now: Instant) -> Vec<DetectEvent> {
+        self.emitted_state = self.last_state;
         self.last_change = now;
-        pending.event
+        self.pending_change = None;
+        if self.emitted_state {
+            apps.map_or_else(Vec::new, |apps| self.reconcile_apps(apps))
+        } else {
+            vec![DetectEvent::MicStopped(std::mem::take(
+                &mut self.active_apps,
+            ))]
+        }
+    }
+
+    fn flush_pending(&mut self, now: Instant) -> Vec<DetectEvent> {
+        if let Some(pending) = self
+            .pending_change
+            .take_if(|pending| now >= pending.emit_at)
+        {
+            self.commit_edge(pending.apps, now)
+        } else {
+            Vec::new()
+        }
     }
 
     fn seed(&mut self, state: bool, now: Instant) {
@@ -262,11 +268,26 @@ impl SharedContext {
         self.polling_active.load(Ordering::SeqCst) || self.polling_fallback_active()
     }
 
-    pub(super) fn emit(&self, event: DetectEvent) {
-        tracing::info!(?event, "detected");
-        if let Ok(guard) = self.callback.lock() {
-            (*guard)(event);
+    fn emit(&self, events: Vec<DetectEvent>) {
+        for event in events {
+            tracing::info!(?event, "detected");
+            if let Ok(guard) = self.callback.lock() {
+                (*guard)(event);
+            }
         }
+    }
+
+    pub(super) fn update_polled_apps(&self, apps: Vec<InstalledApp>) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if let Some(pending) = &mut state.pending_change {
+            pending.apps = Some(apps);
+            return;
+        }
+        let events = state.reconcile_apps(apps);
+        drop(state);
+        self.emit(events);
     }
 
     pub(super) fn handle_mic_change(&self, mic_in_use: bool) {
@@ -298,6 +319,7 @@ impl SharedContext {
     }
 
     pub(super) fn flush_pending_mic_change(&self) {
+        let _serialized = self.lock_refresh();
         self.flush_pending_mic_change_at(Instant::now());
     }
 
@@ -369,46 +391,27 @@ impl SharedContext {
             return;
         }
 
-        let event = if mic_in_use {
-            self.polling_active.store(true, Ordering::SeqCst);
-
-            match app_snapshot {
-                Ok(apps) => {
-                    state_guard.active_apps = apps.clone();
-                    if apps.is_empty() {
-                        None
-                    } else {
-                        Some(DetectEvent::MicStarted(apps))
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(?error, "mic_started_snapshot_failed");
-                    None
-                }
-            }
+        self.polling_active.store(mic_in_use, Ordering::SeqCst);
+        let apps = if mic_in_use {
+            app_snapshot
+                .inspect_err(|error| tracing::warn!(?error, "mic_started_snapshot_failed"))
+                .ok()
         } else {
-            self.polling_active.store(false, Ordering::SeqCst);
-            let stopped_apps = std::mem::take(&mut state_guard.active_apps);
-            Some(DetectEvent::MicStopped(stopped_apps))
+            Some(Vec::new())
         };
-
-        let event = state_guard.record_edge(mic_in_use, event, now);
+        let events = state_guard.record_edge(mic_in_use, apps, now);
         drop(state_guard);
         self.wake_worker();
-        if let Some(event) = event {
-            self.emit(event);
-        }
+        self.emit(events);
     }
 
     fn flush_pending_mic_change_at(&self, now: Instant) {
-        let event = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|mut state| state.flush_pending(now));
-        if let Some(event) = event {
-            self.emit(event);
-        }
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let events = state.flush_pending(now);
+        drop(state);
+        self.emit(events);
     }
 }
 
@@ -573,6 +576,41 @@ mod tests {
         assert!(
             matches!(&events[1], DetectEvent::MicStopped(apps) if apps.len() == 1 && apps[0].id == "recorder")
         );
+    }
+
+    #[test]
+    fn rapid_mic_handoff_stops_the_previous_app_and_balances_the_next() {
+        let (ctx, events) = test_context();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        ctx.handle_mic_change_with_snapshot_at(true, Ok(vec![app("a")]), start);
+        ctx.handle_mic_change_with_snapshot_at(false, Ok(vec![]), at(100));
+        ctx.handle_mic_change_with_snapshot_at(true, Ok(vec![app("b")]), at(200));
+        ctx.flush_pending_mic_change_at(at(500));
+        ctx.handle_mic_change_with_snapshot_at(false, Ok(vec![]), at(700));
+
+        let events = events.lock().unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [DetectEvent::MicStarted(a), DetectEvent::MicStarted(b),
+             DetectEvent::MicStopped(stopped_a), DetectEvent::MicStopped(stopped_b)]
+            if a[0].id == "a" && b[0].id == "b" && stopped_a[0].id == "a" && stopped_b[0].id == "b"
+        ));
+    }
+
+    #[test]
+    fn poll_during_a_pending_start_only_reports_the_latest_snapshot() {
+        let (ctx, events) = test_context();
+        let start = Instant::now();
+        ctx.state.lock().unwrap().seed(false, start);
+        ctx.handle_mic_change_with_snapshot_at(true, Ok(vec![app("a")]), start);
+        ctx.update_polled_apps(vec![app("b")]);
+        assert!(events.lock().unwrap().is_empty());
+        ctx.flush_pending_mic_change_at(start + Duration::from_millis(500));
+        assert!(matches!(
+            events.lock().unwrap().as_slice(),
+            [DetectEvent::MicStarted(apps)] if apps.len() == 1 && apps[0].id == "b"
+        ));
     }
 
     #[test]

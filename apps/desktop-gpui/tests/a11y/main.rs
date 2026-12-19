@@ -421,7 +421,6 @@ impl Harness {
         self.settle();
     }
 
-    #[cfg(target_os = "macos")]
     pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {
         let modifiers = gpui::Modifiers::default();
         self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {

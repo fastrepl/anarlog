@@ -138,6 +138,8 @@ Google's [Antigravity terms](https://antigravity.google/terms), not an API agree
 
 Recent bring-your-own Intelligence providers include **Venice**, configured with a Venice API key, and **Meta Muse** (`muse-spark-1.3` and the other `muse-spark` models), configured with a Meta Model API key.
 
+To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** for meetings and dictation or **Settings → Intelligence** for chat and summaries, then select a model. Anarlog uses your key to list models at `api.scaleway.ai`. Chat and summary requests can include messages, notes, transcripts, participants and dictionary terms. Chat tools can also send results from other meetings, contacts and calendar events directly to Scaleway.
+
 Recent bring-your-own Transcription models in Settings include:
 
 - **ElevenLabs Scribe v3** (`scribe_v3` after recording) and **Scribe v3 Live** (`scribe_v3_live` during the meeting)
@@ -155,6 +157,7 @@ Recent bring-your-own Transcription models in Settings include:
 - **Inworld**, **Gradium**, **Modulate**, and **Alebex** for live transcription with your own provider credentials.
 - **NVIDIA Speech NIM** for live transcription through your own deployed NIM server. NVIDIA's hosted gRPC endpoint is not supported.
 - **Amazon Bedrock** for after-recording transcription through an OpenAI-compatible gateway exposing `/audio/transcriptions`. Native Bedrock endpoints are not supported.
+- **Scaleway Whisper Large V3** (`whisper-large-v3`) for after-recording transcription. Anarlog sends each audio channel, the selected language and hints such as the meeting title, participant names and dictionary terms to `api.scaleway.ai` with your Scaleway API secret key. Word timings are estimates when Scaleway returns only phrase timestamps.
 
 Desktop 1.4.30 and later transcribes **AssemblyAI Universal-3.5 Pro** (`universal-3-5-pro`) recordings once after you stop. Older Universal-3 Pro selections now use Universal-3.5 Pro. Processing the whole meeting preserves speaker labels across the recording instead of restarting them for each minute.
 

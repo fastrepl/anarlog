@@ -219,6 +219,18 @@ fn test_adapter_kind_from_url_and_languages() {
             Some("glm-asr-2512"),
             AdapterKind::Zai,
         ),
+        (
+            "https://api.scaleway.ai/v1",
+            &[En],
+            Some("whisper-large-v3"),
+            AdapterKind::Scaleway,
+        ),
+        (
+            "https://api.scaleway.ai/11111111-2222-3333-4444-555555555555/v1",
+            &[En],
+            Some("whisper-large-v3"),
+            AdapterKind::Scaleway,
+        ),
     ];
 
     for (url, langs, model, expected) in cases {
@@ -272,6 +284,7 @@ fn test_has_live_mode() {
         AdapterKind::SiliconFlow,
         AdapterKind::Zai,
         AdapterKind::RevAi,
+        AdapterKind::Scaleway,
         AdapterKind::Speechmatics,
         AdapterKind::Together,
     ];
@@ -586,7 +599,12 @@ fn openai_diarize_batch_limit_stays_under_api_duration_cap() {
 
 #[test]
 fn openai_compatible_providers_keep_shared_duration_cap() {
-    for kind in [AdapterKind::Groq, AdapterKind::Together, AdapterKind::Xai] {
+    for kind in [
+        AdapterKind::Groq,
+        AdapterKind::Scaleway,
+        AdapterKind::Together,
+        AdapterKind::Xai,
+    ] {
         let limit = kind
             .batch_upload_limit(None)
             .expect("openai-compatible providers have a batch upload limit");
