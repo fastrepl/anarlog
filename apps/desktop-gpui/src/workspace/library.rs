@@ -629,13 +629,13 @@ impl LibraryView {
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
+                                .justify_center()
                                 .text_2xl()
                                 .line_height(px(28.))
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .map(|number| {
                                     if date == today {
                                         number
-                                            .justify_center()
                                             .rounded(radius::FULL)
                                             .bg(colors.today)
                                             .text_color(colors.today_foreground)
