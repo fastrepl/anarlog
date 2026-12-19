@@ -92,7 +92,8 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
         ),
         ProviderKind::Stt => matches!(
             provider,
-            "deepgram"
+            "openrouter"
+                | "deepgram"
                 | "soniox"
                 | "elevenlabs"
                 | "openai"
@@ -481,6 +482,9 @@ pub async fn fetch_models(
                 }
                 fetch_ollama_models_within(REQUEST_TIMEOUT, trimmed_base, &headers).await
             }
+            "openrouter" => {
+                fetch_openrouter_models(base_url, trimmed_key, None, is_openrouter_chat_item).await
+            }
             "custom" => {
                 let Some(url) =
                     crate::meeting::provider::openai_compat_endpoint(base_url, "models")
@@ -520,8 +524,39 @@ pub async fn fetch_models(
                 parse_openai_like_models(&body, filter)
             }
         },
+        ProviderKind::Stt if provider == "openrouter" => {
+            fetch_openrouter_models(
+                base_url,
+                trimmed_key,
+                Some("output_modalities=transcription"),
+                is_openrouter_transcription_item,
+            )
+            .await
+        }
         ProviderKind::Stt => fetch_stt_models(provider, trimmed_base, trimmed_key).await,
     }
+}
+
+async fn fetch_openrouter_models(
+    base_url: &str,
+    key: Option<&str>,
+    query: Option<&str>,
+    filter: fn(&str, &Value) -> bool,
+) -> Vec<ModelEntry> {
+    let (Some(key), Some(mut url)) = (
+        key,
+        crate::meeting::provider::openai_compat_endpoint(base_url, "models/user")
+            .and_then(|url| reqwest::Url::parse(&url).ok()),
+    ) else {
+        return Vec::new();
+    };
+    url.set_query(query);
+    let url = url.to_string();
+    let auth = format!("Bearer {key}");
+    let Some(body) = get_json(&url, &[("authorization", &auth)]).await else {
+        return Vec::new();
+    };
+    parse_openai_like_models(&body, Some(filter))
 }
 
 async fn fetch_stt_models(
@@ -1183,6 +1218,23 @@ fn is_mistral_chat_item(id: &str, item: &Value) -> bool {
         return flag;
     }
     !is_vertex_non_chat_id(id)
+}
+
+fn serves_openrouter_endpoint(item: &Value, endpoint: &str) -> bool {
+    item["endpoints"].as_array().is_none_or(|endpoints| {
+        endpoints
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|path| path.trim_end_matches('/').ends_with(endpoint))
+    })
+}
+
+fn is_openrouter_chat_item(_id: &str, item: &Value) -> bool {
+    serves_openrouter_endpoint(item, "/chat/completions")
+}
+
+fn is_openrouter_transcription_item(_id: &str, item: &Value) -> bool {
+    serves_openrouter_endpoint(item, "/audio/transcriptions")
 }
 
 fn is_custom_chat_item(_id: &str, item: &Value) -> bool {
@@ -2808,6 +2860,100 @@ mod tests {
         assert_eq!(
             ids,
             ["flux-general-multi", "flux-general-en", "nova-3-medical"]
+        );
+    }
+
+    #[tokio::test]
+    async fn openrouter_lists_only_the_models_the_key_may_use_for_each_job() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/models/user"))
+            .and(wiremock::matchers::query_param(
+                "output_modalities",
+                "transcription",
+            ))
+            .and(header("authorization", "Bearer sk-or-v1-fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": "openai/whisper-large-v3",
+                        "name": "OpenAI: Whisper Large v3",
+                        "endpoints": ["/api/v1/audio/transcriptions"]
+                    },
+                    {
+                        "id": "openai/gpt-audio",
+                        "name": "OpenAI: GPT Audio",
+                        "endpoints": ["/api/v1/chat/completions"]
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/models/user"))
+            .and(header("authorization", "Bearer sk-or-v1-fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": "anthropic/claude-sonnet-5",
+                        "name": "Anthropic: Claude Sonnet 5",
+                        "endpoints": ["/api/v1/chat/completions", "/api/v1/responses"]
+                    },
+                    {
+                        "id": "openai/text-embedding-3-small",
+                        "name": "OpenAI: Embedding",
+                        "endpoints": ["/api/v1/embeddings"]
+                    },
+                    { "id": "z-ai/glm-5", "name": "Z.ai: GLM 5" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let base = format!("{}/api/v1", server.uri());
+        let listed = |entries: Vec<ModelEntry>| {
+            entries
+                .into_iter()
+                .map(|entry| (entry.id, entry.label))
+                .collect::<Vec<_>>()
+        };
+
+        let intelligence = fetch_models(
+            ProviderKind::Llm,
+            "openrouter",
+            &base,
+            Some("sk-or-v1-fixture"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            listed(intelligence),
+            [
+                (
+                    "anthropic/claude-sonnet-5".to_owned(),
+                    "Anthropic: Claude Sonnet 5".to_owned()
+                ),
+                ("z-ai/glm-5".to_owned(), "Z.ai: GLM 5".to_owned()),
+            ]
+        );
+        let voice = fetch_models(
+            ProviderKind::Stt,
+            "openrouter",
+            &base,
+            Some("sk-or-v1-fixture"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            listed(voice),
+            [(
+                "openai/whisper-large-v3".to_owned(),
+                "OpenAI: Whisper Large v3".to_owned()
+            )]
+        );
+        assert!(
+            fetch_models(ProviderKind::Stt, "openrouter", &base, None, None)
+                .await
+                .is_empty()
         );
     }
 }

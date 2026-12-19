@@ -16,6 +16,7 @@ pub mod host;
 pub mod icons;
 pub mod live;
 pub mod model;
+pub mod openrouter;
 pub mod persistence;
 pub mod playback;
 pub mod player_view;
