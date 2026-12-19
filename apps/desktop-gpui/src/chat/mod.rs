@@ -539,17 +539,17 @@ impl ChatView {
     }
 
     fn submit(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
-        if self.busy() || self.loading {
-            self.next_queued += 1;
-            self.queue.push(Queued {
-                id: self.next_queued,
-                text,
-                refs,
-            });
-            cx.notify();
-            return;
+        self.next_queued += 1;
+        self.queue.push(Queued {
+            id: self.next_queued,
+            text,
+            refs,
+        });
+        if !self.busy() && !self.loading {
+            self.phase = Phase::Ready;
         }
-        self.send(text, refs, cx);
+        self.send_queued(cx);
+        cx.notify();
     }
 
     fn send(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
@@ -1452,6 +1452,21 @@ mod tests {
         assert_eq!(
             texts(cx, &chat),
             ["first", "re: first", "second", "re: second"]
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_message_queued_behind_a_failed_reply_is_sent_before_later_ones(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        send(cx, &chat, "fail");
+        send(cx, &chat, "first");
+        idle(cx, &chat);
+        send(cx, &chat, "second");
+        idle(cx, &chat);
+        assert_eq!(
+            texts(cx, &chat),
+            ["fail", "first", "re: first", "second", "re: second"]
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
