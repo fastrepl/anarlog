@@ -138,7 +138,7 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          target: google_atd
           profile: pixel_7
           cores: 4
           ram-size: 4096M
