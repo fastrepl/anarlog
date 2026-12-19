@@ -665,3 +665,147 @@ async fn treats_an_already_deleted_auth_user_as_success() {
             && request.url.path() != "/rest/v1/rpc/mark_account_deletion_e2ee_purged"
     }));
 }
+
+#[test]
+fn deletion_steps_follow_the_claimed_checkpoints() {
+    use DeletionStep::*;
+    let sweep = [
+        SweepBucket(0),
+        SweepBucket(1),
+        SweepBucket(2),
+        SweepBucket(3),
+    ];
+    let after_sweep = [MarkPrefixSwept, MarkE2eePurged, DeleteAuthUser, Done];
+    let full = [
+        &[DeleteStripeCustomer, MarkStripeDeleted][..],
+        &sweep,
+        &after_sweep,
+    ]
+    .concat();
+    let cases = [
+        (
+            (false, false, false, false),
+            vec![DeleteStripeCustomer, MarkStripeDeleted, Done],
+        ),
+        (
+            (false, false, false, true),
+            vec![DeleteStripeCustomer, MarkStripeDeleted, Done],
+        ),
+        (
+            (false, false, true, false),
+            vec![DeleteStripeCustomer, MarkStripeDeleted, Done],
+        ),
+        (
+            (false, false, true, true),
+            vec![DeleteStripeCustomer, MarkStripeDeleted, Done],
+        ),
+        ((false, true, false, false), full.clone()),
+        (
+            (false, true, false, true),
+            [&full[..6], &[MarkPrefixSwept, DeleteAuthUser, Done][..]].concat(),
+        ),
+        (
+            (false, true, true, false),
+            vec![
+                DeleteStripeCustomer,
+                MarkStripeDeleted,
+                MarkE2eePurged,
+                DeleteAuthUser,
+                Done,
+            ],
+        ),
+        (
+            (false, true, true, true),
+            vec![
+                DeleteStripeCustomer,
+                MarkStripeDeleted,
+                DeleteAuthUser,
+                Done,
+            ],
+        ),
+        ((true, false, false, false), vec![Done]),
+        ((true, false, false, true), vec![Done]),
+        ((true, false, true, false), vec![Done]),
+        ((true, false, true, true), vec![Done]),
+        (
+            (true, true, false, false),
+            [&sweep[..], &after_sweep].concat(),
+        ),
+        (
+            (true, true, false, true),
+            [&sweep[..], &[MarkPrefixSwept, DeleteAuthUser, Done]].concat(),
+        ),
+        (
+            (true, true, true, false),
+            vec![MarkE2eePurged, DeleteAuthUser, Done],
+        ),
+        ((true, true, true, true), vec![DeleteAuthUser, Done]),
+    ];
+
+    for ((stripe_deleted, cleanup_ready, prefix_swept, e2ee_purged), expected) in cases {
+        let row = AccountLeaseRow {
+            owner_user_id: OWNER.to_string(),
+            final_sweep_not_before: Utc::now().to_rfc3339(),
+            stripe_customer_id: None,
+            stripe_deleted,
+            cleanup_ready,
+            prefix_swept,
+            e2ee_workspace_ids: vec![OWNER.to_string()],
+            e2ee_purged,
+            lease_id: Uuid::now_v7().to_string(),
+            lease_expires_at: Utc::now().to_rfc3339(),
+        };
+        let mut steps = Vec::new();
+        let mut step = Claimed;
+        while step != Done {
+            step = step.next(&row);
+            steps.push(step);
+        }
+        assert_eq!(
+            steps, expected,
+            "stripe_deleted={stripe_deleted} cleanup_ready={cleanup_ready} prefix_swept={prefix_swept} e2ee_purged={e2ee_purged}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_auth_user_when_cancelled_after_the_e2ee_checkpoint() {
+    let server = MockServer::start().await;
+    let cancellation = CancellationToken::new();
+    let cancel_during_checkpoint = cancellation.clone();
+    mount_account_claim(&server, true, false).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/mark_account_deletion_e2ee_purged"))
+        .respond_with(move |_: &Request| {
+            cancel_during_checkpoint.cancel();
+            ResponseTemplate::new(200).set_body_json(json!(true))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/auth/v1/admin/users/{OWNER}")))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+
+    let count = worker(&server)
+        .run_account_batch(&cancellation)
+        .await
+        .unwrap();
+
+    assert_eq!(count, 1);
+    let paths = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|request| request.url.path().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        vec![
+            "/rest/v1/rpc/claim_account_deletion_leases_v2",
+            "/rest/v1/rpc/mark_account_deletion_e2ee_purged",
+        ]
+    );
+}
