@@ -3603,6 +3603,12 @@ impl NoteView {
             })
     }
 
+    pub(crate) fn set_bottom_inset(&self, inset: Pixels, cx: &mut Context<Self>) {
+        for editor in self.editors() {
+            editor.update(cx, |editor, cx| editor.set_bottom_inset(inset, cx));
+        }
+    }
+
     pub(crate) fn dock_record(
         &self,
         window: &Window,

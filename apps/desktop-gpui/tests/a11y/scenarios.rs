@@ -481,6 +481,44 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     app.tree().find(Role::Button, "Record");
 }
 
+#[test]
+fn the_end_of_a_long_note_clears_a_floating_record_bar_and_only_that() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-typography".into())));
+    let end = |event| {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(910.), gpui::px(400.)));
+            window.bounds_changed(cx);
+            chat.event(event, window, cx);
+        });
+        let editor = |tree: &crate::tree::Tree| {
+            tree.root().items(Role::MultilineTextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+        };
+        let at = center(editor(&app.tree()));
+        app.scroll_at(at, -2000.);
+        app.scroll_at(at, -2000.);
+        let tree = app.tree();
+        let code = tree
+            .find(Role::Code, "let note = open(session);\nnote.save();")
+            .raw()
+            .bounds()
+            .unwrap();
+        let record = tree.find(Role::Button, "Record").raw().bounds().unwrap();
+        (code.y1, editor(&tree).y1, record)
+    };
+
+    let (code, bottom, record) = end(ChatEvent::OpenRightPanel);
+    assert!(bottom <= record.y0, "{bottom} {record:?}");
+    let tail = bottom - code;
+    let (code, _, record) = end(ChatEvent::Close);
+    assert!(code + tail <= record.y0, "{code} + {tail} {record:?}");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_newer_note_or_page_drops_news_pending_microphone_read() {
