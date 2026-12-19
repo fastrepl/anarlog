@@ -35,6 +35,9 @@ pub trait CloudCalls: Send + Sync {
     fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>>;
     fn sync(&self, command: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>>;
     fn refresh_account(&self, cx: &mut App);
+    fn runtime(&self) -> Option<desktop_runtime::RuntimeHandle> {
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -210,6 +213,10 @@ impl CloudServices {
 }
 
 impl CloudCalls for CloudServices {
+    fn runtime(&self) -> Option<desktop_runtime::RuntimeHandle> {
+        Some(self.runtime.clone())
+    }
+
     fn rpc(&self, name: &'static str, body: Value) -> BoxFuture<'static, Result<Value>> {
         self.worker(move |this, _, lease| {
             Box::pin(async move {
