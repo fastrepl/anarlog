@@ -5327,7 +5327,7 @@ impl ProviderView {
         }
     }
 
-    fn uses_provider_default(&self, provider: &str, cx: &gpui::App) -> bool {
+    fn needs_model_id(&self, provider: &str, cx: &gpui::App) -> bool {
         self.kind == ProviderKind::Stt
             && !is_local_stt_provider(self.kind, provider)
             && catalog(self.kind)
@@ -5338,7 +5338,7 @@ impl ProviderView {
 
     fn allows_manual(&self, provider: &str, cx: &gpui::App) -> bool {
         (self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation"))
-            || self.uses_provider_default(provider, cx)
+            || self.needs_model_id(provider, cx)
     }
 
     fn stored_effort(&self) -> &'static str {
@@ -5565,10 +5565,6 @@ impl ProviderView {
             })
             .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
-                (current.trim().is_empty() && self.uses_provider_default(provider, cx))
-                    .then(|| crate::i18n::t("Provider default", cx).to_owned())
-            })
-            .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
                     ProviderKind::Llm => current.clone(),
@@ -5726,13 +5722,6 @@ impl ProviderView {
                     let label = super::provider_models::catalog_label(self.kind, info.id, &kept)
                         .unwrap_or_else(|| kept.clone());
                     models.insert(0, (kept, label, None));
-                }
-                if self.uses_provider_default(info.id, cx) {
-                    models.push((
-                        String::new(),
-                        crate::i18n::t("Provider default", cx).to_owned(),
-                        None,
-                    ));
                 }
                 if !query.is_empty() && !info.name.to_lowercase().contains(&query) {
                     models.retain(|(id, label, _)| {
@@ -8036,7 +8025,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn default_model_picker_selects_a_custom_transcription_endpoint_without_models(
+    fn default_model_picker_takes_a_model_id_for_a_custom_transcription_endpoint(
         cx: &mut TestAppContext,
     ) {
         let fixture = fixture(cx);
@@ -8064,18 +8053,8 @@ mod tests {
         draw_until(cx, "model-select");
 
         click(cx, "model-select");
-        draw_until(cx, "model-option-custom:");
-        click(cx, "model-option-custom:");
-        crate::test_support::wait_until(cx.executor(), "the custom endpoint saved", || {
-            view.read_with(cx, |view, _| {
-                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
-            })
-        });
-        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "custom");
-        assert_eq!(fixture.setting("current_stt_model").unwrap(), "");
-
-        click(cx, "model-select");
         draw_until(cx, "model-custom-custom");
+        assert!(cx.debug_bounds("model-option-custom:").is_none());
         click(cx, "model-custom-custom");
         cx.simulate_input("whisper-synthetic");
         cx.simulate_keystrokes("enter");
@@ -8084,6 +8063,7 @@ mod tests {
                 view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
             })
         });
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "custom");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
             "whisper-synthetic"

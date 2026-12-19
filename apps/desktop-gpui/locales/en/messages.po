@@ -82,10 +82,6 @@ msgid "On device"
 msgstr "On device"
 
 #: src/product/providers.rs
-msgid "Provider default"
-msgstr "Provider default"
-
-#: src/product/providers.rs
 msgid "Remove key"
 msgstr "Remove key"
 
