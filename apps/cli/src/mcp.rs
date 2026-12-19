@@ -362,15 +362,21 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<access::GetProposalInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
-        let proposal = access::get_proposal(self.db.pool(), input)
-            .await
-            .map_err(command_error)?;
-        if self.scope.as_ref().is_some_and(|scope| {
-            scope.as_ref() != proposal.meeting_id || proposal.status != "pending"
-        }) {
-            return Err(McpError::invalid_params("proposal not found", None));
+        let proposal = access::get_proposal(self.db.pool(), input).await;
+        let Some(scope) = &self.scope else {
+            return structured(&proposal.map_err(command_error)?);
+        };
+        match proposal {
+            Ok(proposal)
+                if proposal.meeting_id == scope.as_ref() && proposal.status == "pending" =>
+            {
+                structured(&proposal)
+            }
+            Ok(_) | Err(access::Error::NotFound(_)) => {
+                Err(McpError::invalid_params("proposal not found", None))
+            }
+            Err(error) => Err(command_error(error)),
         }
-        structured(&proposal)
     }
 
     #[tool(
@@ -1171,15 +1177,24 @@ mod tests {
         assert_eq!(listed["proposals"].as_array().unwrap().len(), 1);
         assert_eq!(listed["proposals"][0]["id"], created["id"]);
 
-        assert!(
-            client
-                .call_tool(call(
-                    "get_proposal",
-                    serde_json::json!({"proposal_id": other.id}),
-                ))
-                .await
-                .is_err()
-        );
+        let foreign = client
+            .call_tool(call(
+                "get_proposal",
+                serde_json::json!({"proposal_id": other.id}),
+            ))
+            .await
+            .unwrap_err()
+            .to_string();
+        let unknown = client
+            .call_tool(call(
+                "get_proposal",
+                serde_json::json!({"proposal_id": "missing-proposal"}),
+            ))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(foreign, unknown);
+        assert!(!unknown.contains("missing-proposal"), "{unknown}");
         assert!(
             client
                 .call_tool(call(
