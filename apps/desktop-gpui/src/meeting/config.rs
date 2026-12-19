@@ -31,11 +31,8 @@ impl ProviderKind {
     }
 }
 
-/// The Anarlog account error a signed-out provider lookup returns.
 pub(crate) const SIGN_IN_FOR_AI: &str = "Sign in to use Anarlog AI";
 
-/// Transcription that can't start until the user changes a setting, unlike an error a retry
-/// may clear. The message is the start's error, so the app can recognize it and offer the fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setup {
     Provider,
@@ -62,7 +59,6 @@ impl Setup {
         }
     }
 
-    /// A recording without transcription names its fix and says the audio is kept for it.
     pub fn saved_audio_message(self, cx: &gpui::App) -> String {
         crate::i18n::tf(
             "{0} The audio is saved, so you can transcribe it after the meeting.",
@@ -110,7 +106,6 @@ pub struct OnDeviceStatus {
     pub soniqo_available: bool,
     pub apple_speech_available: bool,
     pub installed_stt_models: std::collections::BTreeSet<String>,
-    /// The latest download state of on-device transcription models that have one.
     pub stt_downloads: std::collections::BTreeMap<String, anlg_model_downloader::DownloadStatus>,
     pub apple_foundation_unavailable: Option<String>,
 }
@@ -133,8 +128,6 @@ pub struct ProviderServices {
     pub secret: SecretResolver,
     pub secret_write: super::subscription::SecretWriter,
     pub subscription_coordinator: super::subscription::CredentialCoordinator,
-    /// Google Antigravity's agent and sign-in; `None` in service graphs built without it, such
-    /// as tests, where choosing the provider fails instead.
     pub antigravity: Option<desktop_antigravity::Antigravity>,
 }
 
@@ -162,7 +155,6 @@ impl Preferences {
         self.value(key).as_str().unwrap_or_default().trim().into()
     }
 
-    /// Whether an administrator's managed settings decide `key`.
     pub fn managed(&self, key: &str) -> bool {
         self.values
             .get(key)
@@ -179,8 +171,6 @@ impl Preferences {
         }
     }
 
-    /// Shipping's `getTranscriptionLanguages`: the main language first, then the additional
-    /// spoken ones, one per base language; unknown codes are skipped.
     pub fn languages(&self) -> Result<Vec<anlg_language::Language>> {
         let mut languages: Vec<anlg_language::Language> = Vec::new();
         for value in [self.text("ai_language")]
@@ -360,7 +350,6 @@ impl ProviderServices {
                     failure(PLAN_LAPSED)
                 });
             }
-            // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
             connection.api_key = access.access_token;
             connection.self_human_id = Some(access.user_id);
@@ -387,7 +376,6 @@ impl ProviderServices {
             };
             let stored = match (self.secret)(kind, connection.provider.clone()).await {
                 Ok(stored) => stored,
-                // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
                 Err(_)
                     if key_optional
                         && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
@@ -444,8 +432,6 @@ impl ProviderServices {
                 };
                 match self.ready_on_device(&preferences, false).await {
                     Some(connection) => (connection, None, Some(setup)),
-                    // Like 1.x, record the meeting anyway and transcribe its saved audio once
-                    // setup is fixed. With "Don't save audio" there would be nothing to transcribe.
                     None if retention != Retention::Never => {
                         (Connection::default(), Some(setup), None)
                     }
@@ -517,23 +503,17 @@ impl ProviderServices {
         })
     }
 
-    /// The first installed on-device engine, in the provider list's order, so a recording
-    /// whose chosen transcription needs setup still gets transcribed on this device. Repair
-    /// later resolves the chosen provider again, so it can use that provider once it is set up.
-    /// An engine counts only when the model and language it will run are already downloaded.
     pub(crate) async fn ready_on_device(
         &self,
         preferences: &Preferences,
         batch: bool,
     ) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
-        // Capture start refuses a batch engine when the recording's audio isn't saved.
         let live_only = !batch
             && Retention::from_setting(preferences.value("audio_retention"))
                 .is_ok_and(|retention| retention == Retention::Never);
         for provider in crate::product::provider_catalog::STT {
             for model in crate::product::provider_catalog::stt_models(provider.id) {
-                // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
                 let soniqo = model
                     .parse::<anlg_transcribe_soniqo::SoniqoModel>()
                     .ok()
@@ -551,8 +531,6 @@ impl ProviderServices {
                     continue;
                 }
                 if provider.id == "local_file" {
-                    // Whisper always runs batch, so don't start its server for a recording that
-                    // can't use it.
                     if live_only {
                         continue;
                     }
@@ -571,8 +549,6 @@ impl ProviderServices {
                         }
                     }
                 }
-                // Apple Speech runs the meeting's language, which may differ from the one
-                // Settings downloaded.
                 if provider.id == "apple_speech" {
                     let Ok(languages) = preferences.languages() else {
                         continue;
@@ -737,8 +713,6 @@ pub(crate) fn is_local(provider: &str, model: &str) -> bool {
             || model == "local-file"))
 }
 
-/// Whether Apple Speech has the meeting's language downloaded. A batch transcription must also
-/// have every requested language, as a chosen Apple Speech model must.
 pub(super) fn apple_speech_ready(
     preferred: &[String],
     languages: &[anlg_language::Language],
@@ -798,10 +772,8 @@ fn stt_base(provider: &str) -> Option<String> {
     Some(base.into())
 }
 
-/// Shipping's `ai-provider-api-keys` scope in the secure store named by `identifier`.
 pub const PROVIDER_KEYS: &str = "ai-provider-api-keys";
 
-/// Provider keys where shipping saves them for this identifier, chunked when long.
 pub fn keyring_secrets(identifier: String) -> SecretResolver {
     store_secrets(anlg_desktop_identity::SecureStore::keyring(&identifier))
 }

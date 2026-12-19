@@ -39,7 +39,8 @@ SELECT ?, workspace_id, id, ?, ?, ?, ?, ?, 'local_file', '',
     ),
     ?
   ),
-  1, ?, ?, NULL
+  workspace_id IS NOT (SELECT json_extract(value_json, '$') FROM app_settings WHERE id = 'device_home_workspace_id'),
+  ?, ?, NULL
 FROM sessions
 WHERE id = ? AND deleted_at IS NULL
 ON CONFLICT(id) DO UPDATE SET

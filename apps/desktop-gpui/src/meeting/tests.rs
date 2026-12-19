@@ -240,7 +240,6 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .setting("current_stt_model", json!("local-file"))
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
-    // A downloaded Whisper model needs no file of the person's own.
     fixture
         .setting("current_stt_model", json!("whisper-small"))
         .await;
@@ -264,9 +263,6 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     fixture.close().await;
 }
 
-/// 2.0 refused to record when transcription needed setup; 1.x recorded the audio anyway. A start
-/// now uses an installed on-device engine, else records audio only and names the fix, and with
-/// "Don't save audio" it still refuses since nothing could be transcribed later.
 #[tokio::test]
 async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only() {
     use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
@@ -287,7 +283,6 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
         audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Provider)
     );
-    // "Transcribe now" before setup names the same fix where no on-device engine stands in.
     let mut without_cloud = services.clone();
     without_cloud.cloud =
         Arc::new(|| Box::pin(async { panic!("cloud resolver must not be called") }));
@@ -468,9 +463,6 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     fixture.close().await;
 }
 
-/// A start whose chosen transcription needs setup, transcribed by an on-device engine instead,
-/// reports why from its start, so the app can say so. Without an engine it still records audio
-/// only, and a provider that is set up substitutes nothing.
 #[tokio::test]
 async fn a_start_moved_to_on_device_transcription_reports_why() {
     use super::capture::CaptureEvent;
@@ -537,7 +529,6 @@ async fn a_start_moved_to_on_device_transcription_reports_why() {
         )
     );
     capture.stop().unwrap().await.unwrap().unwrap();
-    // The save finishes after Stop replies and writes the audio into the fixture's directory.
     while !matches!(
         events.next().await.expect("the capture reports its end"),
         CaptureEvent::Ended { .. }
@@ -583,7 +574,6 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         .await
         .unwrap();
     assert!(matches!(&result.parts[0], Part::Text { text } if text == "fixture résumé"));
-    // A chat memo edit stores its proposal, opens its review and waits for the decision.
     let tool = super::ai::MeetingTool::EditMemo {
         session_id: None,
         content: "Approved résumé".into(),
@@ -620,7 +610,6 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         (stored.status.as_ref(), stored.source.as_ref()),
         ("pending", "chat")
     );
-    // The card or tab applies first; the tool's own apply is then a no-op.
     crate::workspace::proposals::apply(&fixture.runtime, "call-memo".into())
         .await
         .unwrap();
@@ -840,7 +829,6 @@ async fn first_chat_send_creates_its_group_without_creating_a_summary() {
 #[tokio::test]
 async fn provider_admission_failure_exits_preparing_and_allows_retry() {
     let fixture = Fixture::new().await;
-    // With "Don't save audio", a missing provider refuses to start, so the failure path is exercised.
     fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers("http://127.0.0.1");
     let capture = super::capture::CaptureService::spawn(
@@ -908,7 +896,6 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
     .await
     .unwrap()
     .started;
-    // The second capture must start in a later millisecond than the first.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 
     let directory =
@@ -1022,9 +1009,6 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
 
-    // Simulate a backward wall-clock adjustment: the earlier attempt's marker and chunk carry a
-    // start time in the future relative to the retry's `now`. Its target must still be carried
-    // into inheritedCaptures, and its chunk must survive the retry's release.
     let future_started: i64 = 4_102_444_800_000;
     let pending_chunk = chunks.join(format!("{future_started}-0-1000-0.mp3"));
     silent_chunk(&pending_chunk);
@@ -1113,7 +1097,6 @@ async fn discarding_one_of_three_pending_attempts_keeps_the_others_past_a_full_p
         uuid::Uuid::new_v4().to_string(),
     );
     let (a_started, b_started, c_started) = (1_000_i64, 2_000_i64, 3_000_i64);
-    // 130 inherited chunks sort before C's chunk so discard must scan past the 128-entry page.
     let mut a_chunks = Vec::new();
     for index in 0..130 {
         let start = index * 1_000;
@@ -1127,7 +1110,6 @@ async fn discarding_one_of_three_pending_attempts_keeps_the_others_past_a_full_p
     silent_chunk(&b_chunk);
     silent_chunk(&c_chunk);
     std::fs::write(&c_partial, b"partial").unwrap();
-    // C has a saved transcript row with no end time; discard must close it.
     fixture
         .sql(
             "INSERT INTO transcripts (id, session_id, started_at_ms, source) VALUES (?, ?, ?, 'live_capture')",
@@ -1162,7 +1144,6 @@ async fn discarding_one_of_three_pending_attempts_keeps_the_others_past_a_full_p
     )
     .await
     .unwrap();
-    // Only C's chunk and partial go; all of A and B survive for their own transcripts.
     assert!(!c_chunk.exists());
     assert!(!c_partial.exists());
     assert!(a_chunks.iter().all(|path| path.exists()));
@@ -1180,17 +1161,13 @@ async fn discarding_one_of_three_pending_attempts_keeps_the_others_past_a_full_p
             .unwrap(),
     )
     .unwrap();
-    // The newest remaining attempt (B) is promoted; A stays inherited.
     assert_eq!(marker["transcriptId"], json!(b));
     let inherited = marker["inheritedCaptures"].as_array().unwrap();
     assert_eq!(inherited.len(), 1);
     assert_eq!(inherited[0]["transcriptId"], json!(a));
-    // A is retained, so the replacement marker must preserve the shared archive while keeping
-    // B's own Don't save retainAudio flag intact.
     assert_eq!(marker["retainAudio"], json!(false));
     assert_eq!(marker["preserveExistingArchive"], json!(true));
     assert_eq!(inherited[0]["retainAudio"], json!(true));
-    // C's transcript is closed even though it was discarded.
     let c_row = fixture
         .sql(
             "SELECT ended_at_ms FROM transcripts WHERE id = ?",
@@ -1256,8 +1233,6 @@ async fn discarding_a_retained_retry_over_a_dont_save_attempt_keeps_the_archive(
     .unwrap();
     assert!(!b_chunk.exists());
     assert!(a_chunk.exists());
-    // The promoted "Don't save" attempt must keep the retained retry's archive on disk while
-    // leaving its own retainAudio flag false and moving the discarded archive out of `processing`.
     assert!(audio.exists());
     let marker: Value = serde_json::from_str(
         fixture
@@ -1328,7 +1303,6 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         allow_legacy_pre_start: true,
         audio_only: None,
     }];
-    // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
         .unwrap();
@@ -1343,7 +1317,6 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
-    // 130 inherited chunks that sort before the current capture's chunk.
     let inherited_started = 1_000_i64;
     for index in 0..130 {
         let start = index * 1_000;
@@ -1384,7 +1357,6 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
         .unwrap();
-    // The current chunk is released even though 130 inherited chunks sort before it.
     assert!(!current_chunk.exists());
     fixture.close().await;
 }
@@ -1623,9 +1595,6 @@ async fn startup_recovery_keeps_retained_archive_when_primary_retry_was_dont_sav
     assert!(audio.exists());
     assert!(!stop.exists());
 
-    // Even when zero recovery chunks remain on disk and a legacy `.delete-audio-on-stop` marker
-    // is present, both RootActor's startup janitor and `recover_startup` must consult the SQLite
-    // pending marker's retained inherited target before deleting the archive.
     std::fs::write(&stop, b"").unwrap();
     fixture
         .setting(
@@ -1657,7 +1626,6 @@ async fn startup_recovery_keeps_retained_archive_when_primary_retry_was_dont_sav
         services.start_resolver(),
     )
     .unwrap();
-    // Waiting on the first command guarantees RootActor::pre_start cleanup has finished.
     capture.devices().unwrap().await.unwrap().unwrap();
     assert!(audio.exists());
     assert!(!stop.exists());
@@ -1816,8 +1784,6 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
     let first_chunk = chunks.join(format!("{same_ms}-0-1000-0.mp3"));
     silent_chunk(&first_chunk);
 
-    // Retry starts at the exact same millisecond while another chunk stamp (`same_ms + 1`) is
-    // already occupied on disk: `prepare_at` must advance past both so chunks never collide.
     let second_prepared = super::capture::prepare_at(
         &fixture.runtime,
         &fixture.session,
@@ -1874,8 +1840,6 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
         .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
         .await;
 
-    // 1. Retained recording A is cataloged as `processing`, fails recovery, and is discarded so its
-    // archive stays on disk with catalog status `discarded`.
     let directory =
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     std::fs::create_dir_all(directory.join("audio-recovery")).unwrap();
@@ -1927,8 +1891,6 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
     };
     assert_eq!(status().await, "discarded");
 
-    // 2. Run a "Don't save" retry B in the same note and stop cleanly. B preserves A's archive on
-    // disk, but must not mark A's discarded catalog row `complete`.
     fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers(&server.url);
     let capture = super::capture::CaptureService::spawn(
@@ -1957,8 +1919,6 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
         "Don't save retry over a discarded retained archive must keep catalog status discarded"
     );
 
-    // 3. Startup recovery of an interrupted "Don't save" retry with `preserveExistingArchive` must
-    // likewise preserve the archive on disk without overwriting its `discarded` catalog status.
     let crashed_retry: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
         .setting(
@@ -2080,8 +2040,6 @@ async fn selective_discard_of_last_retained_target_marks_processing_archive_disc
     };
     assert_eq!(status().await, "processing");
 
-    // 1. Discarding one retained attempt while another retained attempt still owns the archive
-    // must keep the catalog row in `processing`.
     super::recovery::discard(
         &fixture.runtime,
         &fixture.directory,
@@ -2098,8 +2056,6 @@ async fn selective_discard_of_last_retained_target_marks_processing_archive_disc
     assert!(audio.exists());
     assert_eq!(status().await, "processing");
 
-    // 2. Discarding the last retained attempt while leaving only the "Don't save" retry pending
-    // must move the catalog row to `discarded` atomically with the marker replacement.
     super::recovery::discard(
         &fixture.runtime,
         &fixture.directory,
@@ -2115,9 +2071,6 @@ async fn selective_discard_of_last_retained_target_marks_processing_archive_disc
     assert!(audio.exists());
     assert_eq!(status().await, "discarded");
 
-    // 3. Settling the remaining "Don't save" retry on relaunch preserves the archive on disk,
-    // clears the pending marker, keeps the catalog row `discarded`, and leaves it eligible for
-    // age-based retention expiration.
     let reports = super::recovery::recover_startup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -2229,8 +2182,6 @@ async fn selective_discard_of_dont_save_attempt_preserves_processing_upload_stat
     };
     assert_eq!(status().await, "processing");
 
-    // 1. Selectively discarding a "Don't save" attempt while preserving an unrelated untranscribed
-    // upload must not mark the upload `discarded`.
     super::recovery::discard(
         &fixture.runtime,
         &fixture.directory,
@@ -2246,8 +2197,6 @@ async fn selective_discard_of_dont_save_attempt_preserves_processing_upload_stat
     assert!(audio.exists());
     assert_eq!(status().await, "processing");
 
-    // 2. Recovering the remaining "Don't save" retry clears the marker while leaving the
-    // untranscribed upload in `processing` so age-based retention cannot expire it early.
     let reports = super::recovery::recover_startup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -2303,7 +2252,6 @@ async fn discarding_retry_preserves_legacy_pre_start_window_for_promoted_target_
     let retry_started: i64 = 20_000;
     let legacy_id: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let retry_id: Arc<str> = uuid::Uuid::new_v4().to_string().into();
-    // Legacy chunk stamped 100ms before the legacy attempt's marker timestamp.
     let legacy_chunk = chunks.join("9900-0-1000-0.mp3");
     let retry_chunk = chunks.join(format!("{retry_started}-0-1000-0.mp3"));
     silent_chunk(&legacy_chunk);
@@ -2345,8 +2293,6 @@ async fn discarding_retry_preserves_legacy_pre_start_window_for_promoted_target_
     assert!(!retry_chunk.exists());
     assert!(legacy_chunk.exists());
 
-    // On relaunch, the promoted legacy target must keep its 5-second pre-start window so the
-    // 9,900 ms chunk is recovered instead of unlinked as stale.
     let reports = super::recovery::recover_startup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -2436,7 +2382,6 @@ async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_
         )
         .await;
 
-    // A stale discard targeting an unknown transcript is still rejected.
     let stale: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let err = super::recovery::discard(
         &fixture.runtime,
@@ -2452,8 +2397,6 @@ async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_
     assert!(a_chunk.exists());
     assert!(b_chunk.exists());
 
-    // Discarding inherited attempt A removes only A's chunk and entry while keeping B and the
-    // retained archive intact.
     super::recovery::discard(
         &fixture.runtime,
         &fixture.directory,
@@ -2488,9 +2431,6 @@ async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_
         .await;
     assert!(a_row[0]["ended_at_ms"].as_i64().is_some());
 
-    // When a healthy retry B has already ended with no remaining chunks, discarding its sole
-    // inherited attempt removes that attempt's chunks, preserves the retained archive, and
-    // finalizes the pending marker.
     std::fs::remove_file(&b_chunk).unwrap();
     fixture
         .sql(
@@ -2634,15 +2574,12 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
         .await
         .unwrap()
         .unwrap();
-    // Wait until both the live retry has persisted words and background inherited repair is
-    // actively blocked inside the slow request.
     tokio::time::timeout(std::time::Duration::from_secs(40), entered_rx)
         .await
         .unwrap()
         .unwrap();
     wait_for_word(&fixture, "résumé").await;
 
-    // Stop must finalize to Idle promptly without waiting for the hanging inherited request.
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         capture.stop().unwrap().await.unwrap().unwrap();
         wait_until_idle(&capture).await;
@@ -2650,7 +2587,6 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
     .await
     .expect("healthy retry stop must not block on slow inherited chunk repair");
 
-    // The capture worker stays responsive immediately after stop, and inherited state stays intact.
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         capture.devices().unwrap(),
@@ -2818,8 +2754,6 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
-    // 130 inherited chunks that all fail repair, sorting before the current capture's chunk so
-    // they fill the recorder's entire 128-chunk first page.
     let inherited_started: i64 = 1_764_149_100_000;
     let inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
@@ -2875,8 +2809,6 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
             batch_recovery(session, path).await
         })
     });
-    // Use Batch mode so the retry cannot bypass batch repair via live WebSocket words: it must
-    // paginate past all 130 inherited chunks to transcribe its own chunk on Stop.
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
         Arc::new(anlg_audio_mock::MockAudio::new(1)),
@@ -2906,8 +2838,6 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
     wait_until_idle(&capture).await;
-    // The current batch capture transcribed its chunk beyond page 1 and finalized cleanly,
-    // while every failed inherited chunk remained on disk.
     let update = capture.take_update(0);
     assert_eq!(update.phase, super::capture::Phase::Idle);
     assert!(inherited_paths.iter().all(|path| path.exists()));
@@ -2972,7 +2902,6 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
-    // A retained attempt left an archive and a pending chunk.
     let audio = directory.join("audio.wav");
     silent_chunk(&audio);
     let inherited_started: i64 = 1_764_149_100_000;
@@ -3018,18 +2947,14 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
         .await
         .unwrap()
         .unwrap();
-    // The recorder must not create `.delete-audio-on-stop` even while the "Don't save" retry is
-    // actively recording over an earlier retained archive.
     assert!(!directory.join(".delete-audio-on-stop").exists());
     wait_for_word(&fixture, "résumé").await;
     capture.stop().unwrap().await.unwrap().unwrap();
     wait_until_idle(&capture).await;
-    // The Don't save retry cleared its own deletion marker, so the retained archive survives.
     assert!(!directory.join(".delete-audio-on-stop").exists());
     assert!(audio.exists());
     drop(capture);
 
-    // Startup cleanup must not delete the retained archive.
     let sessions = fixture.directory.join("sessions");
     anlg_listener_core::actors::recorder::recover_interrupted_captures(&sessions).unwrap();
     assert!(audio.exists());
@@ -3054,7 +2979,6 @@ async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio(
         .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
         .await;
     fixture.setting("audio_retention", json!("none")).await;
-    // Chunks left by finished captures must not fill the recovery page.
     let directory =
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     std::fs::create_dir_all(directory.join("audio-recovery")).unwrap();
@@ -3202,7 +3126,6 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
-/// Mock audio whose capture loses both channels after a few frames and never gets them back.
 struct LosesAudio(anlg_audio_mock::MockAudio);
 
 impl anlg_audio::AudioProvider for LosesAudio {
@@ -3467,7 +3390,6 @@ impl Fixture {
     }
 }
 
-/// Polls `capture`'s status until `done` accepts it, and returns that status.
 async fn wait_for_update(
     capture: &super::capture::CaptureService,
     mut done: impl FnMut(&super::capture::CaptureUpdate) -> bool,
@@ -3483,7 +3405,6 @@ async fn wait_for_update(
     last.expect("polled at least once")
 }
 
-/// Waits for `capture` to settle at Idle, failing the test if it fails instead.
 async fn wait_until_idle(
     capture: &super::capture::CaptureService,
 ) -> super::capture::CaptureUpdate {
@@ -3499,7 +3420,6 @@ async fn wait_until_idle(
     .await
 }
 
-/// Waits until one of the fixture note's transcripts has `word`.
 async fn wait_for_word(fixture: &Fixture, word: &str) {
     crate::test_support::poll_until(&format!("a transcript with {word:?}"), async || {
         let loaded = fixture
@@ -3708,11 +3628,9 @@ async fn audio_counts_as_persisted_only_once_every_channel_finalizes_it() {
         persistence.flush().await.unwrap();
         persistence.persisted_through()
     };
-    // Channel 1 still owes the end of the first minute while channel 0 is past it.
     assert_eq!(persist("a", 1, 55_000).await, 55_000);
     assert_eq!(persist("b", 0, 61_000).await, 55_000);
     assert_eq!(persist("c", 1, 62_000).await, 61_000);
-    // A channel that went quiet doesn't hold back every later chunk.
     assert_eq!(persist("d", 0, 600_000).await, 510_000);
     fixture.close().await;
 }
@@ -3743,7 +3661,6 @@ async fn locked_sessions_accept_transcript_writes_only_once_revealed_and_deleted
             .await
             .is_empty()
     );
-    // Revealed for viewing, the locked note takes writes like shipping's.
     super::access::open(&fixture.session.0);
     let revealed = fixture
         .store
@@ -4138,7 +4055,6 @@ async fn retention_sweep_deletes_recordings_older_than_the_chosen_policy() {
         )
         .await
         .unwrap();
-        // "Don't save" never deletes audio that hasn't been transcribed yet.
         assert_eq!([old.exists(), new.exists()], kept, "{policy}");
     }
     fixture.close().await;
@@ -4345,7 +4261,6 @@ fn an_apple_speech_fallback_must_have_every_language_it_transcribes_in_batch() {
     );
 }
 
-/// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
 fn silent_chunk(path: &std::path::Path) {
     let spec = hound::WavSpec {
         channels: 2,
@@ -4377,7 +4292,6 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
     std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
-    // More chunks than the recorder lists in one page.
     for index in 0..130 {
         let start = index * 1_000;
         silent_chunk(&chunks.join(format!("1000-{start}-{}-{start}.mp3", start + 1_000)));
@@ -4418,7 +4332,6 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             "{:?}",
             reports[0].result
         );
-        // Audio survives until its speech is transcribed; the marker until recovery finishes.
         assert_eq!(chunks.exists(), !recovered);
         assert_eq!(directory.join(".delete-audio-on-stop").exists(), !recovered);
         assert_eq!(markers().await, usize::from(!recovered));
@@ -4663,7 +4576,6 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
     }
 }
 
-/// A batch provider that answers every request with `status`, counting the requests.
 async fn status_provider(status: u16) -> (NetworkFixture, Arc<std::sync::atomic::AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -4713,7 +4625,6 @@ async fn status_provider(status: u16) -> (NetworkFixture, Arc<std::sync::atomic:
 
 #[tokio::test]
 async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
-    // A rejected key fails the same way at every launch; an unavailable provider can come back.
     for (status, retryable) in [(401, false), (503, true)] {
         let fixture = Fixture::new().await;
         let (server, requests) = status_provider(status).await;
@@ -4794,7 +4705,6 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             super::access::open(&fixture.session.0);
         }
 
-        // Each failed report is a toast, saying whether the next launch retries.
         let toasts = [launch().await, launch().await];
 
         assert_eq!(
@@ -4806,7 +4716,6 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             },
             "HTTP {status}"
         );
-        // The interrupted recording keeps its audio and stays pending.
         assert!(archive.exists() && chunk.exists());
         assert_eq!(
             fixture
@@ -4819,7 +4728,6 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             1
         );
         if !retryable {
-            // A newer build may have fixed the failure, so it tries once more.
             fixture
                 .sql(
                     "UPDATE app_settings SET value_json = json_set(value_json, '$.repairFailure.appVersion', '0.0.0') WHERE id = ?",
@@ -4853,7 +4761,6 @@ async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
     silent_chunk(&directory.join("audio.wav"));
     silent_chunk(&chunks.join("500-0-100-0.mp3"));
     silent_chunk(&chunks.join("1000-0-1000-0.mp3"));
-    // An audio-only attempt is still pending when a configured attempt is interrupted.
     let marker = json!({
         "version": 1, "sessionId": fixture.session, "transcriptId": fixture.transcript,
         "retainAudio": true, "startedAt": 1000, "exactChunkStamp": true,
@@ -4945,8 +4852,6 @@ async fn startup_recovery_accepts_shipping_float_started_at_markers() {
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
     silent_chunk(&chunks.join(format!("{started_ms}-0-1000-0.mp3")));
-    // Shipping Tauri serializes `CaptureLifecycleMarker::started_at` and `version` via f64/JS
-    // numbers, which can persist as JSON floats (`1764149234123.0`) rather than integer tokens.
     let marker = serde_json::json!({
         "version": 1.0,
         "sessionId": fixture.session,
@@ -5158,8 +5063,6 @@ async fn startup_recovery_creates_missing_legacy_transcript_for_speech_chunk_and
             .is_empty()
     );
 
-    // Tombstoned primary transcripts without live inherited targets are cleaned up silently
-    // without resurrecting the deleted transcript row, and discard also cleans up without a row.
     let deleted_transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
         .sql(
@@ -5399,7 +5302,6 @@ async fn startup_recovery_defers_locked_session_without_conflict_error_or_discar
         "locked session pending marker must be preserved until unlocked"
     );
 
-    // Once the locked note is revealed, recovery completes and clears the pending marker.
     super::access::open(&fixture.session.0);
     let unlocked_reports = super::recovery::recover_startup(
         &fixture.runtime,
@@ -5496,7 +5398,6 @@ async fn startup_recovery_routes_inherited_chunks_and_does_not_block_newer_captu
         )
         .await;
 
-    // Inherited repair failure must not prevent the newer recording's chunk from recovering.
     let partial_reports = super::recovery::recover_startup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -5533,7 +5434,6 @@ async fn startup_recovery_routes_inherited_chunks_and_does_not_block_newer_captu
         1
     );
 
-    // When both inherited and newer targets are valid, both transcripts recover and finalize.
     let valid_inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second_primary_chunk = chunks.join(format!("{primary_started}-1000-2000-1000.mp3"));
     silent_chunk(&second_primary_chunk);
@@ -5629,7 +5529,6 @@ async fn startup_recovery_preserves_uploaded_audio_when_cleaning_orphaned_dont_s
         )
         .await;
 
-    // User switches retention on and uploads a replacement audio file to the same note.
     fixture.setting("audio_retention", json!("forever")).await;
     let upload_source = fixture.directory.join("interview-upload.wav");
     silent_chunk(&upload_source);
@@ -5659,8 +5558,6 @@ async fn startup_recovery_preserves_uploaded_audio_when_cleaning_orphaned_dont_s
     .unwrap();
     let uploaded_bytes = std::fs::read(&imported_path).unwrap();
 
-    // Also verify orphan cleanup clears a leftover `.delete-audio-on-stop` file (for example from
-    // an older build prior to upgrade) without touching the replacement upload on restart.
     std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
 
     for launch in 1..=2 {
@@ -5757,7 +5654,6 @@ async fn startup_recovery_drops_deleted_primary_chunks_and_recovers_live_inherit
     silent_chunk(&primary_chunk);
     std::fs::write(&primary_partial, b"corrupt-deleted-primary-partial").unwrap();
 
-    // Preserve any existing primary audio (for example a replacement upload) during mixed recovery.
     let replacement_audio = directory.join("audio.mp3");
     std::fs::write(&replacement_audio, b"replacement-recording").unwrap();
     std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
@@ -5882,7 +5778,6 @@ async fn discard_clears_foreign_transcript_marker_without_touching_owner_or_unkn
     let note_b_audio = note_b_dir.join("audio.mp3");
     std::fs::write(&note_b_audio, b"note-b-primary-audio").unwrap();
 
-    // Note A's marker references a transcript owned by Note B with retainAudio=false.
     let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
     fixture
         .setting(
@@ -5915,8 +5810,6 @@ async fn discard_clears_foreign_transcript_marker_without_touching_owner_or_unkn
         "startup janitor must preserve primary audio when marker transcript belongs to another note"
     );
 
-    // Discarding Note A's mismatched marker clears Note A's recovery artifacts and marker without
-    // modifying Note B's transcript or deleting primary audio whose ownership is unknown.
     super::recovery::discard(
         &fixture.runtime,
         &fixture.directory,
@@ -6003,11 +5896,9 @@ async fn retained_startup_recovery_keeps_unreadable_partial_audio_until_discarde
         .unwrap()
         .remove(0)
     };
-    // An empty chunk page with nothing left over is a finished recovery.
     fixture.setting(&key, marker.clone()).await;
     recover().await.result.unwrap();
     assert_eq!(markers().await, 0);
-    // A partial chunk the recorder couldn't decode is not.
     let partial = directory.join("audio-recovery").join("1000-0-0.part");
     std::fs::write(&partial, b"not audio").unwrap();
     fixture.setting(&key, marker).await;
@@ -6091,8 +5982,6 @@ async fn discarding_retained_recovery_clears_processing_status_for_age_based_exp
     .await
     .unwrap();
 
-    // Retained recording remains on disk immediately after discard, but leaves `processing`
-    // without implying successful transcription.
     assert!(retained_audio.exists());
     assert!(!partial.exists());
     let rows = fixture
@@ -6106,7 +5995,6 @@ async fn discarding_retained_recovery_clears_processing_status_for_age_based_exp
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["status"], "discarded");
 
-    // Age-based retention can now expire and delete the retained recording.
     let expired = super::retention::cleanup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -6163,7 +6051,6 @@ async fn retention_cleanup_skips_writes_for_no_audio_and_already_absent_sessions
     assert_eq!(first, vec![fixture.session.clone()]);
     assert!(!directory.join("audio.wav").exists());
 
-    // The expired note without any recording must not receive an `attachment_local_state` row.
     let no_audio_rows = fixture
         .sql(
             "SELECT attachment_id FROM attachment_local_state WHERE session_id = ?",
@@ -6172,7 +6059,6 @@ async fn retention_cleanup_skips_writes_for_no_audio_and_already_absent_sessions
         .await;
     assert!(no_audio_rows.is_empty());
 
-    // Pin `updated_at` on the now-absent recording and verify a second sweep does not rewrite it.
     let sentinel = "2020-01-01T00:00:00.000Z";
     fixture
         .sql(
@@ -6285,7 +6171,6 @@ async fn startup_recovery_settles_processing_audio_catalog_when_audio_file_is_mi
     assert_eq!(before.len(), 1);
     assert_eq!(before[0]["status"], "processing");
 
-    // Simulate the audio file being moved out of the vault after an incomplete Stop.
     std::fs::remove_file(&audio_path).unwrap();
 
     let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
@@ -6422,7 +6307,6 @@ async fn retention_cleanup_skips_unreadable_recording_and_cleans_remaining_sessi
     assert_eq!(first_state[0]["absent_sha256"], "");
     assert_eq!(first_state[0]["pending_unlink"], 0);
 
-    // Once readable again, the skipped candidate remains eligible and is cleaned on retry.
     std::fs::set_permissions(&first_audio, std::fs::Permissions::from_mode(0o644)).unwrap();
     restore_guard.0 = None;
     let second_sweep = super::retention::cleanup(
@@ -6454,7 +6338,6 @@ async fn retention_never_expires_audio_recorded_without_a_transcript_once_discar
     )
     .await
     .unwrap();
-    // The flag, not the processing status, is what keeps it.
     fixture
         .sql(
             "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.transcript_status', 'discarded') WHERE session_id = ?",
@@ -6512,7 +6395,6 @@ async fn retention_cleanup_invalidates_transferring_download_and_records_evicted
     let sha = audio_rows[0]["sha256"].as_str().unwrap().to_owned();
     let size = audio_rows[0]["size_bytes"].as_i64().unwrap();
 
-    // Simulate a cloud-backed recording with an active `transferring` download job.
     fixture
         .sql(
             "UPDATE session_attachments SET cloud_object_key = 'ws/audio.anb1', storage_kind = 'private_cloud' WHERE id = ?",
@@ -6603,7 +6485,6 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
     let sha_a = audio_rows[0]["sha256"].as_str().unwrap().to_owned();
     let size_a = audio_rows[0]["size_bytes"].as_i64().unwrap();
 
-    // Tombstone the recording and seed an in-flight download for version A.
     fixture
         .sql(
             "UPDATE session_attachments
@@ -6629,8 +6510,6 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
         )
         .await;
 
-    // 1. First Forever sweep fails during unlink: pre-unlink fence must invalidate dl-tomb-a and
-    // leave pending_unlink = 1 so the local recording stays eligible for retry.
     let err = super::retention::cleanup_with_unlinker(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -6661,7 +6540,6 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
     assert_eq!(local_rows[0]["absent_sha256"], sha_a);
     assert_eq!(local_rows[0]["pending_unlink"], 1);
 
-    // 2. Subsequent Forever sweep retries unlink, removes the file, and clears pending_unlink.
     let retried = super::retention::cleanup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -6683,8 +6561,6 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
     assert_eq!(local_after[0]["absent_sha256"], sha_a);
     assert_eq!(local_after[0]["pending_unlink"], 0);
 
-    // 3. Replacement version B syncs under the same attachment id with a queued download while
-    // nothing is on disk: an empty expired sweep must NOT replace A's marker or cancel B's download.
     let sha_b = "b".repeat(64);
     fixture
         .sql(
@@ -6772,8 +6648,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
     let ws_id = audio_rows[0]["workspace_id"].as_str().unwrap().to_owned();
     let sha_a = audio_rows[0]["sha256"].as_str().unwrap().to_owned();
 
-    // Sync a different-format replacement (`audio.wav`, version B) under the same attachment id
-    // with an active transferring download while `audio.mp3` (version A) is still on disk.
     let wav_bytes = b"RIFF-replacement-wav-recording";
     let sha_b = {
         use sha2::{Digest, Sha256};
@@ -6808,9 +6682,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
         )
         .await;
 
-    // 1. Simulate a different-format replacement committing between retention fencing `sha_a`
-    // and unlinking: targeted unlink must delete only `audio.mp3` and preserve `audio.wav` and
-    // its `'present'` catalog local state.
     let runtime_for_hook = fixture.runtime.clone();
     let att_for_hook = att_id.clone();
     let sha_a_expected = sha_a.clone();
@@ -6835,7 +6706,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                     unreachable!();
                 };
 
-                // Confirm version A is fenced while version B's transfer remains active.
                 let fenced_rows = runtime
                     .submit({
                         let att_id = att_id.clone();
@@ -6862,7 +6732,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                 assert_eq!(fenced_rows.0, ("absent".to_owned(), sha_a_expected, 1));
                 assert_eq!(fenced_rows.1, "transferring");
 
-                // Commit replacement `audio.wav` to disk and mark it `'present'` in DB.
                 std::fs::write(dir.join("audio.wav"), wav_bytes).map_err(super::model::failure)?;
                 runtime
                     .submit(move |services| async move {
@@ -6895,7 +6764,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                     .receive()
                     .await?;
 
-                // Run the real version-targeted unlinker.
                 tokio::task::spawn_blocking(move || {
                     super::retention::unlink_session_audio_version(&dir, expected_sha256.as_deref())
                         .map(|_| ())
@@ -6927,8 +6795,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
     assert_eq!(local_rows[0]["absent_sha256"], "");
     assert_eq!(local_rows[0]["pending_unlink"], 0);
 
-    // 2. Verify the per-session audio lock serializes retention against a concurrent restore
-    // commit and re-reads DB state under the lock so a completed restore clears pending_unlink.
     let activities = Activities::default();
     fixture
         .sql(
@@ -6950,7 +6816,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                 .await
         }
     });
-    // Long enough for cleanup to finish if the lock didn't hold it.
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     assert!(
         !cleanup_task.is_finished(),
@@ -6988,8 +6853,6 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
 async fn deleting_or_tombstoning_note_with_multiple_audio_formats_removes_every_playable_file() {
     let fixture = Fixture::new().await;
 
-    // 1. Manual deletion on a note that has both an older audio.wav and a newly cataloged
-    // audio.mp3 must remove every playable format and clear pending_unlink only after cleanup.
     let manual_dir =
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     std::fs::create_dir_all(&manual_dir).unwrap();
@@ -7037,8 +6900,6 @@ async fn deleting_or_tombstoning_note_with_multiple_audio_formats_removes_every_
     assert_eq!(manual_rows[0]["availability"], "absent");
     assert_eq!(manual_rows[0]["pending_unlink"], 0);
 
-    // 2. Synced tombstone cleanup under Retention::Forever on a note with both audio.wav and
-    // audio.mp3 keeps pending_unlink retryable on failure and removes every format on retry.
     let synced_session = fixture
         .runtime
         .create_note("Synced tombstone multi-format".into())
@@ -7133,7 +6994,6 @@ async fn deleting_or_tombstoning_note_with_multiple_audio_formats_removes_every_
     assert_eq!(final_rows[0]["availability"], "absent");
     assert_eq!(final_rows[0]["pending_unlink"], 0);
 
-    // Subsequent sweep skips the completed tombstone.
     let noop = super::retention::cleanup(
         &fixture.runtime,
         fixture.directory.clone(),
@@ -7429,7 +7289,6 @@ fn persistence_phase_only_moves_forward() {
         (Drained, Drained, Accepting, Drained),
         (Drained, Drained, Retired, Drained),
         (Drained, Drained, Drained, Drained),
-        // A stale step: a lease dropped after retire or after drain, or a barrier while accepting.
         (Retired, Accepting, Retired, Retired),
         (Drained, Accepting, Retired, Drained),
         (Accepting, Retired, Drained, Accepting),
@@ -7470,8 +7329,6 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
         .await
         .unwrap();
 
-    // Block transcript journaling in SQLite so Stop's retirement flush times out while the
-    // persistence actor is still retrying the accepted delta.
     fixture
         .runtime
         .submit(|services| async move {
@@ -7508,7 +7365,6 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
         retire_err.to_string().contains("timed out"),
         "expected retirement timeout, got: {retire_err}"
     );
-    // Drop the lease just like CaptureService::finish does after fail_finish.
     drop(lease);
 
     assert!(matches!(
@@ -7517,8 +7373,6 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
     ));
     assert_eq!(group.draining_len(), 1);
 
-    // (a) The failed retirement freed its active-capture slot so all 16 active slots remain
-    // available; only a 17th concurrent active capture hits the cap.
     let mut active_leases = Vec::new();
     for _ in 0..16 {
         active_leases.push(
@@ -7539,8 +7393,6 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
     }
     assert_eq!(group.draining_len(), 1);
 
-    // (b) Shutdown flush must still wait for the draining worker's accepted batch before closing
-    // SQLite. Unblock journaling only after the runtime has entered its Flushing shutdown phase.
     let db_path = fixture.directory.join("db.sqlite");
     let unblock_db = db_path.clone();
     let mut runtime_state = fixture.runtime.state();
@@ -7554,7 +7406,6 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
             }
             runtime_state.changed().await.unwrap();
         }
-        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7695,8 +7546,6 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
         .unwrap();
     let handle = lease.handle();
 
-    // Hold all word permits so `push` acquires `admission`, passes the `retired` check, and then
-    // pauses before sending `Command::Delta` while still holding `admission`.
     let words_hold = handle.acquire_all_words_for_test().await;
     let push_handle = handle.clone();
     let push_task = tokio::spawn(async move {
@@ -7712,13 +7561,9 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
     .await
     .unwrap();
 
-    // Dropping the lease sets `retired` and keeps the member in `draining` because admission is
-    // still held by the in-flight producer.
     drop(lease);
     assert_eq!(group.draining_len(), 1);
 
-    // First barrier completes while the producer still holds admission; the worker must not mark
-    // the member drained, and a short-timeout `flush_all` must retain it instead of dropping it.
     handle.flush().await.unwrap();
     assert!(!handle.is_drained_for_test());
     assert_eq!(group.draining_len(), 1);
@@ -7730,8 +7575,6 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
     );
     assert_eq!(group.draining_len(), 1);
 
-    // Shutdown's `flush_all` must wait for the in-flight admitted producer, re-flush once the
-    // producer enqueues its delta, and journal the delta before closing SQLite and removing it.
     let db_path = fixture.directory.join("db.sqlite");
     let mut runtime_state = fixture.runtime.state();
     let release_producer = tokio::spawn(async move {
@@ -7744,7 +7587,6 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
             }
             runtime_state.changed().await.unwrap();
         }
-        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7796,8 +7638,6 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
         .unwrap();
     let handle = lease.handle();
 
-    // The producer is admitted, then waits for word permits while holding admission, so Stop's
-    // retirement stays in progress and shutdown arrives before the member leaves the group.
     let words_hold = handle.acquire_all_words_for_test().await;
     let producer = handle.clone();
     let push_task =
@@ -7833,7 +7673,6 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
             }
             runtime_state.changed().await.unwrap();
         }
-        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7849,7 +7688,6 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
     let _tempdir = fixture.tempdir;
     fixture.runtime.shutdown().await.unwrap();
     release_producer.await.unwrap();
-    // Stop's own barrier races shutdown closing the database, so only a panic fails here.
     let _ = retire.await.unwrap();
 
     let (runtime, ready) = RuntimeHandle::start_with(
@@ -7874,8 +7712,6 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
 
 #[tokio::test]
 async fn a_member_that_retires_during_flush_all_is_drained_before_shutdown() {
-    // Whether the member's live barrier saves or fails, flush_all must still journal what was
-    // admitted behind that barrier before shutdown closes the database.
     for save_fails in [false, true] {
         let fixture = Fixture::new().await;
         let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
@@ -7894,8 +7730,6 @@ async fn a_member_that_retires_during_flush_all_is_drained_before_shutdown() {
                 .unwrap()
                 .receive()
         };
-        // Journaling fails until its trigger is dropped, so the live flush waits behind the
-        // first delta.
         sql(
             "CREATE TRIGGER test_block_journal BEFORE INSERT ON transcript_live_deltas \
              BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
@@ -7917,11 +7751,9 @@ async fn a_member_that_retires_during_flush_all_is_drained_before_shutdown() {
         let handle = lease.handle();
         handle.try_push(delta("first", "queued", 1_000)).unwrap();
 
-        // One poll takes the group's snapshot and queues the still-accepting member's barrier.
         let flush = group.flush_all_with_timeout(std::time::Duration::from_secs(10));
         tokio::pin!(flush);
         assert!(futures::poll!(&mut flush).is_pending());
-        // A delta admitted behind that barrier, then the capture's lease ends.
         handle.try_push(delta("second", "admitted", 2_000)).unwrap();
         drop(lease);
         sql("DROP TRIGGER test_block_journal").await.unwrap();
@@ -8019,7 +7851,6 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
-/// Apple Intelligence's on-device model: a request over its window fails instead of truncating.
 struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>, &'static str);
 
 impl ProviderAdapter for SmallWindowProvider {
@@ -8137,7 +7968,6 @@ async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts(
     assert!(sent.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
     assert!(sent.last().unwrap().contains("Notes on part 1 of"));
 
-    // A part the model returns no notes for fails the summary rather than leaving it out.
     let mut context = summary_context();
     context.user.transcripts = transcripts;
     prompts.lock().unwrap().clear();
@@ -8188,7 +8018,6 @@ fn generated_summaries_leave_a_blank_line_before_each_section_that_follows_conte
             "orderedList"
         ]
     );
-    // Only the editor document carries the spacing: its Markdown reads back as the plain summary.
     let exported = anlg_tiptap::tiptap_json_to_md(&document).unwrap();
     assert_eq!(
         anlg_tiptap::md_to_tiptap_json(&exported).unwrap(),
@@ -8271,7 +8100,6 @@ async fn tool_loop_executes_five_typed_calls_then_a_final_report() {
             .count(),
         5
     );
-    // Stored like shipping's typed tool parts, so both apps render the saved reply.
     let stored = fixture
         .sql(
             "SELECT parts_json FROM chat_messages WHERE chat_group_id = 'tools' AND role = 'assistant'",
@@ -8705,7 +8533,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         });
     }
 
-    // 1. Anarlog Pro Cloud STT, including a choice saved without its model
     fixture
         .setting("current_stt_provider", json!("anarlog"))
         .await;
@@ -8729,7 +8556,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         anlg_listener2_core::BatchProvider::Anarlog
     ));
 
-    // 2. BYOK Cloud STT
     fixture
         .setting("current_stt_provider", json!("openai"))
         .await;
@@ -8811,7 +8637,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         assert_eq!(batch.model.as_deref(), Some(model));
     }
 
-    // 3. On-device Soniqo streaming (both explicit provider and legacy "anarlog" provider)
     let expected_soniqo_live = if anlg_transcribe_soniqo::SoniqoModel::ParakeetStreaming
         .supports_live_on_current_platform()
     {
@@ -8845,7 +8670,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         ));
     }
 
-    // 4. On-device Soniqo batch (capture uses batch = false, forces Batch mode)
     fixture
         .setting("current_stt_provider", json!("soniqo"))
         .await;
@@ -8870,7 +8694,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         anlg_listener2_core::BatchProvider::Soniqo
     ));
 
-    // 5. On-device Apple Speech (explicit and legacy)
     for provider in ["apple_speech", "anarlog"] {
         fixture
             .setting("current_stt_provider", json!(provider))
@@ -8929,7 +8752,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         streamed
     }
 
-    // 6. Anarlog Pro Cloud LLM
     fixture
         .setting("current_llm_provider", json!("anarlog"))
         .await;
@@ -8942,7 +8764,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     paid.store(false, Ordering::SeqCst);
     assert!(resolver(fixture.session.clone()).await.is_err());
 
-    // 7. Local Ollama & LM Studio (no API key required)
     has_secret.store(false, Ordering::SeqCst);
     fixture
         .setting("current_llm_provider", json!("lmstudio"))
@@ -8975,7 +8796,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         "fixture résumé"
     );
 
-    // 8. On-device Apple Intelligence resolves without cloud auth or API key
     fixture
         .setting("current_llm_provider", json!("apple_foundation"))
         .await;
@@ -8984,9 +8804,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
 
-    // 8a. Google Antigravity answers only through Google's agent: when the agent can't run, or
-    // once an administrator turns it off, it stops with the reason instead of using another
-    // model. Both are decided before any agent on PATH is looked for.
     fixture
         .setting("current_llm_provider", json!("antigravity"))
         .await;
@@ -9011,7 +8828,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let error = antigravity(fixture.session.clone()).await.err().unwrap();
     assert_eq!(error.to_string(), super::antigravity::MANAGED_OFF);
 
-    // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia live
     fixture
         .setting("current_stt_provider", json!("nvidia"))
         .await;
@@ -9043,7 +8859,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     ));
     fixture.setting("spoken_languages", json!(["en"])).await;
 
-    // 8c. Keyless Custom STT resolves on a local-network HTTP endpoint; public HTTP with a key is rejected.
     fixture
         .setting("current_stt_provider", json!("custom"))
         .await;
@@ -9093,7 +8908,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     );
     has_secret.store(false, Ordering::SeqCst);
 
-    // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot
     let models_dir = tempfile::tempdir().unwrap();
     let engines_dir = tempfile::tempdir().unwrap();
     let model_service = Arc::new(crate::product::local::models::ModelService::new(
@@ -9155,8 +8969,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            // A model that isn't downloaded yet names its fix, and recording keeps the audio to
-            // transcribe once it is.
             let capture = services.capture(fixture.session.clone()).await;
             let expected_error = match expected_error.to_string() {
                 error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
@@ -9238,8 +9050,6 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();
     assert_eq!(target.transcript.as_ref(), "older");
 
-    // An exact-only retry ordered earlier by a wall-clock jump must not steal a legacy pre-start
-    // chunk away from an inherited legacy target's 5-second tolerance window.
     let legacy_pre_start = anlg_listener_core::actors::recorder::RecoveryAudioChunk {
         id: "9900-0-1000-0.mp3".into(),
         path: "9900-0-1000-0.mp3".into(),
@@ -9266,8 +9076,6 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             .unwrap();
     assert_eq!(target.transcript.as_ref(), "older");
 
-    // A legacy primary marker (without `exact_chunk_stamp`) still matches chunks stamped slightly
-    // after its marker timestamp.
     let legacy_post_start = anlg_listener_core::actors::recorder::RecoveryAudioChunk {
         id: "10050-0-1000-0.mp3".into(),
         path: "10050-0-1000-0.mp3".into(),

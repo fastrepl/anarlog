@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import type Stripe from "stripe";
 
 import { captureBillingEvent, captureTrialEndingEmailSent } from "../analytics";
 import { enableAutomaticTaxForEvent } from "../automatic-tax";
@@ -16,180 +17,176 @@ import { sendSubscriptionAcknowledgment } from "../subscription-notices";
 import { sendSubscriptionWelcomeEmail } from "../subscription-welcome-email";
 import { sendTrialEndingEmail } from "../trial-emails";
 
-export const webhook = new Hono<AppBindings>();
+type Report = Parameters<typeof captureOperationalError>[1];
 
-webhook.post("/stripe", async (c) => {
-  const stripeEvent = c.get("stripeEvent");
-  const rawBody = c.get("stripeRawBody");
-  const signature = c.get("stripeSignature");
+type StageOutcome =
+  | { kind: "next" }
+  | { kind: "dev_log"; error: unknown }
+  | { kind: "swallow"; error: unknown; report: Report }
+  | { kind: "fatal"; error: unknown; report: Report; response: string };
 
-  try {
-    await withDatabaseRetry(() =>
-      stripeSync.processWebhook(rawBody, signature),
-    );
-  } catch (error) {
-    if (env.NODE_ENV !== "production") {
-      console.error(error);
-    } else {
+type Stage = {
+  run: (c: Context<AppBindings>) => Promise<StageOutcome>;
+  fail: (error: unknown, event: Stripe.Event) => StageOutcome;
+};
+
+const next: StageOutcome = { kind: "next" };
+
+const step =
+  (run: (event: Stripe.Event) => Promise<unknown>) =>
+  async (c: Context<AppBindings>) => {
+    await run(c.var.stripeEvent);
+    return next;
+  };
+
+const fatal =
+  (operation: string, response: string, extra?: Omit<Report, "operation">) =>
+  (error: unknown, event: Stripe.Event): StageOutcome => ({
+    kind: "fatal",
+    error,
+    response,
+    report: { operation, tags: { event_type: event.type }, ...extra },
+  });
+
+const swallow =
+  (operation: string, extra?: Omit<Report, "operation">) =>
+  (error: unknown, event: Stripe.Event): StageOutcome => ({
+    kind: "swallow",
+    error,
+    report: { operation, tags: { event_type: event.type }, ...extra },
+  });
+
+const stages: Stage[] = [
+  {
+    run: (c) =>
+      withDatabaseRetry(() =>
+        stripeSync.processWebhook(c.var.stripeRawBody, c.var.stripeSignature),
+      ).then(() => next),
+    fail: (error, event) => {
+      if (env.NODE_ENV !== "production") return { kind: "dev_log", error };
       if (
         error instanceof Error &&
         error.message === "Unhandled webhook event"
       ) {
-        captureOperationalError(error, {
-          operation: "stripe_webhook_unhandled_event",
+        return swallow("stripe_webhook_unhandled_event", {
           level: "warning",
           tags: {
             webhook: "stripe",
-            event_type: stripeEvent.type,
-            api_version: stripeEvent.api_version ?? "unknown",
+            event_type: event.type,
+            api_version: event.api_version ?? "unknown",
           },
-        });
-      } else {
-        captureOperationalError(error, {
-          operation: "stripe_webhook_process",
-          tags: {
-            event_type: stripeEvent.type,
-          },
-          context: {
-            api_version: stripeEvent.api_version,
-          },
-        });
-        return c.json({ error: "stripe_sync_failed" }, 500);
+        })(error, event);
       }
-    }
-  }
-
-  try {
-    await syncBillingBridge(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "billing_bridge_sync",
-      tags: { event_type: stripeEvent.type },
-    });
-    return c.json({ error: "billing_bridge_sync_failed" }, 500);
-  }
-
-  try {
-    await scheduleReplacedPersonalPlanCancellation(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "personal_plan_transition",
-      tags: { event_type: stripeEvent.type },
-    });
-    return c.json({ error: "personal_plan_transition_failed" }, 500);
-  }
-
-  try {
-    await enableAutomaticTaxForEvent(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "automatic_tax_enable",
-      level: "warning",
-      tags: { event_type: stripeEvent.type },
-    });
-  }
-
-  try {
-    await recordReferralTrial(stripeEvent);
-    await issueReferralReward(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "referral_reward_issue",
-      tags: { event_type: stripeEvent.type },
-    });
-    return c.json({ error: "referral_reward_failed" }, 500);
-  }
-
-  try {
-    await captureBillingEvent(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "billing_analytics_capture",
-      level: "warning",
-      tags: {
-        event_type: stripeEvent.type,
-      },
-    });
-  }
-
-  try {
-    const acknowledgment = await sendSubscriptionAcknowledgment(stripeEvent);
-    if (acknowledgment?.state === "needs_review") {
-      captureOperationalError(
-        new Error(
-          `Subscription email delivery requires review: ${acknowledgment.key}`,
-        ),
-        {
-          operation: "subscription_acknowledgment_needs_review",
-          tags: { event_type: stripeEvent.type },
+      return fatal("stripe_webhook_process", "stripe_sync_failed", {
+        context: { api_version: event.api_version },
+      })(error, event);
+    },
+  },
+  {
+    run: step(syncBillingBridge),
+    fail: fatal("billing_bridge_sync", "billing_bridge_sync_failed"),
+  },
+  {
+    run: step(scheduleReplacedPersonalPlanCancellation),
+    fail: fatal("personal_plan_transition", "personal_plan_transition_failed"),
+  },
+  {
+    run: step(enableAutomaticTaxForEvent),
+    fail: swallow("automatic_tax_enable", { level: "warning" }),
+  },
+  {
+    run: step(recordReferralTrial),
+    fail: fatal("referral_reward_issue", "referral_reward_failed"),
+  },
+  {
+    run: step(issueReferralReward),
+    fail: fatal("referral_reward_issue", "referral_reward_failed"),
+  },
+  {
+    run: step(captureBillingEvent),
+    fail: swallow("billing_analytics_capture", { level: "warning" }),
+  },
+  {
+    run: async (c) => {
+      const event = c.var.stripeEvent;
+      const acknowledgment = await sendSubscriptionAcknowledgment(event);
+      if (acknowledgment?.state === "needs_review") {
+        return swallow("subscription_acknowledgment_needs_review", {
           context: { delivery_key: acknowledgment.key },
-        },
-      );
-    } else if (acknowledgment?.state === "retryable_failed") {
-      captureOperationalError(acknowledgment.error, {
-        operation: "subscription_acknowledgment_send",
-        tags: { event_type: stripeEvent.type },
-        context: { delivery_key: acknowledgment.key },
-      });
-      return c.json({ error: "subscription_acknowledgment_failed" }, 500);
-    }
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "subscription_acknowledgment_send",
-      tags: { event_type: stripeEvent.type },
-    });
-    return c.json({ error: "subscription_acknowledgment_failed" }, 500);
-  }
-
-  try {
-    await sendSubscriptionWelcomeEmail(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "subscription_welcome_email_send",
-      tags: {
-        event_type: stripeEvent.type,
-      },
-    });
-  }
-
-  try {
-    const receipt = await sendTrialEndingEmail(stripeEvent);
-    if (receipt) {
+        })(
+          new Error(
+            `Subscription email delivery requires review: ${acknowledgment.key}`,
+          ),
+          event,
+        );
+      }
+      if (acknowledgment?.state === "retryable_failed") {
+        return fatal(
+          "subscription_acknowledgment_send",
+          "subscription_acknowledgment_failed",
+          { context: { delivery_key: acknowledgment.key } },
+        )(acknowledgment.error, event);
+      }
+      return next;
+    },
+    fail: fatal(
+      "subscription_acknowledgment_send",
+      "subscription_acknowledgment_failed",
+    ),
+  },
+  {
+    run: step(sendSubscriptionWelcomeEmail),
+    fail: swallow("subscription_welcome_email_send"),
+  },
+  {
+    run: async (c) => {
+      const event = c.var.stripeEvent;
+      const receipt = await sendTrialEndingEmail(event);
+      if (!receipt) return next;
       try {
         await captureTrialEndingEmailSent({
-          eventCreated: stripeEvent.created,
-          eventId: stripeEvent.id,
+          eventCreated: event.created,
+          eventId: event.id,
           ...receipt,
         });
+        return next;
       } catch (error) {
-        captureOperationalError(error, {
-          operation: "trial_email_analytics_capture",
-          level: "warning",
-          tags: {
-            event_type: stripeEvent.type,
-          },
-        });
+        return swallow("trial_email_analytics_capture", { level: "warning" })(
+          error,
+          event,
+        );
       }
-    }
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "trial_email_send",
-      tags: {
-        event_type: stripeEvent.type,
-      },
-    });
-  }
+    },
+    fail: swallow("trial_email_send"),
+  },
+  {
+    run: step(sendNewCustomerAlert),
+    fail: swallow("new_customer_alert_send", { level: "warning" }),
+  },
+];
 
-  try {
-    await sendNewCustomerAlert(stripeEvent);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "new_customer_alert_send",
-      level: "warning",
-      tags: {
-        event_type: stripeEvent.type,
-      },
-    });
+export const webhook = new Hono<AppBindings>();
+
+webhook.post("/stripe", async (c) => {
+  for (const stage of stages) {
+    const outcome = await stage
+      .run(c)
+      .catch((error) => stage.fail(error, c.var.stripeEvent));
+    switch (outcome.kind) {
+      case "next":
+        break;
+      case "dev_log":
+        console.error(outcome.error);
+        break;
+      case "swallow":
+        captureOperationalError(outcome.error, outcome.report);
+        break;
+      case "fatal":
+        captureOperationalError(outcome.error, outcome.report);
+        return c.json({ error: outcome.response }, 500);
+      default:
+        return outcome satisfies never;
+    }
   }
 
   return c.json({ ok: true }, 200);

@@ -27,8 +27,6 @@ pub(super) const DIRECT_BATCH_TIMEOUT_CEILING: Duration = Duration::from_secs(6 
 const DIRECT_BATCH_TIMEOUT_BUFFER: Duration = Duration::from_secs(5 * 60);
 const DIRECT_BATCH_AUDIO_DURATION_MULTIPLIER: u32 = 2;
 const ANARLOG_PROXY_MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
-// Provider quotas are mostly per-minute windows. Segmented uploads fire several
-// requests back to back, so a 429 usually clears within the next minute.
 const RATE_LIMIT_MAX_RETRIES: u32 = 3;
 pub(super) const RATE_LIMIT_BASE_DELAY: Duration = Duration::from_secs(15);
 pub(super) const RATE_LIMIT_MAX_DELAY: Duration = Duration::from_secs(90);
@@ -49,8 +47,6 @@ impl PreparedBatchUpload {
     }
 }
 
-/// Marks a response whose channels were transcribed one upload at a time, so
-/// unlabeled channels get the same on-device diarization as local providers.
 pub(in crate::batch) const CHANNEL_SPLIT_METADATA_KEY: &str = "channel_split";
 
 pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u8) -> bool {
@@ -295,10 +291,6 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Splits a multichannel recording into one mono file per channel, transcribes
-/// each through the normal direct path (segmenting oversized channels as
-/// usual), and returns a response with one transcript channel per recorded
-/// channel.
 pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
     runtime: Arc<dyn BatchRuntime>,
     provider: &str,
@@ -384,11 +376,6 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
     })
 }
 
-/// Combines per-channel responses into one multichannel response. Every word
-/// is moved onto its recorded channel; providers report channel 0 (or the
-/// mixed-capture channel for diarized words) because each upload was mono.
-/// Cross-channel speaker bleed is suppressed uniformly in `run_batch_inner` so
-/// every multichannel provider runs the same single pass.
 pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
@@ -487,7 +474,6 @@ async fn run_segmented_batch<A: BatchSttAdapter>(
     })
 }
 
-/// Segments are transcribed independently, so their timestamps restart at zero.
 pub(super) fn merge_segment_responses(
     responses: Vec<Response>,
     segment_duration: Duration,
@@ -795,8 +781,6 @@ pub(super) fn rate_limit_retry_delay(
     Some(delay.min(RATE_LIMIT_MAX_DELAY))
 }
 
-/// Google APIs return `google.rpc.RetryInfo` in the 429 body, e.g.
-/// `{"error":{"details":[{"retryDelay":"37s"}]}}`.
 fn server_retry_delay(body: &str) -> Option<Duration> {
     let payload: serde_json::Value = serde_json::from_str(body).ok()?;
     payload

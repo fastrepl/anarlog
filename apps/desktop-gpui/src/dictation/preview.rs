@@ -1,7 +1,3 @@
-//! Shipping's live dictation preview (`plugins/dictation/src/preview.rs`): streams the
-//! recording to the selected realtime provider so words appear in the panel while speaking.
-//! A failed preview never interrupts the WAV recording; the batch transcript is used instead.
-
 use futures::StreamExt;
 use owhisper_client::{FinalizeHandle, ListenClient, ListenClientInput, RealtimeSttAdapter};
 use owhisper_interface::{ListenParams, stream::StreamResponse};
@@ -53,7 +49,6 @@ impl Preview {
         }
     }
 
-    /// Queues 16-bit PCM; `false` once the provider cannot keep up, ending the preview.
     pub fn send(&self, samples: &[f32]) -> bool {
         let bytes: Vec<u8> = samples
             .iter()
@@ -206,7 +201,6 @@ async fn listen<A: RealtimeSttAdapter>(
     }
 }
 
-/// Final segments by start time plus the newest partial, as the panel shows them.
 #[derive(Default)]
 struct Transcript {
     append_turns: bool,
@@ -243,7 +237,6 @@ impl Transcript {
         if !start.is_finite() {
             return None;
         }
-        // Cartesia emits ordered turns with a zero start and a connection-wide request ID.
         let start = if self.append_turns {
             self.segments.len() as f64
         } else {

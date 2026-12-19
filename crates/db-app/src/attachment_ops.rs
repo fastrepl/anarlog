@@ -60,6 +60,9 @@ WHERE attachment.session_id = ?
   AND attachment.cloud_sync_enabled = 1
   AND attachment.cloud_object_key = ''
   AND attachment.deleted_at IS NULL
+  AND attachment.workspace_id IS NOT (
+    SELECT json_extract(value_json, '$') FROM app_settings
+    WHERE id = 'device_home_workspace_id')
 ORDER BY attachment.updated_at DESC, attachment.id
 LIMIT 1";
 
@@ -282,8 +285,11 @@ pub async fn set_attachment_cloud_sync_flag(
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE session_attachments
-        SET cloud_sync_enabled = ?, updated_at = ?
-        WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
+        SET cloud_sync_enabled = ?1, updated_at = ?2
+        WHERE id = ?3 AND session_id = ?4 AND deleted_at IS NULL
+          AND (?1 = 0 OR workspace_id IS NOT (
+            SELECT json_extract(value_json, '$') FROM app_settings
+            WHERE id = 'device_home_workspace_id'))",
     )
     .bind(enabled)
     .bind(now)

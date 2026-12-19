@@ -44,32 +44,6 @@ pub async fn update_session_title(
     Ok(result.rows_affected())
 }
 
-pub async fn update_title_document(
-    conn: &mut SqliteConnection,
-    update: SessionDocumentBodyUpdate<'_>,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE session_documents
-         SET body = ?, body_format = 'prosemirror_json', updated_at = ?
-         WHERE id = ?
-           AND session_id = ?
-           AND kind IN ('note', 'summary', 'template_output')
-           AND body = ?
-           AND body_format = ?
-           AND deleted_at IS NULL",
-    )
-    .bind(update.next_body)
-    .bind(update.updated_at)
-    .bind(update.id)
-    .bind(update.session_id)
-    .bind(update.current_body)
-    .bind(update.current_body_format)
-    .execute(&mut *conn)
-    .await?;
-
-    Ok(result.rows_affected())
-}
-
 pub async fn update_summary_document(
     conn: &mut SqliteConnection,
     update: SessionDocumentBodyUpdate<'_>,

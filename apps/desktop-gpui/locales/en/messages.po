@@ -1394,8 +1394,8 @@ msgid "Connect a CRM"
 msgstr "Connect a CRM"
 
 #: src/crm/enrich-contact.tsx
-msgid "Connect a CRM in Settings › CRM to enrich contacts."
-msgstr "Connect a CRM in Settings › CRM to enrich contacts."
+msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
+msgstr "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 
 #: src/settings/crm/index.tsx
 msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
@@ -2076,6 +2076,10 @@ msgstr "Edit"
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Edit date"
+
+#: src/product/profile.rs
+msgid "Edit in Contacts"
+msgstr "Edit in Contacts"
 
 #: src/crm/enrich-contact.tsx
 msgid "email"

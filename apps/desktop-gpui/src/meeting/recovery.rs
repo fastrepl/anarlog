@@ -152,26 +152,34 @@ impl CaptureTarget {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveOwner {
+    Discard,
+    Retain,
+    PreserveExisting,
+}
+
+impl ArchiveOwner {
+    fn on_discard(self, unowned: bool, next_primary_retained: bool) -> Self {
+        match self {
+            Self::Retain if !unowned && next_primary_retained => Self::Retain,
+            Self::Discard if !unowned => Self::Discard,
+            Self::Discard | Self::Retain | Self::PreserveExisting => Self::PreserveExisting,
+        }
+    }
+}
+
 struct ParsedMarker {
     session: SessionId,
     primary: CaptureTarget,
     inherited: Vec<CaptureTarget>,
-    retained: bool,
-    preserve_existing_archive: bool,
+    archive: ArchiveOwner,
     untranscribed: bool,
     earliest: i64,
     failed_build: Option<String>,
     notice_pending: bool,
     finished: bool,
     finished_offset: Option<u64>,
-}
-
-impl ParsedMarker {
-    fn preserves_archive(&self) -> bool {
-        self.retained
-            || self.preserve_existing_archive
-            || self.inherited.iter().any(|target| target.retained)
-    }
 }
 
 pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
@@ -270,8 +278,6 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid startedAt; original record preserved."))?;
     let primary = parse_target(&marker)
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
-    let retained = marker["retainAudio"].as_bool().unwrap_or(true);
-    let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
     let untranscribed = match marker.get("untranscribedAudio") {
         Some(value) => value.as_bool().ok_or_else(|| {
             failure("Invalid untranscribed audio flag; original marker preserved.")
@@ -289,12 +295,17 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .iter()
         .map(CaptureTarget::earliest_chunk_ms)
         .fold(primary.earliest_chunk_ms(), i64::min);
+    let retains = primary.retained || inherited.iter().any(|target| target.retained);
+    let archive = match (marker["preserveExistingArchive"] == true, retains) {
+        (true, _) => ArchiveOwner::PreserveExisting,
+        (false, true) => ArchiveOwner::Retain,
+        (false, false) => ArchiveOwner::Discard,
+    };
     Ok(ParsedMarker {
         session,
         primary,
         inherited,
-        retained,
-        preserve_existing_archive,
+        archive,
         untranscribed,
         earliest,
         failed_build: marker["repairFailure"]["appVersion"]
@@ -565,7 +576,7 @@ fn protected_archive_sessions_from_rows(rows: &[serde_json::Value]) -> HashSet<S
     for row in rows {
         match parse_marker_row(row) {
             Ok(parsed)
-                if parsed.preserves_archive()
+                if parsed.archive != ArchiveOwner::Discard
                     || row["primary_transcript_unowned"].as_i64().unwrap_or(0) != 0 =>
             {
                 protected.insert(parsed.session.0.to_string());
@@ -721,12 +732,11 @@ async fn recover_marker_row(
             return Ok(None);
         }
     };
-    let retain_archive = parsed.preserves_archive();
     let ParsedMarker {
         session,
         primary,
         inherited,
-        retained,
+        archive,
         untranscribed,
         earliest,
         failed_build,
@@ -735,6 +745,7 @@ async fn recover_marker_row(
         finished_offset,
         ..
     } = parsed;
+    let retained = primary.retained;
     let transcript = primary.transcript.clone();
     let mut primary_state = RecoveryTargetState::Present;
     for attempt in 0..2 {
@@ -1056,7 +1067,7 @@ async fn recover_marker_row(
             if primary_deleted {
                 let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
                 cleanup_recovery_artifacts(directory.clone(), false).await?;
-            } else if !retain_archive {
+            } else if archive == ArchiveOwner::Discard {
                 let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
                 let target_sha = super::upload::resolve_session_audio_eviction_sha(
                     runtime,
@@ -1086,7 +1097,7 @@ async fn recover_marker_row(
             ));
         }
         if !primary_deleted {
-            if retain_archive {
+            if archive != ArchiveOwner::Discard {
                 let _ = remove_delete_on_stop(directory.clone()).await?;
             }
             let settles_retained_archive = retained
@@ -1595,19 +1606,17 @@ async fn pending_marker(
 }
 
 fn recovery_marker(
-    session: &SessionId,
+    parsed: &ParsedMarker,
     target: &CaptureTarget,
     inherited: &[CaptureTarget],
-    retained: bool,
-    preserve_existing_archive: bool,
-    untranscribed: bool,
+    archive: ArchiveOwner,
 ) -> serde_json::Value {
     let mut marker = json!({
         "version": 1,
         "chunkedAudio": true,
-        "retainAudio": retained,
+        "retainAudio": target.retained,
         "phase": "capturing",
-        "sessionId": session,
+        "sessionId": parsed.session,
         "transcriptId": target.transcript.as_ref(),
         "startedAt": target.started,
         "createdAt": target.created_at.as_deref().unwrap_or_default(),
@@ -1618,10 +1627,10 @@ fn recovery_marker(
         "provider": target.provider.as_str(),
         "model": target.model.as_str(),
     });
-    if preserve_existing_archive {
+    if archive == ArchiveOwner::PreserveExisting {
         marker["preserveExistingArchive"] = json!(true);
     }
-    if untranscribed {
+    if parsed.untranscribed {
         marker["untranscribedAudio"] = json!(true);
     }
     if target.audio_only.is_some() {
@@ -1971,7 +1980,7 @@ pub async fn discard(
     }
     let directory = session_directory(vault, &session)?;
     if marker.primary.transcript.as_ref() == transcript.as_ref() {
-        if marker.retained != retained {
+        if marker.primary.retained != retained {
             return Err(failure(
                 "This recording's recovery state changed; its audio was left untouched.",
             ));
@@ -1988,7 +1997,7 @@ pub async fn discard(
                 )
                 .await;
             }
-            let keep_archive = retained || marker.preserve_existing_archive;
+            let keep_archive = marker.archive != ArchiveOwner::Discard;
             if marker.untranscribed && keep_archive {
                 catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
             }
@@ -2028,27 +2037,18 @@ pub async fn discard(
         let promoted = remaining.pop().expect("inherited is non-empty here");
         let remaining_retained =
             promoted.retained || remaining.iter().any(|target| target.retained);
-        let keep_archive =
-            primary_unowned || retained || marker.preserve_existing_archive || remaining_retained;
+        let archive = marker
+            .archive
+            .on_discard(primary_unowned, promoted.retained);
         discard_target_chunks(
             &directory,
             &marker.primary,
             &marker.inherited,
             &marker.primary.transcript,
-            keep_archive,
+            archive != ArchiveOwner::Discard,
         )
         .await?;
-        let preserve_archive = primary_unowned
-            || marker.preserve_existing_archive
-            || (keep_archive && !promoted.retained);
-        let replacement = recovery_marker(
-            &session,
-            &promoted,
-            &remaining,
-            promoted.retained,
-            preserve_archive,
-            marker.untranscribed,
-        );
+        let replacement = recovery_marker(&marker, &promoted, &remaining, archive);
         return replace_marker(
             runtime,
             &session,
@@ -2090,9 +2090,10 @@ pub async fn discard(
     );
     let mut remaining = marker.inherited.clone();
     remaining.remove(index);
-    let remaining_retained = marker.retained || remaining.iter().any(|target| target.retained);
-    let keep_archive =
-        target_unowned || retained || marker.preserve_existing_archive || remaining_retained;
+    let primary_retained = marker.primary.retained;
+    let remaining_retained = primary_retained || remaining.iter().any(|target| target.retained);
+    let archive = marker.archive.on_discard(target_unowned, primary_retained);
+    let keep_archive = archive != ArchiveOwner::Discard;
     discard_target_chunks(
         &directory,
         &marker.primary,
@@ -2116,22 +2117,13 @@ pub async fn discard(
             FinalizeMarkerOptions {
                 extra_closed_transcript: (!target_unowned).then_some(transcript),
                 primary_transcript: PrimaryTranscriptClose::CloseIfPresent,
-                discard_processing_audio: (!target_unowned && retained) || marker.retained,
+                discard_processing_audio: (!target_unowned && retained) || primary_retained,
                 require_marker: true,
             },
         )
         .await;
     }
-    let preserve_archive =
-        target_unowned || marker.preserve_existing_archive || (keep_archive && !marker.retained);
-    let replacement = recovery_marker(
-        &session,
-        &marker.primary,
-        &remaining,
-        marker.retained,
-        preserve_archive,
-        marker.untranscribed,
-    );
+    let replacement = recovery_marker(&marker, &marker.primary, &remaining, archive);
     replace_marker(
         runtime,
         &session,
@@ -2519,6 +2511,159 @@ impl Recovery {
             Err(ServiceError::Cancelled)
         } else {
             Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ArchiveOwner::{Discard, PreserveExisting, Retain};
+    use super::*;
+
+    fn row(marker: serde_json::Value) -> serde_json::Value {
+        json!({
+            "id": "capture_lifecycle_pending:session-1",
+            "value_json": marker.to_string(),
+        })
+    }
+
+    fn shipped(extra: serde_json::Value) -> serde_json::Value {
+        let mut marker = json!({
+            "version": 1,
+            "chunkedAudio": true,
+            "phase": "capturing",
+            "sessionId": "session-1",
+            "transcriptId": "transcript-1",
+            "startedAt": 1_000,
+            "createdAt": "2026-12-01T00:00:00Z",
+            "audioOffsetMs": 0,
+            "preserveExistingTranscript": true,
+            "ownerUserId": "user-1",
+            "memo": "",
+            "provider": "deepgram",
+            "model": "nova-3",
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            marker[key] = value.clone();
+        }
+        marker
+    }
+
+    fn inherited(transcript: &str, retain: bool) -> serde_json::Value {
+        json!({
+            "transcriptId": transcript,
+            "startedAt": 500,
+            "createdAt": "2026-12-01T00:00:00Z",
+            "ownerUserId": "user-1",
+            "memo": "",
+            "retainAudio": retain,
+            "provider": "deepgram",
+            "model": "nova-3",
+        })
+    }
+
+    #[test]
+    fn older_markers_parse_to_the_same_plan() {
+        let cases = [
+            (json!({}), (Retain, false, true)),
+            (json!({ "retainAudio": true }), (Retain, false, true)),
+            (json!({ "retainAudio": false }), (Discard, false, false)),
+            (
+                json!({ "retainAudio": false, "preserveExistingArchive": true }),
+                (PreserveExisting, false, false),
+            ),
+            (
+                json!({ "retainAudio": true, "preserveExistingArchive": true }),
+                (PreserveExisting, false, true),
+            ),
+            (
+                json!({ "retainAudio": false, "preserveExistingArchive": false }),
+                (Discard, false, false),
+            ),
+            (
+                json!({ "retainAudio": true, "exactChunkStamp": true, "audioOnly": true, "audioOffsetMs": 250, "untranscribedAudio": true }),
+                (Retain, true, true),
+            ),
+            (
+                json!({ "retainAudio": false, "untranscribedAudio": true }),
+                (Discard, true, false),
+            ),
+            (
+                json!({ "retainAudio": false, "untranscribedAudio": false, "legacyPreStartWindow": true }),
+                (Discard, false, false),
+            ),
+            (
+                json!({ "retainAudio": false, "inheritedCaptures": [inherited("transcript-0", true)] }),
+                (Retain, false, false),
+            ),
+            (
+                json!({ "retainAudio": false, "inheritedCaptures": [inherited("transcript-0", false)] }),
+                (Discard, false, false),
+            ),
+            (
+                json!({ "retainAudio": false, "inheritedCaptures": [inherited("transcript-1", true)] }),
+                (Discard, false, false),
+            ),
+            (
+                json!({ "retainAudio": false, "preserveExistingArchive": true, "untranscribedAudio": true, "inheritedCaptures": [inherited("transcript-0", true), inherited("transcript-2", false)] }),
+                (PreserveExisting, true, false),
+            ),
+        ];
+        let yes = json!(true);
+        for (extra, expected) in cases {
+            let parsed = parse_marker_row(&row(shipped(extra.clone()))).unwrap();
+            let plan = (
+                parsed.archive,
+                parsed.untranscribed,
+                parsed.primary.retained,
+            );
+            assert_eq!(plan, expected, "{extra}");
+            let rewritten =
+                recovery_marker(&parsed, &parsed.primary, &parsed.inherited, parsed.archive);
+            let flags = (
+                rewritten.get("preserveExistingArchive"),
+                rewritten.get("untranscribedAudio"),
+                &rewritten["retainAudio"],
+            );
+            let written = (
+                (parsed.archive == PreserveExisting).then_some(&yes),
+                parsed.untranscribed.then_some(&yes),
+                &json!(parsed.primary.retained),
+            );
+            assert_eq!(flags, written, "{extra}");
+            let reparsed = parse_marker_row(&row(rewritten)).unwrap();
+            let replan = (
+                reparsed.archive,
+                reparsed.untranscribed,
+                reparsed.primary.retained,
+            );
+            assert_eq!(replan, expected, "{extra}");
+        }
+        assert!(parse_marker_row(&row(shipped(json!({ "untranscribedAudio": "true" })))).is_err());
+    }
+
+    #[test]
+    fn archive_owner_on_discard_table() {
+        let cases = [
+            (Discard, false, false, Discard),
+            (Discard, false, true, Discard),
+            (Discard, true, false, PreserveExisting),
+            (Discard, true, true, PreserveExisting),
+            (Retain, false, false, PreserveExisting),
+            (Retain, false, true, Retain),
+            (Retain, true, false, PreserveExisting),
+            (Retain, true, true, PreserveExisting),
+            (PreserveExisting, false, false, PreserveExisting),
+            (PreserveExisting, false, true, PreserveExisting),
+            (PreserveExisting, true, false, PreserveExisting),
+            (PreserveExisting, true, true, PreserveExisting),
+        ];
+        for (owner, unowned, next_primary_retained, expected) in cases {
+            assert_eq!(
+                owner.on_discard(unowned, next_primary_retained),
+                expected,
+                "{owner:?} unowned={unowned} next_primary_retained={next_primary_retained}"
+            );
         }
     }
 }

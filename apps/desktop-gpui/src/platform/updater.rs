@@ -22,7 +22,8 @@ use crate::platform::{
 };
 
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
-const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_millis(1500);
+const LAUNCH_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
 const STAGE_LOCK_FILE: &str = "stage.lock";
 const STAGING_ROOT_LOCK_FILE: &str = "anarlog-updater-staging.lock";
@@ -306,7 +307,7 @@ pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -
         && installs_automatically()
         && managed_automatic_updates(managed_settings)?;
     let installed = if installs {
-        match install_pending_file(&version, &path, channel_run) {
+        match install_pending_file(dir, &version, &path, channel_run) {
             Ok(Some(restart)) => Some(restart),
             Ok(None) => return None,
             Err(error) => {
@@ -326,19 +327,40 @@ fn managed_automatic_updates(path: &Path) -> Option<bool> {
     Some(settings.get("automatic_updates") != Some(&serde_json::Value::Bool(false)))
 }
 
-fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result<Option<Restart>> {
+fn launch_check_limit(previous_timeouts: u32) -> Duration {
+    if previous_timeouts == 1 {
+        LAUNCH_RETRY_TIMEOUT
+    } else {
+        LAUNCH_CHECK_TIMEOUT
+    }
+}
+
+fn install_pending_file(
+    dir: &Path,
+    version: &str,
+    path: &Path,
+    channel_run: bool,
+) -> Result<Option<Restart>> {
     let updater = NativeUpdater::new(config(channel_run)?)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(failure)?;
-    let offered = match block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, updater.check_now()) {
-        Some(Ok(offered)) => offered,
-        Some(Err(error)) => {
+    let timeouts = pending::launch_timeouts(dir, version);
+    let limit = launch_check_limit(timeouts);
+    let (runtime, offered) = match block_on_within(runtime, limit, updater.check_now()) {
+        Some((runtime, Ok(offered))) => (runtime, offered),
+        Some((_, Err(error))) => {
             tracing::info!(%error, "the pending update waits for the feed");
             return Ok(None);
         }
-        None => return Ok(None),
+        None => {
+            tracing::info!(?limit, "the pending update waits for a slow feed");
+            if timeouts < 2 {
+                pending::record_launch_timeout(dir, version, timeouts + 1);
+            }
+            return Ok(None);
+        }
     };
     let Some(release) = offered.filter(|release| release.version.to_string() == version) else {
         return Err(failure("The feed no longer offers this update"));
@@ -350,11 +372,17 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
 }
 
 fn block_on_within<T>(
-    runtime: &tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
     limit: Duration,
     future: impl Future<Output = T>,
-) -> Option<T> {
-    runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() })
+) -> Option<(tokio::runtime::Runtime, T)> {
+    match runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() }) {
+        Some(value) => Some((runtime, value)),
+        None => {
+            runtime.shutdown_background();
+            None
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -731,19 +759,50 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_feed_check_gives_up_after_its_time_limit() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+    fn the_launch_feed_check_gives_up_after_its_time_limit_even_while_dns_is_stuck() {
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
         let silent_feed = std::future::pending::<()>();
-        assert_eq!(
-            block_on_within(&runtime, Duration::from_millis(10), silent_feed),
-            None
+        assert!(block_on_within(runtime(), Duration::from_millis(10), silent_feed).is_none());
+
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = finished.clone();
+        let stuck_resolver = async move {
+            tokio::task::spawn_blocking(move || {
+                let _ = held.recv_timeout(Duration::from_secs(5));
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+            .await
+        };
+        assert!(block_on_within(runtime(), Duration::from_millis(10), stuck_resolver).is_none());
+        assert!(
+            !finished.load(std::sync::atomic::Ordering::SeqCst),
+            "the launch waited for the stuck lookup"
         );
+        let _ = release.send(());
+
         assert_eq!(
-            block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, async { 1 }),
+            block_on_within(runtime(), LAUNCH_CHECK_TIMEOUT, async { 1 }).map(|(_, value)| value),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn only_the_launch_after_a_timed_out_check_waits_longer_for_the_same_update() {
+        let limits: Vec<_> = (0..4).map(launch_check_limit).collect();
+        assert_eq!(
+            limits,
+            [
+                LAUNCH_CHECK_TIMEOUT,
+                LAUNCH_RETRY_TIMEOUT,
+                LAUNCH_CHECK_TIMEOUT,
+                LAUNCH_CHECK_TIMEOUT
+            ]
         );
     }
 
