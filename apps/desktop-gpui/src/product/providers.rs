@@ -1524,6 +1524,16 @@ impl ProviderView {
         self.restore_card(cx);
     }
 
+    fn choice_from_catalog(&self, provider: &str, model: &str) -> bool {
+        self.saved_from_catalog
+            .get(&(self.kind, provider.to_owned()))
+            .copied()
+            .unwrap_or_else(|| {
+                provider == openrouter::PROVIDER
+                    && super::provider_models::catalog_label(self.kind, provider, model).is_some()
+            })
+    }
+
     fn restore_choice(&mut self, cx: &mut Context<Self>) {
         let model = self.current("model");
         self.draft = None;
@@ -1824,11 +1834,7 @@ impl ProviderView {
         }
         let saved = self.current("model");
         if !current.is_empty() && !saved.is_empty() {
-            let from_catalog = self
-                .saved_from_catalog
-                .get(&(self.kind, current.clone()))
-                .copied()
-                .unwrap_or(false);
+            let from_catalog = self.choice_from_catalog(&current, &saved);
             self.remembered
                 .insert((self.kind, current), (saved, from_catalog));
         }
@@ -2035,7 +2041,10 @@ impl ProviderView {
         let allow_unlisted = self.has_fresh_models(provider, cx)
             && models.is_empty()
             && (self.kind == ProviderKind::Llm
-                || matches!(provider, "custom" | "nvidia" | litellm::PROVIDER));
+                || matches!(provider, "custom" | "nvidia" | litellm::PROVIDER))
+            && self
+                .openrouter_listed(provider, &self.discovery_signature(provider, cx))
+                .is_none();
         if self.kind == ProviderKind::Stt && provider == litellm::PROVIDER {
             return self
                 .remembered
@@ -5880,11 +5889,7 @@ impl ProviderView {
         let saved_provider = self.current("provider");
         let saved = self.current("model");
         if !saved_provider.is_empty() && !saved.is_empty() {
-            let from_catalog = self
-                .saved_from_catalog
-                .get(&(self.kind, saved_provider.clone()))
-                .copied()
-                .unwrap_or(false);
+            let from_catalog = self.choice_from_catalog(&saved_provider, &saved);
             self.remembered
                 .insert((self.kind, saved_provider), (saved, from_catalog));
         }
@@ -6191,10 +6196,7 @@ impl ProviderView {
                 let kept = if info.id == current_provider {
                     Some((
                         current_model.clone(),
-                        self.saved_from_catalog
-                            .get(&(self.kind, info.id.to_owned()))
-                            .copied()
-                            .unwrap_or(false),
+                        self.choice_from_catalog(info.id, &current_model),
                     ))
                 } else {
                     self.remembered
@@ -6419,7 +6421,7 @@ impl ProviderView {
                 }
                 let pro =
                     provider == "anarlog" && (self.kind == ProviderKind::Llm || model == "cloud");
-                let efforts = !self.model_efforts(provider, &model).is_empty();
+                let efforts = offered && !self.model_efforts(provider, &model).is_empty();
                 let option = SharedString::from(format!("model-option-{provider}:{model}"));
                 let effort_id = SharedString::from(format!("model-effort-{provider}:{model}"));
                 let click_model = model.clone();
@@ -7501,9 +7503,25 @@ mod tests {
                 assert!(offered(view, "vendor/private-model", cx));
                 remember(view, "catalog/listed-model", true);
                 assert!(!offered(view, "catalog/listed-model", cx));
-                if kind == ProviderKind::Stt {
-                    assert_eq!(view.next_model(openrouter::PROVIDER, cx), "");
-                }
+                assert_eq!(view.next_model(openrouter::PROVIDER, cx), "");
+
+                let restored =
+                    crate::product::provider_models::fallback_models(kind, openrouter::PROVIDER)
+                        .into_iter()
+                        .next()
+                        .unwrap()
+                        .id;
+                view.remembered.clear();
+                view.saved_from_catalog.clear();
+                view.draft = Some(openrouter::PROVIDER);
+                view.model
+                    .update(cx, |input, cx| input.set_text(restored.clone(), cx));
+                assert!(!offered(view, &restored, cx));
+                view.model.update(cx, |input, cx| {
+                    input.set_text("vendor/private-model".to_owned(), cx)
+                });
+                assert!(offered(view, "vendor/private-model", cx));
+                view.restore_choice(cx);
             });
         }
         fixture.shutdown();
