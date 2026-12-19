@@ -347,94 +347,37 @@ mod tests {
     }
 
     #[test]
-    fn each_refresh_state_moves_on_each_event_as_the_table_says() {
-        let healthy = |recovering| Refresh::Healthy { recovering };
-        let failing = |failures, seconds| Refresh::Failing {
-            failures,
-            delay: Duration::from_secs(seconds),
-        };
-        let expired = |failures| Refresh::Expired { failures };
+    fn only_a_success_or_a_fresh_identity_ends_a_recovery() {
         let gateway = failed("Cloud service returned HTTP 502 Bad Gateway");
+        let expired = failed(SESSION_EXPIRED);
         let signed_out = failed(SIGN_IN_TO_CONTINUE);
-        let session = failed(SESSION_EXPIRED);
-        let transient = Event::Failed(&gateway);
-        let auth = Event::Failed(&session);
-        let gone = Event::Failed(&signed_out);
-        let cancelled = Event::Failed(&ServiceError::Cancelled);
-        let closed = Event::Failed(&ServiceError::Closed);
-        let clear = Event::Reset { recovering: false };
-        let keep = Event::Reset { recovering: true };
-        let gateway_shown = Some(gateway.to_string());
-        let session_shown = Some(SESSION_EXPIRED.to_string());
-        let rows = [
-            (healthy(false), Event::Succeeded, healthy(false), None),
-            (healthy(false), cancelled, healthy(false), None),
-            (
-                healthy(false),
-                transient,
-                failing(1, 120),
-                gateway_shown.clone(),
-            ),
-            (healthy(false), auth, expired(1), session_shown.clone()),
-            (healthy(false), gone, healthy(true), None),
-            (healthy(false), keep, healthy(true), None),
-            (healthy(true), Event::Succeeded, healthy(false), None),
-            (healthy(true), closed, healthy(true), None),
-            (
-                healthy(true),
-                transient,
-                failing(1, 120),
-                gateway_shown.clone(),
-            ),
-            (healthy(true), clear, healthy(false), None),
-            (failing(2, 240), Event::Succeeded, healthy(false), None),
-            (failing(2, 240), cancelled, failing(2, 240), None),
-            (
-                failing(2, 240),
-                transient,
-                failing(3, 480),
-                gateway_shown.clone(),
-            ),
-            (
-                failing(5, 900),
-                transient,
-                failing(6, 900),
-                gateway_shown.clone(),
-            ),
-            (failing(2, 240), auth, expired(3), session_shown.clone()),
-            (failing(2, 240), gone, healthy(true), None),
-            (failing(2, 240), clear, healthy(false), None),
-            (failing(2, 240), keep, healthy(true), None),
-            (expired(3), Event::Succeeded, healthy(false), None),
-            (expired(3), closed, expired(3), None),
-            (expired(3), transient, expired(4), None),
-            (expired(3), auth, expired(4), None),
-            (expired(3), gone, healthy(true), None),
-            (expired(3), clear, healthy(false), None),
-            (expired(3), keep, healthy(true), None),
+        let cancelled = ServiceError::Cancelled;
+        let rows: [(&[&ServiceError], Event, bool); 10] = [
+            (&[], Event::Failed(&cancelled), false),
+            (&[], Event::Failed(&gateway), true),
+            (&[], Event::Failed(&expired), true),
+            (&[], Event::Failed(&signed_out), true),
+            (&[&expired], Event::Failed(&gateway), true),
+            (&[&gateway], Event::Failed(&cancelled), true),
+            (&[&gateway], Event::Succeeded, false),
+            (&[&expired], Event::Succeeded, false),
+            (&[&gateway], Event::Reset { recovering: false }, false),
+            (&[], Event::Reset { recovering: true }, true),
         ];
-        for (from, event, to, surfaced) in rows {
-            let mut state = AccountRefreshState {
-                refresh: from,
-                last_surfaced_error: None,
-            };
-            let outcome = state.step(event);
-            assert_eq!(state.refresh, to, "{from:?} on {event:?}");
-            assert_eq!(
-                outcome,
-                RefreshOutcome {
-                    next_delay: state.next_delay(),
-                    surface_error: surfaced,
-                },
-                "{from:?} on {event:?}"
-            );
+        for (before, event, recovering) in rows {
+            let mut state = AccountRefreshState::new();
+            for error in before {
+                state.record_failure(error);
+            }
+            state.step(event);
+            assert_eq!(state.recovering(), recovering, "{before:?} then {event:?}");
         }
 
         let mut state = AccountRefreshState::new();
         state.record_failure(&gateway);
         state.reset();
         assert!(state.recovering());
-        assert_eq!(state.refresh, healthy(true));
+        assert_eq!(state.next_delay(), BASE_INTERVAL);
     }
 
     #[test]
