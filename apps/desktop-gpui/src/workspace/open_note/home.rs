@@ -350,6 +350,7 @@ impl NoteView {
                 )
             });
         let dialog = list::glass_dialog(colors)
+            .bg(colors.card)
             .debug_selector(|| "note-home-confirm".into())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
