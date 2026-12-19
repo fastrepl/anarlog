@@ -79,10 +79,6 @@ pub(super) fn documented_language_codes_live() -> impl Iterator<Item = &'static 
     ["en"].into_iter()
 }
 
-pub(super) fn documented_language_codes_batch() -> impl Iterator<Item = &'static str> {
-    BATCH_LANGUAGE_CODES.iter().copied()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,14 +88,6 @@ mod tests {
         let codes: Vec<_> = documented_language_codes_live().collect();
 
         assert_eq!(codes, vec!["en"]);
-    }
-
-    #[test]
-    fn documented_language_codes_batch_includes_batch_catalog() {
-        let codes: Vec<_> = documented_language_codes_batch().collect();
-
-        assert!(codes.contains(&"ko"));
-        assert!(codes.contains(&"zh"));
     }
 
     #[test]

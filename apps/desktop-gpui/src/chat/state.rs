@@ -174,10 +174,6 @@ where
     format!("{day} {time}")
 }
 
-pub fn local_timestamp(at: DateTime<Utc>, with_day: bool) -> String {
-    timestamp_label(at, Local::now(), with_day)
-}
-
 pub fn local_timestamp_for_locale(at: DateTime<Utc>, with_day: bool, locale: &str) -> String {
     timestamp_label_for_locale(at, Local::now(), with_day, locale)
 }

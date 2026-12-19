@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STARTED_NOTIFICATION_LINGER: Duration = Duration::from_secs(5 * 60);
@@ -19,74 +18,7 @@ pub fn should_dismiss_started_notification(start_time: i64, now_unix: i64) -> bo
     started_notification_remaining(start_time, now_unix).is_zero()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-pub enum NotificationEvent {
-    Confirm,
-    Accept,
-    Dismiss,
-    Timeout,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotificationKey {
-    MicStarted { apps: BTreeSet<String> },
-    MicStopped { apps: BTreeSet<String> },
-    CalendarEvent { event_id: String },
-    Custom(String),
-}
-
-impl NotificationKey {
-    pub fn mic_started(app_bundle_ids: impl IntoIterator<Item = String>) -> Self {
-        Self::MicStarted {
-            apps: app_bundle_ids.into_iter().collect(),
-        }
-    }
-
-    pub fn mic_stopped(app_bundle_ids: impl IntoIterator<Item = String>) -> Self {
-        Self::MicStopped {
-            apps: app_bundle_ids.into_iter().collect(),
-        }
-    }
-
-    pub fn calendar_event(event_id: impl Into<String>) -> Self {
-        Self::CalendarEvent {
-            event_id: event_id.into(),
-        }
-    }
-
-    pub fn to_dedup_key(&self) -> String {
-        match self {
-            Self::MicStarted { apps } => {
-                let sorted: Vec<_> = apps.iter().cloned().collect();
-                format!("mic-started:{}", sorted.join(","))
-            }
-            Self::MicStopped { apps } => {
-                let sorted: Vec<_> = apps.iter().cloned().collect();
-                format!("mic-stopped:{}", sorted.join(","))
-            }
-            Self::CalendarEvent { event_id } => {
-                format!("event:{event_id}")
-            }
-            Self::Custom(s) => s.clone(),
-        }
-    }
-}
-
-impl From<String> for NotificationKey {
-    fn from(s: String) -> Self {
-        Self::Custom(s)
-    }
-}
-
-impl From<&str> for NotificationKey {
-    fn from(s: &str) -> Self {
-        Self::Custom(s.to_string())
-    }
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ParticipantStatus {
     #[default]
     Accepted,
@@ -94,21 +26,21 @@ pub enum ParticipantStatus {
     Declined,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Participant {
     pub name: Option<String>,
     pub email: String,
     pub status: ParticipantStatus,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EventDetails {
     pub what: String,
     pub timezone: Option<String>,
     pub location: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationFooter {
     pub text: String,
@@ -116,7 +48,7 @@ pub struct NotificationFooter {
     pub icon: Option<NotificationIcon>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum NotificationSource {
     #[serde(rename = "calendar_event")]
@@ -133,7 +65,7 @@ pub enum NotificationSource {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum NotificationIconAsset {
     #[serde(rename = "app_icon")]
@@ -148,7 +80,7 @@ pub enum NotificationIconAsset {
     Path { path: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum NotificationIcon {
     #[serde(rename = "hidden")]
@@ -173,7 +105,7 @@ pub struct NotificationContext {
     pub action: Option<NotificationAction>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationActionVariant {
     Default,
@@ -182,21 +114,21 @@ pub enum NotificationActionVariant {
 
 /// An explicit calendar reminder action. These are intentionally semantic so the
 /// app can decide whether foregrounding its window is appropriate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationAction {
     JoinAndRecord,
     OpenMeeting,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationActionMenu {
     pub label: String,
     pub action: NotificationAction,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
     pub key: Option<String>,
     pub title: String,
