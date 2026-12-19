@@ -134,6 +134,7 @@ impl NoteView {
                 template.title.to_string().into()
             };
             let selector = format!("memo-template-{}-title", template.id);
+            let id = template.id.clone();
             div()
                 .id(SharedString::from(format!("memo-template-{}", template.id)))
                 .a11y_button(title.clone())
@@ -159,9 +160,17 @@ impl NoteView {
                         .font_weight(crate::ui::theme::MEDIUM)
                         .child(title),
                 )
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.apply_memo_template(&template, cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(template) = this
+                        .templates
+                        .templates
+                        .iter()
+                        .find(|candidate| candidate.id == id)
+                    {
+                        let template = template.clone();
+                        this.apply_memo_template(&template, cx);
+                    }
+                }))
         })
         .collect::<Vec<_>>();
         Some(
