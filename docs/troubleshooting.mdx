@@ -5,7 +5,7 @@ description: "Fix the most common recording, transcription, summary, and calenda
 
 ## Audio is missing
 
-Open **Settings → Permissions** and confirm:
+Open **Settings → Privacy and data → System permissions** and confirm:
 
 - **Microphone** is allowed so Anarlog can hear you.
 - **System Audio** is allowed so Anarlog can hear the other people on the call.
@@ -18,7 +18,7 @@ On desktop 1.4.30 or later, a recording warning identifies an unavailable microp
 
 ## The transcript is not live
 
-Open **Settings → Transcription** and check the selected model. **Live** models transcribe during the meeting. **After recording** models wait until you stop.
+Open **Settings → Voice** and check the selected model. **Live** models transcribe during the meeting. **After recording** models wait until you stop.
 
 If transcription fails, confirm the provider is configured, the model supports your spoken languages, and a local provider is running.
 
@@ -32,11 +32,11 @@ For LM Studio and Ollama, confirm the local server is running. See [Transcriptio
 
 Open **Calendar** and confirm the account is connected and the calendar is enabled. Refresh the calendar list. Reconnect any account marked **Reconnect required**.
 
-For Apple Calendar, also check **Settings → Permissions → Calendar**.
+For Apple Calendar, also check **Settings → Privacy and data → System permissions → Calendar**.
 
 ## A recording disappeared
 
-Open **Settings → Meetings** and check **Audio file retention** under **Audio**. Anarlog can delete audio immediately or after a selected period while keeping the note and transcript.
+Open **Settings → Privacy and data** and check **Keep recordings** under **On this device**. Anarlog can delete audio immediately or after a selected period while keeping the note and transcript.
 
 See [Data, privacy, and retention](/data-and-privacy#choose-how-long-audio-is-kept) for every retention option.
 
@@ -48,7 +48,7 @@ For audio, confirm that a Transcription model is selected and that a local provi
 
 ## Meeting-history import shows no apps
 
-Anarlog lists supported meeting assistants it detects on your computer. Open the source app, restart Anarlog, and return to **Settings → Imports**.
+Anarlog lists supported meeting assistants it detects on your computer. Open the source app, restart Anarlog, and return to **Settings → Integrations → Import notes**.
 
 If you already removed the source app, reinstall it long enough to complete the import or export the transcript as SRT or VTT and [import it into an empty note](/import-recordings#import-a-transcript).
 
