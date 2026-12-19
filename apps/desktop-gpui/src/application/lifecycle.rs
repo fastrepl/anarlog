@@ -3497,7 +3497,61 @@ mod tests {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.read(|cx| is_showing(&failed, cx))
         });
-        assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
+        });
+        let shown = futures::executor::block_on(crate::product::local::data::setting_value(
+            &runtime,
+            "gpui_toast_dismissals".into(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            shown["shown_update"], "9.9.9",
+            "a restart that could not install is not a dismissal"
+        );
+        assert!(restart(cx), "the ready toast offers Restart again");
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_restart_that_cannot_install_brings_back_the_ready_toast_without_automatic_downloads(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::application::toasts::{is_showing, trigger_action};
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) =
+            open_update_app(&[("automatic_updates", "false")], cx);
+        let ready = "desktop-update:9.9.9:ready";
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let restart = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                cx.update_window(main_window, |_, window, cx| {
+                    trigger_action(ready, window, cx)
+                })
+                .unwrap()
+            })
+        };
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(restart(cx));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing(&failed, cx))
+        });
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(restart(cx), "the ready toast offers Restart again");
 
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));

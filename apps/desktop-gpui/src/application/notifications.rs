@@ -745,11 +745,8 @@ impl ApplicationView {
                     self.hold_automatic_restart();
                     notice = self.notice(cx);
                 }
-            } else if shown.lifecycle == Lifecycle::UntilNewer {
-                let version = shown.dismissal.clone();
+            } else if shown.sticky {
                 self.notifications.shown = None;
-                self.update_toast_shown(&version, cx);
-                notice = self.notice(cx);
             }
         }
         let presentation = notice.as_ref().map(Notice::presentation);
