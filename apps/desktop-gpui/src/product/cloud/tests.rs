@@ -4086,6 +4086,92 @@ async fn cloud_api_never_uploads_or_deletes_a_note_kept_on_this_device() {
 }
 
 #[tokio::test]
+async fn cloud_api_sends_no_snapshot_of_a_note_moved_to_this_device_after_its_check() {
+    use super::cloud_api::{CloudApi, Revision};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud-api.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let mut ids = Vec::new();
+    for title in ["Edited", "Backfilled"] {
+        let note = runtime
+            .create_note(title.into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        ids.push(note.summary.id.0.to_string());
+    }
+    let [edited, backfilled] = <[String; 2]>::try_from(ids).unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let api = CloudApi::new(cloud, directory.path().join("cloud-api.json"));
+    Mock::given(method("GET"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": true })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "enabled": true, "updated_at": null })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex("^/v1/sync-snapshots/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let device = runtime
+        .service(|services| async move {
+            Ok(anlg_db_app::ensure_device_home(services.db.pool())
+                .await
+                .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let keep_on_this_device = |id: &String| {
+        let (id, device) = (id.clone(), device.clone());
+        *api.before_snapshot.lock().unwrap() = Some(Box::new(move |pool: sqlx::SqlitePool| {
+            Box::pin(async move {
+                sqlx::query("UPDATE sessions SET workspace_id = ? WHERE id = ?")
+                    .bind(device)
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            })
+        }));
+    };
+
+    api.observe(
+        ACCOUNT,
+        &[Revision {
+            id: edited.clone(),
+            deleted_at: None,
+            revision: "1".into(),
+            kept_here: false,
+        }],
+    );
+    keep_on_this_device(&edited);
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    assert!(api.before_snapshot.lock().unwrap().is_none());
+
+    keep_on_this_device(&backfilled);
+    api.set_enabled(true).await.unwrap();
+    assert!(api.before_snapshot.lock().unwrap().is_none());
+    server.verify().await;
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn team_calls_show_the_servers_seat_limit_reason() {
     use super::calls::CloudCalls;
     let server = MockServer::start().await;

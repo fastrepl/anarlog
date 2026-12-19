@@ -140,7 +140,13 @@ pub struct CloudApi {
     state: Arc<std::sync::Mutex<State>>,
     queue: Arc<tokio::sync::Mutex<()>>,
     retrying: Arc<AtomicBool>,
+    #[cfg(test)]
+    pub(super) before_snapshot: BeforeSnapshot,
 }
+
+#[cfg(test)]
+pub(super) type BeforeSnapshot =
+    Arc<std::sync::Mutex<Option<Box<dyn FnOnce(SqlitePool) -> BoxFuture<'static, ()> + Send>>>>;
 
 impl gpui::Global for CloudApi {}
 
@@ -159,6 +165,8 @@ impl CloudApi {
             })),
             queue: Arc::default(),
             retrying: Arc::default(),
+            #[cfg(test)]
+            before_snapshot: Arc::default(),
         }
     }
 
@@ -503,13 +511,26 @@ impl CloudApi {
                         continue;
                     }
                 }
+                #[cfg(test)]
+                let before_snapshot = self.before_snapshot.lock().unwrap().take();
+                #[cfg(test)]
+                if let Some(before_snapshot) = before_snapshot {
+                    before_snapshot(pool.clone()).await;
+                }
                 let result = match local_snapshot(pool, &id).await {
-                    Ok(snapshot) => {
-                        let path = format!("/v1/sync-snapshots/{}", encode(&id));
-                        self.request(Method::PUT, &path, Some(&snapshot), user)
-                            .await
-                            .map(|_| ())
-                    }
+                    Ok(snapshot) => match is_kept_here(pool, &id).await {
+                        Ok(true) => {
+                            self.update(user, acknowledge);
+                            continue;
+                        }
+                        Ok(false) => {
+                            let path = format!("/v1/sync-snapshots/{}", encode(&id));
+                            self.request(Method::PUT, &path, Some(&snapshot), user)
+                                .await
+                                .map(|_| ())
+                        }
+                        Err(error) => Err(ApiError::new("local_snapshot_unavailable", error)),
+                    },
                     Err(_) if local_ids(pool).await.is_ok_and(|ids| !ids.contains(&id)) => {
                         self.update(user, |account| {
                             account.deletes.insert(id.clone());
