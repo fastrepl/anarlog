@@ -8,11 +8,11 @@ use std::{
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, DispatchPhase, Hitbox, HitboxBehavior, Hsla,
     MouseMoveEvent, Pixels, Point, SharedString, StyledText, Task, TextLayout, Window, canvas, div,
-    fill, point, prelude::*, px, rgb, size,
+    fill, point, prelude::*, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::ui::theme::{Theme, radius};
+use crate::ui::theme::{Theme, radius, text_selection};
 
 const DRAG_THRESHOLD_SQ: f32 = 16.0;
 
@@ -169,14 +169,6 @@ pub fn code_pill_style(colors: &Theme, dark: bool) -> CodePillStyle {
     CodePillStyle {
         background: if dark { colors.muted } else { colors.accent },
         border: colors.border,
-    }
-}
-
-pub fn selection_color(dark: bool) -> Hsla {
-    if dark {
-        rgb(0x264f78).into()
-    } else {
-        rgb(0xafd3fa).into()
     }
 }
 
@@ -760,14 +752,7 @@ pub fn element(
                     }
                     if let Some(selection) = &selection {
                         let mut texts = selection.texts.borrow_mut();
-                        paint_selection(
-                            &texts,
-                            &key,
-                            &layout,
-                            &selection.state,
-                            crate::ui::theme::is_dark(window),
-                            window,
-                        );
+                        paint_selection(&texts, &key, &layout, &selection.state, window);
                         let visible_bounds =
                             layout.bounds().intersect(&window.content_mask().bounds);
                         texts.push(Painted {
@@ -897,7 +882,6 @@ pub fn paint_selection(
     key: &SharedString,
     layout: &TextLayout,
     state: &SelectionState,
-    dark: bool,
     window: &mut Window,
 ) {
     let Some((anchor, head)) = state.endpoints() else {
@@ -921,7 +905,7 @@ pub fn paint_selection(
     if range.is_empty() {
         return;
     }
-    let color = selection_color(dark);
+    let color = text_selection(window);
     for rect in layout_byte_rects(layout, range, true) {
         window.paint_quad(fill(rect, color));
     }

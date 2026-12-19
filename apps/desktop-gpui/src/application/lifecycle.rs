@@ -5826,6 +5826,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn narrow_docked_note_and_chat_share_a_row_clear_of_window_controls(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+        visual.simulate_resize(gpui::size(gpui::px(820.), gpui::px(620.)));
+        visual.simulate_window_decorations_change(
+            fixture.main_window,
+            gpui::Decorations::Client {
+                tiling: Default::default(),
+            },
+        );
+        visual.update(|window, cx| {
+            let chat = fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .chat()
+                .clone();
+            chat.update(cx, |chat, cx| {
+                chat.event(crate::chat::state::ChatEvent::OpenRightPanel, window, cx)
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let more = visual.debug_bounds("note-more").unwrap();
+        let close = visual.debug_bounds("chat-close").unwrap();
+        assert!(more.right() <= close.left() && close.right() <= gpui::px(820.));
+        assert!((more.center().y - close.center().y).abs() <= gpui::px(1.));
+        if cfg!(target_os = "macos") {
+            assert!(visual.debug_bounds("window-drag").is_none());
+            assert!(more.top() < gpui::px(32.));
+        } else {
+            let drag = visual.debug_bounds("window-drag").unwrap();
+            assert_eq!(drag.top(), gpui::px(0.));
+            assert!(drag.contains(&gpui::point(gpui::px(410.), gpui::px(16.))));
+            assert!(drag.bottom() <= more.top() && drag.bottom() <= close.top());
+            if cfg!(target_os = "windows") {
+                assert!(drag.left() > gpui::px(0.) && drag.right() < close.left());
+            }
+        }
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn title_bar_drag_clicks_keep_chrome_shortcuts_active_and_unblocking_restores_focus(
         cx: &mut gpui::TestAppContext,
     ) {

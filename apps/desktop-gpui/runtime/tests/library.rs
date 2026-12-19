@@ -502,6 +502,57 @@ async fn library_cache_observes_other_connections_and_rollbacks() {
 }
 
 #[tokio::test]
+async fn a_changed_summary_rolls_back_the_session_rename() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("library.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    let session = runtime
+        .create_note("Old".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&profile.database),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_documents(id,session_id,kind,body_format,body)
+         VALUES ('summary',?,'summary','markdown','# Old\n\nBody')",
+    )
+    .bind(session.summary.id.0.as_ref())
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER edit_summary AFTER UPDATE OF title ON sessions BEGIN
+         UPDATE session_documents SET body = '# Old\n\nEdited' WHERE id = 'summary'; END",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let result = runtime
+        .rename_session(RenameSession {
+            base: session.summary,
+            title: "New".into(),
+        })
+        .unwrap()
+        .receive()
+        .await;
+    assert!(matches!(result, Err(ServiceError::Conflict)));
+    let title: String = sqlx::query_scalar("SELECT title FROM sessions")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(title, "Old");
+    db.close().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn durable_roundtrip_opaque_json_and_conflicting_writes() {
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile {

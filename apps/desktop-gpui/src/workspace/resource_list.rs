@@ -446,8 +446,11 @@ pub fn native_context_menu<T: 'static>(
     else {
         return false;
     };
+    let menu = crate::platform::context_menu::NativeMenu::begin(cx);
     cx.spawn_in(window, async move |this, cx| {
-        if let Ok(Some(row)) = chosen.await {
+        let choice = chosen.await;
+        drop(menu);
+        if let Ok(Some(row)) = choice {
             let _ = this.update_in(cx, |this, window, cx| {
                 if !crate::application::lock::is_gated(cx) {
                     on_select(this, row, window, cx);

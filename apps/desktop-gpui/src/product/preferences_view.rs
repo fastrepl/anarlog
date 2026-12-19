@@ -419,8 +419,10 @@ impl PreferencesView {
                 this.saving.remove(&key);
                 match result {
                     Ok(setting) => {
-                        if let Err(error) =
-                            crate::platform::system_settings::apply(&key, &setting.value, cx)
+                        let latest = this.desired.get(&key) == Some(&value);
+                        if (latest || key != "capture_shared_screens")
+                            && let Err(error) =
+                                crate::platform::system_settings::apply(&key, &setting.value, cx)
                         {
                             this.fail(error, cx);
                         }
@@ -493,7 +495,7 @@ impl PreferencesView {
                         if matches!(key.as_str(), "app_icon" | "theme") {
                             this.apply_dock_icon(cx);
                         }
-                        if this.desired.get(&key) == Some(&value) {
+                        if latest {
                             this.desired.remove(&key);
                         } else {
                             this.flush(key, cx);
@@ -1416,8 +1418,46 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        #[cfg(target_os = "macos")]
+        verify_shared_screen_toggle(&view, cx);
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn verify_shared_screen_toggle(view: &Entity<PreferencesView>, cx: &mut TestAppContext) {
+        use crate::platform::system_settings::{Effect, Installed, SystemSettings};
+        use crate::test_support::wait_until;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct AccessRequested(AtomicBool);
+        impl SystemSettings for AccessRequested {
+            fn apply(&self, effect: Effect) -> desktop_runtime::Result<()> {
+                if effect == Effect::RequestScreenRecording {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+        }
+
+        let requested = Arc::new(AccessRequested(AtomicBool::new(false)));
+        cx.update(|cx| cx.set_global(Installed(requested.clone())));
+        let key = "capture_shared_screens";
+        view.update(cx, |view, cx| {
+            view.set(key, Value::Bool(true), cx);
+            view.set(key, Value::Bool(false), cx);
+        });
+        wait_until(cx.executor(), "the queued disable to save", || {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        assert!(!requested.0.load(Ordering::SeqCst));
+        assert!(!view.read_with(cx, |view, _| view.flag(key)));
+
+        view.update(cx, |view, cx| view.set(key, Value::Bool(true), cx));
+        wait_until(cx.executor(), "the explicit enable to save", || {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        assert!(requested.0.load(Ordering::SeqCst));
     }
 
     #[cfg(not(target_os = "windows"))]

@@ -50,6 +50,14 @@ impl Prefs<'_> {
         !self.flag("notification_disabled") && self.flag(key)
     }
 
+    pub fn auto_start_open_note(&self) -> bool {
+        self.0.is_some()
+            && self.flag("auto_start_open_note")
+            && self.allows("notification_detect")
+            && self.flag("notification_recording")
+            && self.flag("auto_start_scheduled_meetings")
+    }
+
     pub fn detection(&self) -> Policy {
         let threshold = self
             .value("mic_active_threshold")
@@ -400,6 +408,22 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn open_note_recording_defaults_on_after_preferences_load_and_respects_vetoes() {
+        use serde_json::json;
+        assert!(!Prefs(None).auto_start_open_note());
+        assert!(Prefs(Some(&snapshot(&[]))).auto_start_open_note());
+        for veto in [
+            ("auto_start_open_note", json!(false), "Device"),
+            ("notification_disabled", json!(true), "Device"),
+            ("notification_detect", json!(false), "Device"),
+            ("notification_recording", json!(false), "Device"),
+            ("auto_start_scheduled_meetings", json!(false), "Managed"),
+        ] {
+            assert!(!Prefs(Some(&snapshot(&[veto]))).auto_start_open_note());
+        }
     }
 
     #[test]

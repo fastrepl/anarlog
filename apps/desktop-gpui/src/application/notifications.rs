@@ -577,6 +577,7 @@ impl ApplicationView {
                                 this.schedule_preferences(snapshot.clone(), cx);
                                 let was_automatic = this.notifications.automatic_updates();
                                 this.notifications.preferences = Some(snapshot);
+                                this.sync_recording_reminder(cx);
                                 match this.notifications.automatic_updates() {
                                     Some(false) => this.clear_pending_update(cx),
                                     Some(true) if was_automatic == Some(false) => {
@@ -588,6 +589,7 @@ impl ApplicationView {
                             }
                             Err(error) => {
                                 this.notifications.preferences = None;
+                                this.cancel_recording_reminder(cx);
                                 this.status(&error.to_string(), cx);
                             }
                         }

@@ -187,6 +187,67 @@ pub fn has_note_body_content(body: &str, format: &str) -> bool {
     trimmed != "&nbsp;"
 }
 
+fn retitle_summary(body: &str, format: &str, previous: &str, title: &str) -> Option<String> {
+    use markdown::mdast::Node;
+    let (mut document, range) = match format {
+        "markdown" => {
+            let tree = markdown::to_mdast(body, &markdown::ParseOptions::gfm()).ok()?;
+            let first = tree.children()?.first()?;
+            if !matches!(first, Node::Paragraph(_) | Node::Heading(_)) {
+                return None;
+            }
+            let position = first.position()?;
+            let range = position.start.offset..position.end.offset;
+            let block = anlg_tiptap::md_to_tiptap_json(body.get(range.clone())?).ok()?;
+            (block, Some(range))
+        }
+        "prosemirror_json" => (serde_json::from_str(body).ok()?, None),
+        _ => return None,
+    };
+    let first = document.get_mut("content")?.get_mut(0)?;
+    if first["type"] != "paragraph" && !(first["type"] == "heading" && first["attrs"]["level"] == 1)
+    {
+        return None;
+    }
+    let mut text = String::new();
+    for part in first.get("content")?.as_array()? {
+        if part["type"] != "text" {
+            return None;
+        }
+        text.push_str(part["text"].as_str()?);
+    }
+    if text.trim() != previous {
+        return None;
+    }
+    let Some(range) = range else {
+        if first["type"] == "paragraph" {
+            first["type"] = json!("heading");
+            if first["attrs"].is_null() {
+                first["attrs"] = json!({});
+            }
+            first["attrs"]
+                .as_object_mut()?
+                .insert("level".into(), json!(1));
+        }
+        first["content"] = if title.is_empty() {
+            json!([])
+        } else {
+            json!([{"type":"text","text":title}])
+        };
+        return Some(document.to_string());
+    };
+    let mut replacement = String::from("# ");
+    for ch in title.chars() {
+        if ch.is_ascii_punctuation() {
+            replacement.push('\\');
+        }
+        replacement.push(ch);
+    }
+    let mut body = body.to_owned();
+    body.replace_range(range, &replacement);
+    Some(body)
+}
+
 fn prosemirror_task_done(node: &serde_json::Value) -> bool {
     let Some(attrs) = node.get("attrs").and_then(serde_json::Value::as_object) else {
         return false;
@@ -527,12 +588,49 @@ impl RuntimeHandle {
     }
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
+        self.rename_session_with_editor(input, None)
+    }
+
+    pub fn rename_session_with_editor(
+        &self,
+        input: RenameSession,
+        active_summary: Option<DocumentId>,
+    ) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
-            services.executor.execute_transaction(vec![TransactionStatement {
-                sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
-                params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
-                expected_rows_affected: Some(1),
-            }]).await.map_err(map_write_error)?;
+            let mut changes = vec![
+                TransactionStatement {
+                    sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
+                    params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
+                    expected_rows_affected: Some(1),
+                },
+            ];
+            let previous = input.base.title.trim();
+            let title = input.title.trim();
+            if !previous.is_empty() && previous != title {
+                let rows = services.executor.execute(
+                    "SELECT id, body_format, body
+                     FROM session_documents WHERE session_id = ? AND id IS NOT ? AND deleted_at IS NULL
+                       AND kind IN ('summary', 'template_output') AND body_format IN ('markdown', 'prosemirror_json')".into(),
+                    vec![json!(input.base.id), json!(active_summary)],
+                ).await.map_err(failure)?;
+                for row in rows {
+                    let Some(body) = row["body"].as_str() else { continue };
+                    let Some(format) = row["body_format"].as_str() else { continue };
+                    let Some(replacement) = retitle_summary(body, format, previous, title) else {
+                        continue;
+                    };
+                    changes.push(TransactionStatement {
+                        sql: "UPDATE session_documents SET body = ?1,
+                              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                              WHERE id = ?2 AND session_id = ?3 AND deleted_at IS NULL
+                                AND kind IN ('summary', 'template_output') AND body_format = ?5
+                                AND body = ?4".into(),
+                        params: vec![json!(replacement), row["id"].clone(), json!(input.base.id), json!(body), json!(format)],
+                        expected_rows_affected: Some(1),
+                    });
+                }
+            }
+            services.executor.execute_transaction(changes).await.map_err(map_write_error)?;
             load_session(&services, input.base.id).await
         })
     }

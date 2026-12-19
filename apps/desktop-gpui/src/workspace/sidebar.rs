@@ -261,35 +261,9 @@ impl WorkspaceView {
         let expanded = self.sidebar.expanded;
         let route = self.current_route();
         let back_home = route.note().then(|| {
-            let home = crate::i18n::t_resolved("Home", cx);
-            let icon = |path| {
-                svg()
-                    .path(path)
-                    .flex_shrink_0()
-                    .text_color(colors.muted_foreground)
-                    .group_hover("back-home", |style| style.text_color(colors.foreground))
-            };
-            div()
-                .id("back-home")
-                .group("back-home")
-                .relative()
-                .h(px(28.))
-                .px_2()
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(colors.border)
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.accent))
-                .a11y_button(home.text)
-                .a11y_language(home.locale)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate(Navigate::Open(Route::Home, false), cx)
-                }))
-                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
-                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+            back_home(colors, cx).on_click(
+                cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
+            )
         });
         let toggle = if route.custom_sidebar() || !expanded && route.note() {
             None
@@ -377,7 +351,7 @@ impl WorkspaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        if !cfg!(target_os = "macos") || !self.has_toolbar() {
+        if !self.has_toolbar() || (!with_control && !cfg!(target_os = "macos")) {
             return None;
         }
         let gutter = if with_control {
@@ -420,19 +394,6 @@ impl WorkspaceView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(
-                !cfg!(target_os = "macos") && !route.custom_sidebar(),
-                |view| {
-                    view.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .pt_1()
-                            .pr_1()
-                            .child(self.new_folder_button(window, cx)),
-                    )
-                },
-            )
             .child(
                 div()
                     .id("navigation-destinations")
@@ -589,6 +550,35 @@ impl WorkspaceView {
             })
             .collect()
     }
+}
+
+pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let home = crate::i18n::t_resolved("Home", cx);
+    let icon = |path| {
+        svg()
+            .path(path)
+            .flex_shrink_0()
+            .text_color(colors.muted_foreground)
+            .group_hover("back-home", |style| style.text_color(colors.foreground))
+    };
+    div()
+        .id("back-home")
+        .group("back-home")
+        .relative()
+        .h(px(28.))
+        .px_2()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(colors.border)
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.accent))
+        .a11y_button(home.text)
+        .a11y_language(home.locale)
+        .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+        .child(icon("workspace/Home03Icon.svg").size(px(16.)))
 }
 
 pub(super) fn title_bar_height(cx: &App) -> Pixels {

@@ -52,6 +52,16 @@ pub trait Platform: Send + Sync {
     fn request_attention(&self);
     fn open_url(&self, url: &str) -> Result<()>;
     fn installed_apps(&self) -> Vec<MicApp>;
+    fn screen_unlocked(&self) -> bool {
+        crate::platform::os::screen_unlocked()
+    }
+    fn using_mic(&self, id: &str) -> bool {
+        !id.is_empty()
+            && id != format!("pid:{}", std::process::id())
+            && !std::env::current_exe().is_ok_and(|path| path.as_os_str() == id)
+            && anlg_detect::list_mic_using_apps()
+                .is_ok_and(|apps| apps.iter().any(|app| app.id == id))
+    }
 }
 
 pub struct Installed(pub Arc<dyn Platform>);
@@ -86,6 +96,7 @@ pub enum Observed {
 #[derive(Clone, Debug)]
 pub enum Request {
     ShowMain,
+    AskToRecord { key: String, app: MicApp },
     OpenSession { session: SessionId, listen: bool },
     NewMeeting(Vec<String>),
     OpenSettings(&'static str),
@@ -101,6 +112,7 @@ pub struct MeetingAutomation {
     detection_timer: Option<Task<()>>,
     reminders: Reminders,
     prompting: bool,
+    offered: bool,
     triggers: Vec<String>,
     triggers_for: Option<SessionId>,
     live: Option<SessionId>,
@@ -207,6 +219,7 @@ impl MeetingAutomation {
             detection_timer: None,
             reminders: Reminders::default(),
             prompting: false,
+            offered: false,
             triggers: Vec::new(),
             triggers_for: None,
             live: None,
@@ -247,6 +260,29 @@ impl MeetingAutomation {
         self.on_mic
             .iter()
             .find(|app| policy.enabled && policy.tracks(&app.id))
+    }
+
+    pub(crate) fn watch_open_note(&mut self, cx: &mut Context<Self>) {
+        if !self.offered && self.prefs().auto_start_open_note() && !self.on_mic.is_empty() {
+            let policy = self.prefs().detection();
+            self.detection
+                .mic_started(&self.on_mic, &policy, cx.background_executor().now());
+            if self.detection_timer.is_none() {
+                self.schedule_detection(cx);
+            }
+        }
+    }
+
+    pub(crate) fn reminder_platform(&self, id: &str) -> Option<Arc<dyn Platform>> {
+        let prefs = self.prefs();
+        if prefs.auto_start_open_note()
+            && prefs.detection().tracks(id)
+            && self.on_mic.iter().any(|app| app.id == id)
+        {
+            self.platform.clone()
+        } else {
+            None
+        }
     }
 
     pub fn trigger_apps(&self) -> &[String] {
@@ -309,13 +345,17 @@ impl MeetingAutomation {
         match signal {
             Signal::MicStarted(apps) => {
                 let policy = self.prefs().detection();
-                self.detection.mic_started(&apps, &policy, Instant::now());
+                self.detection
+                    .mic_started(&apps, &policy, cx.background_executor().now());
                 self.schedule_detection(cx);
                 self.add_on_mic(apps, cx);
             }
             Signal::MicStopped(apps) => {
                 self.on_mic
                     .retain(|on| apps.iter().all(|app| app.id != on.id));
+                if self.app_on_mic().is_none() {
+                    self.offered = false;
+                }
                 cx.notify();
                 self.detection.mic_stopped(&apps);
                 self.schedule_detection(cx);
@@ -339,7 +379,7 @@ impl MeetingAutomation {
         let platform = self.platform.clone();
         self.detection_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(deadline.saturating_duration_since(Instant::now()))
+                .timer(deadline.saturating_duration_since(cx.background_executor().now()))
                 .await;
             let respect = this
                 .update(cx, |this, _| this.prefs().detection().respect_dnd)
@@ -353,7 +393,10 @@ impl MeetingAutomation {
             };
             let _ = this.update(cx, |this, cx| {
                 let policy = this.prefs().detection();
-                for app in this.detection.due(Instant::now(), &policy, || dnd) {
+                for app in this
+                    .detection
+                    .due(cx.background_executor().now(), &policy, || dnd)
+                {
                     this.mic_detected(uuid::Uuid::new_v4().to_string(), vec![app], cx);
                 }
                 this.schedule_detection(cx);
@@ -406,14 +449,34 @@ impl MeetingAutomation {
             key: key.clone(),
             apps: detected.clone(),
         });
-        let ignorable = apps::ignorable(&detected);
         if self.capturing(cx).is_some() {
-            self.capture_triggers(&ignorable, cx);
+            self.capture_triggers(&apps::ignorable(&detected), cx);
             return;
         }
-        if !self.prefs().allows("notification_detect") || self.prompting {
+        let automatic = self.prefs().auto_start_open_note();
+        if !self.prefs().allows("notification_detect")
+            || self.prompting
+            || (automatic && self.offered)
+        {
             return;
         }
+        let Some(app) = detected
+            .into_iter()
+            .find(|app| self.prefs().detection().tracks(&app.id))
+        else {
+            return;
+        };
+        self.offered = true;
+        if automatic {
+            cx.emit(Request::AskToRecord { key, app });
+        } else {
+            self.ask_to_record(key, app, cx);
+        }
+    }
+
+    pub(crate) fn ask_to_record(&mut self, key: String, app: MicApp, cx: &mut Context<Self>) {
+        let detected = vec![app];
+        let ignorable = apps::ignorable(&detected);
         self.prompting = true;
         let nearby = nearby_event(&self.runtime);
         cx.spawn(async move |this, cx| {
@@ -1055,19 +1118,39 @@ impl Platform for NativePlatform {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
 
     #[derive(Default)]
-    struct Recorder(Mutex<Vec<Notification>>);
+    pub(crate) struct Recorder {
+        pub shown: Mutex<Vec<Notification>>,
+        sink: Mutex<Option<Sink>>,
+        pub locked: std::sync::atomic::AtomicBool,
+    }
+
+    impl Recorder {
+        pub(crate) fn send(&self, signal: Signal) {
+            self.sink.lock().unwrap().as_ref().unwrap()(signal);
+        }
+    }
 
     impl Platform for Recorder {
-        fn start(&self, _: Sink) {}
+        fn start(&self, sink: Sink) {
+            *self.sink.lock().unwrap() = Some(sink);
+        }
+
+        fn using_mic(&self, _: &str) -> bool {
+            true
+        }
+
+        fn screen_unlocked(&self) -> bool {
+            !self.locked.load(std::sync::atomic::Ordering::Relaxed)
+        }
 
         fn show(&self, notification: &Notification) -> Result<()> {
-            self.0.lock().unwrap().push(notification.clone());
+            self.shown.lock().unwrap().push(notification.clone());
             Ok(())
         }
 
@@ -1114,7 +1197,7 @@ mod tests {
         let ready = |cx: &mut gpui::VisualTestContext| {
             cx.update(|_, cx| summary_ready(&session, "Board offsite", cx));
             recorder
-                .0
+                .shown
                 .lock()
                 .unwrap()
                 .pop()

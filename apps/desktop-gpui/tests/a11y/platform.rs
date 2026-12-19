@@ -28,6 +28,7 @@ pub struct WindowState {
     pub decorations: Decorations,
     pub controls: WindowControls,
     pub moves: usize,
+    pub maximized: bool,
     pub window_menu: Option<Point<Pixels>>,
     pub appearance_changed: Option<Box<dyn FnMut()>>,
     pub frame_wakes: Rc<Cell<usize>>,
@@ -371,7 +372,7 @@ impl PlatformWindow for Window {
     }
 
     fn is_maximized(&self) -> bool {
-        false
+        self.state.borrow().maximized
     }
 
     fn window_bounds(&self) -> WindowBounds {
@@ -452,7 +453,10 @@ impl PlatformWindow for Window {
 
     fn minimize(&self) {}
 
-    fn zoom(&self) {}
+    fn zoom(&self) {
+        let mut state = self.state.borrow_mut();
+        state.maximized = !state.maximized;
+    }
 
     #[cfg(target_os = "macos")]
     fn titlebar_double_click(&self, _: bool, _: bool) {

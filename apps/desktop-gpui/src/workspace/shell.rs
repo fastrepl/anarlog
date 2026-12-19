@@ -452,14 +452,12 @@ impl WorkspaceView {
             }
         });
         let workspace = cx.weak_entity();
-        let title_bar: Option<AnyView> = cfg!(target_os = "macos").then(|| {
-            cx.new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
-                .into()
-        });
-        if let Some(leading) = &title_bar {
-            note.update(cx, |note, _| note.set_title_bar(leading.clone()));
-            folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
-        }
+        let leading: AnyView = cx
+            .new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
+            .into();
+        note.update(cx, |note, _| note.set_title_bar(leading.clone()));
+        folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        let title_bar = Some(leading);
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -739,6 +737,7 @@ impl WorkspaceView {
                 self.library.update(cx, |library, cx| {
                     library.set_opening(Some(event.clone()), cx)
                 });
+                cx.notify();
                 cx.spawn(async move |this, cx| {
                     let result = match reply {
                         Ok(reply) => reply.receive().await,
@@ -901,6 +900,18 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home)
+    }
+
+    pub(crate) fn visible_session(&self, cx: &App) -> Option<SessionId> {
+        let Route::Session(session) = self.current_route() else {
+            return None;
+        };
+        (self.pending.is_none()
+            && !self.creating
+            && self.pending_create.is_none()
+            && !self.library.read(cx).opening()
+            && self.note.read(cx).session_id() == Some(&session))
+        .then_some(session)
     }
 
     pub fn open_native_route(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -1185,6 +1196,7 @@ impl WorkspaceView {
         }
         if self.note.read(cx).has_unsaved_title(cx) {
             self.pending = Some(intent);
+            cx.notify();
             self.note.update(cx, |note, cx| note.rename(cx));
             return;
         }
@@ -1207,6 +1219,9 @@ impl WorkspaceView {
         }
         if let Route::Session(id) = &route {
             self.pending = Some(intent);
+            if matches!(self.current_route(), Route::Session(_)) {
+                cx.notify();
+            }
             self.note.update(cx, |note, cx| note.open(id.clone(), cx));
         } else {
             self.pending = None;
@@ -1648,6 +1663,7 @@ impl WorkspaceView {
         {
             self.pending = None;
             self.pending_create = Some((listen, created));
+            cx.notify();
             cx.spawn(async move |this, cx| {
                 let saved = matches!(saved.await, Ok(Ok(())));
                 let _ = this.update(cx, |this, cx| {

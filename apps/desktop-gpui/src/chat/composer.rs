@@ -21,7 +21,7 @@ use crate::{
     },
     ui::{
         caret::Caret,
-        theme::{radius, theme},
+        theme::{radius, text_selection, theme},
     },
 };
 
@@ -995,7 +995,6 @@ impl Composer {
                                 focused,
                                 caret_on,
                                 colors.card_foreground,
-                                colors.sidebar_accent,
                                 window,
                             );
                             this.layouts.push(visible);
@@ -1206,7 +1205,6 @@ fn paint_selection(
     focused: bool,
     caret_visible: bool,
     caret_color: gpui::Hsla,
-    selection_color: gpui::Hsla,
     window: &mut Window,
 ) {
     if !focused || (selection.is_empty() && !caret_visible) {
@@ -1232,13 +1230,14 @@ fn paint_selection(
         window.paint_quad(fill(Bounds::new(a, size(px(1.), height)), caret_color));
         return;
     }
+    let color = text_selection(window);
     let mut y = a.y;
     while y <= b.y {
         let left = if y == a.y { a.x } else { bounds.left() };
         let right = if y == b.y { b.x } else { bounds.right() };
         window.paint_quad(fill(
             Bounds::new(point(left, y), size((right - left).max(px(1.)), height)),
-            selection_color.opacity(0.4),
+            color,
         ));
         y += height;
     }

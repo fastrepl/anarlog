@@ -317,7 +317,7 @@ pub fn validate_session_audio_path(
     Ok(canonical_audio)
 }
 
-fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
+pub(crate) fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),

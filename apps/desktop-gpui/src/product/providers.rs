@@ -4352,7 +4352,7 @@ impl ProviderView {
                         .when(id == "scaleway", |view| {
                             view.child(controls::description(
                                 match self.kind {
-                                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. After recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. During and after recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
                                     ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
                                 },
                                 colors,

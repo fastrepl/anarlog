@@ -360,11 +360,7 @@ impl MeetingApps for DetectMeetingApps {
     fn screen_recording_denied(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            #[link(name = "CoreGraphics", kind = "framework")]
-            unsafe extern "C" {
-                fn CGPreflightScreenCaptureAccess() -> bool;
-            }
-            !unsafe { CGPreflightScreenCaptureAccess() }
+            !crate::platform::permissions::screen_recording_granted()
         }
         #[cfg(not(target_os = "macos"))]
         {
