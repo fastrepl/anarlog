@@ -138,10 +138,13 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          target: google_atd
           profile: pixel_7
+          cores: 4
+          ram-size: 4096M
           script: |
             adb shell settings put global hide_error_dialogs 1
+            adb shell am wait-for-broadcast-idle
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             maestro test apps/mobile/.maestro --exclude-tags ios --format junit --output "$RUNNER_TEMP/e2e/report.xml" --test-output-dir "$RUNNER_TEMP/e2e" --debug-output "$RUNNER_TEMP/e2e/debug"
       - if: always()
