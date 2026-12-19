@@ -309,6 +309,39 @@ pub fn outline_button(
         })
 }
 
+pub fn text_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<Handler>,
+) -> Stateful<Div> {
+    let label = label.into();
+    let (hover, hover_text) = (colors.accent, colors.accent_foreground);
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .a11y_disabled(!enabled)
+        .h(px(36.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .text_sm()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
+        .child(label)
+        .when(!enabled, |view| view.opacity(0.5))
+        .when_some(on_click.filter(|_| enabled), |view, on_click| {
+            view.cursor_pointer()
+                .hover(move |style| style.bg(hover).text_color(hover_text))
+                .on_click(on_click)
+        })
+}
+
 pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> Div {
     div()
         .h(px(32.))
