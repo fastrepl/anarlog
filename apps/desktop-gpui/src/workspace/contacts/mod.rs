@@ -770,7 +770,7 @@ impl Contacts {
                 )
                 .child(resolved.text)
         };
-        let is_self = kind == Kind::Human && self.data.is_self(&id);
+        let is_self = kind == Kind::Human && self.data.is_self(&id, &self.owner());
         let own_card = kind == Kind::Human && id == self.owner();
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating::ring(colors)

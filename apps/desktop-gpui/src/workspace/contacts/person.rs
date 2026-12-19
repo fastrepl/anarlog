@@ -444,7 +444,7 @@ impl Contacts {
                 .collect::<Vec<_>>()
         };
         let notes = page.notes.clone().unwrap_or_default();
-        let is_self = !human.id.is_empty() && self.data.is_self(&human.id);
+        let is_self = !human.id.is_empty() && self.data.is_self(&human.id, &owner);
         let self_badge = is_self.then(|| {
             let you = crate::i18n::t_resolved("You", cx);
             div()
