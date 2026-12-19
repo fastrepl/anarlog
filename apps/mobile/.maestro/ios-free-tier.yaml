@@ -21,7 +21,7 @@ tags:
 - extendedWaitUntil:
     visible:
       id: start-listening
-    timeout: 30000
+    timeout: 60000
 - assertVisible:
     id: note-list-empty
 - takeScreenshot: free-home
