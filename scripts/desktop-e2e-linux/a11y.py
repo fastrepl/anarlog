@@ -2,17 +2,28 @@
 
 Everything goes through the AT-SPI tree the app publishes. GPUI answers an AT-SPI press with a
 synthesized click at the node's centre and has no scroll-into-view, so anything off screen is
-scrolled into the window with the mouse wheel first. AT-SPI has no string set-value, so text is
-typed with synthesized key events into the focused field.
+scrolled into the window with the mouse wheel first. GPUI's X11 backend reports the window
+extents it opened with rather than the size the window manager gave it, so the visible area comes
+from X. AT-SPI has no string set-value, so text is typed with synthesized key events into the
+focused field.
 """
 
+import re
+import subprocess
 import time
+from collections import namedtuple
 
 import xa11y
 
 xa11y.set_default_timeout(20)
 
 STALE_ATTEMPTS = 5
+
+Rect = namedtuple("Rect", "x y width height")
+
+
+def x11(*command):
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
 def settled(read):
@@ -36,6 +47,7 @@ class Driver:
                     raise
                 time.sleep(0.5)
         self.input = xa11y.input_sim()
+        self.pid = pid
 
     def locator(self, selector):
         return self.app.locator(selector)
@@ -44,7 +56,31 @@ class Driver:
         return self.app.dump()
 
     def window(self):
-        return settled(lambda: self.locator("window").first().element().bounds)
+        name, bounds = settled(self.window_name_and_bounds)
+        width, height = self.client_size(name)
+        return Rect(
+            bounds.x,
+            bounds.y,
+            min(bounds.width, width),
+            min(bounds.height, height),
+        )
+
+    def window_name_and_bounds(self):
+        window = self.locator("window").first().element()
+        return window.name, window.bounds
+
+    def client_size(self, name):
+        """The size of this process's top-level X window with the given title."""
+        clients = x11("xprop", "-root", "_NET_CLIENT_LIST")
+        for window in re.findall(r"0x[0-9a-f]+", clients):
+            props = x11("xprop", "-id", window, "_NET_WM_PID", "WM_NAME")
+            if f"= {self.pid}\n" in props and f'= "{name}"' in props:
+                info = x11("xwininfo", "-id", window)
+                return (
+                    int(re.search(r"Width: (\d+)", info)[1]),
+                    int(re.search(r"Height: (\d+)", info)[1]),
+                )
+        raise LookupError(f"no X window titled {name!r} for process {self.pid}")
 
     def wait(self, selector, timeout=30):
         return settled(
