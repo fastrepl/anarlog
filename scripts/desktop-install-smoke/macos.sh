@@ -5,6 +5,7 @@ dmg=$1
 channel=$2
 version=$3
 out=$4
+here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
 
 failures=()
@@ -62,6 +63,29 @@ for _ in $(seq 1 45); do
 done
 screencapture -x "$out/launched.png" || true
 $welcome || fail "the first onboarding screen ('Start with permissions') did not render within 90 s"
+
+se() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/osascript.err"; }
+frame() { se 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' '; }
+moved=false
+if $welcome; then
+  se 'set frontmost to true' >/dev/null || true
+  sleep 0.5
+  for spot in "45 16" "45 24" "60 16" "30 16"; do
+    read -r percent offset <<<"$spot"
+    read -r x0 y0 w0 h0 < <(frame) || break
+    x=$((x0 + w0 * percent / 100))
+    y=$((y0 + offset))
+    swift "$here/drag.swift" "$x" "$y" $((x + 144)) $((y + 96)) 2>>"$out/drag.err"
+    read -r x1 y1 w1 h1 < <(frame) || break
+    echo "pressed ($x,$y) and dragged by (144,96): $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1" >>"$out/title-bar-drag.txt"
+    if [[ "$x1 $y1" != "$x0 $y0" && "$w1 $h1" == "$w0 $h0" ]]; then
+      moved=true
+      break
+    fi
+  done
+  screencapture -x "$out/dragged.png" || true
+  $moved || fail "dragging the title bar did not move the window (see title-bar-drag.txt)"
+fi
 kill -0 "$pid" 2>/dev/null || fail "the app exited during the smoke test"
 kill "$pid" 2>/dev/null || true
 finish
