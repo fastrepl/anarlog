@@ -7,25 +7,21 @@ use tokio::sync::RwLock;
 const CACHE_DURATION: Duration = Duration::from_secs(600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-struct Cache {
-    jwks: Option<JwkSet>,
-    fetched_at: Option<Instant>,
+enum Cache {
+    Empty,
+    Loaded { jwks: JwkSet, fetched_at: Instant },
 }
 
 impl Cache {
-    fn new() -> Self {
-        Self {
-            jwks: None,
-            fetched_at: None,
+    fn fresh(&self, now: Instant) -> Option<JwkSet> {
+        match self {
+            Self::Loaded { jwks, fetched_at }
+                if now.saturating_duration_since(*fetched_at) < CACHE_DURATION =>
+            {
+                Some(jwks.clone())
+            }
+            Self::Empty | Self::Loaded { .. } => None,
         }
-    }
-
-    fn is_valid(&self) -> bool {
-        self.jwks.is_some()
-            && self
-                .fetched_at
-                .map(|t| t.elapsed() < CACHE_DURATION)
-                .unwrap_or(false)
     }
 }
 
@@ -45,7 +41,7 @@ impl CachedJwks {
     fn new_with_timeout(url: String, request_timeout: Duration) -> Self {
         Self {
             url,
-            cache: Arc::new(RwLock::new(Cache::new())),
+            cache: Arc::new(RwLock::new(Cache::Empty)),
             http_client: reqwest::Client::builder()
                 .timeout(request_timeout)
                 .build()
@@ -63,14 +59,14 @@ impl CachedJwks {
     async fn get_inner(&self) -> super::Result<JwkSet> {
         {
             let cache = self.cache.read().await;
-            if cache.is_valid() {
-                return Ok(cache.jwks.clone().unwrap());
+            if let Some(jwks) = cache.fresh(Instant::now()) {
+                return Ok(jwks);
             }
         }
 
         let mut cache = self.cache.write().await;
-        if cache.is_valid() {
-            return Ok(cache.jwks.clone().unwrap());
+        if let Some(jwks) = cache.fresh(Instant::now()) {
+            return Ok(jwks);
         }
 
         let jwks: JwkSet = self
@@ -84,8 +80,10 @@ impl CachedJwks {
             .await
             .map_err(|_| super::Error::JwksFetchFailed)?;
 
-        cache.jwks = Some(jwks.clone());
-        cache.fetched_at = Some(Instant::now());
+        *cache = Cache::Loaded {
+            jwks: jwks.clone(),
+            fetched_at: Instant::now(),
+        };
 
         Ok(jwks)
     }
@@ -99,6 +97,26 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn cache_is_stale_when_empty_or_at_ttl() {
+        let fetched_at = Instant::now();
+        let loaded = Cache::Loaded {
+            jwks: JwkSet { keys: vec![] },
+            fetched_at,
+        };
+        for (cache, now, fresh) in [
+            (&Cache::Empty, fetched_at, false),
+            (
+                &loaded,
+                fetched_at + CACHE_DURATION - Duration::from_millis(1),
+                true,
+            ),
+            (&loaded, fetched_at + CACHE_DURATION, false),
+        ] {
+            assert_eq!(cache.fresh(now).is_some(), fresh);
+        }
+    }
 
     #[tokio::test]
     async fn bounds_fetch_and_lock_waiters() {
