@@ -23,7 +23,6 @@ pub struct ListenClientBuilder<A: RealtimeSttAdapter = DeepgramAdapter> {
     pub(crate) api_base: Option<String>,
     pub(crate) api_key: Option<String>,
     pub(crate) params: Option<ListenParams>,
-    pub(crate) extra_headers: Vec<(String, String)>,
     pub(crate) request_headers: Option<RequestHeaders>,
     pub(crate) connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
     pub(crate) _marker: PhantomData<A>,
@@ -35,7 +34,6 @@ impl Default for ListenClientBuilder {
             api_base: None,
             api_key: None,
             params: None,
-            extra_headers: Vec::new(),
             request_headers: None,
             connect_policy: None,
             _marker: PhantomData,
@@ -59,14 +57,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         self
     }
 
-    pub fn extra_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.extra_headers.push((name.into(), value.into()));
-        self
-    }
-
-    /// Adds headers chosen for each connection attempt from the handshake's destination at the
-    /// moment it is made, unlike `extra_header`, which is fixed when the client is built. `None`
-    /// marks a destination outside the headers' scope.
     pub fn request_headers(
         mut self,
         headers: impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static,
@@ -88,7 +78,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             api_base: self.api_base,
             api_key: self.api_key,
             params: self.params,
-            extra_headers: self.extra_headers,
             request_headers: self.request_headers,
             connect_policy: self.connect_policy,
             _marker: PhantomData,
@@ -137,15 +126,8 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         })?;
 
         let is_proxy = is_anarlog_proxy(original_api_base);
-        let has_custom_user_agent = is_proxy
-            && self
-                .extra_headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"));
-        let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri);
-        if !has_custom_user_agent {
-            request = request.with_header("User-Agent", ANARLOG_USER_AGENT);
-        }
+        let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri)
+            .with_header("User-Agent", ANARLOG_USER_AGENT);
         let api_key = self
             .api_key
             .as_deref()
@@ -155,9 +137,6 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         if is_proxy {
             if let Some(api_key) = api_key {
                 request = request.with_header("Authorization", format!("Bearer {}", api_key));
-            }
-            for (name, value) in &self.extra_headers {
-                request = request.with_header(name, value);
             }
         } else {
             if let Some((header_name, header_value)) = adapter.build_auth_header(api_key) {

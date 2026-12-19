@@ -220,10 +220,6 @@ pub fn suggest_providers_for_languages_batch(languages: &[anlg_language::Languag
         .collect()
 }
 
-pub fn list_documented_language_codes_batch() -> Vec<String> {
-    owhisper_client::documented_language_codes_batch()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

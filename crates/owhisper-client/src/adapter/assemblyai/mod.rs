@@ -51,10 +51,6 @@ pub(super) fn documented_language_codes_live() -> &'static [&'static str] {
     language::STREAMING_LANGUAGES_U36
 }
 
-pub(super) fn documented_language_codes_batch() -> &'static [&'static str] {
-    language::BATCH_LANGUAGES
-}
-
 impl AssemblyAIAdapter {
     pub(crate) fn streaming_ws_url(api_base: &str) -> (url::Url, Vec<(String, String)>) {
         use crate::providers::Provider;

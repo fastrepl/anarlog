@@ -159,32 +159,6 @@ pub fn documented_language_codes_live() -> Vec<String> {
     simple_documented_language_codes(codes)
 }
 
-pub fn documented_language_codes_batch() -> Vec<String> {
-    let mut codes = Vec::new();
-
-    codes.extend(cartesia::documented_language_codes_batch());
-    codes.extend(deepgram::documented_language_codes());
-    codes.extend(soniox::documented_language_codes().iter().copied());
-    codes.extend(gladia::documented_language_codes().iter().copied());
-    codes.extend(
-        assemblyai::documented_language_codes_batch()
-            .iter()
-            .copied(),
-    );
-    codes.extend(elevenlabs::documented_language_codes());
-    codes.extend(argmax::PARAKEET_V3_LANGS.iter().copied());
-    codes.extend(pyannote::documented_language_codes());
-    codes.extend(cohere::documented_language_codes().iter().copied());
-    codes.extend(google_generative_ai::GoogleGenerativeAiAdapter::documented_language_codes());
-    codes.extend(
-        smallestai::documented_language_codes_batch()
-            .iter()
-            .copied(),
-    );
-
-    simple_documented_language_codes(codes)
-}
-
 pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
     fn validate_configuration(
         &self,
