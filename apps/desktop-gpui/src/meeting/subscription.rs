@@ -5297,7 +5297,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chatgpt_plan_registration_updates_wait_for_the_credential_lock_but_not_network() {
+    async fn chatgpt_plan_registration_updates_wait_for_the_registration_lock_but_not_network() {
         let fixture = PlanFixture::new().await;
         let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
         let session = chatgpt_plan::start(&registration, None, 4321);
@@ -5310,7 +5310,7 @@ mod tests {
         let coord = fixture
             .services
             .subscription_coordinator
-            .provider("chatgpt");
+            .provider(chatgpt_plan::REGISTRATION_SLOT);
         let held = coord.mutation.lock().await;
         let connecting = tokio::spawn({
             let services = fixture.services.clone();

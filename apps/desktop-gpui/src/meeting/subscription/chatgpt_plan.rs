@@ -118,7 +118,9 @@ async fn write_registration(
 }
 
 pub async fn registration(services: &ProviderServices) -> Result<Registration> {
-    let coord = services.subscription_coordinator.provider("chatgpt");
+    let coord = services
+        .subscription_coordinator
+        .provider(REGISTRATION_SLOT);
     let _mutation_lock = coord.mutation.lock().await;
     stored_registration(services).await
 }
@@ -127,7 +129,9 @@ async fn update_registration(
     services: &ProviderServices,
     change: impl FnOnce(&mut Registration),
 ) -> Result<()> {
-    let coord = services.subscription_coordinator.provider("chatgpt");
+    let coord = services
+        .subscription_coordinator
+        .provider(REGISTRATION_SLOT);
     let _mutation_lock = coord.mutation.lock().await;
     let mut current = stored_registration(services).await?;
     change(&mut current);
