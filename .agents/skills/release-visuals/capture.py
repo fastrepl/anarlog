@@ -7,7 +7,9 @@ from pathlib import Path
 
 
 def capture(root, scene, out):
-    app = root / "apps/desktop-gpui"
+    app = root / "apps/desktop"
+    if not (app / "tests/screens.rs").exists():
+        app = root / "apps/desktop-gpui"
     screens = (app / "tests/screens.rs").read_text()
     anchor = "    seed(&runtime, &out);"
     if screens.count(anchor) != 1:

@@ -17,7 +17,7 @@ tasks:
     vars:
       DIFF_FROM: "desktop_v0.0.79"
       DIFF_TO: "desktop_v0.0.80"
-      PATHS: "apps/desktop-gpui crates"
+      PATHS: "apps/desktop apps/desktop-gpui crates"
     cmds:
       - git diff {{.DIFF_FROM}} {{.DIFF_TO}} -- {{.PATHS}} | diff2html -i stdin
 

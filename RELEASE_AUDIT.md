@@ -24,8 +24,9 @@ per-PR feedback fast (so the Bugbot → fix → push loop stays cheap) while the
 Run these before publishing a stable desktop release.
 
 1. **Read the cumulative diff since the last version.**
-   `git diff <last-stable-tag>..main -- apps/desktop-gpui crates`
-   (see the `diff` task in `Taskfile.yaml`). Polish from first principles:
+   `git diff <last-stable-tag>..main -- apps/desktop apps/desktop-gpui crates`
+   (`apps/desktop-gpui` is the app's path before the rename; see the `diff` task
+   in `Taskfile.yaml`). Polish from first principles:
    simplify, delete dead code, reconcile inconsistencies introduced across PRs.
 
 2. **Confirm the heavy suites are green** on the release candidate:

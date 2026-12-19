@@ -102,7 +102,7 @@ cargo test --locked -p api-cloud
 cargo test --locked -p api openapi::tests
 cargo check --locked -p api-client
 supabase test db
-(cd apps/desktop-gpui && cargo test --locked --workspace)
+(cd apps/desktop && cargo test --locked --workspace)
 pnpm exec dprint check
 ```
 

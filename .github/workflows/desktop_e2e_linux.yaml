@@ -34,19 +34,19 @@ jobs:
             xvfb x11-utils fluxbox dbus-daemon at-spi2-core gnome-keyring \
             pulseaudio pulseaudio-utils libasound2-plugins libegl-mesa0 libgl1-mesa-dri \
             ffmpeg imagemagick python3-venv
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         run: rustup show
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         run: |
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
           rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop-gpui
+          workspaces: apps/desktop
           prefix-key: v0-gpui-linux
           shared-key: gpui_linux
           save-if: false
-      - working-directory: apps/desktop-gpui
+      - working-directory: apps/desktop
         run: cargo build --locked
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -55,7 +55,7 @@ jobs:
       - run: |
           scripts/desktop-e2e-linux/session.sh "$RUNNER_TEMP/e2e" \
             "$RUNNER_TEMP/venv/bin/python" scripts/desktop-e2e-linux/journey.py \
-            --app apps/desktop-gpui/target/debug/desktop-gpui \
+            --app apps/desktop/target/debug/desktop-gpui \
             --fixture crates/data/src/english_10 \
             --out "$RUNNER_TEMP/e2e"
       - if: ${{ !cancelled() }}

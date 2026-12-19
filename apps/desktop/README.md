@@ -100,7 +100,7 @@ Packaged files are found in the bundle layout (`src/platform/package.rs`):
 icons and notification icons in the resource folder
 (macOS `Contents/Resources`, the deb's `/usr/lib/<product>`, the AppImage's
 `usr/lib/<product>`, Windows' install folder), and the CLI (`anarlog-cli`) beside
-the executable. Debug builds read icons from `apps/desktop-gpui/packaging/resources`.
+the executable. Debug builds read icons from `apps/desktop/packaging/resources`.
 `ANARLOG_NATIVE_RESOURCES` overrides both with one folder in the packaged layout
 (`icons/<name>.icns`, `notification-icons/`, `anarlog-cli`). The release version is
 `APP_VERSION` at build time, as for the shipping app, else Cargo's.
@@ -186,7 +186,7 @@ commands to the package types it names.
 
 A channel build updates itself (`src/platform/updater.rs`). Its feed URL and
 signing key are compiled in from the channel `desktop.conf*.json` configs in
-`apps/desktop-gpui/packaging/config/`, with `{{target}}`, `{{arch}}` and `{{bundle_type}}`
+`apps/desktop/packaging/config/`, with `{{target}}`, `{{arch}}` and `{{bundle_type}}`
 filled in (`darwin-aarch64`, `linux-x86_64-appimage`, `linux-x86_64-deb`,
 `windows-x86_64-nsis`). Stable and nightly have a feed; dev and staging have none, as in
 shipping. A `--profile` run of a channel build doesn't update the package it shares.
@@ -380,12 +380,12 @@ implementation lanes. Their shared wiring now lives in the host modules above.
 
 | Owner            | Exclusive paths                                                                                                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace        | `apps/desktop-gpui/src/workspace/**`                                                                                                                                                   |
-| Editor           | `apps/desktop-gpui/src/editor/**`                                                                                                                                                      |
-| Meeting          | `apps/desktop-gpui/src/meeting/**`                                                                                                                                                     |
-| Product          | `apps/desktop-gpui/src/product/**`                                                                                                                                                     |
-| Runtime          | `apps/desktop-gpui/runtime/**`, `apps/desktop-gpui/src/runtime_bridge.rs`, `apps/desktop-gpui/src/platform/**`                                                                         |
-| Final integrator | Root/shared manifests and lockfiles, all CI, `apps/desktop-gpui/{Cargo.toml,build.rs,README.md,scripts/**,assets/**}`, `src/{main.rs,lib.rs,contracts.rs,ui/**}`, `runtime/Cargo.toml` |
+| Workspace        | `apps/desktop/src/workspace/**`                                                                                                                                                        |
+| Editor           | `apps/desktop/src/editor/**`                                                                                                                                                           |
+| Meeting          | `apps/desktop/src/meeting/**`                                                                                                                                                          |
+| Product          | `apps/desktop/src/product/**`                                                                                                                                                          |
+| Runtime          | `apps/desktop/runtime/**`, `apps/desktop/src/runtime_bridge.rs`, `apps/desktop/src/platform/**`                                                                                        |
+| Final integrator | Root/shared manifests and lockfiles, all CI, `apps/desktop/{Cargo.toml,build.rs,README.md,scripts/**,assets/**}`, `src/{main.rs,lib.rs,contracts.rs,ui/**}`, `runtime/Cargo.toml`      |
 
 Workspace can create `workspace/theme.rs` for application-specific layout or
 theme state, but must consume common `ui::theme::Theme`, not duplicate token
@@ -507,7 +507,7 @@ The existing logo is embedded directly. Hugeicons SVGs are generated from the
 repository-pinned `@hugeicons/core-free-icons` package:
 
 ```sh
-node apps/desktop-gpui/scripts/export-icons.mjs
+node apps/desktop/scripts/export-icons.mjs
 ```
 
 Keep generated SVGs checked in so Rust builds do not require Node. Ask the
@@ -516,7 +516,7 @@ an unrelated icon family or replace the repository font policy.
 
 ## Verification and remaining gates
 
-From `apps/desktop-gpui` (matches `.github/workflows/desktop_ci.yaml`):
+From `apps/desktop` (matches `.github/workflows/desktop_ci.yaml`):
 
 ```sh
 cargo fmt --check
