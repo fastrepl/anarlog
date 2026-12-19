@@ -46,6 +46,7 @@ pub struct ProfileCard {
     email: String,
     photo: Option<SharedString>,
     exists: bool,
+    open_after_save: bool,
     load: Load,
     save: Save,
     loading: bool,
@@ -68,7 +69,7 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let label = crate::i18n::t("Name", cx);
-        let name = cx.new(|cx| TextInput::new("", cx).inline().label(label));
+        let name = cx.new(|cx| TextInput::new(label, cx).inline().label(label));
         let subscription = cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Changed) && !this.loading {
                 this.schedule_save(cx);
@@ -81,6 +82,7 @@ impl ProfileCard {
             email: String::new(),
             photo: None,
             exists: false,
+            open_after_save: false,
             load: Load::Loading,
             save: Save::Idle,
             loading: true,
@@ -181,13 +183,13 @@ impl ProfileCard {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
                 .await;
-            let _ = this.update(cx, |this, cx| this.save_now(false, cx));
+            let _ = this.update(cx, |this, cx| this.save_now(cx));
         }));
     }
 
     pub fn flush(&mut self, cx: &mut Context<Self>) {
         if self.dirty {
-            self.save_now(false, cx);
+            self.save_now(cx);
         }
     }
 
@@ -195,16 +197,17 @@ impl ProfileCard {
         if !matches!(self.load, Load::Ready) {
             return;
         }
-        if self.exists && !self.dirty && self.save != Save::Saving {
+        if self.exists && !self.dirty && matches!(self.save, Save::Idle | Save::Saved) {
             if let Some(id) = self.human_id.clone() {
                 cx.emit(OpenOwnContact(id));
             }
             return;
         }
-        self.save_now(true, cx);
+        self.open_after_save = true;
+        self.save_now(cx);
     }
 
-    fn save_now(&mut self, open: bool, cx: &mut Context<Self>) {
+    fn save_now(&mut self, cx: &mut Context<Self>) {
         self.dirty = false;
         let Some(id) = self.human_id.clone() else {
             return;
@@ -266,10 +269,11 @@ impl ProfileCard {
                 if result.is_ok() {
                     this.exists = true;
                     this.save = Save::Saved;
-                    if open {
+                    if std::mem::take(&mut this.open_after_save) && !this.dirty {
                         cx.emit(OpenOwnContact(id));
                     }
                 } else {
+                    this.open_after_save = false;
                     this.save = Save::Failed;
                 }
                 cx.notify();
@@ -407,9 +411,7 @@ impl Render for ProfileCard {
                                 retry.text,
                                 true,
                                 &colors,
-                                Some(Box::new(
-                                    cx.listener(|this, _, _, cx| this.save_now(false, cx)),
-                                )),
+                                Some(Box::new(cx.listener(|this, _, _, cx| this.save_now(cx)))),
                             ),
                         )),
                 )
