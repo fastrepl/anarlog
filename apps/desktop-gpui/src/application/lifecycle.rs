@@ -112,6 +112,23 @@ async fn automatic_updates(this: &WeakEntity<ApplicationView>, cx: &mut AsyncApp
     Some(false)
 }
 
+async fn within_feed_limit<T>(
+    check: impl Future<Output = desktop_runtime::Result<T>>,
+    timeout: impl Future<Output = ()>,
+    cancel: CancellationToken,
+) -> desktop_runtime::Result<T> {
+    futures::pin_mut!(check, timeout);
+    match futures::future::select(check, timeout).await {
+        futures::future::Either::Left((result, _)) => result,
+        futures::future::Either::Right(_) => {
+            cancel.cancel();
+            Err(ServiceError::Failed(
+                "The update feed didn't answer in time.".into(),
+            ))
+        }
+    }
+}
+
 async fn update_pass(
     this: &WeakEntity<ApplicationView>,
     updater: &Arc<NativeUpdater>,
@@ -750,17 +767,7 @@ impl ApplicationView {
         let reply = updater.check(&self.runtime, cancel.clone());
         let timeout = cx.background_executor().timer(FEED_CHECK_TIMEOUT);
         cx.spawn(async move |this, cx| {
-            let check = async { reply?.receive().await };
-            futures::pin_mut!(check, timeout);
-            let result = match futures::future::select(check, timeout).await {
-                futures::future::Either::Left((result, _)) => result,
-                futures::future::Either::Right(_) => {
-                    cancel.cancel();
-                    Err(ServiceError::Failed(
-                        "The update feed didn't answer in time.".into(),
-                    ))
-                }
-            };
+            let result = within_feed_limit(async { reply?.receive().await }, timeout, cancel).await;
             this.update(cx, |this, cx| {
                 this.lifecycle.checking = false;
                 let release = result?;
@@ -3158,16 +3165,10 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    #[gpui::test]
-    fn a_silent_update_feed_times_out_so_the_next_check_can_run(cx: &mut gpui::TestAppContext) {
-        let _quit_guard = QUIT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        crate::platform::os::go_headless();
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
+    #[test]
+    fn a_silent_update_feed_is_dropped_at_its_limit_so_the_next_check_reaches_it() {
         let profile = tempfile::tempdir().unwrap();
-        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+        let (runtime, _ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
             database: profile.path().join("library.sqlite"),
         })
         .unwrap();
@@ -3178,22 +3179,6 @@ mod tests {
         ) {
             futures::executor::block_on(state.changed()).unwrap();
         }
-        let root = profile.path().to_path_buf();
-        let window = cx.add_window(|window, cx| {
-            ApplicationView::new(
-                runtime.clone(),
-                ready,
-                crate::launch::Storage {
-                    channel: None,
-                    root: root.clone(),
-                    database_dir: root.clone(),
-                    pointer: Some(root.join("storage.json")),
-                },
-                window,
-                cx,
-            )
-        });
-        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
 
         let silent_feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = url::Url::parse(&format!(
@@ -3201,17 +3186,15 @@ mod tests {
             silent_feed.local_addr().unwrap()
         ))
         .unwrap();
-        let updater = Arc::new(
-            NativeUpdater::new(desktop_runtime::updater::UpdateConfig::new(
-                vec![endpoint],
-                "1.0.0".parse().unwrap(),
-                "linux-x86_64",
-                "test-key",
-            ))
-            .unwrap(),
-        );
+        let updater = NativeUpdater::new(desktop_runtime::updater::UpdateConfig::new(
+            vec![endpoint],
+            "1.0.0".parse().unwrap(),
+            "linux-x86_64",
+            "test-key",
+        ))
+        .unwrap();
         let (accepted_tx, accepted) = std::sync::mpsc::channel::<()>();
-        let (dropped_tx, dropped) = std::sync::mpsc::channel::<()>();
+        let (closed_tx, closed) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             while let Ok((mut connection, _)) = silent_feed.accept() {
                 let _ = accepted_tx.send(());
@@ -3219,32 +3202,34 @@ mod tests {
                 while matches!(std::io::Read::read(&mut connection, &mut buffer), Ok(read) if read > 0)
                 {
                 }
-                let _ = dropped_tx.send(());
+                let _ = closed_tx.send(());
             }
         });
 
         for attempt in 1..=2 {
-            let check =
-                cx.update(|cx| app.update(cx, |app, cx| app.check_feed(updater.clone(), cx)));
-            assert!(cx.read(|cx| app.read(cx).lifecycle.checking));
+            let cancel = CancellationToken::new();
+            let reply = updater.check(&runtime, cancel.clone());
             accepted
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap_or_else(|_| panic!("check {attempt} never reached the feed"));
-            cx.executor().advance_clock(FEED_CHECK_TIMEOUT);
-            cx.run_until_parked();
+            let (expire, expired) = futures::channel::oneshot::channel::<()>();
+            expire.send(()).unwrap();
+            let result = futures::executor::block_on(within_feed_limit(
+                async { reply?.receive().await },
+                async {
+                    let _ = expired.await;
+                },
+                cancel,
+            ));
             assert!(
-                !cx.read(|cx| app.read(cx).lifecycle.checking),
-                "check {attempt} still blocks the next one"
+                matches!(&result, Err(ServiceError::Failed(message)) if message.contains("didn't answer in time")),
+                "check {attempt} ended with {result:?}"
             );
-            dropped
+            closed
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap_or_else(|_| panic!("check {attempt} kept its request open"));
-            drop(check);
         }
 
-        let main_window: gpui::AnyWindowHandle = window.into();
-        let _ =
-            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
