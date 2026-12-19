@@ -2318,9 +2318,7 @@ impl ApplicationView {
             });
         }
         toasts::dismiss("quit", cx);
-        if self.meeting_live() {
-            self.hide_windows_for_quit(cx);
-        }
+        self.hide_windows_for_quit(cx);
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let mut finalized = true;
