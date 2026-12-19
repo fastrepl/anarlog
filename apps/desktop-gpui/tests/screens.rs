@@ -197,7 +197,7 @@ fn main() {
     }
 
     capture(&mut cx, window, &out, "main");
-    type_text(&mut cx, window, &["cmd-k"]);
+    type_text(&mut cx, window, &["secondary-k"]);
     capture(&mut cx, window, &out, "search");
     type_text(&mut cx, window, &["s", "y", "n", "c"]);
     capture(&mut cx, window, &out, "search-query");
@@ -249,9 +249,9 @@ fn main() {
     capture(&mut cx, window, &out, "note-memos");
     click(&mut cx, window, 818., 70.);
     capture(&mut cx, window, &out, "note-transcript");
-    type_text(&mut cx, window, &["cmd-\\"]);
+    type_text(&mut cx, window, &["secondary-\\"]);
     capture(&mut cx, window, &out, "note-sidebar-shown");
-    type_text(&mut cx, window, &["cmd-\\"]);
+    type_text(&mut cx, window, &["secondary-\\"]);
     open(
         &mut cx,
         window,
@@ -264,7 +264,7 @@ fn main() {
     for id in ["s-hiring", "s-pricing", "s-offsite", "s-customer", "s-sync"] {
         open(&mut cx, window, Route::Session(SessionId(id.into())));
     }
-    type_text(&mut cx, window, &["cmd-k"]);
+    type_text(&mut cx, window, &["secondary-k"]);
     capture(&mut cx, window, &out, "search-recent");
     type_text(&mut cx, window, &["down", "down"]);
     capture(&mut cx, window, &out, "search-keyboard");
@@ -1688,12 +1688,12 @@ fn find_replace(
 ) {
     open(cx, window, Route::Session(SessionId("s-customer".into())));
     click(cx, window, 850., 117.);
-    type_text(cx, window, &["cmd-f"]);
+    type_text(cx, window, &["secondary-f"]);
     write(cx, window, "an");
     capture(cx, window, out, "note-find");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-find-next");
-    type_text(cx, window, &["cmd-h"]);
+    type_text(cx, window, &["secondary-h"]);
     capture(cx, window, out, "note-find-replace");
     type_text(cx, window, &["escape"]);
     let window_handle: AnyWindowHandle = window.into();
@@ -1703,7 +1703,9 @@ fn find_replace(
             let focus = root.read(cx).workspace().focus_handle(cx);
             window.focus(&focus, cx);
             window.draw(cx).clear(cx);
-            window.dispatch_keystroke(gpui::Keystroke::parse("cmd-h").unwrap(), cx)
+            let keystroke =
+                gpui::Keystroke::parse_with_os("secondary-h", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(keystroke, cx)
         })
         .unwrap();
     assert!(handled, "⌘H over a note fell through to the app menu");
@@ -2748,7 +2750,7 @@ fn transcript_files(
     click(cx, window, 600., 400.);
     click(cx, window, 777., 70.);
     click(cx, window, 230., 238.);
-    type_text(cx, window, &["cmd-shift-down"]);
+    type_text(cx, window, &["secondary-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
     click(cx, window, 777., 70.);
@@ -3423,17 +3425,17 @@ fn chat_composer(
     type_text(cx, window, &["shift-enter"]);
     write(cx, window, "and list the owners");
     capture(cx, window, out, "chat-composer-multiline");
-    type_text(cx, window, &["cmd-a", "backspace"]);
+    type_text(cx, window, &["secondary-a", "backspace"]);
     write(cx, window, "Prep for @");
     capture(cx, window, out, "chat-mention-empty");
     type_text(cx, window, &["enter"]);
     write(cx, window, "and @");
     type_text(cx, window, &["down", "enter"]);
     capture(cx, window, out, "chat-mention-chips");
-    type_text(cx, window, &["cmd-a", "backspace"]);
+    type_text(cx, window, &["secondary-a", "backspace"]);
     write(cx, window, "@wee");
     capture(cx, window, out, "chat-mention-search");
-    type_text(cx, window, &["cmd-a", "backspace"]);
+    type_text(cx, window, &["secondary-a", "backspace"]);
     let files = tempfile::tempdir().unwrap();
     let photo = files.path().join("whiteboard.png");
     image::RgbImage::from_pixel(16, 16, image::Rgb([59, 130, 246]))
@@ -3445,7 +3447,7 @@ fn chat_composer(
     pointer(cx, window, 300., 562.);
     file_drop(cx, window, (300., 562.), vec![photo, notes]);
     capture(cx, window, out, "chat-attachments");
-    type_text(cx, window, &["cmd-a", "backspace"]);
+    type_text(cx, window, &["secondary-a", "backspace"]);
     write(cx, window, "Prep for @");
     type_text(cx, window, &["enter"]);
     write(cx, window, "and @");
@@ -3862,7 +3864,8 @@ fn type_text(
     for key in keys {
         cx.update_window(window, |_, window, cx| {
             window.draw(cx).clear(cx);
-            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            let keystroke = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(keystroke, cx);
         })
         .unwrap();
         cx.run_until_parked();
