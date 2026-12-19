@@ -1853,11 +1853,14 @@ mod tests {
             .execute(
                 "INSERT INTO sessions (id, workspace_id, owner_user_id, title)
                  VALUES ('plain', ?1, 'me', 'Plain'), ('recorded', ?1, 'me', 'Recorded'),
-                   ('flagged', ?1, 'me', 'Flagged'), ('shared', ?1, 'me', 'Shared');
+                   ('flagged', ?1, 'me', 'Flagged'), ('shared', ?1, 'me', 'Shared'),
+                   ('synced', ?1, 'me', 'Synced');
                  INSERT INTO session_attachments (
                    id, workspace_id, session_id, cloud_sync_enabled, cloud_object_key
                  ) VALUES ('audio', ?1, 'recorded', 1, 'objects/audio'),
-                   ('memo', ?1, 'flagged', 1, '');
+                   ('memo', ?1, 'flagged', 1, ''), ('remote', ?1, 'synced', 1, '');
+                 INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+                   VALUES ('memo', 'flagged', 'memo.m4a');
                  INSERT INTO shared_session_cache (
                    share_id, viewer_user_id, workspace_id, session_id, content_revision,
                    manage_access, access_version, published_at
@@ -1912,6 +1915,15 @@ mod tests {
                 .unwrap(),
             "shared"
         );
+
+        assert_eq!(
+            bridge
+                .move_session_home("synced".to_string(), device.clone())
+                .unwrap(),
+            "not_on_this_device"
+        );
+        assert_eq!(note_home("synced")["kind"], "personal");
+        assert_eq!(backup("remote")["cloud_sync_enabled"], 1);
 
         assert_eq!(
             bridge

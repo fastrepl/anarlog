@@ -22,7 +22,7 @@ export function noteHomeMoveLabel(target: NoteHome["kind"]): string {
 export const keepOnDeviceConfirmation = {
   title: `Keep only on this ${deviceName}?`,
   action: `Keep on this ${deviceName}`,
-  message: `It will be removed from your other devices and stop syncing. Encrypted copies synced earlier can stay in your sync history for a while.`,
+  message: `It will be removed from your other devices and stop syncing. Encrypted copies synced earlier can stay in your sync history for a while. AI, transcription and integrations you’ve turned on still use it.`,
 };
 
 export const moveRefusals = {
@@ -33,6 +33,10 @@ export const moveRefusals = {
   shared: {
     title: `Can’t keep this note only on this ${deviceName}`,
     message: "Stop sharing this note first.",
+  },
+  not_on_this_device: {
+    title: `Can’t keep this note only on this ${deviceName}`,
+    message: `Some of this note’s recordings or files aren’t on this ${deviceName}, so it stays in Personal.`,
   },
 };
 

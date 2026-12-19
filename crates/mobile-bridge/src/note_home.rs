@@ -79,43 +79,14 @@ pub(crate) async fn move_session_home(
     session_id: &str,
     workspace_id: &str,
 ) -> Result<String, BridgeError> {
-    let from: Option<String> = sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = ?")
-        .bind(session_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(note_home_error)?;
     match anlg_db_app::begin_session_home_move(pool, session_id, workspace_id, false).await {
-        Ok(HomeMove::Moved) => {}
-        Ok(HomeMove::Pending) => return Err(note_home_error("note move is still pending")),
-        Err(NoteHomeError::AttachmentBackups) => return Ok("attachment_backups".to_string()),
-        Err(NoteHomeError::Shared) => return Ok("shared".to_string()),
-        Err(error) => return Err(note_home_error(error)),
+        Ok(HomeMove::Moved) => Ok("moved".to_string()),
+        Ok(HomeMove::Pending) => Err(note_home_error("note move is still pending")),
+        Err(NoteHomeError::AttachmentBackups) => Ok("attachment_backups".to_string()),
+        Err(NoteHomeError::Shared) => Ok("shared".to_string()),
+        Err(NoteHomeError::NotOnThisDevice) => Ok("not_on_this_device".to_string()),
+        Err(error) => Err(note_home_error(error)),
     }
-    let mut conn = pool.acquire().await.map_err(note_home_error)?;
-    let moved_to_personal = from.as_deref() != Some(workspace_id)
-        && anlg_db_app::list_note_homes(&mut conn)
-            .await
-            .map_err(note_home_error)?
-            .into_iter()
-            .any(|home| home.kind == NoteHomeKind::Personal && home.workspace_id == workspace_id);
-    if moved_to_personal {
-        let attachments: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM session_attachments
-             WHERE session_id = ? AND deleted_at IS NULL AND cloud_sync_enabled = 0
-             ORDER BY id",
-        )
-        .bind(session_id)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(note_home_error)?;
-        drop(conn);
-        for attachment_id in attachments {
-            anlg_db_app::set_attachment_cloud_sync_enabled(pool, session_id, &attachment_id, true)
-                .await
-                .map_err(note_home_error)?;
-        }
-    }
-    Ok("moved".to_string())
 }
 
 fn note_home_error(error: impl std::fmt::Display) -> BridgeError {
