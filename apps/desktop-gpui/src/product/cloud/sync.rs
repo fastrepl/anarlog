@@ -1941,9 +1941,7 @@ impl Sync {
         let sealed = result["status"] == "sealed";
         let approver = result["approverPublicKey"].as_str();
         let shown = self.attempt(owner, &commitment, EnrollEvent::Respond(approver, sealed))?;
-        let Some(approver) = approver else {
-            return Err(failure(APPROVAL));
-        };
+        let approver = approver.ok_or_else(|| failure(APPROVAL))?;
         if shown.is_none() {
             if !sealed {
                 match core
