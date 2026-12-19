@@ -68,57 +68,96 @@ import {
 
 export type TranscriptionState = "idle" | "running" | "failed";
 
-export type TranscriptionSetupFailure =
-  | "on_device_unavailable"
-  | "on_device_language_unsupported"
-  | "on_device_assets_missing";
+const SETUP_FAILURES = [
+  "on_device_unavailable",
+  "on_device_language_unsupported",
+  "on_device_assets_missing",
+] as const;
 
-const states = new Map<string, TranscriptionState>();
-const setupFailures = new Map<string, TranscriptionSetupFailure>();
-const inflight = new Map<string, Promise<void>>();
-const automaticRetryBlocked = new Set<string>();
-const onDeviceLanguageBlocks = new Map<string, string>();
-const stoppedOnDevice = new Set<string>();
+export type TranscriptionSetupFailure = (typeof SETUP_FAILURES)[number];
+
+const PERMANENT_FAILURES = [
+  "audio_missing",
+  "audio_too_large",
+  "stt_response_too_large",
+  "stt_live_only",
+  "on_device_unavailable",
+];
+
+type TranscriptionJob = {
+  status:
+    | { state: "idle" | "running"; setupFailure?: undefined }
+    | { state: "failed"; setupFailure: TranscriptionSetupFailure | null };
+  task?: Promise<void>;
+  retryBlocked?: boolean;
+  stoppedOnDevice?: boolean;
+  languageBlock?: string;
+};
+
+type TranscriptionJobEvent =
+  | { type: "admitted"; task: Promise<void> }
+  | { type: "cleared" | "completed" | "settled" }
+  | { type: "language_unsupported"; language: string }
+  | { type: "failed"; code: string };
+
+const jobs = new Map<string, TranscriptionJob>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
 const transcriptionAdmission = new TranscriptionAdmission(2, 32);
 
 export function isSessionTranscribing(sessionId: string): boolean {
-  return inflight.has(sessionId);
+  return jobs.get(sessionId)?.task !== undefined;
 }
 
-function setState(
-  sessionId: string,
-  state: TranscriptionState,
-  setupFailure?: TranscriptionSetupFailure,
-) {
-  states.delete(sessionId);
-  setupFailures.delete(sessionId);
-  if (setupFailure) setupFailures.set(sessionId, setupFailure);
-  if (state !== "idle") {
-    states.set(sessionId, state);
+export function nextTranscriptionJob(
+  job: TranscriptionJob = { status: { state: "idle" } },
+  event: TranscriptionJobEvent,
+): TranscriptionJob | null {
+  switch (event.type) {
+    case "admitted":
+      return { ...job, status: { state: "running" }, task: event.task };
+    case "cleared":
+      return retainedJob({ ...job, status: { state: "idle" } });
+    case "completed":
+      return { status: { state: "idle" }, task: job.task };
+    case "settled":
+      return retainedJob({ ...job, task: undefined });
+    case "language_unsupported":
+      return { ...job, languageBlock: event.language };
+    case "failed":
+      return {
+        ...job,
+        status: {
+          state: "failed",
+          setupFailure:
+            SETUP_FAILURES.find((code) => code === event.code) ?? null,
+        },
+        retryBlocked:
+          job.retryBlocked || PERMANENT_FAILURES.includes(event.code),
+        stoppedOnDevice:
+          job.stoppedOnDevice || event.code === "on_device_cancelled",
+      };
   }
-  if (state === "failed") {
-    let retainedFailures = [...states.values()].filter(
-      (value) => value === "failed",
-    ).length;
-    for (const [retainedSessionId, retainedState] of states) {
-      if (retainedFailures <= MAX_RETAINED_FAILED_STATES) {
-        break;
-      }
-      if (retainedState === "failed") {
-        states.delete(retainedSessionId);
-        setupFailures.delete(retainedSessionId);
-        retainedFailures -= 1;
-      }
-    }
-  }
-  for (const listener of listeners) listener();
 }
 
-function clearStateSilently(sessionId: string) {
-  states.delete(sessionId);
-  setupFailures.delete(sessionId);
+function retainedJob(job: TranscriptionJob): TranscriptionJob | null {
+  const { status, task, retryBlocked, stoppedOnDevice, languageBlock } = job;
+  const blocked = retryBlocked || stoppedOnDevice || languageBlock;
+  return status.state === "idle" && !task && !blocked ? null : job;
+}
+
+function dispatch(sessionId: string, event: TranscriptionJobEvent) {
+  const job = jobs.get(sessionId);
+  const next = nextTranscriptionJob(job, event);
+  if (next?.status !== job?.status) jobs.delete(sessionId);
+  if (next) jobs.set(sessionId, next);
+  if (["admitted", "cleared", "failed"].includes(event.type))
+    for (const listener of listeners) listener();
+  if (event.type !== "failed") return;
+  for (const [failedSessionId] of [...jobs]
+    .filter(([, failed]) => failed.status.state === "failed")
+    .slice(0, -MAX_RETAINED_FAILED_STATES))
+    dispatch(failedSessionId, { type: "cleared" });
 }
 
 export function useTranscriptionState(sessionId: string): TranscriptionState {
@@ -127,14 +166,14 @@ export function useTranscriptionState(sessionId: string): TranscriptionState {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
-    () => states.get(sessionId) ?? "idle",
+    () => jobs.get(sessionId)?.status.state ?? "idle",
   );
 }
 
 export function getTranscriptionSetupFailure(
   sessionId: string,
 ): TranscriptionSetupFailure | null {
-  return setupFailures.get(sessionId) ?? null;
+  return jobs.get(sessionId)?.status.setupFailure ?? null;
 }
 
 export function useTranscriptionSetupFailure(
@@ -523,27 +562,6 @@ function errorCode(error: unknown): string {
   return String((error as { code?: unknown }).code ?? "");
 }
 
-function isPermanentTranscriptionFailure(error: unknown): boolean {
-  return [
-    "audio_missing",
-    "audio_too_large",
-    "stt_response_too_large",
-    "stt_live_only",
-    "on_device_unavailable",
-  ].includes(errorCode(error));
-}
-
-function transcriptionSetupFailure(
-  error: unknown,
-): TranscriptionSetupFailure | null {
-  const code = errorCode(error);
-  return code === "on_device_unavailable" ||
-    code === "on_device_language_unsupported" ||
-    code === "on_device_assets_missing"
-    ? code
-    : null;
-}
-
 function requestTimeoutMs(sizeBytes: number): number {
   const kib = sizeBytes / 1024;
   return Math.min(
@@ -757,7 +775,7 @@ async function runTranscription(
   const automatic = options?.automatic === true;
   if (
     automatic &&
-    stoppedOnDevice.has(sessionId) &&
+    jobs.get(sessionId)?.stoppedOnDevice &&
     AppState.currentState !== "active"
   )
     return false;
@@ -881,7 +899,7 @@ async function runTranscription(
         sessionId,
       ).catch((error) => {
         if (errorCode(error) === "on_device_language_unsupported")
-          onDeviceLanguageBlocks.set(sessionId, language);
+          dispatch(sessionId, { type: "language_unsupported", language });
         throw withTranscriptionStage(error, "request");
       });
     } else {
@@ -1022,44 +1040,29 @@ export function transcribeSession(
   sessionId: string,
   options?: TranscribeSessionOptions,
 ): Promise<void> {
-  const existing = inflight.get(sessionId);
+  const existing = jobs.get(sessionId)?.task;
   if (existing) return existing;
   if (isMobileSessionCaptureActive(sessionId)) return Promise.resolve();
 
   const admitted = transcriptionAdmission.schedule(() =>
     runTranscription(sessionId, options)
       .then((completed) => {
-        if (!completed) {
-          setState(sessionId, "idle");
-          return;
-        }
+        if (!completed) return dispatch(sessionId, { type: "cleared" });
         captureAnalytics("transcription_completed", {
           mode: "batch",
           entry_point: "mobile_audio",
         });
-        automaticRetryBlocked.delete(sessionId);
-        onDeviceLanguageBlocks.delete(sessionId);
-        stoppedOnDevice.delete(sessionId);
-        clearStateSilently(sessionId);
+        dispatch(sessionId, { type: "completed" });
       })
       .catch((error: unknown) => {
         if (
           error instanceof ProRequiredError ||
           error instanceof AiConsentRequiredError
-        ) {
-          setState(sessionId, "idle");
-          return;
-        }
-        const setupFailure = transcriptionSetupFailure(error);
-        if (errorCode(error) === "on_device_cancelled")
-          stoppedOnDevice.add(sessionId);
-        if (setupFailure || errorCode(error) === "on_device_cancelled") {
-          if (isPermanentTranscriptionFailure(error)) {
-            automaticRetryBlocked.add(sessionId);
-          }
-          setState(sessionId, "failed", setupFailure ?? undefined);
-          return;
-        }
+        )
+          return dispatch(sessionId, { type: "cleared" });
+        const code = errorCode(error);
+        if ([...SETUP_FAILURES, "on_device_cancelled"].some((c) => c === code))
+          return dispatch(sessionId, { type: "failed", code });
         captureOperationalError(error, {
           operation: "transcription_batch",
           tags: {
@@ -1072,10 +1075,7 @@ export function transcribeSession(
           entry_point: "mobile_audio",
           failure_stage: "transcription",
         });
-        if (isPermanentTranscriptionFailure(error)) {
-          automaticRetryBlocked.add(sessionId);
-        }
-        setState(sessionId, "failed");
+        dispatch(sessionId, { type: "failed", code });
       }),
   );
   if (!admitted) {
@@ -1088,16 +1088,15 @@ export function transcribeSession(
       operation: "transcription_batch",
       tags: { mode: "batch", stage: "request" },
     });
-    setState(sessionId, "failed");
+    dispatch(sessionId, { type: "failed", code: "stt_admission_full" });
     return Promise.resolve();
   }
 
-  setState(sessionId, "running");
   const task = admitted.finally(() => {
-    inflight.delete(sessionId);
+    dispatch(sessionId, { type: "settled" });
     finishOnDeviceTranscription(sessionId);
   });
-  inflight.set(sessionId, task);
+  dispatch(sessionId, { type: "admitted", task });
   return task;
 }
 
@@ -1133,9 +1132,8 @@ async function retryPendingPass(): Promise<void> {
   const attempted = new Set<string>();
   for (;;) {
     const preferences = await readPreferences();
-    const languageBlocked = [...onDeviceLanguageBlocks].flatMap(
-      ([sessionId, language]) =>
-        language === preferences.ai_language ? [sessionId] : [],
+    const languageBlocked = [...jobs].flatMap(([sessionId, job]) =>
+      job.languageBlock === preferences.ai_language ? [sessionId] : [],
     );
     const onDevice =
       languageBlocked.length > 0 &&
@@ -1151,7 +1149,7 @@ async function retryPendingPass(): Promise<void> {
         MAX_TRANSCRIPTION_AUDIO_BYTES,
         JSON.stringify([
           ...attempted,
-          ...automaticRetryBlocked,
+          ...[...jobs.keys()].filter((id) => jobs.get(id)?.retryBlocked),
           ...(onDevice ? languageBlocked : []),
         ]),
       ],
@@ -1159,7 +1157,7 @@ async function retryPendingPass(): Promise<void> {
     if (rows.length === 0) return;
     await Promise.all(
       rows.map(({ session_id }) => {
-        if (!inflight.has(session_id)) attempted.add(session_id);
+        if (!jobs.get(session_id)?.task) attempted.add(session_id);
         return transcribeSession(session_id, { automatic: true });
       }),
     );
