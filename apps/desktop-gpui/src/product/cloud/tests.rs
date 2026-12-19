@@ -2926,6 +2926,73 @@ async fn returning_from_checkout_renews_the_session_so_the_new_plan_shows() {
 }
 
 #[tokio::test]
+async fn an_account_fetched_before_checkout_does_not_overwrite_the_renewed_plan() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    struct Delayed(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+    impl wiremock::Respond for Delayed {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            if let Some(entered) = self.0.lock().unwrap().take() {
+                let _ = entered.send(());
+            }
+            ResponseTemplate::new(200)
+                .set_body_json(json!([]))
+                .set_delay(std::time::Duration::from_secs(2))
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("account-order.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let pro = format!(
+        "header.{}.signature",
+        URL_SAFE_NO_PAD.encode(json!({"entitlements": ["hyprnote_pro"]}).to_string())
+    );
+    let (entered, requested) = tokio::sync::oneshot::channel();
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/workspace_memberships"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer fixture-token",
+        ))
+        .respond_with(Delayed(std::sync::Mutex::new(Some(entered))))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/workspace_memberships"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session(now() + 3600, &pro)))
+        .mount(&server)
+        .await;
+
+    let published = std::sync::Mutex::new(Vec::new());
+    let publish = |account: crate::product::account::Account| {
+        published.lock().unwrap().push(account);
+    };
+    let before_checkout = cloud.sync_account_and_maybe_start_trial(publish);
+    let after_checkout = async {
+        requested.await.unwrap();
+        cloud.refresh(true).await.unwrap();
+        cloud.sync_account_and_maybe_start_trial(publish).await;
+    };
+    tokio::join!(before_checkout, after_checkout);
+
+    let published = published.into_inner().unwrap();
+    let shown = published.last().expect("an account was published");
+    assert!(shown.is_pro(crate::product::account::now()));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
