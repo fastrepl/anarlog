@@ -545,10 +545,10 @@ impl ChatView {
             text,
             refs,
         });
-        if !self.busy() && !self.loading {
+        while !self.busy() && !self.loading && !self.queue.is_empty() {
             self.phase = Phase::Ready;
+            self.send_queued(cx);
         }
-        self.send_queued(cx);
         cx.notify();
     }
 
@@ -1468,6 +1468,18 @@ mod tests {
             texts(cx, &chat),
             ["fail", "first", "re: first", "second", "re: second"]
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_rejected_oversized_message_never_holds_back_the_next_one(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        send(cx, &chat, "fail");
+        send(cx, &chat, &"x".repeat(MAX_TEXT + 1));
+        idle(cx, &chat);
+        send(cx, &chat, "next");
+        idle(cx, &chat);
+        assert_eq!(texts(cx, &chat), ["fail", "next", "re: next"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
