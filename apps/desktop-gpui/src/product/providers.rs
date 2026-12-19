@@ -4677,78 +4677,78 @@ impl ProviderView {
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_address(id, cx)))
         });
-        let control: Option<gpui::AnyElement> =
-            if managed || (self.kind == ProviderKind::Stt && id == litellm::PROVIDER) {
-                None
-            } else if inline && connected && !drafted {
-                Some(
-                    Button::new(
-                        SharedString::from(format!("provider-remove-{id}")),
-                        ButtonVariant::Outline,
-                        colors,
-                    )
-                    .label(crate::i18n::t("Remove key", cx))
-                    .disabled(saving)
-                    .debug_selector(move || format!("provider-remove-{id}"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, cx)))
-                    .into_any_element(),
+        let voice_gateway = self.kind == ProviderKind::Stt && id == litellm::PROVIDER;
+        let control: Option<gpui::AnyElement> = if managed || voice_gateway {
+            None
+        } else if inline && connected && !drafted {
+            Some(
+                Button::new(
+                    SharedString::from(format!("provider-remove-{id}")),
+                    ButtonVariant::Outline,
+                    colors,
                 )
-            } else if inline {
-                self.keys.get(&(self.kind, id)).map(|input| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(typed, |view| {
-                            view.child(
-                                Button::new(
-                                    SharedString::from(format!("provider-save-{id}")),
-                                    ButtonVariant::Primary,
-                                    colors,
-                                )
-                                .label(crate::i18n::t("Save", cx))
-                                .disabled(saving)
-                                .debug_selector(move || format!("provider-save-{id}"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.save_key(id, cx))),
+                .label(crate::i18n::t("Remove key", cx))
+                .disabled(saving)
+                .debug_selector(move || format!("provider-remove-{id}"))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, cx)))
+                .into_any_element(),
+            )
+        } else if inline {
+            self.keys.get(&(self.kind, id)).map(|input| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(typed, |view| {
+                        view.child(
+                            Button::new(
+                                SharedString::from(format!("provider-save-{id}")),
+                                ButtonVariant::Primary,
+                                colors,
                             )
-                        })
-                        .child(
-                            field_frame(input, window, colors, cx)
-                                .id(SharedString::from(format!("provider-key-{id}")))
-                                .debug_selector(move || format!("provider-key-{id}"))
-                                .w(px(224.)),
+                            .label(crate::i18n::t("Save", cx))
+                            .disabled(saving)
+                            .debug_selector(move || format!("provider-save-{id}"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_key(id, cx))),
                         )
-                        .into_any_element()
-                })
-            } else {
-                let adding = self.adding == Some(id);
-                let label = if adding {
-                    "Cancel"
-                } else if connected {
-                    if open { "Done" } else { "Edit" }
-                } else {
-                    "Set up"
-                };
-                Some(
-                    Button::new(
-                        SharedString::from(format!("provider-action-{id}")),
-                        ButtonVariant::Outline,
-                        colors,
+                    })
+                    .child(
+                        field_frame(input, window, colors, cx)
+                            .id(SharedString::from(format!("provider-key-{id}")))
+                            .debug_selector(move || format!("provider-key-{id}"))
+                            .w(px(224.)),
                     )
-                    .label(crate::i18n::t(label, cx))
-                    .debug_selector(move || format!("provider-action-{id}"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.adding == Some(id) {
-                            this.drop_draft(cx);
-                        } else if this.connected_by_id(id) || this.expanded == Some(id) {
-                            this.toggle_address(id, cx);
-                        } else {
-                            this.add_provider(id, cx);
-                        }
-                    }))
-                    .into_any_element(),
-                )
+                    .into_any_element()
+            })
+        } else {
+            let adding = self.adding == Some(id);
+            let label = if adding {
+                "Cancel"
+            } else if connected {
+                if open { "Done" } else { "Edit" }
+            } else {
+                "Set up"
             };
+            Some(
+                Button::new(
+                    SharedString::from(format!("provider-action-{id}")),
+                    ButtonVariant::Outline,
+                    colors,
+                )
+                .label(crate::i18n::t(label, cx))
+                .debug_selector(move || format!("provider-action-{id}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.adding == Some(id) {
+                        this.drop_draft(cx);
+                    } else if this.connected_by_id(id) || this.expanded == Some(id) {
+                        this.toggle_address(id, cx);
+                    } else {
+                        this.add_provider(id, cx);
+                    }
+                }))
+                .into_any_element(),
+            )
+        };
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
