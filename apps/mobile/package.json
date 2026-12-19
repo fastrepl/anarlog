@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "eas-build-post-install": "bash scripts/eas-build-post-install.sh",
+    "eas-build-on-success": "bash scripts/eas-build-on-success.sh",
     "start": "dotenvx run --ignore MISSING_ENV_FILE -f ../../.env.supabase -f .env -- expo start --dev-client",
     "android": "dotenvx run --ignore MISSING_ENV_FILE -f ../../.env.supabase -f .env -- expo start --dev-client --android",
     "android:build": "cargo xtask mobile-bridge android && dotenvx run --ignore MISSING_ENV_FILE -f ../../.env.supabase -f .env -- expo run:android",

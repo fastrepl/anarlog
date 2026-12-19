@@ -59,7 +59,7 @@ type MeetingLanguages =
 struct RunningModel {
     model: LocalModel,
     url: String,
-    child: Option<Child>,
+    child: Child,
 }
 
 #[derive(Clone, Debug)]
@@ -254,8 +254,7 @@ impl ModelService {
         let mut running = self.running.lock().await;
         let running = &mut running[model_slot(&model)];
         if let Some(current) = running.as_mut()
-            && let Some(child) = current.child.as_mut()
-            && child.try_wait().map_err(failure)?.is_some()
+            && current.child.try_wait().map_err(failure)?.is_some()
         {
             *running = None;
         }
@@ -443,7 +442,7 @@ impl ModelService {
                 if !ready {
                     return Err(failure("Argmax engine did not become ready"));
                 }
-                (url, Some(child))
+                (url, child)
             }
             LocalModel::GgufLlm(_) => {
                 let port = free_port()?;
@@ -483,7 +482,7 @@ impl ModelService {
                 if !ready {
                     return Err(failure("LLM engine did not become ready"));
                 }
-                (format!("{base}/v1"), Some(child))
+                (format!("{base}/v1"), child)
             }
         };
         if cancel.is_cancelled() {
@@ -535,11 +534,10 @@ fn model_slot(model: &LocalModel) -> usize {
 
 async fn stop_running(running: &mut Option<RunningModel>) -> Result<()> {
     if let Some(current) = running.as_mut()
-        && let Some(child) = current.child.as_mut()
-        && child.try_wait().map_err(failure)?.is_none()
+        && current.child.try_wait().map_err(failure)?.is_none()
     {
-        child.kill().await.map_err(failure)?;
-        child.wait().await.map_err(failure)?;
+        current.child.kill().await.map_err(failure)?;
+        current.child.wait().await.map_err(failure)?;
     }
     *running = None;
     Ok(())

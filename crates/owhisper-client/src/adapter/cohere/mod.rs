@@ -51,10 +51,6 @@ impl CohereAdapter {
     }
 }
 
-pub(super) fn documented_language_codes() -> &'static [&'static str] {
-    SUPPORTED_LANGUAGE_CODES
-}
-
 #[cfg(test)]
 mod tests {
     use anlg_language::ISO639;

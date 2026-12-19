@@ -9,7 +9,7 @@ Install the [Anarlog CLI](https://docs.anarlog.so/installation) and open the des
 ## Optional Cloud access
 
 1. Sign in with Pro access through a personal plan or an eligible paid Team membership in the desktop app.
-2. Open **Settings → Developers → Cloud API & Connectors**, review the disclosure, and enable it.
+2. Open **Settings → Integrations → Cloud API & Connectors**, review the disclosure, and enable it.
 3. Wait for your meeting snapshots to upload.
 
 Use the host's connection control to sign in and approve OAuth. Some MCP hosts prompt on first cloud tool use. The host discovers Anarlog's authorization server from `https://api.anarlog.so/mcp`; no cloud API key is required.

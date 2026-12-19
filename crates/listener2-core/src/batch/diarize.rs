@@ -24,7 +24,6 @@ pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 /// A participant voiceprint the caller already trusts, forwarded to the
 /// diarizer so fragmented clusters of a known voice can be merged.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct KnownSpeaker {
     pub id: String,
     pub embedding: Vec<f32>,

@@ -197,6 +197,7 @@ pub struct NoteView {
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
     audio: Option<PathBuf>,
+    audio_task: Option<Task<()>>,
     batch: Option<Job>,
     menu_note_content: bool,
     transcript_events: Vec<Subscription>,
@@ -212,6 +213,7 @@ pub struct NoteView {
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
+    details_pending: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -829,6 +831,7 @@ impl NoteView {
             named_refresh: None,
             mode: SessionMode::Inactive,
             audio: None,
+            audio_task: None,
             batch: None,
             menu_note_content: false,
             transcript_events: Vec::new(),
@@ -844,6 +847,7 @@ impl NoteView {
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
+            details_pending: false,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -1346,12 +1350,15 @@ impl NoteView {
         let Ok(reply) = services.capture.audio_path(id.clone()) else {
             return;
         };
-        cx.spawn(async move |this, cx| {
+        self.audio_task = Some(cx.spawn(async move |this, cx| {
             let path = reply.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                if this.current.as_ref().map(|session| &session.summary.id) != Some(&id)
-                    || this.audio == path
-                {
+                if this.session_id() != Some(&id) {
+                    return;
+                }
+                this.audio_task = None;
+                cx.notify();
+                if this.audio == path {
                     return;
                 }
                 this.audio = path;
@@ -1360,10 +1367,9 @@ impl NoteView {
                     let audio = this.audio.clone();
                     transcript.update(cx, |transcript, cx| transcript.set_audio(audio, cx));
                 }
-                cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     pub fn set_content(
@@ -1463,12 +1469,14 @@ impl NoteView {
         self.tab_menu = None;
         self.details = Details::default();
         self.details_task = None;
+        self.details_pending = false;
         self.view = None;
         self.summary_editors.clear();
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
         self.audio = None;
+        self.audio_task = None;
         self.player = None;
         self.picker = None;
         self.versions.reset();
@@ -1698,6 +1706,7 @@ impl NoteView {
 
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
+        self.details_pending = true;
         let reply = self.runtime.watch_query(
             format!("SELECT s.*,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
@@ -1728,6 +1737,7 @@ impl NoteView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
+                        this.details_pending = false;
                         this.message = format!("Note details unavailable: {error}");
                         cx.notify();
                     });
@@ -1749,6 +1759,7 @@ impl NoteView {
                         {
                             return;
                         }
+                        this.details_pending = false;
                         if let Some(error) = error {
                             this.message = format!("Note details unavailable: {error}");
                         } else if let Some(row) = rows.first() {
@@ -1853,11 +1864,8 @@ impl NoteView {
         } else {
             ids
         };
-        let transcript = self.details.has_transcript
-            || self.audio.is_some()
-            || !inactive
-            || self.batch.is_some()
-            || self.transcript_state.0;
+        let transcript =
+            self.has_recording() || !inactive || self.batch.is_some() || self.transcript_state.0;
         note_tabs(&ids, transcript)
     }
 
@@ -2063,9 +2071,12 @@ impl NoteView {
             .is_some_and(|summary| summary_has_content(&summary.body, &session.summary.title))
     }
 
+    fn has_recording(&self) -> bool {
+        self.details.has_transcript || self.audio.is_some()
+    }
+
     fn meeting_over(&self) -> bool {
-        self.mode != SessionMode::Active
-            && (self.details.event_ended || self.details.has_transcript || self.audio.is_some())
+        self.mode != SessionMode::Active && (self.details.event_ended || self.has_recording())
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
@@ -2184,7 +2195,7 @@ impl NoteView {
                 "editor/MicOff01Icon.svg",
                 crate::i18n::t("Stop listening", cx),
             )
-        } else if self.details.has_transcript || self.audio.is_some() {
+        } else if self.has_recording() {
             ("editor/Mic01Icon.svg", "Resume listening")
         } else {
             ("editor/Mic01Icon.svg", "Start listening")
@@ -2721,11 +2732,7 @@ impl NoteView {
                 crate::i18n::t("Re-transcribe", cx),
             ));
         }
-        if self.audio.is_none()
-            && !self.details.has_transcript
-            && !self.menu_note_content
-            && self.mode == SessionMode::Inactive
-        {
+        if !self.has_recording() && !self.menu_note_content && self.mode == SessionMode::Inactive {
             items.push(row(
                 MenuAction::UploadAudio,
                 "editor/AudioWaveformIcon.svg",
@@ -3596,12 +3603,27 @@ impl NoteView {
             })
     }
 
+    pub(crate) fn set_bottom_inset(&self, inset: Pixels, cx: &mut Context<Self>) {
+        for editor in self.editors() {
+            editor.update(cx, |editor, cx| editor.set_bottom_inset(inset, cx));
+        }
+    }
+
     pub(crate) fn dock_record(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let current = self.current.as_ref()?;
+        if self.mode == SessionMode::Inactive
+            && (self.load_phase.is_opening()
+                || self.details_pending
+                || !cx.has_global::<MeetingServices>()
+                || self.audio_task.is_some()
+                || self.has_recording())
+        {
+            return None;
+        }
         if crate::application::lock::note_access(&current.summary.id, cx)
             != crate::application::lock::NoteAccess::Open
         {
@@ -4808,40 +4830,174 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    struct Docked(Entity<NoteView>);
+    fn install_recording_services(
+        runtime: &RuntimeHandle,
+        directory: &std::path::Path,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        use crate::meeting::{capture::CaptureService, playback::Playback};
 
-    impl Render for Docked {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let button = self.0.update(cx, |note, cx| note.dock_record(window, cx));
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().min_h_0().child(self.0.clone()))
-                .children(button)
+        struct Vault(PathBuf);
+        impl anlg_storage::StorageRuntime for Vault {
+            fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+
+            fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
         }
+
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(Vault(directory.into())),
+            Arc::new(|_| Box::pin(async { Err(desktop_runtime::ServiceError::Closed) })),
+        )
+        .unwrap();
+        cx.update(|_, cx| {
+            cx.set_global(MeetingServices {
+                capture,
+                playback: Playback::test_channel().0,
+                vault: directory.into(),
+            });
+        });
+    }
+
+    fn recording_workspace<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        directory: &std::path::Path,
+    ) -> (
+        RuntimeHandle,
+        Entity<crate::workspace::WorkspaceView>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        use crate::workspace::WorkspaceView;
+
+        cx.executor().allow_parking();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.join("library.sqlite"),
+        })
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
+        settle(cx, |_| {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        (runtime, workspace, cx)
+    }
+
+    #[gpui::test]
+    fn the_dock_centers_standalone_actions_and_hides_record_after_capture(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::chat::state::ChatEvent;
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        let (chat, note) =
+            workspace.read_with(cx, |view, _| (view.chat().clone(), view.note().clone()));
+        let switch = |cx: &mut gpui::VisualTestContext, event| {
+            chat.update_in(cx, |chat, window, cx| chat.event(event, window, cx));
+            settle(cx, |_| true);
+        };
+        let centered = |cx: &mut gpui::VisualTestContext, selector| {
+            let panel = cx.debug_bounds("chat-right-panel").unwrap();
+            let button = cx.debug_bounds(selector).unwrap();
+            assert!((button.center().x - panel.left() / 2.).abs() <= px(1.));
+            assert!(button.right() < panel.left());
+            assert!(cx.debug_bounds("chat-cta").is_none());
+        };
+        assert!(cx.debug_bounds("chat-new-note").is_some());
+        assert!(cx.debug_bounds("chat-cta").is_some());
+        switch(cx, ChatEvent::OpenRightPanel);
+        centered(cx, "chat-new-note");
+        switch(cx, ChatEvent::Close);
+        let session =
+            block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        workspace.update(cx, |view, cx| {
+            view.open_session(session.summary.id.clone(), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some() && !note.details_pending
+            })
+        });
+        assert!(cx.debug_bounds("record-note").is_none());
+        install_recording_services(&runtime, directory.path(), cx);
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
+        let record = cx.debug_bounds("record-note").unwrap();
+        let ask = cx.debug_bounds("chat-cta").unwrap();
+        assert!(record.right() < ask.left());
+        switch(cx, ChatEvent::OpenRightPanel);
+        centered(cx, "record-note");
+        let recorded = block_on(runtime.create_note("Recorded".into()).unwrap().receive()).unwrap();
+        let audio =
+            crate::meeting::retention::session_directory(directory.path(), &recorded.summary.id)
+                .unwrap();
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("audio.wav"), []).unwrap();
+        note.update(cx, |note, cx| {
+            note.show(recorded.clone(), cx);
+            note.show(session.clone(), cx);
+        });
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
+        note.update(cx, |note, cx| note.show(recorded, cx));
+        settle(cx, |cx| note.read_with(cx, |note, _| note.audio.is_some()));
+        assert!(cx.debug_bounds("record-note").is_none());
+        assert!(cx.debug_bounds("chat-cta").is_none());
+        switch(cx, ChatEvent::Close);
+        let full = cx.debug_bounds("chat-cta").unwrap();
+        assert_eq!((full.left(), full.right()), (record.left(), ask.right()));
+        switch(cx, ChatEvent::Open);
+        assert!(cx.debug_bounds("chat-cta").is_none());
+        assert!(cx.debug_bounds("record-note").is_none());
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![json!(session.summary.id.0), json!(r#"[{"text":"Hello"}]"#)],
+        );
+        note.update_in(cx, |note, window, cx| {
+            note.show(session, cx);
+            assert!(note.dock_record(window, cx).is_none());
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.has_transcript)
+        });
+        switch(cx, ChatEvent::OpenRightPanel);
+        assert!(cx.debug_bounds("record-note").is_none());
+        for mode in [SessionMode::Active, SessionMode::Finalizing] {
+            note.update(cx, |note, cx| {
+                note.mode = mode;
+                cx.notify();
+            });
+            settle(cx, |_| true);
+            centered(cx, "record-note");
+        }
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
     fn recording_controls_send_the_action_they_show(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
         let id = futures::executor::block_on(
             runtime.create_note("Weekly sync".into()).unwrap().receive(),
         )
         .unwrap()
         .summary
         .id;
-        cx.update(crate::ui::theme::UiFonts::init);
-        let (docked, cx) = cx.add_window_view(|window, cx| {
-            Docked(cx.new(|cx| NoteView::new(runtime.clone(), window, cx)))
-        });
-        let note = docked.read_with(cx, |docked, _| docked.0.clone());
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         cx.update(|_, cx| {
             let sent = sent.clone();
@@ -4852,11 +5008,9 @@ mod tests {
             })
             .detach();
         });
-        note.update(cx, |note, cx| note.open(id.clone(), cx));
+        workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
         cx.simulate_resize(gpui::size(px(910.), px(600.)));
-        settle(cx, |cx| {
-            note.read_with(cx, |note, _| note.current.is_some())
-        });
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
         let start = format!(
             "{:?}",
             MeetingIntent::Start {

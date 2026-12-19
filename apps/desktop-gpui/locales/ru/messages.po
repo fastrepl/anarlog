@@ -1718,8 +1718,8 @@ msgid "Connect a CRM"
 msgstr "Подключить CRM"
 
 #: src/crm/enrich-contact.tsx
-msgid "Connect a CRM in Settings › CRM to enrich contacts."
-msgstr "Подключите CRM в «Настройки» › «CRM», чтобы дополнять контакты."
+msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
+msgstr "Подключите CRM в «Настройки» › «Интеграции» › «CRM», чтобы дополнять контакты."
 
 #: src/settings/crm/index.tsx
 msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
