@@ -74,6 +74,18 @@ pub fn base(kind: ProviderKind, llm: &Value, stt: &Value) -> String {
     }
 }
 
+pub fn inline_key<'a>(kind: ProviderKind, llm: &'a Value, stt: &'a Value) -> &'a str {
+    let source = source(kind, stt);
+    if source != kind && official_endpoint(row_base(llm)).is_none() {
+        return "";
+    }
+    let row = match source {
+        ProviderKind::Llm => llm,
+        ProviderKind::Stt => stt,
+    };
+    row["api_key"].as_str().unwrap_or_default().trim()
+}
+
 pub async fn key(
     kind: ProviderKind,
     llm: &Value,
@@ -81,18 +93,10 @@ pub async fn key(
     secret: &SecretResolver,
 ) -> Result<String> {
     let source = source(kind, stt);
-    let row = match source {
-        ProviderKind::Llm => llm,
-        ProviderKind::Stt => stt,
-    };
     if source != kind && official_endpoint(row_base(llm)).is_none() {
         return Err(failure(NOT_OFFICIAL));
     }
-    let inline = row["api_key"]
-        .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let inline = inline_key(kind, llm, stt).to_owned();
     Ok(secret(source, PROVIDER.to_owned())
         .await?
         .map(|key| key.trim().to_owned())
@@ -211,6 +215,24 @@ mod tests {
         assert_eq!(
             resolve(ProviderKind::Stt, &llm, &shared, &voice_only),
             Ok((DEFAULT_BASE.into(), String::new()))
+        );
+    }
+
+    #[test]
+    fn a_settings_key_counts_for_voice_only_through_an_official_shared_endpoint() {
+        let llm = json!({"base_url": "https://eu.openrouter.ai/api/v1", "api_key": "sk-or-inline"});
+        let proxy = json!({"base_url": "https://proxy.example.com/v1", "api_key": "sk-or-inline"});
+        let shared = json!({SHARED: true});
+        let separate = json!({"api_key": " sk-or-voice "});
+        assert_eq!(inline_key(ProviderKind::Stt, &llm, &shared), "sk-or-inline");
+        assert_eq!(inline_key(ProviderKind::Stt, &proxy, &shared), "");
+        assert_eq!(
+            inline_key(ProviderKind::Stt, &llm, &separate),
+            "sk-or-voice"
+        );
+        assert_eq!(
+            inline_key(ProviderKind::Llm, &proxy, &separate),
+            "sk-or-inline"
         );
     }
 

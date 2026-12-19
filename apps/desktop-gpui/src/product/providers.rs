@@ -388,10 +388,11 @@ impl Snapshot {
                             .unwrap_or_default()
                     };
                     let (llm, stt) = (row(ProviderKind::Llm), row(ProviderKind::Stt));
-                    matches!(
-                        openrouter::key(kind, &llm, &stt, secret_reader).await,
-                        Ok(key) if !key.is_empty()
-                    )
+                    !openrouter::inline_key(kind, &llm, &stt).is_empty()
+                        || matches!(
+                            openrouter::key(kind, &llm, &stt, secret_reader).await,
+                            Ok(key) if !key.is_empty()
+                        )
                 } else {
                     self.has_stored_api_key(kind, info.id)
                         || matches!(
