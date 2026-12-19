@@ -623,6 +623,12 @@ async fn maybe_pause_before_brief_commit(event_id: &str) {
     }
 }
 
+fn live_folder_sql(path: &str) -> String {
+    format!(
+        "{path}<>'' AND EXISTS(SELECT 1 FROM (SELECT path AS live FROM folders WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM sessions WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL) WHERE live={path} OR substr(live,1,length({path})+1)={path}||'/')"
+    )
+}
+
 fn event_session_insert_statement(
     id: &str,
     event_json: &Value,
@@ -654,10 +660,11 @@ fn event_session_insert_statement(
     } else {
         String::new()
     };
+    let live_folder = live_folder_sql("?9");
     statement(
         format!(
             "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
-                SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE workspace_id IS NOT NULL AND (folder_path=?9 OR substr(?9,1,length(folder_path)+1)=folder_path||'/') ORDER BY length(folder_path) DESC LIMIT 1),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
+                SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE {live_folder} AND workspace_id IS NOT NULL AND (folder_path=?9 OR substr(?9,1,length(folder_path)+1)=folder_path||'/') ORDER BY length(folder_path) DESC LIMIT 1),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
                 FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
@@ -727,7 +734,10 @@ fn event_session_follow_up_statements(
     let mut statements = Vec::new();
     if let Some(folder) = series_folder {
         statements.push(statement(
-            "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND EXISTS(SELECT 1 FROM folders WHERE path=?1 AND deleted_at IS NULL)".into(),
+            format!(
+                "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND {}",
+                live_folder_sql("?1")
+            ),
             vec![json!(folder), json!(session_id)],
             None,
         ));
@@ -3563,8 +3573,9 @@ mod tests {
                 ('review','t1','work','Review','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z',''),
                 ('standup','t2','standups','Standup','2026-11-16T11:00:00Z','2026-11-16T11:15:00Z',''),
                 ('retro','t3','standups','Retro','2026-11-16T15:00:00Z','2026-11-16T16:00:00Z','retros'),
-                ('planning','t4','standups','Planning','2026-11-16T17:00:00Z','2026-11-16T18:00:00Z','')",
-            r#"INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders','[{"series_id":"retros","folder_path":"Clients"}]')"#,
+                ('planning','t4','standups','Planning','2026-11-16T17:00:00Z','2026-11-16T18:00:00Z',''),
+                ('sync','t5','standups','Sync','2026-11-16T19:00:00Z','2026-11-16T20:00:00Z','syncs')",
+            r#"INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders','[{"series_id":"retros","folder_path":"Clients"},{"series_id":"syncs","folder_path":"Clients/Old"}]')"#,
             "INSERT INTO app_settings(id,value_json) SELECT 'note_home_default',value_json FROM app_settings WHERE id='device_home_workspace_id'",
             "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
                 SELECT 'work','calendar_account','google:connection-1',json_extract(value_json,'$.workspace_id')
@@ -3636,6 +3647,7 @@ mod tests {
         assert_eq!(&*note(event_note("review").await).await, "personal::");
         assert_eq!(&*note(event_note("standup").await).await, "device::");
         assert_eq!(&*note(event_note("retro").await).await, "personal:Clients:");
+        assert_eq!(&*note(event_note("sync").await).await, "device::");
         assert_eq!(&*note(created("Clients").await).await, "personal:Clients:");
         assert_eq!(&*note(created("Archive").await).await, "device:Archive:");
         assert_eq!(&*note(created("Gone").await).await, "device::");
