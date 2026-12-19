@@ -260,6 +260,7 @@ SELECT
   CASE WHEN local_state.availability = 'present' THEN 1 ELSE 0 END AS available_locally,
   COALESCE(local_state.relative_path, '') AS local_relative_path,
   attachment.cloud_object_key,
+  attachment.cloud_sync_enabled,
   upload.phase AS upload_phase,
   COALESCE(upload.last_error, '') AS upload_error
 FROM session_attachments AS attachment
