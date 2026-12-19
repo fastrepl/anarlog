@@ -96,10 +96,16 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
-    fn home(&mut self, in_title_bar: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
-        if !self.home_shows_timeline(cx) {
+        let timeline = self.home_shows_timeline(cx);
+        let card = timeline
+            .then(|| self.star_prompt_card(window, cx))
+            .flatten();
+        self.library
+            .update(cx, |library, _| library.set_banner(card));
+        if !timeline {
             let header = div()
                 .absolute()
                 .top_0()
@@ -148,10 +154,8 @@ impl WorkspaceView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .when(!in_title_bar, |column| column.pt_2())
                 .px_2()
                 .pb(px(crate::chat::home_inset(&self.chat, cx)))
-                .children(self.star_prompt_card(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -368,10 +372,8 @@ impl Render for WorkspaceView {
         let top_row = self
             .top_row(!self.sidebar.expanded, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
-        let home_in_title_bar = route == Route::Home
-            && self.route_content.is_none()
-            && contacts.is_none()
-            && !self.shows_star_prompt();
+        let home_in_title_bar =
+            route == Route::Home && self.route_content.is_none() && contacts.is_none();
         if route == Route::Home {
             let title_row = home_in_title_bar.then(|| {
                 (
@@ -476,7 +478,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Home => view.child(self.home(home_in_title_bar, window, cx)),
+                        Route::Home => view.child(self.home(window, cx)),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
                                 if self.focus.is_focused(window) {

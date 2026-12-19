@@ -38,6 +38,8 @@ pub struct LibraryView {
     scroll: ListState,
     focus: FocusHandle,
     title_row: Option<(Pixels, Pixels)>,
+    banner: Option<gpui::AnyElement>,
+    banner_shown: bool,
     top_focus: FocusHandle,
     calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
@@ -221,6 +223,8 @@ impl LibraryView {
             scroll,
             focus: cx.focus_handle(),
             title_row: None,
+            banner: None,
+            banner_shown: false,
             top_focus: cx.focus_handle().tab_stop(true),
             calendar_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
@@ -264,6 +268,14 @@ impl LibraryView {
             self.scroll.remeasure_items(0..self.keys.len().min(1));
             cx.notify();
         }
+    }
+
+    pub(super) fn set_banner(&mut self, banner: Option<gpui::AnyElement>) {
+        if self.banner_shown != banner.is_some() {
+            self.banner_shown = banner.is_some();
+            self.scroll.remeasure_items(0..self.keys.len().min(1));
+        }
+        self.banner = banner;
     }
 
     pub fn set_page(&mut self, page: Arc<LibraryPage>, cx: &mut Context<Self>) {
@@ -388,7 +400,7 @@ impl LibraryView {
         let viewport = self.scroll.viewport_bounds();
         let margin = px(12.);
         let visible = self.scroll.bounds_for_item(row).is_some_and(|item| {
-            item.top() >= viewport.top() + self.header_height()
+            item.top() >= viewport.top() + self.list_top()
                 && item.bottom() <= viewport.bottom() - margin
         });
         if !visible {
@@ -1231,9 +1243,17 @@ impl LibraryView {
         self.title_row.map_or(px(40.), |(height, _)| height)
     }
 
+    fn list_top(&self) -> Pixels {
+        if self.banner_shown {
+            px(0.)
+        } else {
+            self.header_height()
+        }
+    }
+
     fn label_row(&self, label: Arc<str>, row: usize, colors: Theme) -> gpui::Div {
         if row == 0 {
-            div().h(self.header_height())
+            div().h(self.list_top())
         } else {
             section_label(label, colors).pt(px(SECTION_GAP)).pb_2()
         }
@@ -1258,7 +1278,10 @@ impl LibraryView {
                 .map(|bounds| bounds.top() - self.scroll.viewport_bounds().top() + px(SECTION_GAP))
         };
         let mut y = pin;
-        let mut next = self.timeline.label_after(index);
+        let mut next = self
+            .timeline
+            .label_after(index)
+            .filter(|_| !self.banner_shown);
         while let Some((index, text)) = next {
             let Some(incoming) = line(index) else { break };
             if incoming > pin {
@@ -1324,7 +1347,12 @@ impl LibraryView {
         window.request_animation_frame();
     }
 
-    fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn title_band(
+        &self,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::Div, f32) {
         let height = self.header_height();
         let scroll_top = self.shows_scroll_top();
         let (id, text, icon, focus, hidden) = if scroll_top {
@@ -1372,13 +1400,14 @@ impl LibraryView {
                 }
             }));
         let (heading, opacity) = self.sticky_heading(height, colors);
-        div()
+        let band = div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .child(
                 div()
+                    .debug_selector(|| "home-header".into())
                     .h(height)
                     .pr_2()
                     .flex()
@@ -1392,9 +1421,10 @@ impl LibraryView {
                     .child(heading)
                     .child(button),
             )
-            .when(opacity > 0., |band| {
+            .when(opacity > 0. && !self.banner_shown, |band| {
                 band.child(fade(colors.card, true).opacity(opacity))
-            })
+            });
+        (band, opacity)
     }
 
     fn tab_to_header(
@@ -1477,6 +1507,8 @@ impl Render for LibraryView {
         self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
+        let (band, edge) = self.title_band(colors, window, cx);
+        let banner = self.banner.take();
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
@@ -1560,6 +1592,16 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
+            .when(self.banner_shown && edge > 0., |view| {
+                view.child(
+                    fade(colors.card, true)
+                        .opacity(edge)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0(),
+                )
+            })
             .when(remaining > px(12.), |view| {
                 view.child(
                     fade(colors.card, false)
@@ -1625,8 +1667,12 @@ impl Render for LibraryView {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::tab_to_header))
+            .when_some(banner, |view, banner| {
+                view.child(div().h(self.header_height()).flex_shrink_0())
+                    .child(div().pt_2().flex_shrink_0().child(banner))
+            })
             .child(timeline)
-            .child(self.title_band(colors, window, cx))
+            .child(band)
     }
 }
 
