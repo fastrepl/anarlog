@@ -224,7 +224,7 @@ impl ProfileCard {
                 .await
                 .map_err(failure)?;
             let stored = sqlx::query(
-                "SELECT email, phone, job_title, linkedin_username, memo, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
+                "SELECT email, phone, job_title, linkedin_username, memo, organization_id FROM humans WHERE id = ?",
             )
             .bind(human_id.as_ref())
             .fetch_optional(&mut *tx)
@@ -310,11 +310,7 @@ pub fn avatar(label: &str, photo: Option<&SharedString>, size: f32, colors: &The
         ))
 }
 
-pub type ProfileKey = Option<Arc<str>>;
-
-pub fn key(account: &super::account::Account) -> ProfileKey {
-    account.user.as_ref().map(|user| user.id.clone())
-}
+pub type ProfileKey = Option<(Arc<str>, Option<Arc<str>>)>;
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -553,6 +549,42 @@ mod tests {
         assert_eq!(*opened.borrow(), vec![Arc::<str>::from("you")]);
         let created = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'you'");
         assert_eq!(created[0]["email"], "ada@example.com");
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE humans SET deleted_at = '2026-02-01T00:00:00.000Z' WHERE id = 'me'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("me".into(), None)), cx));
+        let _subscription = cx.update(|cx| {
+            let recorded = opened.clone();
+            cx.subscribe(&card, move |_, OpenOwnContact(id), _| {
+                recorded.borrow_mut().push(id.clone())
+            })
+        });
+        wait_until(cx.executor(), "the deleted profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the restored card", || {
+            opened.borrow().len() == 2
+        });
+        let restored = super::tests::rows(
+            &runtime,
+            "SELECT memo, job_title, deleted_at FROM humans WHERE id = 'me'",
+        );
+        assert_eq!(restored[0]["memo"], "Met again in Berlin");
+        assert_eq!(restored[0]["job_title"], "Engineer");
+        assert_eq!(restored[0]["deleted_at"], Value::Null);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
