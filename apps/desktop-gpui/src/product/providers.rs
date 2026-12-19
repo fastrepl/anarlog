@@ -2529,15 +2529,6 @@ impl ProviderView {
                         vec![snapshot.provider_statement(kind, provider, &base, !remove, true)?]
                     }
                 };
-                if key_kind != kind
-                    && secret_reader(key_kind, provider.to_owned())
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some_and(|key| !key.trim().is_empty())
-                {
-                    return Err(failure(OPENROUTER_INTELLIGENCE_KEY_ADDED));
-                }
                 let apply = move || async move {
                     runtime
                         .submit(move |services| async move {
@@ -2556,6 +2547,7 @@ impl ProviderView {
                     provider,
                     secret,
                     remove,
+                    (key_kind != kind).then_some(OPENROUTER_INTELLIGENCE_KEY_ADDED),
                     secret_reader,
                     writer,
                     apply,
@@ -2610,6 +2602,7 @@ impl ProviderView {
                         provider,
                         stored_secret,
                         remove,
+                        None,
                         secret_reader,
                         writer,
                         apply,
@@ -5207,29 +5200,32 @@ impl ProviderView {
         shareable: bool,
         cx: &gpui::App,
     ) -> Option<SharedString> {
+        const AUDIO: &str = "After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.";
         let (llm, stt) = self.openrouter_rows();
-        let region = || host_of(&openrouter::base(self.kind, &llm, &stt));
+        let llm_official = openrouter::official_endpoint(openrouter::row_base(&llm)).is_some();
         let text = match self.kind {
             ProviderKind::Stt if connected && voice_shared => format!(
-                "Uses the key and region from Intelligence ({}). After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
-                region()
+                "Uses the key and region from Intelligence ({}). {AUDIO}",
+                host_of(&openrouter::base(self.kind, &llm, &stt))
             ),
             ProviderKind::Stt if connected => crate::i18n::t("Key saved", cx).to_owned(),
-            ProviderKind::Stt if shareable => "Use the key from Intelligence, or enter a separate key that Voice alone uses. After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.".into(),
-            ProviderKind::Stt
-                if !self.openrouter_keyed(ProviderKind::Llm)
-                    && !voice_shared
-                    && openrouter::official_endpoint(&self.stored_base(openrouter::PROVIDER))
-                        .is_some() =>
-            {
-                "A key saved here also connects OpenRouter for Intelligence, so one key serves both. After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.".into()
+            ProviderKind::Stt if voice_shared && !llm_official => openrouter::NOT_OFFICIAL.into(),
+            ProviderKind::Stt if shareable => {
+                format!("Use the key from Intelligence, or enter a separate key that Voice alone uses. {AUDIO}")
             }
-            ProviderKind::Stt => provider_catalog::stt_description(openrouter::PROVIDER)?.into(),
-            ProviderKind::Llm if connected && openrouter::shares_intelligence(&stt) => {
+            ProviderKind::Stt
+                if self
+                    .openrouter_voice_save(&self.stored_base(openrouter::PROVIDER), true, false)
+                    .new_connection =>
+            {
+                format!("A key saved here also connects OpenRouter for Intelligence, so one key serves both. {AUDIO}")
+            }
+            ProviderKind::Stt => format!("A key saved here is used by Voice alone. {AUDIO}"),
+            ProviderKind::Llm if connected && openrouter::shares_intelligence(&stt) && llm_official => {
                 "Key saved. Voice also uses this key and region.".into()
             }
             ProviderKind::Llm if connected => crate::i18n::t("Key saved", cx).to_owned(),
-            ProviderKind::Llm => "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set https://eu.openrouter.ai/api/v1 or https://us.openrouter.ai/api/v1 as the base URL. OpenRouter and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
+            ProviderKind::Llm => "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set https://eu.openrouter.ai/api/v1 or https://us.openrouter.ai/api/v1 as the base URL under ⋯ before entering your key. OpenRouter and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
         };
         Some(text.into())
     }
@@ -5366,6 +5362,7 @@ async fn store_inline_key<F, Fut>(
     provider: &'static str,
     secret: String,
     remove: bool,
+    keep_existing: Option<&'static str>,
     reader: crate::meeting::config::SecretResolver,
     writer: crate::meeting::subscription::SecretWriter,
     apply: F,
@@ -5387,6 +5384,13 @@ where
     let previous = reader(kind, provider.to_owned())
         .await
         .map_err(|_| failure("Couldn't read the system keyring. Nothing was changed."))?;
+    if let Some(refusal) = keep_existing
+        && previous
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+    {
+        return Err(failure(refusal));
+    }
     writer(kind, provider.to_owned(), secret.clone())
         .await
         .map_err(|_| {
@@ -7467,6 +7471,154 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_voice_openrouter_row_says_where_a_new_key_will_go(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let eu = "https://eu.openrouter.ai/api/v1";
+        let key = |kind: ProviderKind| {
+            let secret = fixture.services.secret.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(
+                        move |_| async move { secret(kind, openrouter::PROVIDER.into()).await },
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let set_key = |kind: ProviderKind, value: &str| {
+            futures::executor::block_on((fixture.services.secret_write)(
+                kind,
+                openrouter::PROVIDER.into(),
+                value.into(),
+            ))
+            .unwrap();
+        };
+        let arrange = |llm: Value, stt: Value, llm_key: &str, cx: &mut TestAppContext| {
+            set_key(ProviderKind::Llm, llm_key);
+            set_key(ProviderKind::Stt, "");
+            seed(
+                &fixture,
+                vec![
+                    ("ai_provider:llm:openrouter", llm),
+                    ("ai_provider:stt:openrouter", stt),
+                ],
+            );
+            fixture
+                .view
+                .update(cx, |view, cx| view.reload(ReloadRestore::None, cx));
+            fixture.settle(cx);
+        };
+        let detail = |kind: ProviderKind, managed: bool, cx: &mut TestAppContext| {
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(kind, cx);
+                if managed {
+                    view.snapshot
+                        .as_mut()
+                        .unwrap()
+                        .managed
+                        .insert("ai_provider:llm:openrouter".into());
+                }
+                let shared = kind == ProviderKind::Stt
+                    && openrouter::shares_intelligence(&view.openrouter_rows().1);
+                view.openrouter_detail(
+                    view.connected_by_id(openrouter::PROVIDER),
+                    shared,
+                    view.openrouter_shareable(),
+                    cx,
+                )
+                .unwrap()
+                .to_string()
+            })
+        };
+        let save_voice_key = |cx: &mut TestAppContext| {
+            fixture.view.update(cx, |view, cx| {
+                view.keys[&(ProviderKind::Stt, openrouter::PROVIDER)]
+                    .update(cx, |input, cx| input.set_text("sk-or-v1-typed".into(), cx));
+                view.save_key(openrouter::PROVIDER, cx);
+            });
+            fixture.settle(cx);
+            (key(ProviderKind::Llm), key(ProviderKind::Stt))
+        };
+        let row = |base: &str| json!({"type": "llm", "base_url": base, "api_key": ""});
+        let voice = |base: &str, shared: bool| json!({"type": "stt", "base_url": base, "api_key": "", openrouter::SHARED: shared});
+        fixture.settle(cx);
+
+        arrange(row(eu), voice(openrouter::DEFAULT_BASE, false), "", cx);
+        let copy = detail(ProviderKind::Stt, false, cx);
+        assert!(copy.contains("used by Voice alone"), "{copy}");
+        assert_eq!(save_voice_key(cx), (None, Some("sk-or-v1-typed".into())));
+
+        arrange(row(""), voice("", false), "", cx);
+        let copy = detail(ProviderKind::Stt, true, cx);
+        assert!(copy.contains("used by Voice alone"), "{copy}");
+        assert_eq!(save_voice_key(cx), (None, Some("sk-or-v1-typed".into())));
+
+        arrange(row(eu), voice("", true), "", cx);
+        let copy = detail(ProviderKind::Stt, false, cx);
+        assert!(
+            copy.contains("also connects OpenRouter for Intelligence"),
+            "{copy}"
+        );
+        assert_eq!(save_voice_key(cx), (Some("sk-or-v1-typed".into()), None));
+
+        arrange(
+            row("https://proxy.example.com/v1"),
+            voice("", true),
+            "sk-or-v1-intelligence",
+            cx,
+        );
+        let copy = detail(ProviderKind::Llm, false, cx);
+        assert!(!copy.contains("Voice"), "{copy}");
+        assert_eq!(
+            detail(ProviderKind::Stt, false, cx),
+            openrouter::NOT_OFFICIAL
+        );
+
+        fixture.shutdown();
+    }
+
+    #[test]
+    fn a_first_voice_key_never_replaces_an_intelligence_key_that_appears_mid_save() {
+        let written = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let run = |read: Result<Option<String>>| {
+            let read = Arc::new(std::sync::Mutex::new(Some(read)));
+            let reader: crate::meeting::config::SecretResolver = Arc::new(move |_, _| {
+                let value = read.lock().unwrap().take().unwrap_or(Ok(None));
+                Box::pin(async move { value })
+            });
+            let writes = written.clone();
+            let writer: crate::meeting::subscription::SecretWriter =
+                Arc::new(move |_, _, value: String| {
+                    writes.lock().unwrap().push(value);
+                    Box::pin(async { Ok(()) })
+                });
+            futures::executor::block_on(store_inline_key(
+                ProviderKind::Llm,
+                openrouter::PROVIDER,
+                "sk-or-v1-typed".into(),
+                false,
+                Some(OPENROUTER_INTELLIGENCE_KEY_ADDED),
+                reader,
+                writer,
+                || async { Ok(()) },
+            ))
+            .map_err(|error| error.to_string())
+        };
+
+        assert_eq!(
+            run(Ok(Some("sk-or-v1-intelligence".into()))),
+            Err(OPENROUTER_INTELLIGENCE_KEY_ADDED.into())
+        );
+        let unreadable = run(Err(failure("keyring locked"))).unwrap_err();
+        assert!(unreadable.contains("Nothing was changed"), "{unreadable}");
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(run(Ok(None)), Ok(()));
+        assert_eq!(*written.lock().unwrap(), ["sk-or-v1-typed"]);
+    }
+
+    #[gpui::test]
     fn a_failed_or_raced_openrouter_voice_save_changes_no_key(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         let key = |kind: ProviderKind| {
@@ -8566,6 +8718,7 @@ mod tests {
                 "openai",
                 "sk-new".into(),
                 false,
+                None,
                 reader,
                 writer,
                 move || async move { apply() },
