@@ -1284,7 +1284,7 @@ impl SyncView {
                                     button(
                                         SharedString::from(format!("review-{fp}")),
                                         i18n::t("Review", cx),
-                                        Variant::Ghost,
+                                        Variant::Outline,
                                         true,
                                         None,
                                         true,
