@@ -272,6 +272,7 @@ pub async fn begin_session_home_move(
     pool: &SqlitePool,
     session_id: &str,
     target: &str,
+    clean_up_remote: bool,
 ) -> Result<HomeMove, NoteHomeError> {
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let home = known_home(&mut transaction, target).await?;
@@ -298,6 +299,9 @@ pub async fn begin_session_home_move(
         }
         turn_off_attachment_backups(&mut transaction, session_id, "").await?;
         if has_backups(&mut transaction, session_id, ATTACHMENT_BACKUPS_SQL).await? {
+            if !clean_up_remote {
+                return Err(NoteHomeError::AttachmentBackups);
+            }
             sqlx::query(
                 "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
                  VALUES (?, ?, ?, ?, 'attachments')",
@@ -1293,7 +1297,7 @@ mod tests {
         let (db, device) = note_with_recording("objects/audio", None).await;
 
         assert_eq!(
-            begin_session_home_move(db.pool(), "note", &device)
+            begin_session_home_move(db.pool(), "note", &device, true)
                 .await
                 .unwrap(),
             HomeMove::Pending
@@ -1334,7 +1338,7 @@ mod tests {
         let (db, device) = note_with_recording("", Some("retry_wait")).await;
 
         assert_eq!(
-            begin_session_home_move(db.pool(), "note", &device)
+            begin_session_home_move(db.pool(), "note", &device, false)
                 .await
                 .unwrap(),
             HomeMove::Moved
@@ -1352,7 +1356,7 @@ mod tests {
     #[tokio::test]
     async fn cancelling_a_pending_move_keeps_the_note_with_backup_off() {
         let (db, device) = note_with_recording("objects/audio", None).await;
-        begin_session_home_move(db.pool(), "note", &device)
+        begin_session_home_move(db.pool(), "note", &device, true)
             .await
             .unwrap();
 
@@ -1374,7 +1378,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_deleted_while_waiting_closes_its_pending_move() {
         let (db, device) = note_with_recording("objects/audio", None).await;
-        begin_session_home_move(db.pool(), "note", &device)
+        begin_session_home_move(db.pool(), "note", &device, true)
             .await
             .unwrap();
 
@@ -1394,12 +1398,12 @@ mod tests {
     #[tokio::test]
     async fn moving_into_personal_never_waits_and_replaces_a_pending_move() {
         let (db, device) = note_with_recording("objects/audio", None).await;
-        begin_session_home_move(db.pool(), "note", &device)
+        begin_session_home_move(db.pool(), "note", &device, true)
             .await
             .unwrap();
 
         assert_eq!(
-            begin_session_home_move(db.pool(), "note", "me")
+            begin_session_home_move(db.pool(), "note", "me", true)
                 .await
                 .unwrap(),
             HomeMove::Moved
@@ -1407,13 +1411,13 @@ mod tests {
         assert_eq!(pending_of(&db).await, None);
         finish_cloud_deletes(&db).await;
         assert_eq!(
-            begin_session_home_move(db.pool(), "note", &device)
+            begin_session_home_move(db.pool(), "note", &device, true)
                 .await
                 .unwrap(),
             HomeMove::Moved
         );
         assert_eq!(
-            begin_session_home_move(db.pool(), "note", "me")
+            begin_session_home_move(db.pool(), "note", "me", true)
                 .await
                 .unwrap(),
             HomeMove::Moved
@@ -1424,7 +1428,7 @@ mod tests {
     #[tokio::test]
     async fn a_recording_added_while_waiting_stays_out_of_backup_too() {
         let (db, device) = note_with_recording("objects/audio", None).await;
-        begin_session_home_move(db.pool(), "note", &device)
+        begin_session_home_move(db.pool(), "note", &device, true)
             .await
             .unwrap();
         finish_cloud_deletes(&db).await;
@@ -1444,5 +1448,30 @@ mod tests {
 
         assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 1);
         assert_eq!(note_home_of(&db).await, device);
+    }
+
+    #[tokio::test]
+    async fn a_local_only_move_that_needs_cloud_cleanup_changes_nothing() {
+        let (db, device) = note_with_recording("objects/audio", Some("failed")).await;
+        let snapshot = || async {
+            sqlx::query_as::<_, (String, String, String, i64)>(
+                "SELECT
+                   (SELECT workspace_id FROM sessions WHERE id = 'note'),
+                   (SELECT group_concat(id || ':' || cloud_sync_enabled || ':' || cloud_object_key || ':' || updated_at)
+                      FROM session_attachments),
+                   (SELECT group_concat(id || ':' || direction || ':' || phase) FROM attachment_transfer_jobs),
+                   (SELECT count(*) FROM note_home_moves)",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap()
+        };
+        let before = snapshot().await;
+
+        assert!(matches!(
+            begin_session_home_move(db.pool(), "note", &device, false).await,
+            Err(NoteHomeError::AttachmentBackups)
+        ));
+        assert_eq!(snapshot().await, before);
     }
 }
