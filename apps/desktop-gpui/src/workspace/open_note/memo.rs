@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
 use regex::Regex;
 use serde_json::json;
 
-use super::{NoteEvent, NoteView, icon};
+use super::NoteView;
 use crate::ui::a11y::Accessible;
 use crate::{
     editor::EditorPane,
@@ -55,7 +55,7 @@ pub(super) fn memo_templates(
     library: &Library,
     event_text: &str,
     participants: usize,
-) -> (Vec<Template>, Vec<Template>) {
+) -> Vec<Template> {
     let mut favorites: Vec<Template> = library
         .templates
         .iter()
@@ -98,8 +98,9 @@ pub(super) fn memo_templates(
         .collect();
     fallback.sort_by_key(|template| template.title.to_lowercase());
     suggested.extend(fallback.into_iter().cloned());
-    suggested.truncate(DEFAULT_SUGGESTIONS.len());
-    (favorites, suggested)
+    favorites.extend(suggested);
+    favorites.truncate(DEFAULT_SUGGESTIONS.len());
+    favorites
 }
 
 impl NoteView {
@@ -119,25 +120,22 @@ impl NoteView {
         {
             return None;
         }
-        let (favorites, suggested) = memo_templates(
+        let untitled = crate::i18n::t_shared("Untitled", cx);
+        let rows = memo_templates(
             &self.templates,
             &self.details.event_text,
             self.details.participants,
-        );
-        let label = |text: &'static str| {
+        )
+        .into_iter()
+        .map(|template| {
+            let title: SharedString = if template.title.is_empty() {
+                untitled.clone()
+            } else {
+                template.title.to_string().into()
+            };
+            let selector = format!("memo-template-{}-title", template.id);
             div()
-                .h_8()
-                .flex()
-                .items_center()
-                .text_xs()
-                .line_height(px(16.))
-                .text_color(colors.muted_foreground)
-                .child(text)
-        };
-        let item = |id: SharedString, glyph: AnyElement, title: SharedString| {
-            let selector = format!("{id}-title");
-            div()
-                .id(id)
+                .id(SharedString::from(format!("memo-template-{}", template.id)))
                 .a11y_button(title.clone())
                 .ml(px(-12.))
                 .h_8()
@@ -150,7 +148,7 @@ impl NoteView {
                 .text_color(colors.muted_foreground)
                 .cursor_pointer()
                 .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
-                .child(glyph)
+                .child(template.icon.render(16.))
                 .child(
                     div()
                         .debug_selector(|| selector)
@@ -161,49 +159,11 @@ impl NoteView {
                         .font_weight(crate::ui::theme::MEDIUM)
                         .child(title),
                 )
-        };
-        let section = |label_msgid: &'static str,
-                       templates: Vec<Template>,
-                       cx: &mut Context<Self>| {
-            let label_resolved = crate::i18n::t_resolved(label_msgid, cx);
-            let untitled = crate::i18n::t_shared("Untitled", cx);
-            (!templates.is_empty()).then(|| {
-                div()
-                    .id(label_msgid)
-                    .a11y_group(gpui::Role::Group, label_resolved.text)
-                    .a11y_language(label_resolved.locale)
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .child(label(label_resolved.text))
-                    .children(templates.into_iter().map(|template| {
-                        let title: SharedString = if template.title.is_empty() {
-                            untitled.clone()
-                        } else {
-                            template.title.to_string().into()
-                        };
-                        let id = template.id.clone();
-                        item(
-                            format!("memo-template-{id}").into(),
-                            template.icon.render(16.),
-                            title,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(template) = this
-                                .templates
-                                .templates
-                                .iter()
-                                .find(|candidate| candidate.id == id)
-                            {
-                                let template = template.clone();
-                                this.apply_memo_template(&template, cx);
-                            }
-                        }))
-                    }))
-            })
-        };
-        let new_template = crate::i18n::t_resolved("New template", cx);
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.apply_memo_template(&template, cx)),
+                )
+        })
+        .collect::<Vec<_>>();
         Some(
             div()
                 .px(px(12.))
@@ -212,18 +172,7 @@ impl NoteView {
                 .flex_col()
                 .items_start()
                 .children(self.brief_suggestion(colors, cx))
-                .children(section("Start with a favorite template", favorites, cx))
-                .children(section("Suggested templates", suggested, cx))
-                .child(
-                    item(
-                        "memo-new-template".into(),
-                        icon("editor/PlusIcon.svg", 16., colors.muted_foreground)
-                            .into_any_element(),
-                        SharedString::new_static(new_template.text),
-                    )
-                    .a11y_language(new_template.locale)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteEvent::OpenTemplates))),
-                )
+                .children(rows)
                 .into_any_element(),
         )
     }
@@ -392,7 +341,7 @@ mod tests {
                     "memo-template-default-project-kickoff-title",
                     "Project Kickoff",
                 ),
-                ("memo-new-template-title", "New template"),
+                ("memo-template-default-daily-standup-title", "Daily Standup"),
             ] {
                 let bounds = settle(cx, selector);
                 let text = shaped(title, cx);
@@ -411,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_follow_the_event_then_shipping_defaults() {
+    fn suggestions_list_favorites_then_event_matches_up_to_three() {
         let library = Library {
             templates: vec![
                 template(
@@ -439,26 +388,30 @@ mod tests {
             ],
             ..Library::default()
         };
-        let (favorites, suggested) = memo_templates(&library, "", 0);
-        assert_eq!(ids(&favorites), ["favorite"]);
         assert_eq!(
-            ids(&suggested),
+            ids(&memo_templates(&library, "", 0)),
             [
+                "favorite",
                 "default-project-kickoff",
-                "default-daily-standup",
+                "default-daily-standup"
+            ]
+        );
+        assert_eq!(
+            ids(&memo_templates(&library, "Customer demo", 2)),
+            [
+                "favorite",
+                "default-sales-discovery-call",
                 "default-one-on-one-meeting"
             ]
         );
-        let (_, suggested) = memo_templates(&library, "Customer demo", 2);
         assert_eq!(
-            ids(&suggested),
-            [
-                "default-sales-discovery-call",
-                "default-one-on-one-meeting",
-                "default-project-kickoff"
-            ]
+            memo_templates(&library, "our 1:1", 0)[1].id.as_ref(),
+            "default-one-on-one-meeting"
         );
-        let (_, suggested) = memo_templates(&library, "our 1:1", 0);
-        assert_eq!(suggested[0].id.as_ref(), "default-one-on-one-meeting");
+        let only_favorite = Library {
+            templates: vec![template("favorite", "Weekly sync", true, &["Highlights"])],
+            ..Library::default()
+        };
+        assert_eq!(ids(&memo_templates(&only_favorite, "", 0)), ["favorite"]);
     }
 }
