@@ -280,8 +280,7 @@ impl ApplicationView {
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
-                WorkspaceAction::NewNoteWindow => this.open_note_window(None, cx),
-                WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(Some(id.clone()), cx),
+                WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(id.clone(), cx),
                 WorkspaceAction::RetryStartup => this.relaunch(cx),
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
@@ -1343,14 +1342,12 @@ impl ApplicationView {
         self.start_draft_flushes(false, cx)
     }
 
-    fn open_note_window(&mut self, id: Option<SessionId>, cx: &mut Context<Self>) {
+    fn open_note_window(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.note_windows
             .retain(|_, window| window.read(cx).is_ok());
         self.note_subscriptions
             .retain(|id, _| self.note_windows.contains_key(id));
-        if let Some(id) = &id
-            && let Some(window) = self.note_windows.get(id)
-        {
+        if let Some(window) = self.note_windows.get(&id) {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             return;
         }
@@ -1361,12 +1358,9 @@ impl ApplicationView {
             );
             return;
         }
-        let request = match id {
-            Some(id) => self
-                .runtime
-                .open_session(id, desktop_runtime::CancellationToken::new()),
-            None => self.runtime.create_note("".into()),
-        };
+        let request = self
+            .runtime
+            .open_session(id, desktop_runtime::CancellationToken::new());
         cx.spawn(async move |this, cx| {
             let result = match request {
                 Ok(reply) => reply.receive().await,
