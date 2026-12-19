@@ -1701,6 +1701,10 @@ fn report_refresh_refusal(
     Some(oauth_error_detail(body).unwrap_or_else(|| status.to_string()))
 }
 
+pub fn asks_to_reconnect(error: &str) -> bool {
+    error.contains("Reconnect ") && error.contains(" in Settings → Intelligence.")
+}
+
 pub fn reauth_error_message(provider: &str, detail: Option<&str>) -> String {
     let name = provider_display_name(provider);
     match detail.map(str::trim).filter(|value| !value.is_empty()) {
@@ -4583,5 +4587,21 @@ mod tests {
             assert!(!sent.contains("private_code_123"), "{sent}");
             assert!(!sent.contains("private message"), "{sent}");
         }
+    }
+
+    #[test]
+    fn reconnect_prompt_is_recognized_only_for_subscription_sign_in_failures() {
+        assert!(asks_to_reconnect(&reauth_error_message("claude", None)));
+        assert!(asks_to_reconnect(&reauth_error_message(
+            "chatgpt",
+            Some("Refresh token expired")
+        )));
+        assert!(asks_to_reconnect(
+            "Provider returned HTTP 401. Reconnect ChatGPT in Settings → Intelligence."
+        ));
+        assert!(!asks_to_reconnect(
+            "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+        ));
+        assert!(!asks_to_reconnect("Provider returned HTTP 500."));
     }
 }
