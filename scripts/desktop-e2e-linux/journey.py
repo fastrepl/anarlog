@@ -177,14 +177,15 @@ class Journey:
         d = self.driver
         d.press(f"list[name='AI'] button[name='{page}']")
         d.wait(f"heading[name='{page}']")
-        d.press("button[name='Add model']")
-        d.press("dialog[name='Add model'] button[name='Custom']")
-        d.type_into("text_field[name='Base URL']", self.base_url)
+        d.press("group[name='Custom'] button[name='Set up']")
+        d.type_into("group[name='Custom'] text_field[name='Base URL']", self.base_url)
         d.wait_until(
             "the base URL to be saved",
             lambda: self.field_with_value(self.base_url),
         )
-        d.choose("combo_box[name='Provider']", "list_item[name^='Custom']")
+        d.press("combo_box[name='Default model']")
+        d.press("landmark[name='Model providers'] button[name='Custom']")
+        d.press("button[name='Enter a model ID…']")
         d.type_into("text_field[name='Model']", MODEL)
         d.wait_until("the model to be saved", lambda: self.field_with_value(MODEL))
 
