@@ -4202,6 +4202,10 @@ impl ProviderView {
             .keys
             .get(&(self.kind, id))
             .is_some_and(|input| !input.read(cx).buffer.text.trim().is_empty());
+        let drafted = self.keys.get(&(self.kind, id)).is_some_and(|input| {
+            let input = input.read(cx);
+            !input.buffer.text.is_empty() || input.buffer.marked.is_some()
+        });
         let detail: Option<SharedString> = if managed {
             None
         } else if connected && !inline && !info.needs_api_key {
@@ -4245,7 +4249,7 @@ impl ProviderView {
         });
         let control: Option<gpui::AnyElement> = if managed {
             None
-        } else if inline && connected {
+        } else if inline && connected && !drafted {
             Some(
                 Button::new(
                     SharedString::from(format!("provider-remove-{id}")),
@@ -5024,7 +5028,10 @@ impl ProviderView {
             self.replace_pending_pick(cx);
             self.draft_provider(provider);
         }
-        self.pending_effort = effort;
+        self.pending_effort = effort.or_else(|| {
+            (provider == self.current("provider") && model == self.current("model"))
+                .then(|| self.stored_effort())
+        });
         self.pick_model(model, cx);
     }
 
@@ -5036,6 +5043,7 @@ impl ProviderView {
     ) {
         self.model_menu = false;
         self.effort_for = None;
+        self.pending_effort = None;
         if provider != self.provider() {
             self.replace_pending_pick(cx);
             self.draft_provider(provider);
@@ -7088,6 +7096,15 @@ mod tests {
             );
         });
         assert_eq!(stored_key(&fixture, "openai"), None);
+
+        view.update(cx, |view, cx| {
+            view.keys[&(ProviderKind::Llm, "deepseek")]
+                .update(cx, |input, cx| input.set_text("sk-newer".into(), cx))
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-key-deepseek").is_some());
+        assert!(cx.debug_bounds("provider-save-deepseek").is_some());
+        assert!(cx.debug_bounds("provider-remove-deepseek").is_none());
         drop(view);
         fixture.shutdown();
     }
