@@ -144,7 +144,10 @@ export function NoteScreen({
     !data.summary &&
     !hasRecordingHistory &&
     noteAttachments.length === 0;
-  const currentHome = visibleNoteHome(noteHome.data, showHomes);
+  const currentHome = visibleNoteHome(noteHome.data, {
+    signedIn,
+    pro: showHomes,
+  });
   const moveTarget =
     currentHome && !active
       ? (homes.data?.find((home) => home.kind !== currentHome.kind) ?? null)

@@ -58,10 +58,14 @@ export default function SyncSettings() {
   const sync = useMutation({ mutationFn: syncMobileNow });
   const refresh = useMutation({ mutationFn: auth.refreshBilling });
   const showHomes = useShowNoteHomes();
-  const homes = useNoteHomes(Boolean(auth.session) && !auth.bypass);
+  const signedIn = Boolean(auth.session) && !auth.bypass;
+  const homes = useNoteHomes(signedIn);
   const setDefaultHome = useSetNoteHomeDefault();
   const defaultHome = homes.data?.find((home) => home.isDefault);
-  const defaultChoices = defaultHomeChoices(homes.data ?? [], showHomes);
+  const defaultChoices = defaultHomeChoices(homes.data ?? [], {
+    signedIn,
+    pro: showHomes,
+  });
   const devices = useQuery({
     queryKey: ["sync-devices", auth.session?.user.id],
     queryFn: ({ signal }) =>
