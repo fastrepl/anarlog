@@ -101,7 +101,7 @@ mod tests {
         let requests = server.received_requests().await.unwrap();
         let request = requests.last().unwrap();
         assert!(
-            key.is_empty() == !request.headers.contains_key("authorization"),
+            key.is_empty() != request.headers.contains_key("authorization"),
             "authorization header must match whether a key is saved"
         );
         String::from_utf8_lossy(&request.body).into_owned()
