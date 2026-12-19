@@ -1086,53 +1086,44 @@ impl PreferencesView {
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
         let mut rows = vec![
-            self.inverted_switch_row(
+            self.grouped_inverted_switch_row(
                 "notification_disabled",
                 i18n::t_resolved("Allow notifications", cx),
                 &colors,
                 cx,
-            )
-            .into_any_element(),
-            self.switch_row(
+            ),
+            self.grouped_switch_row(
                 "notification_summary_complete",
                 i18n::t_resolved("Summary ready", cx),
-                None,
                 enabled,
                 &colors,
                 cx,
-            )
-            .into_any_element(),
-            self.switch_row(
+            ),
+            self.grouped_switch_row(
                 "notification_event",
                 i18n::t_resolved("Upcoming meetings", cx),
-                None,
                 enabled,
                 &colors,
                 cx,
-            )
-            .into_any_element(),
-            self.switch_row(
+            ),
+            self.grouped_switch_row(
                 "notification_recording",
                 i18n::t_resolved("Recording reminders", cx),
-                None,
                 enabled,
                 &colors,
                 cx,
-            )
-            .into_any_element(),
-            self.switch_row(
+            ),
+            self.grouped_switch_row(
                 "notification_completion_sound",
                 i18n::t_resolved("Play a sound when a summary or sync finishes", cx),
-                None,
                 enabled,
                 &colors,
                 cx,
-            )
-            .into_any_element(),
+            ),
         ];
         if self.flag("notification_completion_sound") {
             let preview_label = i18n::t_resolved("Preview", cx);
-            rows.push(
+            rows.push((
                 setting_row(
                     i18n::t_resolved("Sound", cx),
                     None,
@@ -1177,7 +1168,8 @@ impl PreferencesView {
                     &colors,
                 )
                 .into_any_element(),
-            );
+                None,
+            ));
         }
         div()
             .flex()

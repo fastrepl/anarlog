@@ -13,7 +13,7 @@ pub const CONTROL_WIDTH: f32 = 192.;
 
 const SWITCH_HIT_INSET: f32 = 8.;
 
-type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
@@ -121,10 +121,13 @@ pub fn locked_setting_row(
 
 pub fn settings_group(
     id: impl Into<ElementId>,
-    rows: impl IntoIterator<Item = AnyElement>,
+    rows: impl IntoIterator<Item = (AnyElement, Option<Handler>)>,
     colors: &Theme,
 ) -> Stateful<Div> {
-    let divider = colors.border;
+    let rows: Vec<_> = rows.into_iter().collect();
+    let last = rows.len().saturating_sub(1);
+    let corner = radius::nested(radius::GROUP, px(1.));
+    let (divider, hover, pressed) = (colors.border, colors.muted.opacity(0.5), colors.muted);
     div()
         .id(id)
         .w_full()
@@ -134,14 +137,32 @@ pub fn settings_group(
         .border_1()
         .border_color(colors.border)
         .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(move |(index, row)| {
-            div()
-                .w_full()
-                .min_w_0()
-                .p_4()
-                .when(index > 0, |view| view.border_t_1().border_color(divider))
-                .child(row)
-        }))
+        .children(
+            rows.into_iter()
+                .enumerate()
+                .map(move |(index, (row, toggle))| {
+                    div()
+                        .id(("settings-row", index))
+                        .w_full()
+                        .min_w_0()
+                        .min_h(px(56.))
+                        .p_4()
+                        .flex()
+                        .items_center()
+                        .when(index > 0, |view| {
+                            view.border_t_1().border_color(divider).pt(px(15.))
+                        })
+                        .when(index == 0, |view| view.rounded_t(corner))
+                        .when(index == last, |view| view.rounded_b(corner))
+                        .child(row)
+                        .when_some(toggle, |view, toggle| {
+                            view.cursor_pointer()
+                                .hover(move |style| style.bg(hover))
+                                .active(move |style| style.bg(pressed))
+                                .on_click(toggle)
+                        })
+                }),
+        )
 }
 
 pub fn lock_note(
@@ -302,7 +323,10 @@ pub fn switch(
             view.tab_index(0)
                 .cursor_pointer()
                 .focus_visible(move |style| style.bg(focus))
-                .on_click(on_click)
+                .on_click(move |event, window, cx| {
+                    on_click(event, window, cx);
+                    cx.stop_propagation();
+                })
         })
 }
 
@@ -816,6 +840,73 @@ mod tests {
         assert_eq!(
             toggles.read_with(cx, |toggles, _| toggles.on),
             [false, true]
+        );
+    }
+
+    struct Group {
+        on: bool,
+        toggles: usize,
+    }
+
+    impl Render for Group {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = crate::ui::theme::theme(window);
+            let flip = |this: &mut Self, cx: &mut Context<Self>| {
+                this.on = !this.on;
+                this.toggles += 1;
+                cx.notify();
+            };
+            let row = setting_row(
+                "Show indicator",
+                None,
+                false,
+                switch(
+                    "indicator",
+                    self.on,
+                    true,
+                    &colors,
+                    cx.listener(move |this, _, _, cx| flip(this, cx)),
+                ),
+                &colors,
+            )
+            .into_any_element();
+            let toggle: Handler = Box::new(cx.listener(move |this, _, _, cx| flip(this, cx)));
+            div()
+                .w(px(400.))
+                .child(settings_group("group", [(row, Some(toggle))], &colors))
+        }
+    }
+
+    #[gpui::test]
+    fn a_settings_row_toggles_its_switch_once_from_padding_switch_or_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        let (group, cx) = cx.add_window_view(|_, _| Group {
+            on: false,
+            toggles: 0,
+        });
+        let state = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            group.read_with(cx, |group, _| (group.on, group.toggles))
+        };
+        state(cx);
+        cx.simulate_click(point(px(40.), px(28.)), Modifiers::none());
+        assert_eq!(state(cx), (true, 1), "the row padding toggles the switch");
+        cx.simulate_click(point(px(366.), px(28.)), Modifiers::none());
+        assert_eq!(state(cx), (false, 2), "the switch toggles once, not twice");
+        cx.update(|window, cx| window.focus_next(cx));
+        let space = gpui::Keystroke::parse("space").unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        assert_eq!(
+            state(cx),
+            (true, 3),
+            "Space toggles the focused switch once"
         );
     }
 

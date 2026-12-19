@@ -1074,6 +1074,40 @@ impl PreferencesView {
         .into_any_element()
     }
 
+    pub(super) fn grouped_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        enabled: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<controls::Handler>) {
+        let checked = self.flag(key);
+        let toggle = (enabled && self.writable(key)).then(|| {
+            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx)))
+                as controls::Handler
+        });
+        (
+            self.switch_row(key, title, None, enabled, colors, cx),
+            toggle,
+        )
+    }
+
+    pub(super) fn grouped_inverted_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<controls::Handler>) {
+        let on = !self.flag(key);
+        let toggle = self.writable(key).then(|| {
+            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx)))
+                as controls::Handler
+        });
+        (self.inverted_switch_row(key, title, colors, cx), toggle)
+    }
+
     pub(super) fn inverted_switch_row(
         &self,
         key: &'static str,
