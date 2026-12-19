@@ -491,12 +491,12 @@ impl CloudApi {
                         account.upserts.remove(&id);
                     }
                 };
-                match kept_here(pool).await {
-                    Ok(kept) if kept.contains(&id) => {
+                match is_kept_here(pool, &id).await {
+                    Ok(true) => {
                         self.update(user, acknowledge);
                         continue;
                     }
-                    Ok(_) => {}
+                    Ok(false) => {}
                     Err(error) => {
                         first_error
                             .get_or_insert(ApiError::new("local_snapshot_unavailable", error));
@@ -706,6 +706,16 @@ async fn kept_here(pool: &SqlitePool) -> std::result::Result<BTreeSet<String>, S
     .fetch_all(pool)
     .await
     .map(BTreeSet::from_iter)
+    .map_err(|error| error.to_string())
+}
+
+async fn is_kept_here(pool: &SqlitePool, id: &str) -> std::result::Result<bool, String> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS(SELECT 1 FROM sessions AS session WHERE session.id = ? AND {KEPT_HERE_SQL})"
+    )))
+    .bind(id)
+    .fetch_one(pool)
+    .await
     .map_err(|error| error.to_string())
 }
 

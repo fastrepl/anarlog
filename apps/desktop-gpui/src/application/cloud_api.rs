@@ -31,7 +31,8 @@ const CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM session_participants) AS participants,
     EXISTS(SELECT 1 FROM humans) AS humans,
     EXISTS(SELECT 1 FROM organizations) AS organizations,
-    EXISTS(SELECT 1 FROM action_items) AS action_items";
+    EXISTS(SELECT 1 FROM action_items) AS action_items,
+    EXISTS(SELECT 1 FROM note_home_moves) AS note_home_moves";
 const UPLOAD_DELAY: Duration = Duration::from_millis(1500);
 const INVALID_RETRIES: [u64; 2] = [5, 15];
 const READ_RETRY: Duration = Duration::from_millis(500);
