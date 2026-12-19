@@ -35,16 +35,22 @@ name: Sign-in sheet
     commands:
       - assertNotVisible:
           id: sign-in-apple
-- retry:
-    maxRetries: 2
+- runFlow:
+    when:
+      platform: iOS
     commands:
       - swipe:
           from:
             id: sign-in-google
           direction: DOWN
-      - extendedWaitUntil:
-          notVisible:
-            id: sign-in-google
-          timeout: 10000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in-google
+    timeout: 10000
 - assertVisible:
     id: existing-account
