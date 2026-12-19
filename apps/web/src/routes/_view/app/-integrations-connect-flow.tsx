@@ -218,7 +218,12 @@ export function ConnectFlow({
   };
 
   const handleConnect = () => {
-    if (sessionLoading || !connectSessionToken) return;
+    if (sessionLoading) return;
+    if (!connectSessionToken) {
+      send({ type: "reset" });
+      void sessionQuery.refetch();
+      return;
+    }
 
     let release = () => {};
     if (!send({ type: "start", release: () => release() })) return;
@@ -341,13 +346,7 @@ export function ConnectFlow({
           </p>
           <IntegrationButton
             disabled={sessionQuery.isFetching}
-            onClick={() => {
-              if (!connectSessionToken) {
-                void sessionQuery.refetch();
-                return;
-              }
-              handleConnect();
-            }}
+            onClick={handleConnect}
           >
             Try again
           </IntegrationButton>

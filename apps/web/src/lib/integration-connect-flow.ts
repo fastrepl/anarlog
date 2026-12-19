@@ -12,7 +12,8 @@ export type ConnectFlowEvent =
   | { type: "start"; release: () => void }
   | { type: "cancel" }
   | { type: "succeed" }
-  | { type: "fail"; message: string };
+  | { type: "fail"; message: string }
+  | { type: "reset" };
 
 export function nextConnectFlow(
   state: ConnectFlowState,
@@ -22,6 +23,9 @@ export function nextConnectFlow(
     return state.status === "idle" || state.status === "error"
       ? { status: "connecting", release: event.release }
       : state;
+  }
+  if (event.type === "reset") {
+    return state.status === "error" ? { status: "idle" } : state;
   }
   if (state.status !== "connecting") return state;
   if (event.type === "cancel") return { status: "idle" };

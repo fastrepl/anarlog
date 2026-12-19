@@ -27,6 +27,7 @@ const start: ConnectFlowEvent = { type: "start", release };
 const cancel: ConnectFlowEvent = { type: "cancel" };
 const succeed: ConnectFlowEvent = { type: "succeed" };
 const fail: ConnectFlowEvent = { type: "fail", message: "Blocked" };
+const reset: ConnectFlowEvent = { type: "reset" };
 
 test("connect flow only settles an open sign-in and only starts from idle or error", () => {
   const table: [ConnectFlowState, ConnectFlowEvent, ConnectFlowState][] = [
@@ -49,6 +50,11 @@ test("connect flow only settles an open sign-in and only starts from idle or err
       `${state.status} + ${event.type}`,
     );
   }
+});
+
+test("Try again without a session token clears a stale sign-in error", () => {
+  assert.deepEqual(nextConnectFlow(error, reset), idle);
+  assert.equal(nextConnectFlow(connecting, reset), connecting);
 });
 
 async function withConnectFlow(
