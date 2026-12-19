@@ -237,12 +237,12 @@ where
 
     let expected_count = handle.expected_finalize_count();
     let mut responses = initial_response.into_iter().collect::<Vec<_>>();
-    let mut finalize_count = responses
+    let mut finalized_channels = responses
         .iter()
-        .filter(|response| is_from_finalize(response))
-        .count();
+        .filter_map(finalized_channel)
+        .collect::<std::collections::BTreeSet<_>>();
 
-    if expected_count > 0 && finalize_count >= expected_count {
+    if expected_count > 0 && finalized_channels.len() >= expected_count {
         return responses;
     }
 
@@ -258,13 +258,12 @@ where
             result = listen_stream.next() => {
                 match result {
                     Some(Ok(mut response)) => {
-                        if is_from_finalize(&response) {
-                            finalize_count += 1;
-                        }
+                        finalized_channels.extend(finalized_channel(&response));
                         response.apply_offset(offset_secs);
                         response.set_extra(extra);
                         responses.push(response);
 
+                        let finalize_count = finalized_channels.len();
                         if expected_count > 0 && finalize_count >= expected_count {
                             tracing::info!(finalize_count, expected_count, "break_from_finalize");
                             break;
@@ -294,14 +293,15 @@ where
     responses
 }
 
-fn is_from_finalize(response: &StreamResponse) -> bool {
-    matches!(
-        response,
+fn finalized_channel(response: &StreamResponse) -> Option<i32> {
+    match response {
         StreamResponse::TranscriptResponse {
             from_finalize: true,
+            channel_index,
             ..
-        }
-    )
+        } => Some(channel_index.first().copied().unwrap_or_default()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -881,5 +881,49 @@ mod tests {
             collect_final_responses(responses, &NoopFinalizeHandle, 0.0, &extra(), None).await;
 
         assert_eq!(final_responses.len(), MAX_FINAL_RESPONSES);
+    }
+
+    struct SplitFinalizeHandle;
+
+    impl FinalizeHandle for SplitFinalizeHandle {
+        async fn finalize(&self) {}
+
+        fn expected_finalize_count(&self) -> usize {
+            2
+        }
+    }
+
+    fn finalize_response(channel: i32) -> StreamResponse {
+        let mut response = transcript_response(true);
+        if let StreamResponse::TranscriptResponse { from_finalize, .. } = &mut response {
+            *from_finalize = true;
+        }
+        response.set_channel_index(channel, 2);
+        response
+    }
+
+    fn channels(responses: &[StreamResponse]) -> Vec<i32> {
+        responses
+            .iter()
+            .filter_map(|response| match response {
+                StreamResponse::TranscriptResponse { channel_index, .. } => {
+                    channel_index.first().copied()
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn split_stop_waits_for_each_socket_to_finalize() {
+        let responses = futures_util::stream::iter(
+            [0, 0, 1, 1].map(|channel| Ok::<_, ()>(finalize_response(channel))),
+        );
+        futures_util::pin_mut!(responses);
+
+        let final_responses =
+            collect_final_responses(responses, &SplitFinalizeHandle, 0.0, &extra(), None).await;
+
+        assert_eq!(channels(&final_responses), [0, 0, 1]);
     }
 }
