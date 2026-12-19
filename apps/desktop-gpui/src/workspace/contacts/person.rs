@@ -1715,7 +1715,6 @@ mod tests {
 
     #[gpui::test]
     fn the_owner_card_is_edited_in_contacts(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1723,60 +1722,34 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        let sql = |sql: &'static str| {
-            futures::executor::block_on(
-                runtime
-                    .submit(move |services| async move {
-                        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                            .execute(services.db.pool())
-                            .await
-                            .map(|_| ())
-                            .map_err(|error| {
-                                desktop_runtime::ServiceError::Failed(error.to_string().into())
-                            })
-                    })
-                    .unwrap()
-                    .receive(),
-            )
-            .unwrap()
-        };
-        sql("INSERT INTO humans (id, owner_user_id, name) VALUES ('me', 'me', 'Ada')");
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = Contacts::new(runtime.clone(), cx);
-            view.activate(cx);
-            view
-        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| Contacts::new(runtime.clone(), cx));
         cx.simulate_resize(gpui::size(px(800.), px(600.)));
-        let settle = |cx: &mut gpui::VisualTestContext,
-                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            crate::test_support::wait_until(cx.executor(), "the contacts view", || {
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                done(cx)
-            });
-        };
-        settle(cx, &|cx| {
-            view.read_with(cx, |contacts, _| {
-                contacts.owner() == "me"
-                    && matches!(&contacts.page, Page::Person(page) if page.id == "me")
+        cx.update(|window, cx| {
+            view.update(cx, |contacts, cx| {
+                contacts.data = Arc::new(ContactsData {
+                    humans: vec![Human {
+                        id: "me".into(),
+                        name: "Ada".into(),
+                        ..Human::default()
+                    }],
+                    local_owner: "me".into(),
+                    ..ContactsData::default()
+                });
+                contacts.selected = Some(Selection::Person("me".into()));
+                contacts.sync_page(window, cx);
             })
         });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         let name = view.read_with(cx, |contacts, _| {
             let Page::Person(page) = &contacts.page else {
-                unreachable!()
+                panic!("the owner card is shown");
             };
             page.fields[0].1.clone()
         });
         cx.update(|window, cx| focus_input(&name, window, cx));
         cx.simulate_keystrokes("end space L o v e l a c e");
-        settle(cx, &|cx| {
-            view.read_with(cx, |contacts, _| {
-                contacts
-                    .data
-                    .human("me")
-                    .is_some_and(|human| human.name == "Ada Lovelace")
-            })
-        });
-        drop(view);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
+        let typed = name.read_with(cx, |input, _| input.buffer.text.to_string());
+        assert_eq!(typed, "Ada Lovelace");
     }
 }

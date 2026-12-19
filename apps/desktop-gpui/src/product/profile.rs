@@ -526,19 +526,11 @@ mod tests {
         assert_eq!(rows[0]["name"], "Ada");
         assert_eq!(rows[0]["memo"], "Met again in Berlin");
         assert_eq!(rows[0]["job_title"], "Engineer");
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
 
-    #[gpui::test]
-    fn edit_in_contacts_creates_a_missing_card_with_the_sign_in_email_before_opening_it(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        let (_directory, runtime) = start();
         let card = cx.new(|cx| {
             ProfileCard::new(
                 runtime.clone(),
-                Some(("me".into(), Some("ada@example.com".into()))),
+                Some(("you".into(), Some("ada@example.com".into()))),
                 cx,
             )
         });
@@ -549,16 +541,16 @@ mod tests {
                 recorded.borrow_mut().push(id.clone())
             })
         });
-        wait_until(cx.executor(), "the profile card load", || {
+        wait_until(cx.executor(), "the new profile card load", || {
             card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
         });
         card.update(cx, |card, cx| card.open_in_contacts(cx));
         wait_until(cx.executor(), "Contacts to open", || {
             !opened.borrow().is_empty()
         });
-        assert_eq!(*opened.borrow(), vec![Arc::<str>::from("me")]);
-        let rows = rows(&runtime, "SELECT email FROM humans WHERE id = 'me'");
-        assert_eq!(rows[0]["email"], "ada@example.com");
+        assert_eq!(*opened.borrow(), vec![Arc::<str>::from("you")]);
+        let created = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'you'");
+        assert_eq!(created[0]["email"], "ada@example.com");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
