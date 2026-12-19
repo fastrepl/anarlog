@@ -2330,11 +2330,14 @@ impl ProviderView {
         })) else {
             return;
         };
+        let status = self.status.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(outcome) = reply.receive().await {
                 let _ = this.update(cx, |this, cx| {
-                    this.status = format!("ChatGPT sign-in cancelled. {outcome}");
-                    cx.notify();
+                    if this.subscription_connect.is_none() && this.status == status {
+                        this.status = format!("ChatGPT sign-in cancelled. {outcome}");
+                        cx.notify();
+                    }
                 });
             }
         })
