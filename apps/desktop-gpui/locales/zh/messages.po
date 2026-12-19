@@ -28,7 +28,7 @@ msgstr "（不可用，已改用当前默认设备）"
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr "已删除 {0} {noteLabel}"
+msgstr "已删除 {0} 篇{noteLabel}"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
@@ -313,7 +313,7 @@ msgstr "在选定的 Notion 页面中添加带日期的更新。"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Add a payment method before it ends to keep using Pro without an interruption."
-msgstr "请在试用期结束前添加付款方式，以便继续使用 Pro。"
+msgstr "请在试用期结束前添加付款方式，以便不间断地继续使用 Pro。"
 
 #: src/settings/automations/index.tsx
 msgid "Add a trigger and actions. Chat on the right can help you refine the workflow."
@@ -329,7 +329,7 @@ msgstr "添加操作"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Add Anarlog Camera to macOS"
-msgstr "将 Anarlog 相机添加到 macOS"
+msgstr "将 Anarlog Camera 添加到 macOS"
 
 #: src/onboarding/calendar.tsx
 msgid "Add another account"
@@ -424,7 +424,7 @@ msgstr "添加 Webhook"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Adding…"
-msgstr "添加…"
+msgstr "正在添加…"
 
 #: src/settings/general/spoken-languages.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -472,7 +472,7 @@ msgstr "所有 3 个邀请均已被接受。"
 
 #: src/settings/developers/webhooks.tsx
 msgid "All events"
-msgstr "所有活动"
+msgstr "所有事件"
 
 #: src/shared/open-note-dialog.tsx
 msgid "All Notes"
@@ -550,15 +550,15 @@ msgstr "Anarlog {0} 已准备好安装"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Anarlog Camera"
-msgstr "Anarlog 相机"
+msgstr "Anarlog Camera"
 
 #: src/services/camera-guidance.tsx
 msgid "Anarlog Camera is hiding your room now. Turn off {app}'s blur or background: it hides the badge."
-msgstr "Anarlog 相机已隐藏房间背景。请关闭 {app} 的背景模糊或虚拟背景，以免遮住徽章。"
+msgstr "Anarlog Camera 已隐藏房间背景。请关闭 {app} 的背景模糊或虚拟背景，以免遮住徽章。"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Anarlog Camera needs your camera to show you."
-msgstr "Anarlog 相机需要访问摄像头才能显示你的画面。"
+msgstr "Anarlog Camera 需要访问摄像头才能显示你的画面。"
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can hear others"
@@ -700,7 +700,7 @@ msgstr "批准"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
-msgstr "在“系统设置”→“登录项与扩展”中允许使用 Anarlog 相机。"
+msgstr "在“系统设置”→“登录项与扩展”中允许使用 Anarlog Camera。"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approve from another device"
@@ -1030,7 +1030,7 @@ msgstr "正在检查可用性…"
 
 #: src/imports/screen.tsx
 msgid "Checking connection"
-msgstr "检查连接"
+msgstr "正在检查连接"
 
 #: src/settings/automations/starter-config.tsx
 #: src/settings/crm/index.tsx
@@ -1039,7 +1039,7 @@ msgstr "正在检查连接…"
 
 #: src/imports/screen.tsx
 msgid "Checking installed meeting assistants…"
-msgstr "检查已安装的会议助手…"
+msgstr "正在检查已安装的会议助手…"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Checking trial eligibility..."
@@ -1055,7 +1055,7 @@ msgstr "清单"
 
 #: src/settings/general/notification.tsx
 msgid "Chime"
-msgstr "编钟"
+msgstr "铃声"
 
 #. placeholder {0}: provider.name
 #: src/imports/screen.tsx
@@ -1384,11 +1384,11 @@ msgstr "正在连接"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting — waiting for this device to finish"
-msgstr "正在连接 — 等待该设备完成"
+msgstr "正在连接，等待该设备完成"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting this device"
-msgstr "连接此设备"
+msgstr "正在连接此设备"
 
 #: src/auth/connect-local-library-dialog.tsx
 #: src/settings/sync/index.tsx
@@ -1405,7 +1405,7 @@ msgstr "联系邮箱"
 
 #: src/contacts/contact-page-header.tsx
 msgid "Contact options"
-msgstr "联系人"
+msgstr "联系人选项"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Contacts"
@@ -1610,7 +1610,7 @@ msgstr "无法加载你的个人资料。重新打开此页面重试。"
 #: src/auth/context.tsx
 #: src/settings/referrals.tsx
 msgid "Couldn't open sign-in. Try again."
-msgstr "无法打开登录。请重试。"
+msgstr "无法打开登录页面。请重试。"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't save your new badges."
@@ -1689,7 +1689,7 @@ msgstr "已创建"
 #. placeholder {0}: apiKey.created_at.slice(0, 10)
 #: src/settings/developers/api-key-row.tsx
 msgid "Created {0}"
-msgstr "创建了 {0}"
+msgstr "创建于 {0}"
 
 #: src/settings/automations/index.tsx
 msgid "Created {createdAt}"
@@ -1821,7 +1821,7 @@ msgstr "删除笔记"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Delete Selected ({sessionCount})"
-msgstr "删除所选内容 ({sessionCount})"
+msgstr "删除所选笔记（{sessionCount}）"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Delete This Event"
@@ -1945,7 +1945,7 @@ msgstr "下载"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Download recovery key (.txt)"
-msgstr "下载恢复密钥 (.txt)"
+msgstr "下载恢复密钥（.txt）"
 
 #. placeholder {0}: activeDownloads.length
 #: src/sidebar/toast/registry.tsx
@@ -2119,7 +2119,7 @@ msgstr "输入你的 API 密钥"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Enter your saved recovery key when another approved device is unavailable."
-msgstr "当其他批准的设备不可用时，输入你保存的恢复密钥。"
+msgstr "当其他已批准的设备不可用时，输入你保存的恢复密钥。"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2490,7 +2490,7 @@ msgstr "高"
 
 #: src/product/pages.rs
 msgid "Highlight"
-msgstr "亮点"
+msgstr "高亮"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "History"
@@ -2525,7 +2525,7 @@ msgstr "图标"
 
 #: src/services/camera-guidance.tsx
 msgid "If {app} blurs or replaces your background, that hides the badge. Keep it on until Anarlog Camera hides your room, then check your video before turning off {app}'s background."
-msgstr "如果 {app} 启用了背景模糊或虚拟背景，徽章会被遮挡。请等 Anarlog 相机隐藏房间背景并确认视频画面后，再关闭 {app} 的背景效果。"
+msgstr "如果 {app} 启用了背景模糊或虚拟背景，徽章会被遮挡。请等 Anarlog Camera 隐藏房间背景并确认视频画面后，再关闭 {app} 的背景效果。"
 
 #: src/settings/general/account.tsx
 msgid "If Anarlog stays closed, paste the link in the sign-in window."
@@ -2637,7 +2637,7 @@ msgstr "智能助手"
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr "邀请待定"
+msgstr "邀请待接受"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
@@ -2688,7 +2688,7 @@ msgstr "斜体"
 
 #: src/crm/enrich-contact.tsx
 msgid "job title"
-msgstr "职称"
+msgstr "职位"
 
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
@@ -3110,7 +3110,7 @@ msgstr "合并"
 
 #: src/task/resource-view.tsx
 msgid "Merged"
-msgstr "合并"
+msgstr "已合并"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Metadata"
@@ -3182,7 +3182,7 @@ msgstr "移至"
 
 #: src/templates/sections-editor.tsx
 msgid "Move up"
-msgstr "向上移动"
+msgstr "上移"
 
 #: src/sidebar/automations.tsx
 msgid "My automations"
@@ -3264,7 +3264,7 @@ msgstr "否"
 
 #: src/settings/referrals.tsx
 msgid "No accepted invites yet. Copying your link doesn't count as an accepted invite."
-msgstr "尚未接受邀请。复制你的链接不算作已接受的邀请。"
+msgstr "还没有人接受你的邀请。仅复制链接不算作已接受的邀请。"
 
 #: src/imports/screen.tsx
 #: src/settings/general/notification.tsx
@@ -3462,7 +3462,7 @@ msgstr "未设置"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
-msgstr "不与团队共享"
+msgstr "未与团队共享"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "note"
@@ -3699,7 +3699,7 @@ msgstr "已暂停"
 
 #: src/settings/team/index.tsx
 msgid "Pending"
-msgstr "待定"
+msgstr "待接受"
 
 #: src/contacts/organization-details.tsx
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
@@ -3755,7 +3755,7 @@ msgstr "电话"
 
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
-msgstr "Anarlog 无法在 {app} 中自动切换摄像头。请手动选择“Anarlog 相机”。"
+msgstr "Anarlog 无法在 {app} 中自动切换摄像头。请手动选择“Anarlog Camera”。"
 
 #: src/contacts/contact-page-header.tsx
 msgid "Pin"
@@ -3886,7 +3886,7 @@ msgstr "由 {0} 提供"
 
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
-msgstr "发布到网上"
+msgstr "在网络上公开"
 
 #: src/product/pages.rs
 msgid "Quote"
@@ -4178,7 +4178,7 @@ msgstr "重启"
 #: src/main/windows-window-controls.tsx
 #: src/session/components/version-history-dialog.tsx
 msgid "Restore"
-msgstr "恢复"
+msgstr "还原"
 
 #: src/settings/general/billing.tsx
 msgid "Resume"
@@ -4462,7 +4462,7 @@ msgstr "在电子邮件中发送摘要。回复将直接发送给你。"
 
 #: src/settings/sync/index.tsx
 msgid "Sending and receiving your latest changes."
-msgstr "发送和接收你的最新更改。"
+msgstr "正在发送和接收你的最新更改。"
 
 #: src/session/components/note-input/meeting-chat-highlights.tsx
 msgid "sent"
@@ -4470,7 +4470,7 @@ msgstr "已发送"
 
 #: src/session/components/note-input/header.tsx
 msgid "Session note views"
-msgstr "会议笔记浏览次数"
+msgstr "会议笔记视图"
 
 #: src/session/components/title-input.tsx
 #: src/settings/automations/markdown-export-options.tsx
@@ -4492,11 +4492,11 @@ msgstr "设置恢复密钥以启动加密云同步。"
 
 #: src/settings/dictation.tsx
 msgid "Setting up dictation…"
-msgstr "设置听写…"
+msgstr "正在设置听写…"
 
 #: src/settings/sync/index.tsx
 msgid "Setting up encrypted cloud sync."
-msgstr "设置加密云同步。"
+msgstr "正在设置加密云同步。"
 
 #: src/main/empty.tsx
 #: src/main/windows-title-bar.tsx
@@ -4703,7 +4703,7 @@ msgstr "登录以连接 CRM。"
 
 #: src/settings/team/index.tsx
 msgid "Sign in to create a shared workspace for your team."
-msgstr "登录为你的团队创建共享工作区。"
+msgstr "登录以为你的团队创建共享工作区。"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Sign in to get the most out of Anarlog"
@@ -4766,7 +4766,7 @@ msgstr "已登录"
 
 #: src/settings/general/account.tsx
 msgid "Signing out..."
-msgstr "正在退出…"
+msgstr "正在退出登录…"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Signing secret copied"
@@ -4810,7 +4810,7 @@ msgstr "软件工程师"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Some calendars could not sync. Refresh to try again."
-msgstr "某些日历无法同步。刷新请重试。"
+msgstr "部分日历无法同步。请刷新后重试。"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 #: src/shared/control.tsx
@@ -4882,7 +4882,7 @@ msgstr "从收藏的模板开始"
 
 #: src/onboarding/index.tsx
 msgid "Start with permissions"
-msgstr "设置访问权限"
+msgstr "首先授予权限"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Start writing..."
@@ -4910,7 +4910,7 @@ msgstr "正在启动试用…"
 
 #: src/chat/components/input/index.tsx
 msgid "Starting…"
-msgstr "开始…"
+msgstr "正在启动…"
 
 #: src/settings/automations/index.tsx
 msgid "Steps run from top to bottom."
@@ -5153,7 +5153,7 @@ msgstr "测试已送达（{0}）"
 #. placeholder {0}: delivery.status
 #: src/settings/developers/webhooks.tsx
 msgid "Test failed ({0})"
-msgstr "测试失败 ({0})"
+msgstr "测试失败（{0}）"
 
 #: src/shared-notes/index.tsx
 msgid "The link may have expired or its access may have changed."
@@ -5321,7 +5321,7 @@ msgstr "再试一次"
 
 #: src/product/cloud/sync_view.rs
 msgid "Try again to get a new code."
-msgstr "再次尝试获取新代码。"
+msgstr "请重试以获取新的验证码。"
 
 #: src/settings/dictation.tsx
 msgid "Try dictation"
@@ -5337,7 +5337,7 @@ msgstr "将已分配的后续事项转为 Linear 议题草稿。"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera."
-msgstr "在“系统设置”→“隐私与安全性”→“相机”中启用 Anarlog 相机。"
+msgstr "在“系统设置”→“隐私与安全性”→“相机”中启用 Anarlog Camera。"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
@@ -5349,7 +5349,7 @@ msgstr "请在“通知”设置中允许发送通知，以便接收此提示。
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Typewriter Key"
-msgstr "打字机按键音"
+msgstr "打字机按键"
 
 #: src/settings/stats/insights.tsx
 msgid "Typical conversation length"
@@ -5370,7 +5370,7 @@ msgstr "撤销"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Unfiled"
-msgstr "未归档"
+msgstr "未分类"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Unknown"
@@ -5427,7 +5427,7 @@ msgstr "截至 {endsOn}"
 #: src/templates/details.tsx
 #: src/templates/sections-editor.tsx
 msgid "Untitled"
-msgstr "无题"
+msgstr "无标题"
 
 #: src/settings/automations/index.tsx
 #: src/sidebar/automations.tsx
@@ -5565,7 +5565,7 @@ msgstr "使用会议待办事项和摘要中的任务。"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
-msgstr "使用其他版本"
+msgstr "使用另一个版本"
 
 #: src/settings/team/index.tsx
 msgid "Use this domain for links shared from this workspace."
@@ -5639,7 +5639,7 @@ msgstr "等待批准"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval on a device that's already syncing."
-msgstr "在已同步的设备上等待批准。"
+msgstr "正在等待已开启同步的设备批准。"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Waiting for authorization in your browser…"
@@ -5702,7 +5702,7 @@ msgstr "{version} 有什么新功能？"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
-msgstr "当 Anarlog 在 {switchApps} 中录制通话时，将摄像头切换为 Anarlog 相机。"
+msgstr "当 Anarlog 在 {switchApps} 中录制通话时，将摄像头切换为 Anarlog Camera。"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
@@ -6047,7 +6047,7 @@ msgstr "发生意外错误。"
 
 #: src/product/providers.rs
 msgid "Anarlog Cloud"
-msgstr "Anarlog 云服务"
+msgstr "Anarlog Cloud"
 
 #: src/session/components/note-input/enhanced/enhance-error.tsx
 msgid "Anarlog could not generate this summary because you were not signed in. Sign in, then try again."
@@ -6244,7 +6244,7 @@ msgstr "清理遗留文件？"
 
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "Cleaning up..."
-msgstr "清理…"
+msgstr "正在清理…"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Clear selected model"
@@ -6335,11 +6335,11 @@ msgstr "已与你的 {0} 订阅相关联。"
 
 #: src/settings/ai/shared/index.tsx
 msgid "Connected with your existing subscription."
-msgstr "使用现有订阅连接。"
+msgstr "已通过现有订阅连接。"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting automatically"
-msgstr "自动连接"
+msgstr "正在自动连接"
 
 #: src/settings/stats/insights.tsx
 msgid "Conversations by weekday"
@@ -6477,7 +6477,7 @@ msgstr "正在下载"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading model"
-msgstr "下载模型"
+msgstr "正在下载模型"
 
 #: src/templates/auto-format-examples-dialog.tsx
 msgid "Each example must be 12,000 characters or fewer."
@@ -6614,7 +6614,7 @@ msgstr "{totalSeconds} 秒后"
 
 #: src/settings/sync/index.tsx
 msgid "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically."
-msgstr "安装 Anarlog 并在新设备上使用此账户登录。保持该设备在线，新设备将自动连接。"
+msgstr "在新设备上安装 Anarlog 并登录此账户。请保持本设备在线，新设备将自动连接。"
 
 #: src/product/pages.rs
 msgid "Install updates automatically"
@@ -6631,7 +6631,7 @@ msgstr "邀请链接已复制"
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/management-panel.tsx
 msgid "Invite people"
-msgstr "邀请人"
+msgstr "邀请他人"
 
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/management-panel.tsx
@@ -6767,7 +6767,7 @@ msgstr "已允许访问会议详情"
 #: src/session-sharing/delivery-management.ts
 #: src/session-sharing/index.tsx
 msgid "Meeting notes sent to #{0}."
-msgstr "会议记录已发送至#{0}。"
+msgstr "会议记录已发送至 #{0}。"
 
 #: src/composer/index.tsx
 msgid "Message Anarlog AI"
@@ -6873,7 +6873,7 @@ msgstr "现在"
 
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "Older files that differ from your current data were kept as recovery copies. No action is required."
-msgstr "与当前数据不同的旧文件将保留为恢复副本。无需采取任何行动。"
+msgstr "与当前数据不同的旧文件已保留为恢复副本，无需任何操作。"
 
 #: src/product/pages.rs
 msgid "On this device"
@@ -6907,7 +6907,7 @@ msgstr "打开 {0} 设置"
 
 #: src/settings/sync/index.tsx
 msgid "Open Anarlog on an existing synced device signed in to the same account. This device will connect automatically."
-msgstr "在登录到同一账户的现有同步设备上打开 Anarlog。该设备将自动连接。"
+msgstr "在已登录同一账户的现有同步设备上打开 Anarlog。本设备将自动连接。"
 
 #: src/task/resource-view.tsx
 msgid "Open on GitHub"
@@ -6923,7 +6923,7 @@ msgstr "开始录音时打开会议链接"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Opening sign-in…"
-msgstr "正在打开登录…"
+msgstr "正在打开登录页面…"
 
 #. placeholder {0}: accessibilityGuidance.paneTitle ?? "Privacy"
 #: src/onboarding/permissions.tsx
@@ -7099,7 +7099,7 @@ msgstr "重命名文件夹"
 
 #: src/settings/dictionary/replacements.tsx
 msgid "Replacements"
-msgstr "替换为"
+msgstr "替换项"
 
 #. placeholder {0}: title.toLowerCase()
 #: src/calendar/components/apple/permission.tsx
@@ -7338,11 +7338,11 @@ msgstr "SQLite 迁移验证尚未完成"
 #: src/settings/ai/stt/select.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Starting"
-msgstr "开始"
+msgstr "正在启动"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Starting transcription..."
-msgstr "开始转录…"
+msgstr "正在启动转录…"
 
 #: src/product/pages.rs
 msgid "Stay quiet during Do Not Disturb"
@@ -7486,11 +7486,11 @@ msgstr "即将举行的会议"
 
 #: src/session-sharing/access-management.tsx
 msgid "Updating access"
-msgstr "更新访问权限"
+msgstr "正在更新访问权限"
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Updating audio sharing"
-msgstr "更新音频共享"
+msgstr "正在更新音频共享"
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -7523,7 +7523,7 @@ msgstr "用于应用界面、转录文本和摘要"
 
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "Verifying the SQLite migration status"
-msgstr "验证 SQLite 迁移状态"
+msgstr "正在验证 SQLite 迁移状态"
 
 #: src/contacts/organization-details.tsx
 msgid "View LinkedIn profile"
