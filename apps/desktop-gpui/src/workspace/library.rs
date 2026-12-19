@@ -37,7 +37,7 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
-    title_row: Option<Pixels>,
+    title_row: Option<(Pixels, Pixels)>,
     top_focus: FocusHandle,
     calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
@@ -258,7 +258,7 @@ impl LibraryView {
         }
     }
 
-    pub fn set_title_row(&mut self, title_row: Option<Pixels>, cx: &mut Context<Self>) {
+    pub fn set_title_row(&mut self, title_row: Option<(Pixels, Pixels)>, cx: &mut Context<Self>) {
         if self.title_row != title_row {
             self.title_row = title_row;
             self.scroll.remeasure_items(0..self.keys.len().min(1));
@@ -1228,7 +1228,7 @@ impl LibraryView {
     }
 
     pub(super) fn header_height(&self) -> Pixels {
-        self.title_row.unwrap_or(px(40.))
+        self.title_row.map_or(px(40.), |(height, _)| height)
     }
 
     fn label_row(&self, label: Arc<str>, row: usize, colors: Theme) -> gpui::Div {
@@ -1385,8 +1385,9 @@ impl LibraryView {
                     .items_center()
                     .bg(colors.card)
                     .block_mouse_except_scroll()
-                    .when(self.title_row.is_some(), |row| {
-                        row.child(crate::platform::windows::title_area().absolute().inset_0())
+                    .when_some(self.title_row, |row, (_, inset)| {
+                        row.pl(inset)
+                            .child(crate::platform::windows::title_area().absolute().inset_0())
                     })
                     .child(heading)
                     .child(button),

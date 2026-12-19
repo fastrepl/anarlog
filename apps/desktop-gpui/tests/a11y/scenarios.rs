@@ -904,7 +904,6 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
     assert_eq!(app.title_bar_double_clicks(), 3);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     let app = Harness::start();
@@ -943,12 +942,32 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     app.settle();
     let toggle = bounds(Role::Button, "Show sidebar");
     let upcoming = bounds(Role::Heading, "Upcoming");
-    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
-    assert!(bounds(Role::Button, "Open calendar").y0 >= toggle.y1);
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let calendar = bounds(Role::Button, "Open calendar");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > toggle.x1, "{calendar:?} clear of {toggle:?}");
     let notes = center(bounds(Role::List, "Timeline"));
     app.wheel(notes, -2000.);
     app.wheel(notes, -2000.);
-    assert!(bounds(Role::Button, "Scroll to top").y0 >= toggle.y1);
+    let top = bounds(Role::Button, "Scroll to top");
+    assert_eq!(center(top).y, center(toggle).y);
+    assert!(top.x0 > toggle.x1, "{top:?} clear of {toggle:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let clicks = app.title_bar_double_clicks();
+        app.double_click(center(toggle));
+        assert_eq!(app.title_bar_double_clicks(), clicks);
+        let toggle = bounds(Role::Button, "Show sidebar");
+        let top = bounds(Role::Button, "Scroll to top");
+        let heading = gpui::px(((toggle.x1 + top.x0) / 2.) as f32);
+        app.double_click(gpui::point(heading, center(toggle).y));
+        assert_eq!(app.title_bar_double_clicks(), clicks + 1);
+        app.double_click(center(top));
+        assert_eq!(app.title_bar_double_clicks(), clicks + 1);
+    }
+    let toggle = bounds(Role::Button, "Show sidebar");
+    app.click(center(toggle));
+    app.tree().find(Role::Button, "Hide sidebar");
 }
 
 #[cfg(target_os = "macos")]
