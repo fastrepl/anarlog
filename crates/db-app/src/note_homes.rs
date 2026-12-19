@@ -1229,7 +1229,7 @@ mod tests {
 
     #[tokio::test]
     async fn folder_rules_upgrade_restart_and_survive_an_older_build() {
-        const STEP: &str = "20261219090000_note_home_folder_rules";
+        const STEP: &str = "20261219100000_note_home_folder_rules";
         const OLD_QUERY: &str =
             "SELECT event_id, workspace_id FROM new_note_homes ORDER BY event_id";
         let directory = tempfile::tempdir().unwrap();

@@ -632,9 +632,9 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         sql: include_str!("../migrations/20261208100000_note_home_moves.sql"),
     },
     anlg_db_migrate::MigrationStep {
-        id: "20261219090000_note_home_folder_rules",
+        id: "20261219100000_note_home_folder_rules",
         scope: anlg_db_migrate::MigrationScope::Plain,
-        sql: include_str!("../migrations/20261219090000_note_home_folder_rules.sql"),
+        sql: include_str!("../migrations/20261219100000_note_home_folder_rules.sql"),
     },
 ];
 
