@@ -1163,6 +1163,49 @@ test("expected sync answers such as not_entitled set their phase without an erro
   }
 });
 
+test("approval polling asks the server again without stopping native sync each time", async () => {
+  let stops = 0;
+  let enrollCalls = 0;
+  let approvalPoll = null;
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => null,
+      enrollDevice: async () => {
+        enrollCalls += 1;
+        return { status: "pending", verification: null };
+      },
+      stop: async () => {
+        stops += 1;
+      },
+    }),
+    0,
+    0,
+    {
+      setInterval,
+      clearInterval,
+      setTimeout: (callback) => {
+        approvalPoll = callback;
+        return 1;
+      },
+      clearTimeout: () => {},
+    },
+    instantSettle,
+    3_000,
+  );
+  controller.activate(session);
+  for (let poll = 0; poll < 3; poll += 1) {
+    await waitFor(() => approvalPoll !== null);
+    const next = approvalPoll;
+    approvalPoll = null;
+    next();
+  }
+  await waitFor(() => approvalPoll !== null);
+  assert.equal(enrollCalls, 4);
+  assert.equal(stops, 1);
+  assert.equal(controller.getSnapshot().phase, "approval_pending");
+  controller.suspend();
+});
+
 test("a status answer that lands after a token refresh fails does not report ready again", async () => {
   let poll;
   let resolveStatus;

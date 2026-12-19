@@ -440,9 +440,10 @@ export class MobileSyncController {
         : { type: "start", activationOwner, session, attempt, hasRecoveryKey },
     );
     const generation = this.generation;
-    this.enqueue(async () =>
-      this.start(activationOwner, generation, session, attempt, options),
-    );
+    this.enqueue(async () => {
+      if (!options.pollingApproval) await this.stopSafely();
+      await this.start(activationOwner, generation, session, attempt, options);
+    });
   }
 
   updateAccessToken(session: MobileSyncSession): void {
@@ -583,7 +584,6 @@ export class MobileSyncController {
     attempt: EnrollmentAttempt,
     { enteredRecoveryKey }: { enteredRecoveryKey?: string },
   ): Promise<void> {
-    await this.stopSafely();
     if (generation !== this.generation) return;
 
     const accountUserId = initialSession.accountUserId;
