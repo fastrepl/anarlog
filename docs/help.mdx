@@ -21,9 +21,9 @@ Browse a topic, then expand the question. If something is not working, go to [Tr
 
     For a bring-your-own-key provider:
 
-    1. Open **Settings → Voice**, select **Add model**, and choose the provider.
+    1. Open **Settings → Voice**, select **Add model**, and choose the provider. If it's already under **Your own providers**, use its card there.
     2. On the provider's pricing page, compare live vs after-recording rates, language coverage, speaker labels, and any free tier.
-    3. Enter your API key on the provider's card and select **Save**.
+    3. Enter your API key on the provider's card and save it.
     4. Select the model under **Model** and run a short test meeting.
 
     Anarlog does not publish a live price table for third-party providers because those rates change. [OpenRouter](https://openrouter.ai/models?output_modalities=transcription) is one key that can reach several after-recording models if you want a single bill to compare.
@@ -92,7 +92,7 @@ Browse a topic, then expand the question. If something is not working, go to [Tr
     | --- | --- | --- | --- |
     | Built-in Soniqo | **Soniqo**, then Parakeet Streaming, Parakeet Batch, or another listed Soniqo model | Live or after recording, depending on the model | Apple Silicon. Download the model first. Prefer **Parakeet Batch** for hour-long calls. |
     | Apple Speech | **Apple Speech** | During the meeting | macOS 26 with a supported language added in System Settings. One language at a time. |
-    | Whisper (your own file) | **Whisper**, the **whisper.cpp .bin** model, then **Choose a transcription model** | After recording | Apple Silicon. Use a whisper.cpp `.bin` you already have. transcribe.cpp `.gguf` files are not supported yet. |
+    | Whisper (your own file) | **Whisper**, the **whisper.cpp .bin** model, then pick the file in the dialog that opens | After recording | Apple Silicon. Use a whisper.cpp `.bin` you already have. transcribe.cpp `.gguf` files are not supported yet. |
     | Local Deepgram-compatible server | **Custom**, or **Deepgram** with a custom **Base URL** under **Advanced** | Live or after recording, depending on the server | A Deepgram-compatible endpoint on this computer or your local network. Enter that URL and an API key if the server requires one. |
 
     Soniqo, Apple Speech, and On-device file appear only on a supported Apple Silicon Mac. On Windows, Linux, or Intel Macs, use a local Deepgram-compatible server, Anarlog Cloud, or another configured provider.
