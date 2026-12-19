@@ -1,7 +1,7 @@
 mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
-mod chrome;
+pub(crate) mod chrome;
 mod cloud_api;
 mod device_approval;
 mod enterprise_capture;

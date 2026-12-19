@@ -2,6 +2,7 @@ mod auto_title;
 pub(super) mod brief;
 mod event_contacts;
 mod export_modal;
+mod header;
 mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
@@ -75,7 +76,7 @@ use crate::{
     ui::{
         components::floating,
         input::{InputEvent, TextInput},
-        theme::{TITLE_SIZE, Theme, radius, theme},
+        theme::{Theme, radius, theme},
     },
 };
 use export_modal::{ExportEvent, ExportModal};
@@ -153,7 +154,9 @@ pub(super) enum RenameState {
         session: SessionId,
         pending_rerun: bool,
     },
-    Failed,
+    Failed {
+        source: Option<DocumentId>,
+    },
 }
 
 impl RenameState {
@@ -162,7 +165,7 @@ impl RenameState {
     }
 
     fn is_failed(&self) -> bool {
-        matches!(self, Self::Failed)
+        matches!(self, Self::Failed { .. })
     }
 
     fn matches(&self, generation: u64, session: &SessionId) -> bool {
@@ -206,7 +209,6 @@ pub struct NoteView {
     details: Details,
     view: Option<NoteTab>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
-    inline_title: bool,
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
@@ -280,13 +282,13 @@ impl EventEmitter<NoteEvent> for NoteView {}
 
 #[derive(Default)]
 struct Details {
+    metadata: meeting_info::Metadata,
     folder_path: Arc<str>,
     folder_id: Option<Arc<str>>,
     memo: (String, String),
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
-    summary_written: bool,
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     event_text: String,
     participants: usize,
@@ -692,7 +694,8 @@ impl NoteView {
             TextInput::new(title_placeholder, cx)
                 .inline()
                 .breadcrumb()
-                .text_size(TITLE_SIZE)
+                .multiline()
+                .rows(1, Some(4))
                 .label(title_label)
         });
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
@@ -717,9 +720,7 @@ impl NoteView {
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
             if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
                 this.rename(cx);
-                if this.inline_title {
-                    this.reopen_retitled_summaries(cx);
-                }
+                this.reopen_retitled_summaries(cx);
             }
         });
         let uploads = Uploads::global(cx);
@@ -840,7 +841,6 @@ impl NoteView {
             details: Details::default(),
             view: None,
             summary_editors: HashMap::new(),
-            inline_title: false,
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
@@ -887,8 +887,14 @@ impl NoteView {
         self.automation_client = client;
     }
 
-    pub fn set_standalone(&mut self) {
+    pub fn set_standalone(&mut self, main: Option<&Entity<Self>>, cx: &mut Context<Self>) {
         self.standalone = true;
+        if let Some(main) = main {
+            self.clock = main.read(cx).clock;
+            self._subscriptions.push(cx.observe(main, |this, main, cx| {
+                this.set_clock(main.read(cx).clock, cx);
+            }));
+        }
     }
 
     pub(super) fn set_title_bar(&mut self, leading: AnyView) {
@@ -1372,6 +1378,8 @@ impl NoteView {
             .is_some_and(|session| &session.summary.id == session_id)
         {
             if let Ok(editor) = content.clone().downcast::<EditorPane>() {
+                let header = self.note_header(false, cx);
+                editor.update(cx, |editor, _| editor.set_first_block(header));
                 self.adopt_brief_editor(&editor, cx);
                 if let Some(service) = editor.read(cx).attachment_service() {
                     for summary in self.summary_editors.values() {
@@ -1457,7 +1465,6 @@ impl NoteView {
         self.details_task = None;
         self.view = None;
         self.summary_editors.clear();
-        self.inline_title = false;
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
@@ -1508,9 +1515,6 @@ impl NoteView {
 
     fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
-        if title.is_empty() {
-            return;
-        }
         self.summary_editors.retain(|_, summary| {
             summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
         });
@@ -1564,7 +1568,6 @@ impl NoteView {
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
                         this.message = format!(
                             "Could not load the saved title: {error}. Your input is preserved."
                         );
@@ -1696,7 +1699,7 @@ impl NoteView {
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
         let reply = self.runtime.watch_query(
-            "SELECT s.folder_path, s.event_json,
+            format!("SELECT s.*,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
@@ -1716,8 +1719,7 @@ impl NoteView {
                   AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
                   ORDER BY sort_order, id) d
                ) AS summaries
-             FROM sessions s WHERE s.id = ? AND s.deleted_at IS NULL"
-                .into(),
+             FROM ({}) s", meeting_info::INFO_QUERY),
             vec![json!(id)],
         );
         self.details_task = Some(cx.spawn(async move |this, cx| {
@@ -1806,6 +1808,7 @@ impl NoteView {
             .filter_map(|row| serde_json::from_value(row).ok())
             .collect();
         self.details = Details {
+            metadata: meeting_info::Metadata::from_row(row),
             folder_id: row["folder_id"].as_str().map(Into::into),
             folder_path,
             memo: (
@@ -1830,7 +1833,6 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
-            summary_written: summaries.iter().any(summary_written),
             summaries,
         };
     }
@@ -1976,11 +1978,11 @@ impl NoteView {
             if summary.heading != heading {
                 summary.heading = heading.clone();
                 if let Some(title) = heading {
-                    next_title = Some(title);
+                    next_title = Some((title, snapshot.id));
                 }
             }
         }
-        if let Some(title) = next_title
+        if let Some((title, source)) = next_title
             && let Some(session_id) = self
                 .current
                 .as_ref()
@@ -1989,7 +1991,8 @@ impl NoteView {
         {
             EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
-            self.rename(cx);
+            self.reopen_retitled_summaries(cx);
+            self.rename_from(Some(source), cx);
         }
     }
 
@@ -2066,6 +2069,17 @@ impl NoteView {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
+        let source = match &self.rename_state {
+            RenameState::Failed { source } => source.clone(),
+            _ => self
+                .shown_summary()
+                .map(DocumentId)
+                .filter(|id| self.summary_editors.contains_key(id)),
+        };
+        self.rename_from(source, cx);
+    }
+
+    fn rename_from(&mut self, source: Option<DocumentId>, cx: &mut Context<Self>) {
         if let RenameState::Saving { pending_rerun, .. } = &mut self.rename_state {
             *pending_rerun = true;
             return;
@@ -2093,10 +2107,13 @@ impl NoteView {
             self.cancel_open();
         }
         let session_id = session.summary.id.clone();
-        let reply = self.runtime.rename_session(RenameSession {
-            base: session.summary.clone(),
-            title: title.clone(),
-        });
+        let reply = self.runtime.rename_session_with_editor(
+            RenameSession {
+                base: session.summary.clone(),
+                title: title.clone(),
+            },
+            source.clone(),
+        );
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
         self.rename_state = RenameState::Saving {
@@ -2134,7 +2151,7 @@ impl NoteView {
                             && !this.rename_state.is_saving()
                             && this.session_id() == Some(&session_id)
                         {
-                            this.rename(cx);
+                            this.rename_from(None, cx);
                         }
                         if !this.rename_state.is_saving() && this.session_id() == Some(&session_id)
                         {
@@ -2142,7 +2159,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.rename_state = RenameState::Failed;
+                        this.rename_state = RenameState::Failed { source };
                         this.message =
                             format!("Title not saved: {error}. Your input is preserved.");
                         cx.emit(NoteEvent::RenameFailed);
@@ -2243,10 +2260,14 @@ impl NoteView {
     }
 
     pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        if self.clock == clock {
+            return;
+        }
         self.clock = clock;
         if let Some((info, _)) = &self.meeting_info {
             info.update(cx, |info, cx| info.set_clock(clock, cx));
         }
+        cx.notify();
     }
 
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -2930,19 +2951,17 @@ impl NoteView {
             && document
                 .as_ref()
                 .is_some_and(|document| summary_unwritten(&document.body_format, &document.body));
-        let title = session.summary.title.to_string();
         if let Some(state) = self.summary_state(
             document.as_ref().map(|document| &document.id),
             has_content,
             unwritten,
-            &title,
             colors,
             cx,
         ) {
             return Some((state, false));
         }
         let document = document?;
-        let typing_title = self.inline_title && self.title.focus_handle(cx).is_focused(window);
+        let typing_title = self.title.focus_handle(cx).is_focused(window);
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
@@ -2960,6 +2979,7 @@ impl NoteView {
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
+        let titled = !editor.read(cx).load_failed();
         Some((
             div()
                 .debug_selector(|| "summary-editor".into())
@@ -2969,7 +2989,7 @@ impl NoteView {
                 .min_h_0()
                 .child(editor)
                 .into_any_element(),
-            true,
+            titled,
         ))
     }
 
@@ -3002,6 +3022,7 @@ impl NoteView {
             .memo()
             .and_then(|memo| memo.read(cx).attachment_service());
         let summary_locks = self.summary_locks;
+        let header = self.note_header(true, cx);
         let editor = cx.new(|cx| {
             let mut editor = EditorPane::titled(
                 LaneContext { runtime },
@@ -3010,6 +3031,7 @@ impl NoteView {
                 window,
                 cx,
             );
+            editor.set_first_block(header);
             editor.set_placeholder(None);
             for reason in summary_locks.reasons() {
                 editor.lock_read_only(reason, cx);
@@ -3033,7 +3055,7 @@ impl NoteView {
                 move |this, editor, cx| {
                     let conflict = editor.read(cx).save_conflict();
                     if let Some(summary) = this.summary_editors.get_mut(&id)
-                        && summary.conflict != conflict
+                        && (summary.conflict != conflict || editor.read(cx).load_failed())
                     {
                         summary.conflict = conflict;
                         cx.notify();
@@ -3224,6 +3246,7 @@ impl NoteView {
             .a11y_language(views_label.locale)
             .flex()
             .min_w_0()
+            .overflow_x_scroll()
             .h(px(28.))
             .p(px(2.))
             .gap(px(2.))
@@ -3613,12 +3636,19 @@ impl NoteView {
         )
     }
 
-    fn header(
-        &mut self,
-        title_in_body: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.return_focus = window.focused(cx);
+        self.menu_note_content = self.current_note_has_content(cx);
+        self.menu = true;
+        self.menu_index = None;
+        self.always_on_top = crate::platform::window_level::window_level(cx)
+            .always_on_top(window)
+            .ok();
+        self.menu_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3634,126 +3664,31 @@ impl NoteView {
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
-        let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
-        let inline_title = !breadcrumb
-            && ((self.inline_title && self.title.focus_handle(cx).is_focused(window))
-                || (!title_in_body
-                    && if matches!(current, NoteTab::Summary(_)) {
-                        !self.has_unsaved_summary(cx)
-                    } else {
-                        !self.details.summary_written && self.summary_editors.is_empty()
-                    }));
-        self.inline_title = inline_title;
-        self.title
-            .update(cx, |title, _| title.set_editor_keys(breadcrumb));
-        let title_width = {
-            let font = gpui::Font {
-                weight: gpui::FontWeight::SEMIBOLD,
-                ..window.text_style().font()
-            };
-            let measure = |text: &str| {
-                let run = gpui::TextRun {
-                    len: text.len(),
-                    font: font.clone(),
-                    color: colors.foreground,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                window
-                    .text_system()
-                    .shape_line(text.to_owned().into(), TITLE_SIZE, &[run], None)
-                    .width
-            };
-            let title = self.title.read(cx).buffer.text.clone();
-            let untitled = crate::i18n::t("Untitled", cx);
-            measure(&title).max(measure(untitled)) + px(2.)
-        };
-        let in_title_bar = self.title_bar.is_some();
         let header = div()
             .relative()
             .flex()
+            .min_w_0()
             .when_else(
-                in_title_bar,
-                |header| header.flex_1().min_w_0().h_full(),
-                |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
+                self.title_bar.is_some(),
+                |header| header.h_full().flex_1(),
+                |header| {
+                    header
+                        .h(super::sidebar::title_bar_height(cx))
+                        .flex_shrink_0()
+                },
             )
-            .pl(if self.standalone && cfg!(target_os = "macos") {
-                crate::zoom::window_controls_gutter(cx)
-            } else if in_title_bar {
-                px(0.)
-            } else {
-                px(12.)
+            .when(self.standalone, |v| {
+                v.pl(crate::zoom::window_controls_gutter(cx)).child(
+                    super::sidebar::back_home(colors, cx)
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteEvent::Open(Route::Home)))),
+                )
             })
             .pr(px(8.))
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .when(inline_title, |view| {
-                        view.child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .w(title_width)
-                                .child(self.title.clone()),
-                        )
-                    })
-                    .when(breadcrumb, |view| {
-                        let folder = folder_label(&self.details.folder_path);
-                        view.child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap_1()
-                                .when(!folder.is_empty(), |view| {
-                                    view.child(
-                                        div()
-                                            .id("note-breadcrumb-folder")
-                                            .debug_selector(|| "note-breadcrumb-folder".into())
-                                            .a11y_link(folder.clone())
-                                            .min_w_0()
-                                            .max_w(px(144.))
-                                            .truncate()
-                                            .text_sm()
-                                            .text_color(colors.muted_foreground)
-                                            .hover(|view| view.text_color(colors.foreground))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                cx.emit(NoteEvent::Open(this.folder_route()))
-                                            }))
-                                            .child(folder),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_color(colors.muted_foreground)
-                                            .child("/"),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .min_w_0()
-                                        .w(title_width)
-                                        .child(self.title.clone()),
-                                ),
-                        )
-                    })
-                    .child(if self.standalone || in_title_bar {
-                        crate::platform::windows::title_area()
-                    } else {
-                        div().flex_1().min_w_0()
-                    }),
-            )
+            .child(crate::platform::windows::title_area())
             .child(
                 div()
                     .flex()
@@ -3834,16 +3769,7 @@ impl NoteView {
                                 if this.menu {
                                     this.close_menu(window, cx);
                                 } else {
-                                    this.return_focus = window.focused(cx);
-                                    this.menu_note_content = this.current_note_has_content(cx);
-                                    this.menu = true;
-                                    this.menu_index = None;
-                                    this.always_on_top =
-                                        crate::platform::window_level::window_level(cx)
-                                            .always_on_top(window)
-                                            .ok();
-                                    this.menu_focus.focus(window, cx);
-                                    cx.notify();
+                                    this.open_menu(window, cx);
                                 }
                             }))
                             .group("note-more")
@@ -3885,10 +3811,7 @@ impl NoteView {
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
-            .top(match self.title_bar {
-                Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
-                None => px(39.),
-            })
+            .top(super::sidebar::title_bar_height(cx) / 2. + px(16.))
             .right(px(8.))
             .w(px(NOTE_MENU_WIDTH))
             .occlude()
@@ -4239,7 +4162,17 @@ impl Render for NoteView {
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        let mut title_in_body = false;
+        let mut title_in_body = ready
+            && current == NoteTab::Memos
+            && self
+                .memo_editor()
+                .is_some_and(|editor| !editor.read(cx).load_failed());
+        let plain = current == NoteTab::Memos
+            && tabs.len() == 1
+            && self.mode == SessionMode::Inactive
+            && !self.meeting_over();
+        self.title
+            .update(cx, |title, _| title.set_editor_keys(plain));
         let body = match &current {
             NoteTab::Summary(id) if ready => {
                 self.summary_view(&id.clone(), window, cx)
@@ -4304,7 +4237,6 @@ impl Render for NoteView {
                     .relative()
                     .size_full()
                     .child(content)
-                    .children(self.memo_templates_overlay(colors, cx))
                     .into_any_element()
             }),
         };
@@ -4328,6 +4260,7 @@ impl Render for NoteView {
         let target = (ready && kept_version.is_none())
             .then(|| self.find_target(&current))
             .flatten();
+        let kept_visible = kept_version.is_some();
         let body = kept_version.or(body);
         let searchable = target.is_some();
         self.find.update(cx, |find, cx| {
@@ -4365,9 +4298,7 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready, |view| {
-                view.child(self.header(title_in_body, window, cx))
-            })
+            .when(ready, |view| view.child(self.header(window, cx)))
             .when_some(
                 self.title_bar.as_ref().filter(|_| !ready),
                 |view, leading| {
@@ -4430,6 +4361,9 @@ impl Render for NoteView {
                 )
             })
             .children(ready.then(|| self.conflict_banner(colors, cx)).flatten())
+            .when(ready && (!title_in_body || kept_visible), |view| {
+                view.child(div().pt_2().child(self.body_header(true, colors, cx)))
+            })
             .when_some(body, |view, content| {
                 view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
             })
@@ -5592,7 +5526,9 @@ mod tests {
         );
         let summary = DocumentId("summary".into());
         settle(cx, |cx| {
-            note.read_with(cx, |note, _| note.details.summary_written)
+            note.read_with(cx, |note, _| {
+                note.details.summaries.iter().any(summary_written)
+            })
         });
         cx.simulate_input("ro");
         assert_eq!(
@@ -5690,6 +5626,42 @@ mod tests {
             memo_body,
             "the hidden memo is unchanged"
         );
+        note.update(cx, |note, cx| note.select_tab(NoteTab::Memos, cx));
+        cx.simulate_resize(gpui::size(px(540.), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let header = cx.debug_bounds("note-body-title").unwrap();
+        assert!(header.top() >= cx.debug_bounds("note-more").unwrap().bottom());
+        cx.simulate_click(header.center(), gpui::Modifiers::none());
+        let title = note.read_with(cx, |note, _| note.title.clone());
+        let composed = "회의록 — Long project kickoff and design review for the next release";
+        title.update_in(cx, |title, window, cx| {
+            use gpui::EntityInputHandler as _;
+            assert!(title.focus_handle(cx).is_focused(window));
+            title.replace_and_mark_text_in_range(Some(0..5), "ㅎ", Some(1..1), window, cx);
+            title.replace_text_in_range(None, composed, window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let wrapped = cx.debug_bounds("note-body-title").unwrap();
+        assert!(wrapped.size.height > header.size.height);
+        assert!(cx.debug_bounds("note-metadata").unwrap().top() >= wrapped.bottom());
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|s| s.summary.title.as_ref() == composed)
+            })
+        });
+        assert_eq!(
+            memo.read_with(cx, |memo, _| memo.document_body()),
+            memo_body
+        );
+        memo.update_in(cx, |memo, window, cx| memo.focus_at_start(window, cx));
+        cx.simulate_keystrokes("up");
+        title.update_in(cx, |title, window, cx| {
+            assert!(title.focus_handle(cx).is_focused(window));
+            assert!(title.buffer.cursor > 0 && title.buffer.cursor < composed.len());
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -5949,6 +5921,164 @@ mod tests {
     }
 
     #[gpui::test]
+    fn renaming_from_memos_does_not_leave_the_previous_title_in_the_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        let (fixture, cx) = summary_fixture(
+            cx,
+            "Old",
+            &["summary", "formatted", "markdown", "paragraph"],
+        );
+        let mut formatted: Value = serde_json::from_str(&summary_body("Old", "Body")).unwrap();
+        formatted["content"][0]["content"] = json!([
+            {"type":"text","text":"O","marks":[{"type":"bold"}]},
+            {"type":"text","text":"ld\u{00a0}"}
+        ]);
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'formatted'",
+            vec![json!(formatted.to_string())],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body_format = 'markdown', body = ? WHERE id = 'markdown'",
+            vec![json!("\n# **O**ld\n\nBody")],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = json_set(body, '$.content[0].type', 'paragraph') WHERE id = 'paragraph'",
+            vec![],
+        );
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        cx.update(|window, _| window.activate_window());
+        for renamed in ["Old ", "New", ""] {
+            note.update(cx, |note, cx| note.select_tab(NoteTab::Memos, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let header = cx.debug_bounds("note-body-title").unwrap();
+            cx.simulate_click(header.center(), gpui::Modifiers::none());
+            let title = note.read_with(cx, |note, _| note.title.clone());
+            title.update_in(cx, |title, window, cx| {
+                title.replace_text_in_range(
+                    Some(0..title.buffer.text.encode_utf16().count()),
+                    renamed,
+                    window,
+                    cx,
+                );
+            });
+            cx.simulate_keystrokes("enter");
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.current
+                        .as_ref()
+                        .is_some_and(|s| s.summary.title.as_ref() == renamed)
+                })
+            });
+            if renamed == "Old " {
+                assert_eq!(
+                    stored_body(&fixture.runtime, "formatted"),
+                    formatted.to_string()
+                );
+                assert_eq!(
+                    stored_body(&fixture.runtime, "markdown"),
+                    "\n# **O**ld\n\nBody"
+                );
+                continue;
+            }
+            note.update(cx, |note, cx| note.open(session.clone(), cx));
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| !note.load_phase.is_opening())
+            });
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary("summary".into()), cx)
+            });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    note.summary_editors
+                        .values()
+                        .any(|s| s.editor.read(cx).is_loaded())
+                })
+            });
+            let editor = summary_editor(&note, "summary", cx);
+            let mut value = editor.read_with(cx, |editor, _| editor.document_value().unwrap());
+            assert_eq!(
+                value["content"][0]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default(),
+                renamed
+            );
+            assert_eq!(value["content"][1]["content"][0]["text"], "Body");
+            assert_eq!(
+                first_line_title(&stored_body(&fixture.runtime, "formatted")).as_deref(),
+                Some(renamed)
+            );
+            assert_eq!(
+                first_line_title(&stored_body(&fixture.runtime, "paragraph")).as_deref(),
+                Some(renamed)
+            );
+            let markdown =
+                anlg_tiptap::md_to_tiptap_json(&stored_body(&fixture.runtime, "markdown")).unwrap();
+            assert_eq!(
+                first_line_title(&markdown.to_string()).as_deref(),
+                Some(renamed)
+            );
+            assert_eq!(markdown["content"][1]["content"][0]["text"], "Body");
+            if renamed.is_empty() {
+                value["content"][1]["content"][0]["text"] = json!("Edited");
+                edit_summary(&editor, value.to_string(), cx);
+                settle(cx, |cx| {
+                    stored_body(&fixture.runtime, "summary").contains("Edited")
+                        && note.read_with(cx, |note, cx| note.can_close(cx))
+                });
+                assert_eq!(
+                    execute(
+                        &fixture.runtime,
+                        "SELECT title FROM sessions WHERE id = ?",
+                        vec![json!(session)]
+                    )[0]["title"],
+                    ""
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn switching_summaries_before_save_does_not_exempt_the_visible_heading_from_rename(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first", "second"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("New", "Body"), cx);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|s| s.summary.title.as_ref() == "New")
+            })
+        });
+        let second: Value = serde_json::from_str(&stored_body(&fixture.runtime, "second")).unwrap();
+        assert_eq!(second["content"][0]["content"][0]["text"], "New");
+        assert_eq!(second["content"][1]["content"][0]["text"], "Body");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .and_then(|summary| summary.editor.read(cx).document_value())
+                    .is_some_and(|body| {
+                        body["content"][0]["content"][0]["text"] == "New"
+                            && body["content"][1]["content"][0]["text"] == "Body"
+                    })
+            })
+        });
+    }
+
+    #[gpui::test]
     fn an_unsaved_summary_heading_keeps_the_header_title_until_it_saves(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -6007,6 +6137,42 @@ mod tests {
                     .is_some_and(|current| current.summary.title.as_ref() == typed)
             })
         });
+    }
+
+    #[gpui::test]
+    fn retrying_a_memo_rename_after_opening_summary_updates_the_stored_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let note = fixture.note.clone();
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER reject_rename BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'busy'); END",
+            vec![],
+        );
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Memos, cx);
+            note.edit_title_draft("New".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        execute(&fixture.runtime, "DROP TRIGGER reject_rename", vec![]);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("summary".into()), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+            })
+        });
+        assert_eq!(
+            first_line_title(&stored_body(&fixture.runtime, "summary")).as_deref(),
+            Some("New")
+        );
     }
 
     #[gpui::test]

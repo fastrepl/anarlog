@@ -641,6 +641,13 @@ impl TextInput {
     ) {
         let index = if self.buffer.text.is_empty() {
             0
+        } else if self.multiline
+            && let Some((range, _, line)) = self.rows.last()
+        {
+            let rows = wrapped_visual_rows(line);
+            let (index, _) =
+                hit_test_visual_row(line, &rows[rows.len() - 1], rows.len(), pixel_width);
+            (range.start + index).min(self.buffer.text.len())
         } else if let Some((_, line)) = &self.layout {
             line.closest_index_for_x(pixel_width.max(px(0.)))
                 .min(self.buffer.text.len())
@@ -713,7 +720,7 @@ impl TextInput {
             return false;
         }
         let accepted = (!self.secret || text.is_ascii())
-            && if self.multiline {
+            && if self.multiline && !self.breadcrumb {
                 self.buffer.replace_mode(range, text, None, true)
             } else {
                 self.buffer.replace(range, text, None)
@@ -747,11 +754,16 @@ impl TextInput {
                     cx.stop_propagation();
                     return;
                 }
-                "up" if has_registered_editor_bridge(window, cx) => {
+                "up" if has_registered_editor_bridge(window, cx)
+                    && self.vertical_target(true).is_none() =>
+                {
                     cx.stop_propagation();
                     return;
                 }
-                "down" if has_registered_editor_bridge(window, cx) => {
+                "down"
+                    if has_registered_editor_bridge(window, cx)
+                        && self.vertical_target(false).is_none() =>
+                {
                     let pixel_x = self.cursor_pixel_x();
                     if dispatch_title_to_editor(
                         window,
@@ -811,7 +823,7 @@ impl TextInput {
             self.preferred_x = None;
         }
         match event.keystroke.key.as_str() {
-            "enter" if self.multiline && !modifiers.secondary(cx) => {
+            "enter" if self.multiline && !self.breadcrumb && !modifiers.secondary(cx) => {
                 self.replace_text_in_range(None, "\n", window, cx)
             }
             "enter" => cx.emit(InputEvent::Submitted),
@@ -1231,7 +1243,7 @@ impl EntityInputHandler for TextInput {
             range,
             text,
             Some(selected.unwrap_or(end..end)),
-            self.multiline,
+            self.multiline && !self.breadcrumb,
         );
         self.changed(accepted, cx);
     }
@@ -1347,7 +1359,7 @@ impl Render for TextInput {
             }))
             .role(if self.secret {
                 Role::PasswordInput
-            } else if self.multiline {
+            } else if self.multiline && !self.breadcrumb {
                 Role::MultilineTextInput
             } else {
                 Role::TextInput
@@ -1820,7 +1832,7 @@ impl TextInput {
         let target_x = *self.preferred_x.get_or_insert(cur_x);
         if up {
             if cur_flat_ix == 0 {
-                return Some((0, false));
+                return None;
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix - 1];
             let (range, _, line) = &self.rows[target_source_ix];
@@ -1832,7 +1844,7 @@ impl TextInput {
             ))
         } else {
             if cur_flat_ix + 1 >= flat.len() {
-                return Some((self.buffer.text.len(), false));
+                return None;
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix + 1];
             let (range, _, line) = &self.rows[target_source_ix];
@@ -1860,6 +1872,9 @@ impl TextInput {
         } else {
             (row + 1).min(starts.len() - 1)
         };
+        if target == row {
+            return if up { 0 } else { self.buffer.text.len() };
+        }
         let line = self.buffer.text[starts[target]..]
             .split('\n')
             .next()
@@ -2674,6 +2689,33 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(2, false), (2, true), (1, false)]
         );
+    }
+
+    #[gpui::test]
+    fn shift_arrows_select_to_the_edges_of_a_wrapped_note_title(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let text = "A long title that wraps over several visual rows in a narrow note";
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).breadcrumb().multiline();
+            field.set_text(text.into(), cx);
+            field
+        });
+        cx.simulate_resize(gpui::size(px(180.), px(320.)));
+        cx.update(|window, cx| {
+            window.activate_window();
+            input.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let end = text.len();
+        for (start, key, expected) in [(3, "shift-up", 0..3), (end - 2, "shift-down", end - 2..end)]
+        {
+            input.update(cx, |field, _| field.buffer.move_to(start, false));
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                input.read_with(cx, |field, _| field.buffer.selection()),
+                expected
+            );
+        }
     }
 
     #[gpui::test]

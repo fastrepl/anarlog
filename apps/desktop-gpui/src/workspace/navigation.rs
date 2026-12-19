@@ -4,7 +4,7 @@ use desktop_runtime::SessionId;
 
 pub const MAX_HISTORY: usize = 100;
 pub const MAX_CLOSED: usize = 10;
-const NOTE_SURFACE_MIN_WIDTH: f32 = 500.;
+pub(crate) const NOTE_SURFACE_MIN_WIDTH: f32 = 500.;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Route {

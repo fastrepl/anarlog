@@ -265,12 +265,7 @@ pub(super) fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) ->
 }
 
 pub fn reserved_width(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
-    let chat = chat.read(cx);
-    if chat.mode != ChatMode::RightPanelOpen {
-        return 0.;
-    }
-    let total = f32::from(window.viewport_size().width);
-    (total * chat.right_fraction).max(RIGHT_PANEL_MIN_WIDTH)
+    chat.read(cx).docked_width(window)
 }
 
 struct ResizeChat;
@@ -337,7 +332,12 @@ pub fn overlay(
     cx: &App,
 ) -> Option<AnyElement> {
     let colors = theme(window);
-    let mode = chat.read(cx).mode;
+    let mode = match chat.read(cx).mode {
+        ChatMode::RightPanelOpen if reserved_width(chat, window, cx) == 0. => {
+            ChatMode::FloatingOpen
+        }
+        mode => mode,
+    };
     let lift = if matches!(route, Route::Home) {
         px(HOME_LIFT)
     } else {
@@ -520,6 +520,26 @@ fn context_length_error(message: &str) -> bool {
 }
 
 impl ChatView {
+    fn docked_width(&self, window: &Window) -> f32 {
+        if self.mode != ChatMode::RightPanelOpen {
+            return 0.;
+        }
+        let total = f32::from(window.viewport_size().width);
+        let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
+        if !matches!(self.route, Route::Session(_)) {
+            return width;
+        }
+        let note = if self.note.is_some() {
+            crate::note_window::NOTE_MIN_WIDTH
+        } else {
+            crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
+        };
+        if total < note + RIGHT_PANEL_MIN_WIDTH {
+            return 0.;
+        }
+        width.min(total - note)
+    }
+
     pub(super) fn surface(&self, window: &Window) -> Background {
         if self.mode == ChatMode::RightPanelOpen {
             theme(window).card.into()
@@ -550,6 +570,7 @@ impl ChatView {
         );
         div()
             .id(id)
+            .debug_selector(move || id.to_string())
             .a11y_button(label.text)
             .a11y_language(label.locale)
             .group(id)
@@ -654,10 +675,15 @@ impl ChatView {
             .when(open, |view| {
                 view.child(self.history_menu(right, window, cx))
             });
+        let note_bar =
+            right && matches!(self.route, Route::Session(_)) && self.docked_width(window) > 0.;
         div()
             .flex()
             .flex_shrink_0()
-            .when(right, |view| {
+            .when(note_bar, |view| {
+                view.items_center().h(crate::zoom::title_bar_height(cx))
+            })
+            .when(right && !note_bar, |view| {
                 view.h(px(36.)).items_start().pt(px(9.)).children(
                     crate::platform::windows::title_bar_space()
                         .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
@@ -681,7 +707,8 @@ impl ChatView {
                             .items_center()
                             .child(trigger)
                             .when(right, |view| {
-                                view.children(crate::platform::windows::title_bar_space())
+                                view.h_full()
+                                    .children(crate::platform::windows::title_bar_space())
                             }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),

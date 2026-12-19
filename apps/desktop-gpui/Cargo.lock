@@ -3546,6 +3546,7 @@ dependencies = [
  "futures",
  "icu_collator",
  "icu_locale_core",
+ "markdown",
  "search-core",
  "serde",
  "serde_json",

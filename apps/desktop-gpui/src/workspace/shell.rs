@@ -452,14 +452,12 @@ impl WorkspaceView {
             }
         });
         let workspace = cx.weak_entity();
-        let title_bar: Option<AnyView> = cfg!(target_os = "macos").then(|| {
-            cx.new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
-                .into()
-        });
-        if let Some(leading) = &title_bar {
-            note.update(cx, |note, _| note.set_title_bar(leading.clone()));
-            folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
-        }
+        let leading: AnyView = cx
+            .new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
+            .into();
+        note.update(cx, |note, _| note.set_title_bar(leading.clone()));
+        folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        let title_bar = Some(leading);
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);

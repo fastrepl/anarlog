@@ -41,6 +41,43 @@ pub struct Clock {
     pub timezone: Option<Tz>,
 }
 
+pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s.created_at, s.event_json, s.series_id, e.title AS calendar_title, e.started_at AS calendar_start,
+               COALESCE(e.recurrence_series_id, '') AS event_series_id,
+               (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id, 'contact', p.contact,
+                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email))
+                FROM (SELECT participant.id, participant.human_id, participant.source, human.id AS contact,
+                        COALESCE(NULLIF(human.name, ''), participant.display_name) AS name,
+                        COALESCE(human.name, '') AS own_name,
+                        COALESCE(NULLIF(human.email, ''), participant.email) AS email
+                      FROM session_participants AS participant
+                      LEFT JOIN humans AS human
+                        ON human.id = participant.human_id AND human.deleted_at IS NULL
+                      WHERE participant.session_id = s.id AND participant.deleted_at IS NULL
+                      ORDER BY name, email, participant.id) p) AS participants,
+               me.id AS self_human_id, me.name AS self_name, s.owner_user_id AS owner_id,
+               (SELECT json_group_array(human.email) FROM humans AS human
+                 WHERE human.deleted_at IS NULL AND human.email <> ''
+                   AND (human.id = s.owner_user_id OR human.id = me.id)) AS self_emails,
+               COALESCE(
+                 (SELECT COALESCE(event.participants_json, '[]') FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.id = s.event_id),
+                 (SELECT event.participants_json FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.tracking_id_event <> ''
+                     AND event.tracking_id_event = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.tracking_id') ELSE '' END
+                     AND event.calendar_id = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END
+                   ORDER BY event.started_at, event.id
+                   LIMIT 1)) AS attendees
+             FROM sessions s
+             LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
+             LEFT JOIN (SELECT human.id, human.name FROM app_settings AS setting
+                 JOIN humans AS human ON human.deleted_at IS NULL AND human.id = CASE
+                   WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
+                   ELSE trim(setting.value_json) END
+                 WHERE setting.id = 'self_human_id') AS me ON 1
+             WHERE s.id = ? AND s.deleted_at IS NULL";
+
 impl Clock {
     fn format(&self, at: DateTime<Utc>, date: bool) -> String {
         let time = if self.use_24_hour_time {
@@ -170,9 +207,152 @@ struct Participant {
     is_me: bool,
 }
 
+struct People {
+    me: SelfIdentity,
+    participants: Vec<Participant>,
+    attended: bool,
+    visible: Vec<(Arc<str>, Arc<str>)>,
+}
+
+fn people(row: &Value) -> People {
+    let rows: Vec<Value> = row["participants"]
+        .as_str()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let me = SelfIdentity::from_human(
+        row["self_human_id"].as_str().map(str::to_owned),
+        row["self_name"].as_str(),
+    );
+    let ids: Vec<&str> = [me.human_id.as_deref(), row["owner_id"].as_str()]
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+        .collect();
+    let normalized = |email: &str| email.trim().to_lowercase();
+    let emails: Vec<String> = row["self_emails"]
+        .as_str()
+        .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+        .unwrap_or_default()
+        .iter()
+        .map(|email| normalized(email))
+        .filter(|email| !email.is_empty())
+        .collect();
+    let is_me =
+        |human: &str, email: &str| ids.contains(&human) || emails.contains(&normalized(email));
+    let mut visible = Vec::new();
+    let participants = rows
+        .iter()
+        .filter(|p| p["source"] != "excluded")
+        .filter_map(|p| {
+            let id = p["id"].as_str()?;
+            let human = p["human_id"].as_str().unwrap_or_default();
+            let name = p["name"].as_str().unwrap_or_default().trim();
+            let email = p["email"].as_str().unwrap_or_default().trim();
+            let is_me = is_me(human, email);
+            let label = if name.is_empty() { email } else { name };
+            if !is_me && !label.is_empty() {
+                visible.push((
+                    p["contact"].as_str().unwrap_or_default().into(),
+                    label.into(),
+                ));
+            }
+            Some(Participant {
+                id: id.into(),
+                human: human.into(),
+                name: name.into(),
+                own_name: p["own_name"].as_str().unwrap_or_default().trim().into(),
+                is_me,
+            })
+        })
+        .collect();
+    let attendees: Vec<Value> = row["attendees"]
+        .as_str()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let current_user = |attendee: &Value| {
+        attendee["is_current_user"] == true
+            || attendee["is_current_user"] == 1
+            || is_me("", attendee["email"].as_str().unwrap_or_default())
+    };
+    let attended = attendees.iter().any(current_user);
+    if visible.is_empty() && !rows.iter().any(|row| row["source"] == "excluded") {
+        visible.extend(
+            attendees
+                .iter()
+                .filter(|entry| !current_user(entry))
+                .filter_map(|entry| {
+                    let name = [entry["name"].as_str(), entry["email"].as_str()]
+                        .into_iter()
+                        .flatten()
+                        .map(str::trim)
+                        .find(|s| !s.is_empty())?;
+                    Some(("".into(), name.into()))
+                }),
+        );
+    }
+    People {
+        me,
+        participants,
+        attended,
+        visible,
+    }
+}
+
 impl Participant {
     fn shown(&self) -> bool {
         self.is_me || !self.name.is_empty()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Metadata {
+    pub event: Option<SharedString>,
+    pub people: Vec<(Arc<str>, Arc<str>)>,
+    start: Option<DateTime<Utc>>,
+}
+
+impl Metadata {
+    pub fn from_row(row: &Value) -> Self {
+        let event = row["event_json"].as_str().and_then(Event::parse);
+        let title = row["calendar_title"]
+            .as_str()
+            .or_else(|| event.as_ref().map(|e| e.title.as_str()));
+        let start = [
+            row["calendar_start"].as_str(),
+            event.as_ref().map(|e| e.started_at.as_str()),
+            row["started_at"].as_str(),
+            row["created_at"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(parse_time);
+        Self {
+            event: title.map(|s| SharedString::from(s.trim().to_owned())),
+            people: people(row).visible,
+            start,
+        }
+    }
+
+    pub fn date(&self, clock: Clock, cx: &gpui::App) -> Option<String> {
+        let start = self.start?;
+        let days = (clock.day(start) - clock.day(Utc::now())).num_days();
+        let label = match days {
+            0 => "Today",
+            1 => "Tomorrow",
+            -1 => "Yesterday",
+            _ => {
+                return Some(format!(
+                    "{}, {}",
+                    clock.day(start).format("%b %-d, %Y"),
+                    clock.format(start, false)
+                ));
+            }
+        };
+        Some(format!(
+            "{}, {}",
+            crate::i18n::t(label, cx),
+            clock.format(start, false)
+        ))
     }
 }
 
@@ -335,46 +515,9 @@ impl MeetingInfo {
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {
-        let reply = self.runtime.watch_query(
-            "SELECT s.created_at, s.event_json, s.series_id,
-               COALESCE(e.recurrence_series_id, '') AS event_series_id,
-               (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id,
-                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email))
-                FROM (SELECT participant.id, participant.human_id, participant.source,
-                        COALESCE(NULLIF(human.name, ''), participant.display_name) AS name,
-                        COALESCE(human.name, '') AS own_name,
-                        COALESCE(NULLIF(human.email, ''), participant.email) AS email
-                      FROM session_participants AS participant
-                      LEFT JOIN humans AS human
-                        ON human.id = participant.human_id AND human.deleted_at IS NULL
-                      WHERE participant.session_id = s.id AND participant.deleted_at IS NULL
-                      ORDER BY name, email, participant.id) p) AS participants,
-               me.id AS self_human_id, me.name AS self_name, s.owner_user_id AS owner_id,
-               (SELECT json_group_array(human.email) FROM humans AS human
-                 WHERE human.deleted_at IS NULL AND human.email <> ''
-                   AND (human.id = s.owner_user_id OR human.id = me.id)) AS self_emails,
-               COALESCE(
-                 (SELECT COALESCE(event.participants_json, '[]') FROM events AS event
-                   WHERE event.deleted_at IS NULL AND event.id = s.event_id),
-                 (SELECT event.participants_json FROM events AS event
-                   WHERE event.deleted_at IS NULL AND event.tracking_id_event <> ''
-                     AND event.tracking_id_event = CASE WHEN json_valid(s.event_json)
-                       THEN json_extract(s.event_json, '$.tracking_id') ELSE '' END
-                     AND event.calendar_id = CASE WHEN json_valid(s.event_json)
-                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END
-                   ORDER BY event.started_at, event.id
-                   LIMIT 1)) AS attendees
-             FROM sessions s
-             LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
-             LEFT JOIN (SELECT human.id, human.name FROM app_settings AS setting
-                 JOIN humans AS human ON human.deleted_at IS NULL AND human.id = CASE
-                   WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
-                   ELSE trim(setting.value_json) END
-                 WHERE setting.id = 'self_human_id') AS me ON 1
-             WHERE s.id = ? AND s.deleted_at IS NULL"
-                .into(),
-            vec![json!(self.session)],
-        );
+        let reply = self
+            .runtime
+            .watch_query(INFO_QUERY.into(), vec![json!(self.session)]);
         self._watch = Some(cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
                 return;
@@ -431,53 +574,10 @@ impl MeetingInfo {
         } else if series_changed || !self.series_templates_loaded {
             self.load_series_templates(cx);
         }
-        let rows: Vec<Value> = row["participants"]
-            .as_str()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_default();
-        self.me = SelfIdentity::from_human(
-            row["self_human_id"].as_str().map(str::to_owned),
-            row["self_name"].as_str(),
-        );
-        let ids: Vec<&str> = [self.me.human_id.as_deref(), row["owner_id"].as_str()]
-            .into_iter()
-            .flatten()
-            .filter(|id| !id.is_empty())
-            .collect();
-        let normalized = |email: &str| email.trim().to_lowercase();
-        let emails: Vec<String> = row["self_emails"]
-            .as_str()
-            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
-            .unwrap_or_default()
-            .iter()
-            .map(|email| normalized(email))
-            .filter(|email| !email.is_empty())
-            .collect();
-        let is_me =
-            |human: &str, email: &str| ids.contains(&human) || emails.contains(&normalized(email));
-        self.participants = rows
-            .iter()
-            .filter(|row| row["source"] != "excluded")
-            .filter_map(|row| {
-                let human = row["human_id"].as_str().unwrap_or_default();
-                Some(Participant {
-                    id: row["id"].as_str()?.into(),
-                    human: human.into(),
-                    name: row["name"].as_str().unwrap_or_default().trim().into(),
-                    own_name: row["own_name"].as_str().unwrap_or_default().trim().into(),
-                    is_me: is_me(human, row["email"].as_str().unwrap_or_default()),
-                })
-            })
-            .collect();
-        let attendees: Vec<Value> = row["attendees"]
-            .as_str()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_default();
-        self.attended = attendees.iter().any(|attendee| {
-            attendee["is_current_user"] == true
-                || attendee["is_current_user"] == 1
-                || is_me("", attendee["email"].as_str().unwrap_or_default())
-        });
+        let people = people(row);
+        self.me = people.me;
+        self.participants = people.participants;
+        self.attended = people.attended;
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
             pending
@@ -1877,6 +1977,34 @@ mod tests {
             ]
         );
         assert_eq!(names("mark", &[]), [("mark".into(), "Mark".into())]);
+    }
+
+    #[test]
+    fn note_metadata_omits_self_and_does_not_restore_excluded_invitees() {
+        let mut row = json!({
+            "created_at": "2026-01-12T02:00:00Z",
+            "event_json": json!({"title":"Project kickoff","started_at":"2026-01-13T03:00:00Z"}).to_string(),
+            "owner_id": "me",
+            "self_emails": "[\"me@example.com\"]",
+            "attendees": json!([{"email":"ME@example.com"}, {"email":"guest@example.com"}]).to_string()
+        });
+        let event = Metadata::from_row(&row);
+        assert_eq!(event.event.as_deref(), Some("Project kickoff"));
+        assert_eq!(event.start, parse_time("2026-01-13T03:00:00Z"));
+        assert_eq!(event.people, vec![("".into(), "guest@example.com".into())]);
+        row["participants"] = json!(
+            json!([
+                {"id":"p1","human_id":"me","name":"Host"},
+                {"id":"p2","source":"excluded","name":"Guest"}
+            ])
+            .to_string()
+        );
+        assert!(Metadata::from_row(&row).people.is_empty());
+        row["event_json"] = json!("");
+        row["attendees"] = Value::Null;
+        let plain = Metadata::from_row(&row);
+        assert!(plain.event.is_none());
+        assert_eq!(plain.start, parse_time("2026-01-12T02:00:00Z"));
     }
 
     #[test]

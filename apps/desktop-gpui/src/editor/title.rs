@@ -16,15 +16,19 @@ fn is_title_heading(node: &Value) -> bool {
 
 pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
     let title = title.trim();
-    if title.is_empty() {
-        return None;
-    }
     let mut document: Value = if body.trim().is_empty() {
         json!({"type": "doc", "content": []})
     } else {
         serde_json::from_str(body).ok()?
     };
     let blocks = document["content"].as_array_mut()?;
+    if title.is_empty() {
+        if blocks.first().is_some_and(is_title_heading) {
+            return None;
+        }
+        blocks.insert(0, json!({"type":"heading","attrs":{"level":1}}));
+        return Some(document.to_string());
+    }
     let heading = json!({
         "type": "heading",
         "attrs": {"level": 1},
@@ -101,6 +105,11 @@ mod tests {
         let empty = ensure_first_line_title("", "Sync").unwrap();
         assert_eq!(first_line_title(&empty).as_deref(), Some("Sync"));
         assert_eq!(ensure_first_line_title(body, "  "), None);
+        let paragraph = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Summary body"}]}]}"#;
+        let untitled: Value =
+            serde_json::from_str(&ensure_first_line_title(paragraph, "").unwrap()).unwrap();
+        assert!(is_title_heading(&untitled["content"][0]));
+        assert_eq!(text(&untitled["content"][1]), "Summary body");
     }
 
     #[test]
