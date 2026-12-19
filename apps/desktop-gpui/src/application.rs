@@ -2285,13 +2285,33 @@ impl ApplicationView {
             .as_ref()
             .filter(|editor| editor.read(cx).is_dirty())
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
+        let save_title = !self.writers_paused;
         let note = self.workspace.read(cx).note().clone();
-        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let mut summaries = note
+            .update(cx, |note, cx| {
+                save_title.then(|| note.save_title(cx)).flatten()
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        summaries.extend(note.update(cx, |note, cx| note.flush_summaries(true, cx)));
         summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let notes = self
             .note_windows
             .values()
-            .filter_map(|window| window.update(cx, |view, _, cx| view.pause(cx)).ok())
+            .filter_map(|window| {
+                let handle = *window;
+                window
+                    .update(cx, |view, _, cx| {
+                        let title = save_title
+                            .then(|| view.note().update(cx, |note, cx| note.save_title(cx)))
+                            .flatten();
+                        match title {
+                            Some(title) => futures::future::Either::Right((handle, title)),
+                            None => futures::future::Either::Left(view.pause(cx)),
+                        }
+                    })
+                    .ok()
+            })
             .collect::<Vec<_>>();
         let pending = self
             .workspace
@@ -2351,7 +2371,20 @@ impl ApplicationView {
                     )));
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
-                for flush in notes { saved.push(flush.await); }
+                for note in notes {
+                    saved.push(match note {
+                        futures::future::Either::Left(paused) => paused.await,
+                        futures::future::Either::Right((window, title)) => {
+                            match title.await.map_err(|_| ServiceError::Closed).and_then(|result| result) {
+                                Ok(()) => match window.update(cx, |view, _, cx| view.pause(cx)) {
+                                    Ok(paused) => paused.await,
+                                    Err(_) => Err(ServiceError::Closed),
+                                },
+                                Err(error) => Err(error),
+                            }
+                        }
+                    });
+                }
                 saved.push(pending.await);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if let Some(services) = services {

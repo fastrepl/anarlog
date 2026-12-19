@@ -1494,6 +1494,63 @@ mod tests {
         panic!("condition did not become true before timeout");
     }
 
+    fn change_title_elsewhere(fixture: &DetachedNoteFixture, title: &'static str) {
+        let id = fixture.session_id.0.clone();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "UPDATE sessions SET title = ? WHERE id = ?".into(),
+                            vec![json!(title), json!(id)],
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn stored_title(runtime: &desktop_runtime::RuntimeHandle, id: &SessionId) -> String {
+        let id = id.0.clone();
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT title FROM sessions WHERE id = ?".into(),
+                            vec![json!(id)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()[0]["title"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn detached_note(
+        fixture: &DetachedNoteFixture,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::Entity<crate::workspace::NoteView> {
+        cx.read(|cx| {
+            fixture.app_entity.read(cx).note_windows[&fixture.session_id]
+                .read(cx)
+                .unwrap()
+                .note()
+        })
+    }
+
     fn try_edit(
         window: gpui::AnyWindowHandle,
         editor: &gpui::Entity<crate::editor::EditorPane>,
@@ -6352,6 +6409,7 @@ mod tests {
                 note.edit_title_draft("Unsaved title".into(), cx)
             });
         });
+        change_title_elsewhere(&fixture, "Renamed elsewhere");
 
         cx.update(|cx| {
             fixture
@@ -6406,6 +6464,7 @@ mod tests {
                 note.edit_title_draft("Unsaved title".into(), cx)
             });
         });
+        change_title_elsewhere(&fixture, "Renamed elsewhere");
 
         cx.update(|cx| {
             fixture
@@ -6422,6 +6481,121 @@ mod tests {
         assert!(
             full_screen,
             "a stopped quit must not take the main window out of full screen"
+        );
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_saves_a_title_still_being_typed_in_any_note_window(cx: &mut gpui::TestAppContext) {
+        for (detached, enter_pressed) in [(false, false), (true, false), (false, true)] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = if detached {
+                detached_note(&fixture, cx)
+            } else {
+                cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .workspace
+                        .read(cx)
+                        .note()
+                        .clone()
+                })
+            };
+            cx.update(|cx| {
+                note.update(cx, |note, cx| {
+                    note.edit_title_draft("Typed before quitting".into(), cx);
+                    if enter_pressed {
+                        note.rename(cx);
+                    }
+                });
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.request_quit(cx));
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    let app = fixture.app_entity.read(cx);
+                    app.drained || !app.closing
+                })
+            });
+            assert!(
+                cx.read(|cx| fixture.app_entity.read(cx).drained),
+                "quit must save the title instead of pausing (detached: {detached}, enter: {enter_pressed})"
+            );
+            let _ = cx.update(|cx| {
+                let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+                cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+            let (reopened, _ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+                database: fixture._profile.path().join("library.sqlite"),
+            })
+            .unwrap();
+            let mut state = reopened.state();
+            while matches!(
+                *state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Starting
+            ) {
+                futures::executor::block_on(state.changed()).unwrap();
+            }
+            assert_eq!(
+                stored_title(&reopened, &fixture.session_id),
+                "Typed before quitting"
+            );
+            let _ = futures::executor::block_on(reopened.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_cannot_save_at_quit_pauses_the_quit_and_keeps_every_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let main_note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        let detached = detached_note(&fixture, cx);
+        cx.update(|cx| {
+            main_note.update(cx, |note, cx| {
+                note.edit_title_draft("Main draft".into(), cx)
+            });
+            detached.update(cx, |note, cx| {
+                note.edit_title_draft("Detached draft".into(), cx)
+            });
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| cx.read(|cx| !fixture.app_entity.read(cx).closing));
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                !app.drained,
+                "a title that fails to save must stop the quit"
+            );
+            assert!(
+                !app.lifecycle.quit_hidden,
+                "a stopped quit must show its windows again"
+            );
+            assert!(
+                detached.read(cx).has_unsaved_title(cx),
+                "the draft that lost the save race must be kept"
+            );
+        });
+        assert_eq!(
+            stored_title(&fixture.runtime, &fixture.session_id),
+            "Main draft"
         );
         let _ = cx.update(|cx| {
             let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
@@ -7342,6 +7516,7 @@ mod tests {
                 note.edit_title_draft("Unsaved title".into(), cx)
             });
         });
+        change_title_elsewhere(&fixture, "Renamed elsewhere");
 
         cx.update(|cx| {
             fixture
