@@ -130,8 +130,7 @@ export function nextWorkspaceSeatEventTransition(
   if (!boundary) return { state: "resolved", quarantine: outcome };
   const boundaryTimestampMs = boundary.followUp.occurredAt.getTime();
   const quarantine = boundary.reported ? undefined : outcome;
-  const next = boundary.outcome;
-  if (!next) {
+  if (boundary.followUp.retryDelaySeconds > 0) {
     return {
       state: "boundary_waiting",
       retryDelaySeconds: boundary.followUp.retryDelaySeconds,
@@ -139,22 +138,27 @@ export function nextWorkspaceSeatEventTransition(
       quarantine,
     };
   }
-  if (next.state === "applied" || next.state === "superseded_noop") {
+  const boundaryOutcome =
+    boundary.outcome as WorkspaceSeatReconciliationOutcome;
+  if (
+    boundaryOutcome.state === "applied" ||
+    boundaryOutcome.state === "superseded_noop"
+  ) {
     return { state: "resolved", quarantine };
   }
-  if (next.state === "deferred") {
+  if (boundaryOutcome.state === "deferred") {
     return {
       state: "boundary_waiting",
-      retryDelaySeconds: next.retryDelaySeconds,
+      retryDelaySeconds: boundaryOutcome.retryDelaySeconds,
       boundaryTimestampMs,
       quarantine,
     };
   }
-  if (next.state !== "quarantined_failed") {
-    const exhaustive: never = next;
+  if (boundaryOutcome.state !== "quarantined_failed") {
+    const exhaustive: never = boundaryOutcome;
     throw new Error(`Unhandled workspace seat boundary outcome: ${exhaustive}`);
   }
-  const nextFollowUp = next.followUpReconciliation;
+  const nextFollowUp = boundaryOutcome.followUpReconciliation;
   if (nextFollowUp && nextFollowUp.occurredAt.getTime() > boundaryTimestampMs) {
     return { state: "boundary_rollover" };
   }
@@ -163,10 +167,10 @@ export function nextWorkspaceSeatEventTransition(
       state: "boundary_waiting",
       retryDelaySeconds: nextFollowUp.retryDelaySeconds,
       boundaryTimestampMs,
-      quarantine: boundary.reported ? undefined : next,
+      quarantine: boundary.reported ? undefined : boundaryOutcome,
     };
   }
-  return { state: "resolved", quarantine: next };
+  return { state: "resolved", quarantine: boundaryOutcome };
 }
 
 const RETRY_AT = "clock_timestamp() + make_interval(secs => $2)";
@@ -183,7 +187,6 @@ async function applyWorkspaceSeatEventTransition(
   client: Pick<pg.PoolClient, "query">,
   event: WorkspaceSeatEvent,
   transition: WorkspaceSeatEventTransition,
-  reportError: (error: unknown, event: WorkspaceSeatEvent) => void,
 ) {
   const failure =
     transition.state === "failed"
@@ -197,7 +200,7 @@ async function applyWorkspaceSeatEventTransition(
       ? [event.id, transition.retryDelaySeconds]
       : [event.id],
   );
-  if (failure) reportError(failure.error, event);
+  return failure;
 }
 
 export async function processWorkspaceSeatEvent(
@@ -264,20 +267,20 @@ export async function processWorkspaceSeatEvent(
                       }),
               }
             : undefined;
-        transition = nextWorkspaceSeatEventTransition(outcome, boundary);
-        await applyWorkspaceSeatEventTransition(
+        const next = nextWorkspaceSeatEventTransition(outcome, boundary);
+        const failure = await applyWorkspaceSeatEventTransition(
           client,
           event,
-          transition,
-          reportError,
+          next,
         );
+        transition = next;
+        if (failure) reportError(failure.error, event);
       } catch (error) {
-        await applyWorkspaceSeatEventTransition(
-          client,
-          event,
-          { state: "failed", error },
-          reportError,
-        );
+        await applyWorkspaceSeatEventTransition(client, event, {
+          state: "failed",
+          error,
+        });
+        reportError(error, event);
       }
     }
     await client.query("COMMIT");

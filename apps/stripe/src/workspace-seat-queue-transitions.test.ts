@@ -170,10 +170,16 @@ describe("workspace seat event transitions", () => {
         } as unknown as WorkspaceSeatReconciliationOutcome,
       }),
     ).toThrow("Unhandled workspace seat boundary outcome");
+    expect(() =>
+      nextWorkspaceSeatEventTransition(dueBoundary, {
+        followUp: dueBoundary.followUpReconciliation!,
+        reported: false,
+      }),
+    ).toThrow();
   });
 });
 
-test("a boundary wait retried by the same worker is reported and counted once, then resolves without another report", async () => {
+async function createBoundaryQueue(rejectFirst?: RegExp) {
   const db = new PGlite();
   await db.exec(`
     CREATE SCHEMA private;
@@ -194,31 +200,51 @@ test("a boundary wait retried by the same worker is reported and counted once, t
       next_attempt_at timestamptz NOT NULL DEFAULT now()
     );
   `);
+  let reject = rejectFirst;
   const pool = {
     connect: async () => ({
-      query: (sql: string, params?: unknown[]) => db.query(sql, params),
+      query: async (sql: string, params?: unknown[]) => {
+        if (reject?.test(sql)) {
+          reject = undefined;
+          throw new Error("Query read timeout");
+        }
+        return db.query(sql, params);
+      },
       release() {},
     }),
   } as unknown as Pick<pg.Pool, "connect">;
   const workspace = crypto.randomUUID();
+  await db.query(
+    "INSERT INTO public.workspaces (id, stripe_customer_id) VALUES ($1, 'cus_team')",
+    [workspace],
+  );
+  await db.query(
+    "INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity) VALUES ($1, 'cus_team', 2)",
+    [workspace],
+  );
+  return {
+    db,
+    pool,
+    makeDue: () =>
+      db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1",
+        [workspace],
+      ),
+    readRow: async () =>
+      (
+        await db.query<{ attempts: number; processed: boolean }>(
+          "SELECT attempts, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1",
+          [workspace],
+        )
+      ).rows[0],
+  };
+}
+
+test("a boundary wait retried by the same worker is reported and counted once, then resolves without another report", async () => {
+  const { db, pool, makeDue, readRow } = await createBoundaryQueue();
   const errors: unknown[] = [];
   const boundary = new Date(Date.now() + 3_600_000);
-  const readRow = async () =>
-    (
-      await db.query<{ attempts: number; processed: boolean }>(
-        "SELECT attempts, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1",
-        [workspace],
-      )
-    ).rows[0];
   try {
-    await db.query(
-      "INSERT INTO public.workspaces (id, stripe_customer_id) VALUES ($1, 'cus_team')",
-      [workspace],
-    );
-    await db.query(
-      "INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity) VALUES ($1, 'cus_team', 2)",
-      [workspace],
-    );
     const unsettled = quarantined({
       occurredAt: boundary,
       retryDelaySeconds: 600,
@@ -229,10 +255,14 @@ test("a boundary wait retried by the same worker is reported and counted once, t
         async () => unsettled,
         (error) => errors.push(error),
       );
-      await db.query(
-        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1",
-        [workspace],
-      );
+      expect(
+        await processWorkspaceSeatEvent(
+          pool,
+          async () => unsettled,
+          (error) => errors.push(error),
+        ),
+      ).toBe(false);
+      await makeDue();
     }
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(WorkspaceSeatQuarantineError);
@@ -248,6 +278,37 @@ test("a boundary wait retried by the same worker is reported and counted once, t
     );
     expect(errors).toHaveLength(1);
     expect(await readRow()).toEqual({ attempts: 1, processed: true });
+  } finally {
+    await db.close();
+  }
+});
+
+test("a boundary wait whose row update fails is still reported on the next attempt", async () => {
+  const { db, pool, makeDue, readRow } = await createBoundaryQueue(
+    /make_interval\(secs => \$2\)/,
+  );
+  const errors: unknown[] = [];
+  const unsettled = quarantined({
+    occurredAt: new Date(Date.now() + 3_600_000),
+    retryDelaySeconds: 600,
+  });
+  try {
+    await processWorkspaceSeatEvent(
+      pool,
+      async () => unsettled,
+      (error) => errors.push(error),
+    );
+    await makeDue();
+    await processWorkspaceSeatEvent(
+      pool,
+      async () => unsettled,
+      (error) => errors.push(error),
+    );
+    expect(errors.map((error) => (error as Error).message)).toEqual([
+      "Query read timeout",
+      unsettled.message,
+    ]);
+    expect(await readRow()).toEqual({ attempts: 2, processed: false });
   } finally {
     await db.close();
   }
