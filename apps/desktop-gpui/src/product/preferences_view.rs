@@ -1074,6 +1074,40 @@ impl PreferencesView {
         .into_any_element()
     }
 
+    pub(super) fn grouped_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        enabled: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<controls::Handler>) {
+        let checked = self.flag(key);
+        let toggle = (enabled && self.writable(key)).then(|| {
+            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx)))
+                as controls::Handler
+        });
+        (
+            self.switch_row(key, title, None, enabled, colors, cx),
+            toggle,
+        )
+    }
+
+    pub(super) fn grouped_inverted_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<controls::Handler>) {
+        let on = !self.flag(key);
+        let toggle = self.writable(key).then(|| {
+            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx)))
+                as controls::Handler
+        });
+        (self.inverted_switch_row(key, title, colors, cx), toggle)
+    }
+
     pub(super) fn inverted_switch_row(
         &self,
         key: &'static str,
@@ -1354,6 +1388,23 @@ impl Render for PreferencesView {
             .flex()
             .flex_col()
             .gap_4()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if this.shortcut_capture.is_none()
+                    && stroke.key == "tab"
+                    && !stroke.modifiers.control
+                    && !stroke.modifiers.alt
+                    && !stroke.modifiers.platform
+                    && !stroke.modifiers.function
+                {
+                    if stroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.menu.take().is_some() {
                     cx.stop_propagation();
@@ -1606,6 +1657,26 @@ mod tests {
         cx.update(|_| drop(view));
         assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
         assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select("shortcuts", cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.set_shortcut_capture(Some(ShortcutCapture::Recording), cx);
+            view.recording_shortcut_focus.focus(window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(view.read_with(cx, |view, _| view.shortcut_capture), None);
+        assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
+        assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+
+        drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

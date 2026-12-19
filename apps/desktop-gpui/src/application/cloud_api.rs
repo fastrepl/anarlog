@@ -31,7 +31,8 @@ const CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM session_participants) AS participants,
     EXISTS(SELECT 1 FROM humans) AS humans,
     EXISTS(SELECT 1 FROM organizations) AS organizations,
-    EXISTS(SELECT 1 FROM action_items) AS action_items";
+    EXISTS(SELECT 1 FROM action_items) AS action_items,
+    EXISTS(SELECT 1 FROM note_home_moves) AS note_home_moves";
 const UPLOAD_DELAY: Duration = Duration::from_millis(1500);
 const INVALID_RETRIES: [u64; 2] = [5, 15];
 const READ_RETRY: Duration = Duration::from_millis(500);
@@ -79,7 +80,7 @@ pub(super) fn start(native: &NativeServices, cx: &mut Context<ApplicationView>) 
             let rows = match user.as_ref().filter(|_| sequence > 0) {
                 Some(_) => match async {
                     runtime
-                        .read_rows(REVISIONS_SQL.into(), vec![])?
+                        .read_rows(REVISIONS_SQL.as_str().into(), vec![])?
                         .receive()
                         .await
                 }
@@ -163,6 +164,7 @@ fn revisions(rows: &[Value]) -> Vec<Revision> {
                 id: row["id"].as_str()?.to_owned(),
                 deleted_at: row["deletedAt"].as_str().map(str::to_owned),
                 revision: row["revision"].as_str().unwrap_or_default().to_owned(),
+                kept_here: row["keptHere"].as_i64() == Some(1),
             })
         })
         .collect()
