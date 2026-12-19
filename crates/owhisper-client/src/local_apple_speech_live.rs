@@ -63,10 +63,7 @@ impl LocalAppleSpeechLiveClient {
 
         Ok((
             ReceiverStream::new(response_rx),
-            LocalAppleSpeechLiveHandle {
-                finalize_tx,
-                expected_finalize_count: 1,
-            },
+            LocalAppleSpeechLiveHandle { finalize_tx },
         ))
     }
 
@@ -83,17 +80,13 @@ impl LocalAppleSpeechLiveClient {
 
         Ok((
             ReceiverStream::new(response_rx),
-            LocalAppleSpeechLiveHandle {
-                finalize_tx,
-                expected_finalize_count: 2,
-            },
+            LocalAppleSpeechLiveHandle { finalize_tx },
         ))
     }
 }
 
 pub struct LocalAppleSpeechLiveHandle {
     finalize_tx: tokio::sync::mpsc::Sender<()>,
-    expected_finalize_count: usize,
 }
 
 impl FinalizeHandle for LocalAppleSpeechLiveHandle {
@@ -102,7 +95,7 @@ impl FinalizeHandle for LocalAppleSpeechLiveHandle {
     }
 
     fn expected_finalize_count(&self) -> usize {
-        self.expected_finalize_count
+        0
     }
 }
 

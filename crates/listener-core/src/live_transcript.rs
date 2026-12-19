@@ -13,7 +13,6 @@ use normalizer::{SoniqoTranscriptNormalizer, drain_soniqo_prefix, normalize_toke
 use segments::RenderedSegmentState;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LiveTranscriptDelta {
     pub new_words: Vec<FinalizedWord>,
     pub replaced_ids: Vec<String>,
@@ -27,7 +26,6 @@ impl LiveTranscriptDelta {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LiveTranscriptSegment {
     pub id: String,
     pub key: SegmentKey,
@@ -38,14 +36,12 @@ pub struct LiveTranscriptSegment {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LiveTranscriptSegmentDelta {
     pub upserts: Vec<LiveTranscriptSegment>,
     pub removed_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LiveTranscriptUpdate {
     pub transcript_delta: LiveTranscriptDelta,
     pub segment_delta: Option<LiveTranscriptSegmentDelta>,

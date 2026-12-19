@@ -93,7 +93,6 @@ const IMAGES: &[(&str, &[u8])] = &[
 
 macro_rules! app_icons {
     ($($name:literal),* $(,)?) => {
-        /// App icon previews for the App icon picker.
         const APP_ICONS: &[(&str, &[u8])] = &[$((
             concat!("product/app-icons/", $name, ".png"),
             include_bytes!(concat!("../../assets/product/app-icons/", $name, ".png")),
@@ -172,7 +171,6 @@ provider_logos!(
 
 macro_rules! brand_images {
     ($(($id:literal, $file:literal)),* $(,)?) => {
-        /// Provider brand image sources by provider id.
         pub const BRAND_IMAGES: &[(&str, &str, &[u8])] = &[$((
             $id,
             concat!("product/brands/", $file),

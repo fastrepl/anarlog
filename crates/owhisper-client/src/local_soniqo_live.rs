@@ -64,10 +64,7 @@ impl LocalSoniqoLiveClient {
 
         Ok((
             ReceiverStream::new(response_rx),
-            LocalSoniqoLiveHandle {
-                finalize_tx,
-                expected_finalize_count: 1,
-            },
+            LocalSoniqoLiveHandle { finalize_tx },
         ))
     }
 
@@ -89,17 +86,13 @@ impl LocalSoniqoLiveClient {
 
         Ok((
             ReceiverStream::new(response_rx),
-            LocalSoniqoLiveHandle {
-                finalize_tx,
-                expected_finalize_count: 2,
-            },
+            LocalSoniqoLiveHandle { finalize_tx },
         ))
     }
 }
 
 pub struct LocalSoniqoLiveHandle {
     finalize_tx: tokio::sync::mpsc::Sender<()>,
-    expected_finalize_count: usize,
 }
 
 impl FinalizeHandle for LocalSoniqoLiveHandle {
@@ -108,7 +101,7 @@ impl FinalizeHandle for LocalSoniqoLiveHandle {
     }
 
     fn expected_finalize_count(&self) -> usize {
-        self.expected_finalize_count
+        0
     }
 }
 
