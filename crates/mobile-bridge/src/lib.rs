@@ -1852,9 +1852,16 @@ mod tests {
         bridge
             .execute(
                 "INSERT INTO sessions (id, workspace_id, owner_user_id, title)
-                 VALUES ('plain', ?1, 'me', 'Plain'), ('recorded', ?1, 'me', 'Recorded');
-                 INSERT INTO session_attachments (id, workspace_id, session_id, cloud_sync_enabled)
-                 VALUES ('audio', ?1, 'recorded', 1)"
+                 VALUES ('plain', ?1, 'me', 'Plain'), ('recorded', ?1, 'me', 'Recorded'),
+                   ('flagged', ?1, 'me', 'Flagged'), ('shared', ?1, 'me', 'Shared');
+                 INSERT INTO session_attachments (
+                   id, workspace_id, session_id, cloud_sync_enabled, cloud_object_key
+                 ) VALUES ('audio', ?1, 'recorded', 1, 'objects/audio'),
+                   ('memo', ?1, 'flagged', 1, '');
+                 INSERT INTO shared_session_cache (
+                   share_id, viewer_user_id, workspace_id, session_id, content_revision,
+                   manage_access, access_version, published_at
+                 ) VALUES ('share', 'me', ?1, 'shared', 1, 1, 1, '2026-12-19T00:00:00Z')"
                     .to_string(),
                 serde_json::json!([personal]).to_string(),
             )
@@ -1880,6 +1887,47 @@ mod tests {
             "attachment_backups"
         );
         assert_eq!(note_home("recorded")["kind"], "personal");
+        let backup = |attachment_id: &str| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(
+                &bridge
+                    .execute(
+                        "SELECT cloud_sync_enabled,
+                           (SELECT count(*) FROM attachment_transfer_jobs) AS jobs
+                         FROM session_attachments WHERE id = ?"
+                            .to_string(),
+                        serde_json::json!([attachment_id]).to_string(),
+                    )
+                    .unwrap(),
+            )
+            .unwrap()[0]
+                .clone()
+        };
+        assert_eq!(
+            backup("audio"),
+            serde_json::json!({"cloud_sync_enabled": 1, "jobs": 0})
+        );
+        assert_eq!(
+            bridge
+                .move_session_home("shared".to_string(), device.clone())
+                .unwrap(),
+            "shared"
+        );
+
+        assert_eq!(
+            bridge
+                .move_session_home("flagged".to_string(), device.clone())
+                .unwrap(),
+            "moved"
+        );
+        assert_eq!(backup("memo")["cloud_sync_enabled"], 0);
+        assert_eq!(
+            bridge
+                .move_session_home("flagged".to_string(), personal.clone())
+                .unwrap(),
+            "moved"
+        );
+        assert_eq!(note_home("flagged")["kind"], "personal");
+        assert_eq!(backup("memo")["cloud_sync_enabled"], 1);
         assert!(
             bridge
                 .move_session_home("plain".to_string(), "elsewhere".to_string())
