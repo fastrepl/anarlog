@@ -69,7 +69,7 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     notes: std::collections::HashMap<Arc<str>, FolderNotes>,
-    note_watches: std::collections::HashMap<Arc<str>, (usize, CancellationToken)>,
+    note_pages: std::collections::HashMap<Arc<str>, Vec<(CancellationToken, Option<FolderNotes>)>>,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     selected: Option<Arc<str>>,
@@ -130,7 +130,7 @@ impl FoldersView {
             runtime,
             library: Arc::default(),
             notes: Default::default(),
-            note_watches: Default::default(),
+            note_pages: Default::default(),
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             selected: None,
@@ -207,31 +207,61 @@ impl FoldersView {
         );
     }
 
-    fn watch_notes(&mut self, path: Arc<str>, limit: usize, cx: &mut Context<Self>) {
+    fn watch_page(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
         let cancel = self.cancel.child_token();
-        if let Some((_, previous)) = self
-            .note_watches
-            .insert(path.clone(), (limit, cancel.clone()))
-        {
-            previous.cancel();
-        }
+        let pages = self.note_pages.entry(path.clone()).or_default();
+        let page = pages.len();
+        pages.push((cancel.clone(), None));
+        self.collect_pages(&path);
         list::watch_with(
             &self.runtime,
             folders::FOLDER_NOTES_SQL,
-            vec![path.to_string().into(), (limit + 1).into()],
+            vec![
+                path.to_string().into(),
+                (folders::NOTE_PAGE + 1).into(),
+                (page * folders::NOTE_PAGE).into(),
+            ],
             cancel,
             cx,
             move |this, rows, cx| {
                 match rows {
                     Ok(rows) => {
-                        this.notes
-                            .insert(path.clone(), folders::decode_notes(&rows, limit));
+                        if let Some(slot) = this
+                            .note_pages
+                            .get_mut(&path)
+                            .and_then(|pages| pages.get_mut(page))
+                        {
+                            slot.1 = Some(folders::decode_notes(&rows, folders::NOTE_PAGE));
+                        }
+                        this.collect_pages(&path);
                     }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
                 }
                 cx.notify();
             },
         );
+    }
+
+    fn collect_pages(&mut self, path: &Arc<str>) {
+        let Some(pages) = self.note_pages.get(path) else {
+            return;
+        };
+        let loaded = pages
+            .iter()
+            .map_while(|(_, page)| page.as_ref())
+            .collect::<Vec<_>>();
+        let Some(last) = loaded.last() else {
+            return;
+        };
+        let mut seen = std::collections::HashSet::new();
+        let notes = loaded
+            .iter()
+            .flat_map(|page| page.notes.iter())
+            .filter(|(id, _)| seen.insert(id.clone()))
+            .cloned()
+            .collect();
+        let more = loaded.len() == pages.len() && last.more;
+        self.notes.insert(path.clone(), FolderNotes { notes, more });
     }
 
     fn sync_note_watches(&mut self, cx: &mut Context<Self>) {
@@ -241,26 +271,28 @@ impl FoldersView {
             .filter(|path| self.library.paths.contains(*path))
             .cloned()
             .collect::<std::collections::HashSet<_>>();
-        self.note_watches.retain(|path, (_, cancel)| {
+        self.note_pages.retain(|path, pages| {
             let keep = open.contains(path);
             if !keep {
-                cancel.cancel();
+                for (cancel, _) in pages.iter() {
+                    cancel.cancel();
+                }
             }
             keep
         });
         self.notes
             .retain(|path, _| self.library.paths.contains(path));
         for path in open {
-            if !self.note_watches.contains_key(&path) {
-                self.watch_notes(path, folders::NOTE_PAGE, cx);
+            if !self.note_pages.contains_key(&path) {
+                self.watch_page(path, cx);
             }
         }
     }
 
     fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let limit =
-            self.note_watches.get(&path).map_or(0, |(limit, _)| *limit) + folders::NOTE_PAGE;
-        self.watch_notes(path, limit, cx);
+        if self.notes.get(&path).is_some_and(|notes| notes.more) {
+            self.watch_page(path, cx);
+        }
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
