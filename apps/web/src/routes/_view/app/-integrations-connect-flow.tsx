@@ -1,8 +1,7 @@
-import Nango, { type ConnectUI } from "@nangohq/frontend";
+import Nango from "@nangohq/frontend";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { jwtDecode } from "jwt-decode";
-import { useEffect, useRef, useState } from "react";
 
 import { createSession, type SessionResponse } from "@anlg/api-client";
 import { createClient } from "@anlg/api-client/client";
@@ -12,6 +11,7 @@ import { env } from "@/env";
 import { getAccessToken } from "@/functions/access-token";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { captureOperationalError } from "@/lib/error-reporting";
+import { useConnectFlow } from "@/lib/integration-connect-flow";
 import {
   getConnectionErrorMessage,
   getNangoAuthErrorType,
@@ -43,17 +43,7 @@ export function ConnectFlow({
   const isOutlookCalendar = search.integration_id === "outlook";
   const isConnectedCalendar = isGoogleCalendar || isOutlookCalendar;
   const skipConnectUI = usesHeadlessOAuth(search.integration_id);
-  const [status, setStatus] = useState<
-    "idle" | "loading" | "connecting" | "success" | "error"
-  >("idle");
-  const statusRef = useRef<
-    "idle" | "loading" | "connecting" | "success" | "error"
-  >("idle");
-  const inFlightRef = useRef(false);
-  const nangoRef = useRef<Nango | null>(null);
-  const connectUIRef = useRef<ConnectUI | null>(null);
-  const disposedRef = useRef(false);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [flow, send] = useConnectFlow();
 
   const display = getIntegrationDisplay(search.integration_id);
   const switchAccount = useSwitchAccount();
@@ -108,17 +98,8 @@ export function ConnectFlow({
     token: connectSessionToken,
   });
   const sessionLoading = sessionQuery.isPending || sessionQuery.isFetching;
-  const reportedSessionErrorCountRef = useRef(0);
 
-  const updateStatus = (
-    nextStatus: "idle" | "loading" | "connecting" | "success" | "error",
-  ) => {
-    statusRef.current = nextStatus;
-    setStatus(nextStatus);
-  };
-
-  const finishWithSessionError = () => {
-    if (disposedRef.current) return;
+  const reportSessionError = () => {
     captureOperationalError(
       sessionQuery.error ?? new Error("Integration session was not created"),
       {
@@ -129,8 +110,6 @@ export function ConnectFlow({
         },
       },
     );
-    inFlightRef.current = false;
-    updateStatus("error");
     track("integration_connection_failed", {
       integration: search.integration_id,
       mode: effectiveMode,
@@ -140,8 +119,13 @@ export function ConnectFlow({
   };
 
   const finishWithAuthError = (error: unknown) => {
-    if (disposedRef.current) return;
     const errorType = getNangoAuthErrorType(error);
+    const message = getConnectionErrorMessage(
+      errorType,
+      display.name,
+      search.integration_id,
+    );
+    if (!send({ type: "fail", message })) return;
     if (shouldReportConnectionAuthError(errorType)) {
       captureOperationalError(
         error instanceof Error
@@ -157,12 +141,6 @@ export function ConnectFlow({
         },
       );
     }
-    inFlightRef.current = false;
-    setConnectionError(
-      getConnectionErrorMessage(errorType, display.name, search.integration_id),
-    );
-    updateStatus("error");
-    connectUIRef.current?.close();
     track("integration_connection_failed", {
       integration: search.integration_id,
       mode: effectiveMode,
@@ -174,9 +152,7 @@ export function ConnectFlow({
   };
 
   const finishWithSuccess = () => {
-    if (disposedRef.current) return;
-    inFlightRef.current = false;
-    updateStatus("success");
+    if (!send({ type: "succeed" })) return;
     track("integration_connection_succeeded", {
       integration: search.integration_id,
       mode: effectiveMode,
@@ -207,28 +183,21 @@ export function ConnectFlow({
 
   const startHeadlessAuth = (token: string) => {
     const nango = new Nango({ connectSessionToken: token });
-    nangoRef.current = nango;
     const auth = nango.auth(search.integration_id, {
       detectClosedAuthWindow: true,
     });
 
-    updateStatus("connecting");
+    send({ type: "start", release: () => nango.clear() });
     void auth.then(finishWithSuccess).catch(finishWithAuthError);
   };
 
   const startConnectUI = (token: string) => {
     const nango = new Nango();
-    nangoRef.current = nango;
     const connect = nango.openConnectUI({
       detectClosedAuthWindow: true,
       onEvent: (event) => {
         if (event.type === "close") {
-          if (
-            statusRef.current !== "success" &&
-            statusRef.current !== "error"
-          ) {
-            inFlightRef.current = false;
-            updateStatus("idle");
+          if (send({ type: "cancel" })) {
             track("integration_connection_failed", {
               integration: search.integration_id,
               mode: effectiveMode,
@@ -244,22 +213,14 @@ export function ConnectFlow({
       },
     });
 
-    connectUIRef.current = connect;
-    updateStatus("connecting");
+    send({ type: "start", release: () => connect.close() });
     connect.setSessionToken(token);
   };
 
   const handleConnect = () => {
-    if (inFlightRef.current) return;
-    if (sessionLoading) return;
-    if (sessionFailed || !connectSessionToken) {
-      finishWithSessionError();
-      return;
-    }
+    if (flow.status === "connecting") return;
+    if (sessionLoading || !connectSessionToken) return;
 
-    inFlightRef.current = true;
-    setConnectionError(null);
-    updateStatus("loading");
     track("integration_connection_started", {
       integration: search.integration_id,
       mode: effectiveMode,
@@ -274,34 +235,17 @@ export function ConnectFlow({
     startConnectUI(connectSessionToken);
   };
 
-  useEffect(() => {
-    if (!sessionFailed) return;
-    if (
-      reportedSessionErrorCountRef.current === sessionQuery.errorUpdateCount
-    ) {
-      return;
-    }
-    reportedSessionErrorCountRef.current = sessionQuery.errorUpdateCount;
-    finishWithSessionError();
-  }, [sessionFailed, sessionQuery.errorUpdateCount]);
-
-  useMountEffect(() => {
-    disposedRef.current = false;
-    return () => {
-      disposedRef.current = true;
-      nangoRef.current?.clear();
-      nangoRef.current = null;
-      connectUIRef.current?.close();
-      connectUIRef.current = null;
-    };
-  });
-
-  const isLoading = status === "loading" || sessionLoading;
-  const isConnecting = status === "connecting";
+  const isConnecting = flow.status === "connecting";
   const consentProvider = isGoogleCalendar ? "Google" : "Microsoft";
 
   return (
     <IntegrationPageLayout>
+      {sessionFailed && (
+        <ReportOnMount
+          key={sessionQuery.errorUpdateCount}
+          report={reportSessionError}
+        />
+      )}
       <div className="flex flex-col items-center gap-3">
         <span
           aria-hidden="true"
@@ -317,7 +261,7 @@ export function ConnectFlow({
         </p>
       </div>
 
-      {!isConnecting && status !== "success" && (
+      {!isConnecting && flow.status !== "success" && (
         <div className="flex flex-col items-center gap-1">
           <p className="text-sm text-neutral-600">
             Connect {display.name} to the Anarlog account{" "}
@@ -326,7 +270,7 @@ export function ConnectFlow({
           <button
             type="button"
             className="cursor-pointer text-sm text-neutral-500 underline hover:text-neutral-700 disabled:cursor-not-allowed"
-            disabled={switchAccount.isPending || status === "loading"}
+            disabled={switchAccount.isPending}
             onClick={() => switchAccount.mutate()}
           >
             Use a different account
@@ -339,7 +283,7 @@ export function ConnectFlow({
         </div>
       )}
 
-      {isConnectedCalendar && !isConnecting && status !== "success" && (
+      {isConnectedCalendar && !isConnecting && flow.status !== "success" && (
         <ul className="flex list-disc flex-col gap-2 pl-5 text-left text-sm leading-6 text-neutral-600">
           <li>
             Read-only access — Anarlog can’t create, edit, or delete events.
@@ -355,26 +299,24 @@ export function ConnectFlow({
         </ul>
       )}
 
-      {!sessionFailed && (status === "idle" || isLoading) && (
+      {!sessionFailed && (flow.status === "idle" || sessionLoading) && (
         <IntegrationButton
           onClick={handleConnect}
-          disabled={isLoading || !connectSessionToken}
+          disabled={sessionLoading || !connectSessionToken}
         >
-          {(status === "loading" || sessionLoading) && (
+          {sessionLoading && (
             <CircleNotch
               className="size-4 animate-spin text-white"
               aria-hidden="true"
             />
           )}
-          {status === "loading"
-            ? "Connecting…"
-            : isConnectedCalendar
-              ? `Continue to ${consentProvider}`
-              : `Connect ${display.name}`}
+          {isConnectedCalendar
+            ? `Continue to ${consentProvider}`
+            : `Connect ${display.name}`}
         </IntegrationButton>
       )}
 
-      {isConnectedCalendar && !isConnecting && status !== "success" && (
+      {isConnectedCalendar && !isConnecting && flow.status !== "success" && (
         <p className="text-xs text-neutral-500">
           Read our{" "}
           <a className="underline" href="/privacy">
@@ -391,16 +333,17 @@ export function ConnectFlow({
         </p>
       )}
 
-      {(status === "error" || (sessionFailed && status === "idle")) && (
+      {(flow.status === "error" ||
+        (sessionFailed && flow.status === "idle")) && (
         <div className="flex flex-col gap-4">
           <p className="text-red-600">
-            {connectionError ?? "Something went wrong. Please try again."}
+            {flow.status === "error"
+              ? flow.message
+              : "Something went wrong. Please try again."}
           </p>
           <IntegrationButton
             disabled={sessionQuery.isFetching}
             onClick={() => {
-              setConnectionError(null);
-              updateStatus("idle");
               if (!connectSessionToken) {
                 void sessionQuery.refetch();
                 return;
@@ -414,4 +357,9 @@ export function ConnectFlow({
       )}
     </IntegrationPageLayout>
   );
+}
+
+function ReportOnMount({ report }: { report: () => void }) {
+  useMountEffect(report);
+  return null;
 }
