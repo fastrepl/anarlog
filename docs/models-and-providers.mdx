@@ -140,6 +140,19 @@ Recent bring-your-own Intelligence providers include **Venice**, configured with
 
 To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** for meetings and dictation or **Settings → Intelligence** for chat and summaries, then select a model. Anarlog uses your key to list models at `api.scaleway.ai`. Chat and summary requests can include messages, notes, transcripts, participants and dictionary terms. Chat tools can also send results from other meetings, contacts and calendar events directly to Scaleway.
 
+### LiteLLM gateway
+
+**LiteLLM** (forthcoming on desktop) connects one [LiteLLM Proxy](https://docs.litellm.ai/docs/proxy/user_keys) for both Intelligence and Voice:
+
+1. Open **Settings → Intelligence**, select **Add model**, and choose **LiteLLM**.
+2. Enter the proxy URL, including any path prefix your reverse proxy adds, such as `https://llm.example.com/litellm/v1`. URLs with or without `/v1` both work. Plain `http://` is accepted on loopback and private network addresses, or for a public gateway used without a key.
+3. Enter a virtual key if your gateway requires one, then press Return. You don't need the master key. The key stays in your operating system's credential store and is only sent to the gateway it was saved for: saving a different host removes it.
+4. Pick one of the chat models your key can use, or enter a model name yourself when the gateway doesn't list models.
+
+To transcribe through the same gateway, open **Settings → Voice**, choose **LiteLLM**, and pick a model your key lists for `audio_transcription`. Anarlog sends the saved recording to `/audio/transcriptions` after the meeting ends; live transcription through LiteLLM isn't supported. Choosing LiteLLM for Intelligence never changes where audio goes.
+
+If a request fails, the summary or chat error says whether the key was rejected, can't use the model, ran out of budget, was rate limited, or the gateway couldn't be reached. Anarlog doesn't switch to another provider.
+
 Recent bring-your-own Transcription models in Settings include:
 
 - **ElevenLabs Scribe v3** (`scribe_v3` after recording) and **Scribe v3 Live** (`scribe_v3_live` during the meeting)
