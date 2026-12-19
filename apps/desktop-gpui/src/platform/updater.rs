@@ -999,4 +999,31 @@ mod tests {
         assert!(lock.try_upgrade_exclusive().is_err());
         assert!(lock.file.is_some());
     }
+
+    #[test]
+    fn an_upgrade_that_cannot_take_the_gate_is_refused_and_keeps_the_shared_lock() {
+        if !alone("an_upgrade_that_cannot_take_the_gate_is_refused_and_keeps_the_shared_lock") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("anarlog-exec-test.lock");
+        let gate_path = dir.path().join("anarlog-exec-test.gate");
+        let keeps_shared = || {
+            let probe = open_lock_file(&lock_path).unwrap();
+            matches!(probe.try_lock(), Err(fs::TryLockError::WouldBlock))
+                && probe.try_lock_shared().is_ok()
+        };
+        let mut lock = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+
+        let other = open_lock_file(&gate_path).unwrap();
+        other.try_lock().unwrap();
+        assert!(!lock.try_upgrade_exclusive().unwrap());
+        assert!(keeps_shared());
+        drop(other);
+
+        fs::remove_file(&gate_path).unwrap();
+        fs::create_dir(&gate_path).unwrap();
+        assert!(lock.try_upgrade_exclusive().is_err());
+        assert!(keeps_shared());
+    }
 }
