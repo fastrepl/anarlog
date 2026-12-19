@@ -145,6 +145,7 @@ async fn handle_connection(
 
     let mut code: Option<String> = None;
     let mut state: Option<String> = None;
+    let mut client_id: Option<String> = None;
     let mut error: Option<String> = None;
     let mut error_description: Option<String> = None;
 
@@ -156,6 +157,7 @@ async fn handle_connection(
         match key.as_ref() {
             "code" if code.is_none() => code = Some(trimmed.to_owned()),
             "state" if state.is_none() => state = Some(trimmed.to_owned()),
+            "client_id" if client_id.is_none() => client_id = Some(trimmed.to_owned()),
             "error" if error.is_none() => error = Some(trimmed.to_owned()),
             "error_description" if error_description.is_none() => {
                 error_description = Some(trimmed.to_owned())
@@ -198,7 +200,16 @@ async fn handle_connection(
             "You can close this tab and return to Anarlog.",
         )
         .await;
-        return Some(Ok(code));
+        let mut callback = url::form_urlencoded::Serializer::new(String::new());
+        callback.append_pair("code", &code);
+        callback.append_pair("state", expected_state);
+        if let Some(client_id) = client_id {
+            callback.append_pair("client_id", &client_id);
+        }
+        return Some(Ok(format!(
+            "http://127.0.0.1/auth/callback?{}",
+            callback.finish()
+        )));
     }
 
     write_html(
@@ -336,7 +347,10 @@ mod tests {
         let html = accepted.text().await.unwrap();
         assert!(html.contains("Connected successfully"));
 
-        assert_eq!(wait.await.unwrap().unwrap(), "real-code");
+        assert_eq!(
+            wait.await.unwrap().unwrap(),
+            "http://127.0.0.1/auth/callback?code=real-code&state=expected-state"
+        );
     }
 
     #[tokio::test]

@@ -565,11 +565,19 @@ mod tests {
 
         finished(&runtime, "Retro");
         wait_until(cx.executor(), "the star prompt card", || card(cx));
+        let header = cx.debug_bounds("home-header").unwrap();
+        let title_bar = cx.update(|_, cx| crate::zoom::title_bar_height(cx));
+        assert_eq!(
+            (header.top(), header.size.height),
+            (gpui::px(0.), title_bar)
+        );
+        assert!(cx.debug_bounds("github-star-prompt").unwrap().top() >= header.bottom());
 
         workspace.update(cx, |workspace, cx| {
             workspace.set_recording(SessionId(recording.as_str().into()), true, cx)
         });
         assert!(!card(cx), "the card never shows while a meeting records");
+        assert_eq!(cx.debug_bounds("home-header"), Some(header));
         workspace.update(cx, |workspace, cx| {
             workspace.set_recording(SessionId(recording.as_str().into()), false, cx)
         });

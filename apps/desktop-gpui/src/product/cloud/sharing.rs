@@ -553,6 +553,7 @@ impl Core {
         let owner: String = session_row
             .try_get("owner_user_id")
             .map_err(|_| failure("Invalid meeting owner"))?;
+        refuse_device_home(services.db.pool(), session).await?;
         let local_access: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND (m.role IN ('owner', 'admin') OR (w.kind = 'shared' AND m.role <> '' AND ?)) AND m.deleted_at IS NULL AND w.deleted_at IS NULL)")
             .bind(&workspace).bind(account(lease)?).bind(owner == account(lease)?).fetch_one(services.db.pool()).await
@@ -1424,6 +1425,7 @@ impl Core {
         state: &mut Publication,
         retain_follow_up: bool,
     ) -> Result<()> {
+        refuse_device_home(services.db.pool(), session).await?;
         let url = self
             .auth
             .transport
@@ -1653,6 +1655,29 @@ pub(super) fn fingerprint(pending: &Value) -> String {
         .collect()
 }
 
+pub(super) async fn refuse_device_home(
+    executor: impl sqlx::SqliteExecutor<'_>,
+    session: &SessionId,
+) -> Result<()> {
+    let device_home: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions s JOIN app_settings a
+           ON a.id = ?1 AND json_extract(a.value_json, '$') = s.workspace_id
+           WHERE s.id = ?2)
+         OR EXISTS(SELECT 1 FROM note_home_moves m JOIN app_settings a
+           ON a.id = ?1 AND json_extract(a.value_json, '$') = m.to_workspace_id
+           WHERE m.session_id = ?2 AND m.phase = 'attachments')",
+    )
+    .bind(anlg_db_app::DEVICE_HOME_SETTING_ID)
+    .bind(session.0.as_ref())
+    .fetch_one(executor)
+    .await
+    .map_err(|_| failure("Cannot read meeting"))?;
+    if device_home {
+        return Err(failure(DEVICE_HOME_SHARE_REFUSED));
+    }
+    Ok(())
+}
+
 fn journal_id(account: &str, session: &SessionId) -> String {
     format!("gpui.share.{account}.{}", session.0.as_ref())
 }
@@ -1724,6 +1749,7 @@ async fn save_share_state_tx(
     session: &SessionId,
     publication: &mut Publication,
 ) -> Result<()> {
+    refuse_device_home(&mut **tx, session).await?;
     let existing = read_share_state_tx(tx, account, session).await?;
     let next_version = match existing {
         Some(existing) if existing.share_id == publication.share_id => {
@@ -1835,6 +1861,7 @@ async fn persist_snapshot_tx(
     value: &Value,
     allow_overwrite_pending_at_same_revision: bool,
 ) -> Result<()> {
+    refuse_device_home(&mut **tx, session).await?;
     let share_id = text(value, "shareId")?;
     let content_revision = value["contentRevision"]
         .as_i64()
@@ -1939,6 +1966,8 @@ pub const RECAP_INVITE_FAILED: &str =
 pub const RECAP_RECIPIENT_NOT_INVITED: &str =
     "Some recipients don't have access to this note yet. Invite them, then email the notes.";
 pub const EMAIL_QUOTA_EXCEEDED: &str = "You've reached today's email limit. Try again tomorrow.";
+pub const DEVICE_HOME_SHARE_REFUSED: &str =
+    "Notes kept on this device can't be shared. Move it to Personal first.";
 
 impl CloudServices {
     pub fn sign_in(&self) -> BoxFuture<'static, Result<()>> {

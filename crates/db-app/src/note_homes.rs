@@ -305,7 +305,10 @@ pub async fn preview_session_home_move(
 async fn is_shared(conn: &mut SqliteConnection, session_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM shared_session_cache
-           WHERE session_id = ? AND manage_access = 1)",
+           WHERE session_id = ?1 AND manage_access = 1)
+         OR EXISTS(SELECT 1 FROM app_settings
+           WHERE id LIKE 'gpui.share.%' AND id NOT LIKE 'gpui.share.audio.%'
+             AND substr(id, -length(?1) - 1) = '.' || ?1)",
     )
     .bind(session_id)
     .fetch_one(&mut *conn)
@@ -1272,6 +1275,52 @@ mod tests {
             Err(NoteHomeError::Shared)
         ));
         sqlx::query("DELETE FROM shared_session_cache")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        move_session_home(db.pool(), "note", &device).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_note_whose_first_share_is_still_publishing_stays_synced() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        crate::claim_cloudsync_workspace(db.pool(), "me")
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id, title) VALUES
+               ('note', 'me', 'me', 'Plan'), ('other', 'me', 'me', 'Other');
+             INSERT INTO app_settings (id, value_json) VALUES
+               ('gpui.share.me.note', '{}'),
+               ('gpui.share.me.xother', '{}'),
+               ('gpui.share.audio.me.other', '{}')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            move_session_home(db.pool(), "note", &device).await,
+            Err(NoteHomeError::Shared)
+        ));
+        assert!(matches!(
+            begin_session_home_move(db.pool(), "note", &device, true).await,
+            Err(NoteHomeError::Shared)
+        ));
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert!(
+            preview_session_home_move(&mut conn, "note")
+                .await
+                .unwrap()
+                .shared
+        );
+        drop(conn);
+        move_session_home(db.pool(), "other", &device)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM app_settings WHERE id = 'gpui.share.me.note'")
             .execute(db.pool())
             .await
             .unwrap();

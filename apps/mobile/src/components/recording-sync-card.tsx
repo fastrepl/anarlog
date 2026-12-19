@@ -14,6 +14,10 @@ import { captureOperationalError } from "@/lib/error-reporting";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 const presentation = {
+  local: {
+    icon: "phone-portrait-outline" as const,
+    text: "Saved on this device",
+  },
   queued: {
     icon: "time-outline" as const,
     text: "Saved locally · waiting to back up",

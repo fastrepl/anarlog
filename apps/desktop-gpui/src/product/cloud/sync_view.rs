@@ -13,6 +13,7 @@ use super::{
         ApprovalCode, CloudCalls, DeviceRequest, SyncBlock, SyncCommand, SyncState, SyncStatus,
     },
     device_approval_view,
+    note_homes_view::NoteHomesView,
     teams_view::{Variant, button, field, spinner},
 };
 use crate::ui::a11y::Accessible;
@@ -304,10 +305,15 @@ pub struct SyncView {
     log_open: bool,
     add_device: bool,
     setup: Option<Setup>,
+    note_homes: Option<Entity<NoteHomesView>>,
     _poll: Task<()>,
 }
 
 impl SyncView {
+    pub fn note_homes(&self) -> Option<Entity<NoteHomesView>> {
+        self.note_homes.clone()
+    }
+
     pub fn new(calls: Arc<dyn CloudCalls>, cx: &mut Context<Self>) -> Self {
         let poll = cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;
@@ -338,6 +344,9 @@ impl SyncView {
                 }
             }
         });
+        let note_homes = calls
+            .runtime()
+            .map(|runtime| cx.new(|cx| NoteHomesView::new(runtime, cx)));
         let mut this = Self {
             calls,
             state: None,
@@ -350,6 +359,7 @@ impl SyncView {
             log_open: false,
             add_device: false,
             setup: None,
+            note_homes,
             _poll: poll,
         };
         this.load_state(cx);
@@ -1806,6 +1816,7 @@ impl Render for SyncView {
         let dialog = self.dialogs(window, &colors, cx);
         page.children(managed)
             .child(status)
+            .children(self.note_homes.clone())
             .child(devices)
             .children(dialog)
             .into_any_element()

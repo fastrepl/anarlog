@@ -305,6 +305,20 @@ pub async fn fetch_models(
                 if token.is_empty() {
                     return Vec::new();
                 }
+                if parsed
+                    .as_ref()
+                    .is_some_and(crate::meeting::subscription::chatgpt_plan::is_plan_credential)
+                {
+                    let base =
+                        crate::meeting::subscription::chatgpt_plan::inference_base(trimmed_base);
+                    let auth = format!("Bearer {token}");
+                    let Some(body) =
+                        get_json(&format!("{base}/models"), &[("authorization", &auth)]).await
+                    else {
+                        return Vec::new();
+                    };
+                    return parse_chatgpt_plan_models(&body);
+                }
                 let endpoint = if trimmed_base.is_empty() || trimmed_base.contains("api.openai.com")
                 {
                     crate::meeting::subscription::CHATGPT_API_BASE_URL
@@ -899,6 +913,30 @@ fn parse_chatgpt_models(body: &Value) -> Vec<ModelEntry> {
             (!slug.is_empty()).then(|| ModelEntry {
                 id: slug.to_owned(),
                 label: slug.to_owned(),
+            })
+        })
+        .collect();
+    dedupe_entries(entries)
+}
+
+fn parse_chatgpt_plan_models(body: &Value) -> Vec<ModelEntry> {
+    let Some(items) = body.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let entries = items
+        .iter()
+        .filter(|item| item.get("visibility").and_then(Value::as_str) == Some("list"))
+        .filter_map(|item| {
+            let slug = item.get("slug").and_then(Value::as_str)?.trim();
+            let label = item
+                .get("display_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+                .unwrap_or(slug);
+            (!slug.is_empty()).then(|| ModelEntry {
+                id: slug.to_owned(),
+                label: label.to_owned(),
             })
         })
         .collect();
@@ -2373,6 +2411,45 @@ mod tests {
                 label: "gpt-5.4".into(),
             }]
         );
+
+        let plan_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("authorization", "Bearer plan-tok"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "models": [
+                    { "slug": "gpt-plan", "display_name": "GPT Plan", "visibility": "list" },
+                    { "slug": "gpt-unlisted", "display_name": "Unlisted", "visibility": "none" }
+                ]
+            })))
+            .expect(1)
+            .mount(&plan_server)
+            .await;
+        let plan_cred = serde_json::json!({
+            "type": "oauth",
+            "refresh": "r",
+            "access": "plan-tok",
+            "expires": 9999999999999_u64,
+            "clientId": "oaiapp_test"
+        })
+        .to_string();
+        assert_eq!(
+            fetch_models(
+                ProviderKind::Llm,
+                "chatgpt",
+                &format!("{}/v1", plan_server.uri()),
+                Some(&plan_cred),
+                None,
+            )
+            .await,
+            vec![ModelEntry {
+                id: "gpt-plan".into(),
+                label: "GPT Plan".into(),
+            }]
+        );
+        let plan_request = &plan_server.received_requests().await.unwrap()[0];
+        assert!(!plan_request.headers.contains_key("originator"));
+        assert!(!plan_request.headers.contains_key("chatgpt-account-id"));
 
         let claude_server = MockServer::start().await;
         Mock::given(method("GET"))

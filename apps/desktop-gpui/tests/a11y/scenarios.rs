@@ -904,7 +904,6 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
     assert_eq!(app.title_bar_double_clicks(), 3);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     let app = Harness::start();
@@ -943,12 +942,30 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     app.settle();
     let toggle = bounds(Role::Button, "Show sidebar");
     let upcoming = bounds(Role::Heading, "Upcoming");
-    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
-    assert!(bounds(Role::Button, "Open calendar").y0 >= toggle.y1);
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let calendar = bounds(Role::Button, "Open calendar");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > toggle.x1, "{calendar:?} clear of {toggle:?}");
     let notes = center(bounds(Role::List, "Timeline"));
     app.wheel(notes, -2000.);
     app.wheel(notes, -2000.);
-    assert!(bounds(Role::Button, "Scroll to top").y0 >= toggle.y1);
+    let top = bounds(Role::Button, "Scroll to top");
+    assert_eq!(center(top).y, center(toggle).y);
+    assert!(top.x0 > toggle.x1, "{top:?} clear of {toggle:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let clicks = app.title_bar_double_clicks();
+        app.double_click(center(toggle));
+        assert_eq!(app.title_bar_double_clicks(), clicks);
+        let toggle = bounds(Role::Button, "Show sidebar");
+        let top = bounds(Role::Button, "Scroll to top");
+        let heading = gpui::px(((toggle.x1 + top.x0) / 2.) as f32);
+        app.double_click(gpui::point(heading, center(toggle).y));
+        assert_eq!(app.title_bar_double_clicks(), clicks + 1);
+    }
+    let toggle = bounds(Role::Button, "Show sidebar");
+    app.click(center(toggle));
+    app.tree().find(Role::Button, "Hide sidebar");
 }
 
 #[cfg(target_os = "macos")]
@@ -1876,18 +1893,20 @@ fn settings_navigation_and_controls_are_named() {
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
     app.open(Route::Settings("intelligence".into()));
-    app.tree().find(Role::TextInput, "Model");
-    app.open(Route::Settings("ai".into()));
-    app.press(app.tree().find(Role::Button, "Add model").id);
     let tree = app.tree();
-    let dialog = tree.find(Role::Dialog, "Add model");
-    let middle = center(dialog.raw().bounds().unwrap());
-    let custom = center(dialog.find(Role::Button, "Custom").raw().bounds().unwrap());
-    app.scroll_at(middle, f32::from(middle.y - custom.y));
+    tree.find(Role::ComboBox, "Default model");
+    let custom = center(
+        tree.find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    app.scroll(300. - f32::from(custom.y));
     app.press(
         app.tree()
-            .find(Role::Dialog, "Add model")
-            .find(Role::Button, "Custom")
+            .find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
             .id,
     );
     let tree = app.tree();
@@ -2656,7 +2675,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let main_language_group = tree.find(Role::Group, "Language");
     let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
     let general_heading = tree.find(Role::Heading, "General");
-    let updates_switch = tree.find(Role::Switch, "Install updates automatically");
+    let updates_switch = tree.find(Role::Switch, "업데이트 자동 다운로드");
     let go_home = tree.find(Role::Button, "Go home");
     let nav = tree.find(Role::Navigation, "설정");
     assert_eq!(nav.effective_language(), Some("ko"));
@@ -2677,7 +2696,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     );
     assert_eq!(autostart_switch.effective_language(), Some("ko"));
     assert_eq!(general_heading.effective_language(), Some("en"));
-    assert_eq!(updates_switch.effective_language(), Some("en"));
+    assert_eq!(updates_switch.effective_language(), Some("ko"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
     app.open(Route::Settings("plan".into()));

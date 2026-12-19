@@ -1124,10 +1124,6 @@ impl ProductPane {
     ) -> Option<gpui::AnyElement> {
         let page = navigation::AiPage::of(self.active)
             .filter(|_| self.add_model && self.service.is_none())?;
-        let providers = self
-            .ai_providers()
-            .map(|view| view.read(cx).addable())
-            .unwrap_or_default();
         let models = self
             .local_models
             .as_ref()
@@ -1145,7 +1141,7 @@ impl ProductPane {
                 .text_color(colors.muted_foreground)
                 .child(crate::i18n::t(label, cx))
         };
-        let entry = |id: String, logo: Option<gpui::AnyElement>, name: SharedString| {
+        let entry = |id: String, name: SharedString| {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
@@ -1160,45 +1156,28 @@ impl ProductPane {
                 .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
-                .children(logo)
                 .child(name)
         };
-        let provider_group = (!providers.is_empty()).then(|| group("Providers", cx));
-        let provider_entries = providers
-            .into_iter()
-            .map(|info| {
-                let id = info.id;
-                entry(
-                    format!("add-model-{id}"),
-                    Some(providers::provider_logo(info, 14., colors)),
-                    info.name.into(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some(view) = this.ai_providers() {
-                        view.update(cx, |view, cx| view.add_provider(id, cx));
-                    }
-                    cx.notify();
-                }))
-            })
-            .collect::<Vec<_>>();
+        let empty = models.is_empty().then(|| {
+            controls::description(
+                crate::i18n::t("No on-device models to add.", cx).to_owned(),
+                colors,
+            )
+        });
         let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
         let model_entries = models
             .into_iter()
             .map(|row| {
                 let id = row.id.clone();
-                entry(
-                    format!("add-model-{id}"),
-                    None,
-                    row.title.to_string().into(),
+                entry(format!("add-model-{id}"), row.title.to_string().into()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.add_model = false;
+                        if let Some((view, _)) = &this.local_models {
+                            view.update(cx, |view, cx| view.add_model(id.clone(), cx));
+                        }
+                        cx.notify();
+                    }),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some((view, _)) = &this.local_models {
-                        view.update(cx, |view, cx| view.add_model(id.clone(), cx));
-                    }
-                    cx.notify();
-                }))
             })
             .collect::<Vec<_>>();
         let dialog = workspace_list::glass_dialog(*colors)
@@ -1230,8 +1209,7 @@ impl ProductPane {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(provider_group)
-                    .children(provider_entries)
+                    .children(empty)
                     .children(model_group)
                     .children(model_entries),
             )
@@ -1566,6 +1544,176 @@ mod tests {
         assert!(cx.debug_bounds("integrations-advanced").is_some());
 
         drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    struct LapsedCloud(RuntimeHandle);
+
+    impl cloud::calls::CloudCalls for LapsedCloud {
+        fn rpc(
+            &self,
+            _: &'static str,
+            _: serde_json::Value,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn api(
+            &self,
+            _: reqwest::Method,
+            _: String,
+            _: Option<serde_json::Value>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn select(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn open_web(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+            _: Option<&'static str>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            unreachable!()
+        }
+        fn copy_text(
+            &self,
+            _: zeroize::Zeroizing<String>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            unreachable!()
+        }
+        fn invitation_url(&self, _: &str, _: &str) -> desktop_runtime::Result<String> {
+            unreachable!()
+        }
+        fn devices(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            Box::pin(async { Ok(serde_json::json!({ "devices": [] })) })
+        }
+        fn sync_state(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<cloud::calls::SyncState>>
+        {
+            Box::pin(async { Ok(cloud::calls::SyncState::default()) })
+        }
+        fn sync(
+            &self,
+            _: cloud::calls::SyncCommand,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<Option<zeroize::Zeroizing<String>>>,
+        > {
+            unreachable!()
+        }
+        fn refresh_account(&self, _: &mut gpui::App) {}
+        fn runtime(&self) -> Option<RuntimeHandle> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn after_pro_lapses_sync_settings_can_still_send_new_notes_back_to_personal() {
+        use gpui::accesskit::Role;
+
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let home = |set_device: bool| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        let pool = services.db.pool();
+                        anlg_db_app::claim_cloudsync_workspace(pool, "me")
+                            .await
+                            .unwrap();
+                        let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
+                        let mut conn = pool.acquire().await.unwrap();
+                        if set_device {
+                            anlg_db_app::set_note_home_default(&mut conn, &device)
+                                .await
+                                .unwrap();
+                        }
+                        Ok(
+                            anlg_db_app::resolve_note_home(&mut conn, Default::default())
+                                .await
+                                .unwrap(),
+                        )
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        home(true);
+        let cloud = LapsedCloud(runtime.clone());
+        let pane_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(1600.)),
+            move |cx| {
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+                cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                account::set(
+                    account::Account {
+                        user: Some(account::User {
+                            id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                            email: Some("alex@example.com".into()),
+                            created_at: None,
+                        }),
+                        claims: Some(account::Claims {
+                            subscription_status: Some("canceled".into()),
+                            ..account::Claims::default()
+                        }),
+                        workspaces: Some(vec![].into()),
+                        ..account::Account::default()
+                    },
+                    cx,
+                );
+            },
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        let picker = || {
+            let tree = window.draw_tree();
+            tree.all()
+                .into_iter()
+                .find(|node| {
+                    node.role() == Role::ComboBox
+                        && node.value() == Some(cloud::note_homes_view::device_name())
+                })
+                .map(|node| node.id)
+        };
+        block_until("the note home reset", || picker().is_some());
+        window.press(picker().unwrap());
+        let personal = window.draw_tree().find(Role::ListBoxOption, "Personal").id;
+        window.press(personal);
+        block_until("the section to go once nothing is kept here", || {
+            window
+                .draw_tree()
+                .try_find(Role::Heading, "Where notes are kept")
+                .is_none()
+        });
+        assert_eq!(home(false), "me");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

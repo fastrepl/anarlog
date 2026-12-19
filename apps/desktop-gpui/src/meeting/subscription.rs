@@ -1,3 +1,4 @@
+pub mod chatgpt_plan;
 pub mod loopback;
 
 use std::{
@@ -77,6 +78,8 @@ pub struct Credential {
         skip_serializing_if = "Option::is_none"
     )]
     pub reauth_required: Option<String>,
+    #[serde(rename = "clientId", default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +115,7 @@ pub struct CodeConnectSession {
     pub verifier: String,
     pub state: String,
     pub expires_at_ms: u64,
+    pub plan: Option<chatgpt_plan::PlanRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +131,7 @@ pub struct DeviceConnectSession {
 pub struct ParsedAuthorization {
     pub code: String,
     pub state: Option<String>,
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +149,9 @@ pub struct OAuthEndpoints {
     pub copilot_session_token_url: String,
     pub grok_device_code_url: String,
     pub grok_token_url: String,
+    pub chatgpt_plan_token_url: String,
+    pub chatgpt_plan_discovery_url: String,
+    pub chatgpt_plan_issuer: String,
     pub strict_verification_hosts: bool,
 }
 
@@ -157,6 +165,9 @@ impl Default for OAuthEndpoints {
             copilot_session_token_url: COPILOT_SESSION_TOKEN_URL.into(),
             grok_device_code_url: GROK_DEVICE_CODE_URL.into(),
             grok_token_url: GROK_TOKEN_URL.into(),
+            chatgpt_plan_token_url: chatgpt_plan::TOKEN_URL.into(),
+            chatgpt_plan_discovery_url: chatgpt_plan::DISCOVERY_URL.into(),
+            chatgpt_plan_issuer: chatgpt_plan::ISSUER.into(),
             strict_verification_hosts: true,
         }
     }
@@ -298,6 +309,7 @@ pub fn start_claude_connect() -> CodeConnectSession {
         verifier: pkce.verifier,
         state,
         expires_at_ms: now_ms().saturating_add(15 * 60_000),
+        plan: None,
     }
 }
 
@@ -309,6 +321,7 @@ pub fn start_chatgpt_connect() -> CodeConnectSession {
         verifier: pkce.verifier,
         state,
         expires_at_ms: now_ms().saturating_add(15 * 60_000),
+        plan: None,
     }
 }
 
@@ -324,6 +337,7 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
     if let Ok(url) = url::Url::parse(trimmed) {
         let mut code = None;
         let mut state = None;
+        let mut client_id = None;
         for (key, value) in url.query_pairs() {
             let value = value.trim();
             if value.is_empty() {
@@ -332,11 +346,16 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
             match key.as_ref() {
                 "code" if code.is_none() => code = Some(value.to_owned()),
                 "state" if state.is_none() => state = Some(value.to_owned()),
+                "client_id" if client_id.is_none() => client_id = Some(value.to_owned()),
                 _ => {}
             }
         }
         if let Some(code) = code {
-            return Ok(ParsedAuthorization { code, state });
+            return Ok(ParsedAuthorization {
+                code,
+                state,
+                client_id,
+            });
         }
     }
 
@@ -349,12 +368,14 @@ pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
         return Ok(ParsedAuthorization {
             code: code.to_owned(),
             state: (!state.is_empty()).then(|| state.to_owned()),
+            client_id: None,
         });
     }
 
     Ok(ParsedAuthorization {
         code: trimmed.to_owned(),
         state: None,
+        client_id: None,
     })
 }
 
@@ -475,6 +496,11 @@ pub async fn complete_code_connect_with_endpoints(
     {
         return Err(failure("This sign-in expired. Try connecting again."));
     }
+    if session.plan.is_some() {
+        return Err(failure(
+            "This sign-in needs Anarlog's ChatGPT plan connection.",
+        ));
+    }
     let client = oauth_client()?;
     let request = match provider {
         "claude" => client
@@ -510,6 +536,22 @@ pub async fn complete_code_connect_with_endpoints(
     );
     let (status, body) = send_json_request(request, &fallback).await?;
     credential_from_token_response(&body, status, &fallback, None)
+}
+
+pub async fn complete_chatgpt_plan_connect(
+    services: &ProviderServices,
+    session: &CodeConnectSession,
+    raw_input: &str,
+    endpoints: &OAuthEndpoints,
+) -> Result<Credential> {
+    if now_ms() >= session.expires_at_ms {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    let parsed = parse_authorization_input(raw_input)?;
+    if parsed.state.as_deref() != Some(session.state.as_str()) {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    chatgpt_plan::complete(services, session, parsed, endpoints).await
 }
 
 pub async fn start_device_connect(provider: &str) -> Result<DeviceConnectSession> {
@@ -745,6 +787,7 @@ async fn exchange_copilot_session_token(
         expires,
         account_id: previous_account_id,
         reauth_required: None,
+        client_id: None,
     })
 }
 
@@ -1229,6 +1272,53 @@ pub async fn rollback_dirty_subscription_settings(
     }
 }
 
+pub async fn commit_chatgpt_credential(
+    services: &ProviderServices,
+    pending: PendingSubscriptionSave,
+    cancel: &CancellationToken,
+    endpoints: &OAuthEndpoints,
+) -> std::result::Result<Option<String>, SaveCredentialError> {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let _refresh_lock = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let settings_dirty = pending.settings_dirty();
+            return Err(SaveCredentialError {
+                error: ServiceError::Cancelled,
+                pending,
+                settings_dirty,
+            });
+        }
+        guard = coord.refresh.lock() => guard,
+    };
+    let new = parse(&pending.encoded);
+    let replaced = match &new {
+        Some(new) => chatgpt_plan::replaced(services, new).await,
+        None => Ok(None),
+    };
+    commit_subscription_credential(services, "chatgpt", pending, cancel).await?;
+    let previous = match replaced {
+        Ok(None) => return Ok(None),
+        Ok(Some(previous)) => previous,
+        Err(error) => {
+            tracing::error!(%error, "could not read the previous ChatGPT credential");
+            return Ok(Some(
+                "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there.".into(),
+            ));
+        }
+    };
+    if chatgpt_plan::sign_out_replaced(&previous, endpoints).await {
+        return Ok(None);
+    }
+    let separate_account =
+        previous.account_id.is_some() && previous.account_id != new.and_then(|new| new.account_id);
+    Ok(Some(if separate_account {
+        "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings.".into()
+    } else {
+        "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection.".into()
+    }))
+}
+
 pub async fn save_subscription_credential(
     services: &ProviderServices,
     provider: &str,
@@ -1251,8 +1341,42 @@ pub async fn disconnect_subscription_credential(
     provider: &str,
     clear_active: bool,
 ) -> std::result::Result<(), DisconnectCredentialError> {
+    remove_subscription_credential(services, provider, clear_active)
+        .await
+        .map(|_| ())
+}
+
+pub async fn disconnect_chatgpt_credential(
+    services: &ProviderServices,
+    clear_active: bool,
+    endpoints: &OAuthEndpoints,
+) -> (std::result::Result<(), DisconnectCredentialError>, bool) {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let refresh_lock = coord.refresh.lock().await;
+    let removed = remove_subscription_credential(services, "chatgpt", clear_active).await;
+    drop(refresh_lock);
+    match removed {
+        Ok(Ok(removed)) => {
+            let removed = removed.as_deref().and_then(parse);
+            let revoked = chatgpt_plan::sign_out(services, removed.as_ref(), endpoints).await;
+            (Ok(()), revoked)
+        }
+        Ok(Err(error)) => {
+            tracing::error!(%error, "could not read the ChatGPT credential before disconnecting");
+            (Ok(()), false)
+        }
+        Err(error) => (Err(error), true),
+    }
+}
+
+async fn remove_subscription_credential(
+    services: &ProviderServices,
+    provider: &str,
+    clear_active: bool,
+) -> std::result::Result<Result<Option<String>>, DisconnectCredentialError> {
     let coord = services.subscription_coordinator.provider(provider);
     let _mutation_lock = coord.mutation.lock().await;
+    let stored = (services.secret)(ProviderKind::Llm, provider.to_owned()).await;
     let key = format!("ai_provider:llm:{provider}");
     let legacy_path = (!provider.is_empty()
         && provider
@@ -1416,7 +1540,7 @@ pub async fn disconnect_subscription_credential(
     }
 
     coord.epoch.fetch_add(1, Ordering::SeqCst);
-    Ok(())
+    Ok(stored)
 }
 
 pub async fn resolve(
@@ -1514,14 +1638,17 @@ async fn refresh_stored_credential(
                 "client_id": CLAUDE_CLIENT_ID,
                 "refresh_token": credential.refresh,
             })),
-        "chatgpt" => client
-            .post(&endpoints.chatgpt_token_url)
-            .header("Accept", "application/json")
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", CHATGPT_CLIENT_ID),
-                ("refresh_token", credential.refresh.as_str()),
-            ]),
+        "chatgpt" => match chatgpt_plan::refresh_request(&client, endpoints, &credential) {
+            Some(request) => request,
+            None => client
+                .post(&endpoints.chatgpt_token_url)
+                .header("Accept", "application/json")
+                .form(&[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", CHATGPT_CLIENT_ID),
+                    ("refresh_token", credential.refresh.as_str()),
+                ]),
+        },
         "grok" => client
             .post(&endpoints.grok_token_url)
             .header("Accept", "application/json")
@@ -1593,6 +1720,7 @@ async fn refresh_stored_credential(
             expires,
             account_id: credential.account_id,
             reauth_required: None,
+            client_id: None,
         }
     } else {
         credential_from_token_response(
@@ -1734,11 +1862,16 @@ fn credential_from_token_response(
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| access.to_owned());
     let expires_in = body["expires_in"].as_u64().unwrap_or(3600);
-    let account_id = string_field(body, "id_token")
-        .and_then(parse_chatgpt_account_id)
-        .or_else(|| parse_chatgpt_account_id(access))
-        .or_else(|| string_field(body, "account_id").map(str::to_owned))
-        .or_else(|| previous.and_then(|prev| prev.account_id.clone()));
+    let client_id = previous.and_then(|prev| prev.client_id.clone());
+    let account_id = if client_id.is_some() {
+        previous.and_then(|prev| prev.account_id.clone())
+    } else {
+        string_field(body, "id_token")
+            .and_then(parse_chatgpt_account_id)
+            .or_else(|| parse_chatgpt_account_id(access))
+            .or_else(|| string_field(body, "account_id").map(str::to_owned))
+            .or_else(|| previous.and_then(|prev| prev.account_id.clone()))
+    };
     Ok(Credential {
         kind: "oauth".into(),
         refresh,
@@ -1746,6 +1879,7 @@ fn credential_from_token_response(
         expires: now_ms().saturating_add(expires_in.saturating_mul(1000)),
         account_id,
         reauth_required: None,
+        client_id,
     })
 }
 
@@ -1934,6 +2068,9 @@ mod tests {
             copilot_session_token_url: format!("{base}/copilot_internal/v2/token"),
             grok_device_code_url: format!("{base}/oauth2/device/code"),
             grok_token_url: format!("{base}/oauth2/token"),
+            chatgpt_plan_token_url: format!("{base}/api/accounts/oauth/token"),
+            chatgpt_plan_discovery_url: format!("{base}/.well-known/openid-configuration"),
+            chatgpt_plan_issuer: base.clone(),
             strict_verification_hosts: false,
         }
     }
@@ -1948,6 +2085,7 @@ mod tests {
             expires,
             account_id: None,
             reauth_required: reauth.map(str::to_owned),
+            client_id: None,
         };
         let skew_edge = now + REFRESH_SKEW_MS;
         for (case, expected) in [
@@ -2031,6 +2169,7 @@ mod tests {
             ParsedAuthorization {
                 code: "abc123".into(),
                 state: Some("xyz".into()),
+                client_id: None,
             }
         );
         assert_eq!(
@@ -2039,6 +2178,7 @@ mod tests {
             ParsedAuthorization {
                 code: "codex-1".into(),
                 state: Some("s1".into()),
+                client_id: None,
             }
         );
         assert!(parse_authorization_input("  ").is_err());
@@ -2071,6 +2211,7 @@ mod tests {
             verifier: "claude-verifier".into(),
             state: "expected-claude-state".into(),
             expires_at_ms: now_ms() + 60_000,
+            plan: None,
         };
         assert!(
             complete_code_connect_with_endpoints(
@@ -2140,6 +2281,7 @@ mod tests {
             verifier: "chatgpt-verifier".into(),
             state: "cgpt-state".into(),
             expires_at_ms: now_ms() + 60_000,
+            plan: None,
         };
         let chatgpt_cred = complete_code_connect_with_endpoints(
             "chatgpt",
@@ -2324,6 +2466,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -2418,6 +2561,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets.lock().unwrap().insert(
@@ -2460,6 +2604,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -2538,6 +2683,7 @@ mod tests {
             expires: now_ms() + 60_000,
             account_id: Some("acct_1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2647,6 +2793,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_old".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2814,6 +2961,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_new".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -2956,6 +3104,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let current_cred = serialize(&Credential {
@@ -2965,6 +3114,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_current".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let expired_cred = serialize(&Credential {
@@ -2974,6 +3124,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -3186,6 +3337,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_corrupt".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         (services.secret_write)(ProviderKind::Llm, "chatgpt".into(), large_prior)
@@ -3214,6 +3366,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_recovered".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         commit_subscription_credential(
@@ -3317,6 +3470,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_a".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let account_b = serialize(&Credential {
@@ -3326,6 +3480,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_b".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -3533,6 +3688,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_live".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let legacy_doc = json!({
@@ -3790,6 +3946,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets.lock().unwrap().insert(
@@ -3921,6 +4078,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let replacement_cred = serialize(&Credential {
@@ -3930,6 +4088,7 @@ mod tests {
             expires: now_ms() + 3_600_000,
             account_id: Some("acct_new".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let legacy_doc = json!({
@@ -4197,6 +4356,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -4297,6 +4457,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap()
     }
@@ -4504,6 +4665,7 @@ mod tests {
             expires: 1,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         secrets
@@ -4587,6 +4749,774 @@ mod tests {
             assert!(!sent.contains("private_code_123"), "{sent}");
             assert!(!sent.contains("private message"), "{sent}");
         }
+    }
+
+    struct PlanFixture {
+        server: MockServer,
+        endpoints: OAuthEndpoints,
+        runtime: desktop_runtime::RuntimeHandle,
+        secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>>,
+        services: ProviderServices,
+        _directory: tempfile::TempDir,
+    }
+
+    impl PlanFixture {
+        async fn new() -> Self {
+            let server = MockServer::start().await;
+            let endpoints = mock_endpoints(&server);
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: directory.path().join("library.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let secrets = Arc::new(Mutex::new(HashMap::new()));
+            let services = memory_services(&runtime, &secrets);
+            let fixture = Self {
+                server,
+                endpoints,
+                runtime,
+                secrets,
+                services,
+                _directory: directory,
+            };
+            chatgpt_plan::test_support::mount_openid(&fixture.server).await;
+            fixture
+        }
+
+        fn id_token(&self, claims: Value) -> String {
+            chatgpt_plan::test_support::id_token(claims)
+        }
+
+        fn claims(&self, nonce: &str) -> Value {
+            json!({
+                "iss": self.server.uri(),
+                "aud": "oaiapp_test",
+                "exp": now_ms() / 1000 + 600,
+                "sub": "user-sub",
+                "email": "person@example.com",
+                "nonce": nonce,
+            })
+        }
+
+        async fn mount_token(&self, id_token: &str, scope: &str) {
+            self.mount_token_for("oaiapp_test", id_token, scope).await;
+        }
+
+        async fn mount_token_for(&self, client_id: &str, id_token: &str, scope: &str) {
+            self.server.reset().await;
+            chatgpt_plan::test_support::mount_openid(&self.server).await;
+            Mock::given(method("POST"))
+                .and(path("/api/accounts/oauth/token"))
+                .and(body_string_contains("grant_type=authorization_code"))
+                .and(body_string_contains(format!("client_id={client_id}")))
+                .and(body_string_contains(
+                    "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "plan-access",
+                    "refresh_token": "plan-refresh",
+                    "id_token": id_token,
+                    "scope": scope,
+                    "expires_in": 3600
+                })))
+                .mount(&self.server)
+                .await;
+        }
+
+        async fn connect(&self, session: &CodeConnectSession) -> Result<Credential> {
+            let port = session
+                .plan
+                .as_ref()
+                .unwrap()
+                .redirect_uri
+                .split(':')
+                .nth(2)
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap()
+                .to_owned();
+            let callback = format!(
+                "http://127.0.0.1:{port}/auth/callback?code=plan-code&state={}&client_id=oaiapp_test",
+                session.state
+            );
+            complete_chatgpt_plan_connect(&self.services, session, &callback, &self.endpoints).await
+        }
+
+        fn registration(&self) -> chatgpt_plan::Registration {
+            serde_json::from_str(
+                self.secrets
+                    .lock()
+                    .unwrap()
+                    .get(&(ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()))
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_sign_in_keeps_issued_client_and_rejects_unverified_results() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        assert!(registration.host_id.starts_with("urn:uuid:"));
+        let session = chatgpt_plan::start(&registration, None, 4321);
+        assert!(session.url.contains("client_id=dynamic_agent_client"));
+        assert!(session.url.contains("agent_name_hint=Anarlog"));
+        assert!(session.url.contains("chatgpt.tokens.use.direct"));
+        let nonce = session.plan.as_ref().unwrap().nonce.clone();
+
+        let mut tampered = fixture.id_token(fixture.claims(&nonce));
+        tampered.replace_range(tampered.len() - 4.., "AAAA");
+        let wrong_nonce = fixture.id_token(fixture.claims("other-nonce"));
+        let full = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+        for (id_token, scope) in [
+            (tampered.as_str(), full),
+            (wrong_nonce.as_str(), full),
+            (
+                &fixture.id_token(fixture.claims(&nonce)) as &str,
+                "openid profile email offline_access",
+            ),
+        ] {
+            fixture.mount_token(id_token, scope).await;
+            assert!(fixture.connect(&session).await.is_err());
+        }
+
+        fixture
+            .mount_token(&fixture.id_token(fixture.claims(&nonce)), full)
+            .await;
+        let credential = fixture.connect(&session).await.unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(credential.account_id.as_deref(), Some("user-sub"));
+        assert!(chatgpt_plan::is_plan_credential(&credential));
+        let saved = fixture.registration();
+        assert_eq!(saved.host_id, registration.host_id);
+        let account = saved.account("oaiapp_test").unwrap();
+        assert_eq!(account.subject, "user-sub");
+        assert_eq!(account.email.as_deref(), Some("person@example.com"));
+
+        let returning = chatgpt_plan::start(&saved, Some(account), 5432);
+        assert!(returning.url.contains("client_id=oaiapp_test"));
+        assert!(returning.url.contains("id_token_hint="));
+        assert!(!returning.url.contains("agent_name_hint"));
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_refresh_and_sign_out_use_the_issued_client() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::Registration {
+            host_id: "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+            accounts: vec![chatgpt_plan::Account {
+                client_id: "oaiapp_test".into(),
+                subject: "user-sub".into(),
+                email: Some("person@example.com".into()),
+                id_token: Some("old-id-token".into()),
+            }],
+        };
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()),
+            serde_json::to_string(&registration).unwrap(),
+        );
+        let expired = Credential {
+            kind: "oauth".into(),
+            refresh: "plan-refresh-1".into(),
+            access: "plan-access-1".into(),
+            expires: 1,
+            account_id: Some("user-sub".into()),
+            reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
+        };
+        Mock::given(method("POST"))
+            .and(path("/api/accounts/oauth/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .and(body_string_contains("client_id=oaiapp_test"))
+            .and(body_string_contains("refresh_token=plan-refresh-1"))
+            .and(body_string_contains(
+                "resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "plan-access-2",
+                "refresh_token": "plan-refresh-2",
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&fixture.server)
+            .await;
+        fixture.secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "chatgpt".into()),
+            serialize(&expired).unwrap(),
+        );
+        let resolved = resolve_with_endpoints(
+            &fixture.services,
+            "chatgpt",
+            serialize(&expired).unwrap(),
+            &fixture.endpoints,
+        )
+        .await
+        .unwrap();
+        let refreshed = parse(&resolved).unwrap();
+        assert_eq!(refreshed.access, "plan-access-2");
+        assert_eq!(refreshed.refresh, "plan-refresh-2");
+        assert_eq!(refreshed.client_id.as_deref(), Some("oaiapp_test"));
+
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .and(body_string_contains("token=plan-refresh-2"))
+            .and(body_string_contains("token_type_hint=refresh_token"))
+            .and(body_string_contains("client_id=oaiapp_test"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        let mut locked = fixture.services.clone();
+        locked.secret_write =
+            Arc::new(|_, _, _| Box::pin(async { Err(failure("The keychain is locked.")) }));
+        let (kept_connected, _) =
+            disconnect_chatgpt_credential(&locked, false, &fixture.endpoints).await;
+        assert!(kept_connected.is_err());
+        assert_eq!(fixture.active().refresh, "plan-refresh-2");
+        let (disconnected, revoked) =
+            disconnect_chatgpt_credential(&fixture.services, false, &fixture.endpoints).await;
+        assert!(disconnected.is_ok());
+        assert!(revoked);
+        assert_eq!(
+            fixture.secrets.lock().unwrap()[&(ProviderKind::Llm, "chatgpt".into())],
+            ""
+        );
+        let kept = fixture.registration();
+        assert_eq!(kept.host_id, registration.host_id);
+        let account = kept.account("oaiapp_test").unwrap();
+        assert_eq!(account.subject, "user-sub");
+        assert_eq!(account.id_token, None);
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    fn plan_credential(client_id: &str, subject: &str, refresh: &str) -> Credential {
+        Credential {
+            kind: "oauth".into(),
+            refresh: refresh.into(),
+            access: format!("{refresh}-access"),
+            expires: u64::MAX,
+            account_id: Some(subject.into()),
+            reauth_required: None,
+            client_id: Some(client_id.into()),
+        }
+    }
+
+    impl PlanFixture {
+        fn seed(&self, accounts: Vec<chatgpt_plan::Account>, active: &Credential) {
+            let mut secrets = self.secrets.lock().unwrap();
+            secrets.insert(
+                (ProviderKind::Llm, chatgpt_plan::REGISTRATION_SLOT.into()),
+                serde_json::to_string(&chatgpt_plan::Registration {
+                    host_id: "urn:uuid:00000000-0000-4000-8000-000000000001".into(),
+                    accounts,
+                })
+                .unwrap(),
+            );
+            secrets.insert(
+                (ProviderKind::Llm, "chatgpt".into()),
+                serialize(active).unwrap(),
+            );
+        }
+
+        fn active(&self) -> Credential {
+            parse(
+                self.secrets
+                    .lock()
+                    .unwrap()
+                    .get(&(ProviderKind::Llm, "chatgpt".into()))
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+
+        async fn mount_revoke(&self, status: u16) {
+            Mock::given(method("POST"))
+                .and(path("/oauth/revoke"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&self.server)
+                .await;
+        }
+
+        async fn revocations(&self) -> Vec<(String, String)> {
+            self.server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|request| request.url.path() == "/oauth/revoke")
+                .map(|request| {
+                    let body = String::from_utf8_lossy(&request.body).into_owned();
+                    let field = |name: &str| {
+                        body.split('&')
+                            .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    (field("token"), field("client_id"))
+                })
+                .collect()
+        }
+
+        async fn complete_picked(&self, session: &CodeConnectSession) -> Result<Credential> {
+            let callback = format!(
+                "http://127.0.0.1:4321/auth/callback?code=plan-code&state={}",
+                session.state
+            );
+            complete_chatgpt_plan_connect(&self.services, session, &callback, &self.endpoints).await
+        }
+
+        async fn save(
+            &self,
+            services: &ProviderServices,
+            credential: &Credential,
+            cancel: &CancellationToken,
+        ) -> std::result::Result<Option<String>, SaveCredentialError> {
+            commit_chatgpt_credential(
+                services,
+                PendingSubscriptionSave::new(
+                    serialize(credential).unwrap(),
+                    chatgpt_plan::API_BASE_URL.into(),
+                ),
+                cancel,
+                &self.endpoints,
+            )
+            .await
+        }
+    }
+
+    fn first_account() -> chatgpt_plan::Account {
+        chatgpt_plan::Account {
+            client_id: "oaiapp_first".into(),
+            subject: "first-sub".into(),
+            email: Some("first@example.com".into()),
+            id_token: Some("first-id-token".into()),
+        }
+    }
+
+    const FULL_PLAN_SCOPE: &str =
+        "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+
+    #[tokio::test]
+    async fn chatgpt_plan_switches_accounts_and_signs_out_the_previous_one_only_after_saving() {
+        let fixture = PlanFixture::new().await;
+        let first = first_account();
+        fixture.seed(
+            vec![first.clone()],
+            &plan_credential("oaiapp_first", "first-sub", "first-refresh"),
+        );
+
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        let picked = chatgpt_plan::start(&registration, registration.account("oaiapp_first"), 4321);
+        assert!(picked.url.contains("client_id=oaiapp_first"));
+        assert!(picked.url.contains("id_token_hint=first-id-token"));
+        let mut wrong_account = fixture.claims(&picked.plan.as_ref().unwrap().nonce);
+        wrong_account["aud"] = json!("oaiapp_first");
+        wrong_account["sub"] = json!("second-sub");
+        fixture
+            .mount_token_for(
+                "oaiapp_first",
+                &fixture.id_token(wrong_account),
+                FULL_PLAN_SCOPE,
+            )
+            .await;
+        fixture.mount_revoke(200).await;
+        let refused = fixture
+            .complete_picked(&picked)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("different ChatGPT account"), "{refused}");
+        assert!(
+            refused.contains("current ChatGPT connection is unchanged"),
+            "{refused}"
+        );
+        assert!(fixture.revocations().await.is_empty());
+        assert_eq!(fixture.registration().accounts, vec![first.clone()]);
+
+        let added = chatgpt_plan::start(&fixture.registration(), None, 4321);
+        assert!(added.url.contains("client_id=dynamic_agent_client"));
+        let mut second = fixture.claims(&added.plan.as_ref().unwrap().nonce);
+        second["sub"] = json!("second-sub");
+        second["email"] = json!("second@example.com");
+        fixture
+            .mount_token(&fixture.id_token(second), FULL_PLAN_SCOPE)
+            .await;
+        fixture.mount_revoke(200).await;
+        let credential = fixture.connect(&added).await.unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert!(fixture.revocations().await.is_empty());
+
+        let mut locked = fixture.services.clone();
+        locked.secret_write =
+            Arc::new(|_, _, _| Box::pin(async { Err(failure("The keychain is locked.")) }));
+        assert!(
+            fixture
+                .save(&locked, &credential, &CancellationToken::new())
+                .await
+                .is_err()
+        );
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(
+            fixture
+                .save(&fixture.services, &credential, &cancelled)
+                .await
+                .is_err()
+        );
+        assert!(fixture.revocations().await.is_empty());
+        assert_eq!(fixture.active().refresh, "first-refresh");
+
+        assert_eq!(
+            fixture
+                .save(&fixture.services, &credential, &CancellationToken::new())
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(fixture.active().client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(
+            fixture.revocations().await,
+            [("first-refresh".to_owned(), "oaiapp_first".to_owned())]
+        );
+        let saved = fixture.registration();
+        assert_eq!(saved.account("oaiapp_first"), Some(&first));
+        assert_eq!(
+            saved.account("oaiapp_test").unwrap().label(),
+            "second@example.com"
+        );
+
+        let again = chatgpt_plan::start(&saved, saved.account("oaiapp_test"), 4321);
+        let mut same = fixture.claims(&again.plan.as_ref().unwrap().nonce);
+        same["sub"] = json!("second-sub");
+        fixture
+            .mount_token(&fixture.id_token(same), FULL_PLAN_SCOPE)
+            .await;
+        fixture.mount_revoke(200).await;
+        let reconnected = fixture.complete_picked(&again).await.unwrap();
+        assert_eq!(
+            fixture
+                .save(&fixture.services, &reconnected, &CancellationToken::new())
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(fixture.revocations().await.is_empty());
+
+        let back = chatgpt_plan::start(&saved, saved.account("oaiapp_first"), 4321);
+        assert!(back.url.contains("login_hint=first%40example.com"));
+        assert!(!back.url.contains("agent_name_hint"));
+        let mut first_again = fixture.claims(&back.plan.as_ref().unwrap().nonce);
+        first_again["aud"] = json!("oaiapp_first");
+        first_again["sub"] = json!("first-sub");
+        fixture
+            .mount_token_for(
+                "oaiapp_first",
+                &fixture.id_token(first_again),
+                FULL_PLAN_SCOPE,
+            )
+            .await;
+        fixture.mount_revoke(400).await;
+        let switched_back = fixture.complete_picked(&back).await.unwrap();
+        assert!(fixture.revocations().await.is_empty());
+        let notice = fixture
+            .save(&fixture.services, &switched_back, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("previous ChatGPT account"), "{notice}");
+        assert_eq!(
+            fixture.revocations().await,
+            [("plan-refresh".to_owned(), "oaiapp_test".to_owned())]
+        );
+        assert_eq!(fixture.active().client_id.as_deref(), Some("oaiapp_first"));
+        assert_eq!(fixture.registration().accounts.len(), 2);
+
+        let other_workspace = chatgpt_plan::start(&fixture.registration(), None, 4321);
+        let mut same_person = fixture.claims(&other_workspace.plan.as_ref().unwrap().nonce);
+        same_person["sub"] = json!("first-sub");
+        fixture
+            .mount_token(&fixture.id_token(same_person), FULL_PLAN_SCOPE)
+            .await;
+        fixture.mount_revoke(400).await;
+        let workspace = fixture.connect(&other_workspace).await.unwrap();
+        let notice = fixture
+            .save(&fixture.services, &workspace, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("didn't confirm"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        let mut unreadable = fixture.services.clone();
+        unreadable.secret = {
+            let secrets = fixture.secrets.clone();
+            Arc::new(move |kind, provider| {
+                let secrets = secrets.clone();
+                Box::pin(async move {
+                    if provider == "chatgpt" {
+                        return Err(failure("The keychain is locked."));
+                    }
+                    Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned())
+                })
+            })
+        };
+        let notice = fixture
+            .save(&unreadable, &switched_back, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("couldn't check"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        let mut unknown = plan_credential("oaiapp_first", "first-sub", "first-refresh");
+        unknown.account_id = None;
+        fixture.seed(fixture.registration().accounts, &unknown);
+        fixture.mount_revoke(400).await;
+        let notice = fixture
+            .save(&fixture.services, &workspace, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("didn't confirm"), "{notice}");
+        assert!(!notice.contains("remove Anarlog"), "{notice}");
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn chatgpt_plan_inference_uses_only_the_openai_api_outside_tests() {
+        for saved in [
+            "",
+            "not a url",
+            "https://chatgpt.com/backend-api/codex",
+            "https://gateway.example.com/v1",
+            "https://api.openai.com.example.com/v1",
+            "http://127.0.0.1:8080/v1",
+            "https://api.openai.com/v1/",
+        ] {
+            assert_eq!(
+                chatgpt_plan::pinned_inference_base(saved, false),
+                chatgpt_plan::API_BASE_URL,
+                "{saved}"
+            );
+        }
+        assert_eq!(
+            chatgpt_plan::pinned_inference_base("http://127.0.0.1:8080/v1/", true),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            chatgpt_plan::pinned_inference_base("https://gateway.example.com/v1", true),
+            chatgpt_plan::API_BASE_URL
+        );
+    }
+
+    #[test]
+    fn chatgpt_plan_auth_failures_ask_to_reconnect() {
+        let invalid_user = json!({"error": {"code": "subscription_sharing_invalid_user"}});
+        assert!(asks_to_reconnect(
+            &chatgpt_plan::request_error(401, &json!({})).to_string()
+        ));
+        assert!(asks_to_reconnect(
+            &chatgpt_plan::request_error(400, &invalid_user).to_string()
+        ));
+        let usage = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded"}});
+        assert!(!asks_to_reconnect(
+            &chatgpt_plan::request_error(429, &usage).to_string()
+        ));
+        assert!(!asks_to_reconnect(
+            &chatgpt_plan::request_error(403, &json!({})).to_string()
+        ));
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_registration_updates_wait_for_the_registration_lock_but_not_network() {
+        let fixture = PlanFixture::new().await;
+        let registration = chatgpt_plan::registration(&fixture.services).await.unwrap();
+        let session = chatgpt_plan::start(&registration, None, 4321);
+        fixture
+            .mount_token(
+                &fixture.id_token(fixture.claims(&session.plan.as_ref().unwrap().nonce)),
+                FULL_PLAN_SCOPE,
+            )
+            .await;
+        let coord = fixture
+            .services
+            .subscription_coordinator
+            .provider(chatgpt_plan::REGISTRATION_SLOT);
+        let held = coord.mutation.lock().await;
+        let connecting = tokio::spawn({
+            let services = fixture.services.clone();
+            let endpoints = fixture.endpoints.clone();
+            let callback = format!(
+                "http://127.0.0.1:4321/auth/callback?code=plan-code&state={}&client_id=oaiapp_test",
+                session.state
+            );
+            async move {
+                complete_chatgpt_plan_connect(&services, &session, &callback, &endpoints).await
+            }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !fixture
+                .server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .iter()
+                .any(|request| request.url.path() == "/jwks")
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let mut connecting = connecting;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut connecting)
+                .await
+                .is_err()
+        );
+        assert!(fixture.registration().accounts.is_empty());
+        drop(held);
+        let credential = connecting.await.unwrap().unwrap();
+        assert_eq!(credential.client_id.as_deref(), Some("oaiapp_test"));
+        assert!(fixture.registration().account("oaiapp_test").is_some());
+
+        fixture.runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chatgpt_plan_cleans_up_an_unwanted_grant_only_apart_from_the_working_connection() {
+        let fixture = PlanFixture::new().await;
+        fixture.seed(
+            vec![first_account()],
+            &plan_credential("oaiapp_first", "first-sub", "first-refresh"),
+        );
+        let declined = "openid profile email offline_access";
+        let new_account = |fixture: &PlanFixture, subject: &str| {
+            let session = chatgpt_plan::start(&fixture.registration(), None, 4321);
+            let mut claims = fixture.claims(&session.plan.as_ref().unwrap().nonce);
+            claims["sub"] = json!(subject);
+            (session, claims)
+        };
+
+        let (session, _) = new_account(&fixture, "second-sub");
+        fixture.server.reset().await;
+        chatgpt_plan::test_support::mount_openid(&fixture.server).await;
+        Mock::given(method("POST"))
+            .and(path("/api/accounts/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})),
+            )
+            .mount(&fixture.server)
+            .await;
+        fixture.mount_revoke(200).await;
+        assert!(fixture.connect(&session).await.is_err());
+        assert!(fixture.revocations().await.is_empty());
+
+        let (session, claims) = new_account(&fixture, "second-sub");
+        fixture
+            .mount_token(&fixture.id_token(claims), declined)
+            .await;
+        fixture.mount_revoke(200).await;
+        let error = fixture.connect(&session).await.unwrap_err().to_string();
+        assert!(error.contains("wasn't allowed"), "{error}");
+        assert!(
+            error.contains("signed out of that ChatGPT sign-in"),
+            "{error}"
+        );
+        assert_eq!(
+            fixture.revocations().await,
+            [("plan-refresh".to_owned(), "oaiapp_test".to_owned())]
+        );
+        assert_eq!(fixture.active().refresh, "first-refresh");
+        assert_eq!(
+            fixture
+                .registration()
+                .account("oaiapp_test")
+                .map(|account| (account.subject.clone(), account.id_token.clone())),
+            Some(("second-sub".to_owned(), None))
+        );
+
+        let (session, claims) = new_account(&fixture, "third-sub");
+        fixture
+            .mount_token(&fixture.id_token(claims), declined)
+            .await;
+        fixture.mount_revoke(400).await;
+        let error = fixture.connect(&session).await.unwrap_err().to_string();
+        assert!(
+            error.contains("remove Anarlog in that account's ChatGPT Settings"),
+            "{error}"
+        );
+
+        let (session, claims) = new_account(&fixture, "third-sub");
+        let mut tampered = fixture.id_token(claims);
+        tampered.replace_range(tampered.len() - 4.., "AAAA");
+        fixture.mount_token(&tampered, FULL_PLAN_SCOPE).await;
+        fixture.mount_revoke(400).await;
+        let error = fixture.connect(&session).await.unwrap_err().to_string();
+        assert!(error.contains("didn't verify"), "{error}");
+        assert!(
+            error.contains("current ChatGPT connection is unchanged"),
+            "{error}"
+        );
+        assert!(!error.contains("remove Anarlog"), "{error}");
+        assert_eq!(fixture.revocations().await.len(), 1);
+
+        let registration = fixture.registration();
+        let picked = chatgpt_plan::start(&registration, registration.account("oaiapp_first"), 4321);
+        let mut claims = fixture.claims(&picked.plan.as_ref().unwrap().nonce);
+        claims["aud"] = json!("oaiapp_first");
+        claims["sub"] = json!("first-sub");
+        fixture
+            .mount_token_for("oaiapp_first", &fixture.id_token(claims), declined)
+            .await;
+        fixture.mount_revoke(200).await;
+        let error = fixture
+            .complete_picked(&picked)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("wasn't allowed"), "{error}");
+        assert!(
+            error.contains("current ChatGPT connection is unchanged"),
+            "{error}"
+        );
+        assert!(fixture.revocations().await.is_empty());
+        assert_eq!(fixture.active().refresh, "first-refresh");
+        assert_eq!(
+            fixture.registration().account("oaiapp_first"),
+            Some(&first_account())
+        );
+
+        let same_client = plan_credential("oaiapp_first", "first-sub", "unsaved-refresh");
+        chatgpt_plan::abandon(&fixture.services, &same_client, &fixture.endpoints).await;
+        assert!(fixture.revocations().await.is_empty());
+        let separate = plan_credential("oaiapp_test", "second-sub", "unsaved-refresh");
+        let outcome = chatgpt_plan::abandon(&fixture.services, &separate, &fixture.endpoints).await;
+        assert!(
+            outcome.contains("signed out of that ChatGPT sign-in"),
+            "{outcome}"
+        );
+        assert_eq!(
+            fixture.revocations().await,
+            [("unsaved-refresh".to_owned(), "oaiapp_test".to_owned())]
+        );
+        assert_eq!(fixture.active().refresh, "first-refresh");
+
+        fixture.runtime.shutdown().await.unwrap();
     }
 
     #[test]
