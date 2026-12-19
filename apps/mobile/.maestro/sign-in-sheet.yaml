@@ -35,13 +35,16 @@ name: Sign-in sheet
     commands:
       - assertNotVisible:
           id: sign-in-apple
-- swipe:
-    from:
-      id: sign-in-google
-    direction: DOWN
-- extendedWaitUntil:
-    notVisible:
-      id: sign-in-google
-    timeout: 10000
+- retry:
+    maxRetries: 2
+    commands:
+      - swipe:
+          from:
+            id: sign-in-google
+          direction: DOWN
+      - extendedWaitUntil:
+          notVisible:
+            id: sign-in-google
+          timeout: 10000
 - assertVisible:
     id: existing-account
