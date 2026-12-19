@@ -90,12 +90,6 @@ pub struct NativeSettings {
 }
 
 impl NativeSettings {
-    pub fn current() -> Result<Self> {
-        Ok(Self {
-            login_item: LoginItem::current()?,
-        })
-    }
-
     pub fn for_profile(channel: Option<Channel>, profile: &Path) -> Result<Self> {
         Ok(Self {
             login_item: LoginItem::for_profile(channel, profile)?,
@@ -233,10 +227,6 @@ fn scoped_login_item_name(channel: Option<Channel>, profile: Option<&Path>) -> S
 }
 
 impl LoginItem {
-    pub fn current() -> Result<Self> {
-        Self::build(crate::platform::package::channel(), None)
-    }
-
     pub fn for_profile(channel: Option<Channel>, profile: &Path) -> Result<Self> {
         Self::build(channel, Some(profile))
     }

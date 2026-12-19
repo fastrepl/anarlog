@@ -14,7 +14,7 @@ The Cloud API lets remote agents read your Anarlog meetings while the desktop ap
 
 ## Enable cloud access
 
-1. Open **Settings → Developers → Cloud API & Connectors**.
+1. Open **Settings → Integrations → Cloud API & Connectors**.
 2. Review the disclosure and turn the feature on.
 3. Wait for Anarlog to upload your existing meetings.
 4. If your client does not support OAuth, create a cloud API key and copy it. The key is shown once.
@@ -161,7 +161,7 @@ Choose Streamable HTTP and use `https://api.anarlog.so/mcp` as the server URL. D
 
 ## API-key clients
 
-Use a static bearer header only when the host cannot complete MCP OAuth. Create the key under **Settings → Developers → Cloud API & Connectors**.
+Use a static bearer header only when the host cannot complete MCP OAuth. Create the key under **Settings → Integrations → Cloud API & Connectors**.
 
 ### Claude Code
 
@@ -227,6 +227,6 @@ Authorization: Bearer anl_...
 
 ## Disable cloud access
 
-Turn off **Cloud API & Connectors** under **Settings → Developers**. Anarlog immediately deletes all server-readable meeting snapshots. Your local meetings and end-to-end encrypted cloud sync data are unchanged.
+Turn off **Cloud API & Connectors** under **Settings → Integrations**. Anarlog immediately deletes all server-readable meeting snapshots. Your local meetings and end-to-end encrypted cloud sync data are unchanged.
 
 Revoked keys cannot read snapshots. If you lose Pro access from both your personal plan and any paid Pro workspace memberships, existing cloud keys return `subscription_required`.

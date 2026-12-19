@@ -909,7 +909,7 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = theme(window);
+        let colors = super::view::chat_theme(window);
         let base = window.text_style().to_run(0);
         let runs = if row.spans.is_empty() {
             vec![TextRun {

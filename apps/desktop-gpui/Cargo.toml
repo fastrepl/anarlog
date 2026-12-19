@@ -85,7 +85,6 @@ objc2 = "0.6"
 objc2-av-foundation = "0.3.2"
 owhisper-client = { path = "../../crates/owhisper-client", package = "owhisper-client" }
 owhisper-interface = { path = "../../crates/owhisper-interface", package = "owhisper-interface" }
-posthog-rs = "0.5"
 ractor = "0.15.10"
 regex = "1.12"
 reqwest = "0.13"
@@ -96,11 +95,9 @@ serde = "1"
 serde_json = "1"
 serde_qs = "1"
 sha2 = "0.11"
-specta = "2.0.0-rc.22"
 sqlx = { version = "=0.9.0-alpha.1", default-features = false }
 swift-rs = "1.0.9"
 sys-locale = "0.3.2"
-sysinfo = "0.38"
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
@@ -148,7 +145,6 @@ anlg-local-stt-core = { workspace = true }
 anlg-meeting-import = { workspace = true }
 anlg-model-downloader = { workspace = true }
 anlg-notification-interface = { workspace = true }
-anlg-search-core = { workspace = true }
 anlg-session-ingest = { workspace = true }
 anlg-storage = { workspace = true }
 anlg-supabase-auth = { workspace = true, features = ["refresh"] }

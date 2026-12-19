@@ -267,7 +267,7 @@ Anarlog is a native app: it has a Dock tile with its app icon and a menu-bar tra
 
 ### App icons
 
-The Dock icon is a setting: Settings → Appearance → App icon (`app_icons` in `apps/desktop-gpui/src/product/pages.rs`). The choices are Default, Production, Anagram, Blueprint, Sketch, Field Journal, Notepad, Stone, Typewriter Key and Walnut, from `apps/desktop-gpui/assets/product/app-icons/`; Production (`stable`), Anagram, Blueprint (`dev`) and Sketch (`staging`) have `-light` and `-dark` variants.
+The Dock icon is a setting: Settings → General → Advanced → App icon (`app_icons` in `apps/desktop-gpui/src/product/pages.rs`). The choices are Default, Production, Anagram, Blueprint, Sketch, Field Journal, Notepad, Stone, Typewriter Key and Walnut, from `apps/desktop-gpui/assets/product/app-icons/`; Production (`stable`), Anagram, Blueprint (`dev`) and Sketch (`staging`) have `-light` and `-dark` variants.
 
 - The picker shows 64px tiles with a 12px radius. The selected one rises 6px over a sky-blue glow: keep the rise and leave out the glow. Without Pro, every other tile carries a 20px round lock badge (`LockPasswordIcon`) and cannot be picked.
 - To show a change, hard-cut the Dock tile to the new icon on the word.
