@@ -3386,7 +3386,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "tracing",
  "url",
  "wiremock",
  "zip",
@@ -3477,7 +3476,6 @@ dependencies = [
  "rfd",
  "rodio",
  "same-file",
- "search-core",
  "sentry",
  "serde",
  "serde_json",
@@ -7879,7 +7877,6 @@ name = "notification-interface"
 version = "0.1.0"
 dependencies = [
  "serde",
- "specta",
 ]
 
 [[package]]

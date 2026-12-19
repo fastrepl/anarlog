@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{
     ChatView, markdown,
     store::{Display, ToolPart},
-    view::{icon, spinner},
+    view::{icon, spinner, surface},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
@@ -657,7 +657,7 @@ impl ChatView {
             } else {
                 colors.border.opacity(0.8)
             })
-            .bg(self.surface(window))
+            .bg(surface(window))
             .shadow_sm()
             .child(
                 div()

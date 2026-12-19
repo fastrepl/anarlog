@@ -152,9 +152,26 @@ class Journey:
             d.wait("button[name='New']")
 
     def open_settings(self):
+        d = self.driver
         self.go_home()
-        self.driver.press("landmark[name='Workspace'] button[name='Settings']")
-        self.driver.wait("landmark[name='Settings']")
+        toggle = d.wait_until(
+            "the sidebar toggle",
+            lambda: next(
+                (
+                    selector
+                    for selector in (
+                        "button[name='Hide sidebar']",
+                        "button[name='Show sidebar']",
+                    )
+                    if d.exists(selector)
+                ),
+                None,
+            ),
+        )
+        if toggle == "button[name='Show sidebar']":
+            d.press(toggle)
+        d.press("landmark[name='Workspace'] button[name='Settings']")
+        d.wait("landmark[name='Settings']")
 
     def configure_custom_provider(self, page):
         d = self.driver
