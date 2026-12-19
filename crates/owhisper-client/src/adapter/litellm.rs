@@ -34,7 +34,7 @@ impl BatchSttAdapter for LiteLlmAdapter {
 
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
         &'a self,
-        client: &'a ClientWithMiddleware,
+        _client: &'a ClientWithMiddleware,
         api_base: &'a str,
         api_key: &'a str,
         params: &'a ListenParams,
@@ -54,8 +54,9 @@ impl BatchSttAdapter for LiteLlmAdapter {
                 ));
             }
             let word_timestamps = model.to_ascii_lowercase().contains("whisper");
+            let client = crate::http_client::create_client_without_redirects(api_base);
             transcribe(
-                client,
+                &client,
                 api_base,
                 api_key,
                 params,
@@ -92,6 +93,7 @@ fn failure_message(status: u16, body: &str) -> &'static str {
         403 => "This LiteLLM key can't use the selected transcription model.",
         404 => "LiteLLM couldn't find this route or transcription model.",
         429 => "LiteLLM is rate limiting this key.",
+        300..=399 => "LiteLLM answered with a redirect. Enter the gateway's final URL.",
         500..=599 => "The LiteLLM gateway or its upstream provider failed.",
         _ => "LiteLLM rejected the transcription request.",
     }
@@ -187,6 +189,34 @@ mod tests {
             !shown.contains("10.0.0.9") && !shown.contains("sk-"),
             "{shown}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_key_is_not_carried_through_a_gateway_redirect() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/team-a/v1/audio/transcriptions"))
+            .respond_with(
+                ResponseTemplate::new(307)
+                    .insert_header("location", "/team-b/v1/audio/transcriptions"),
+            )
+            .mount(&server)
+            .await;
+        let error = LiteLlmAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &format!("{}/team-a/v1", server.uri()),
+                "sk-virtual-fixture",
+                &ListenParams {
+                    model: Some("team-transcribe".into()),
+                    ..Default::default()
+                },
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::UnexpectedStatus { status, .. } if status == 307));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
