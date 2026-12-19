@@ -432,6 +432,7 @@ export class MobileSyncController {
     const hasRecoveryKey =
       this.snapshot.accountUserId === session.accountUserId &&
       this.snapshot.hasRecoveryKey;
+    const generation = this.generation + 1;
     this.clearTimers();
     this.activeSync = null;
     this.transition(
@@ -439,7 +440,6 @@ export class MobileSyncController {
         ? { type: "poll" }
         : { type: "start", activationOwner, session, attempt, hasRecoveryKey },
     );
-    const generation = this.generation;
     this.enqueue(async () => {
       if (!options.pollingApproval) await this.stopSafely();
       await this.start(activationOwner, generation, session, attempt, options);

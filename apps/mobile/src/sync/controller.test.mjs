@@ -1493,3 +1493,34 @@ test("the sync lifecycle moves through its states only on the expected events", 
     assert.deepEqual(nextSyncLifecycle(from, event), expected, name);
   }
 });
+
+test("a subscriber that suspends sync while it starts keeps native sync off", async () => {
+  const bootstrapped = [];
+  const controller = new MobileSyncController(
+    dependencies({
+      bootstrap: async (activeSession) => {
+        bootstrapped.push(activeSession.accessToken);
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+  let suspended = false;
+  controller.subscribe(() => {
+    if (!suspended && controller.getSnapshot().phase === "starting") {
+      suspended = true;
+      controller.suspend();
+    }
+  });
+  controller.activate(session);
+  for (let tick = 0; tick < 10; tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  assert.equal(suspended, true);
+  assert.deepEqual(bootstrapped, []);
+  assert.equal(controller.getSnapshot().phase, "inactive");
+});
