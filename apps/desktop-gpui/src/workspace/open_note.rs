@@ -1493,6 +1493,7 @@ impl NoteView {
         self.deferred_share_reconciliation = None;
         self.comments_open = false;
         self.comments_popover = None;
+        self.home = Default::default();
     }
 
     fn restore_title(&mut self, cx: &mut Context<Self>) {

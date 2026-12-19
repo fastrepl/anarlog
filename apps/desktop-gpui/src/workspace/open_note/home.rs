@@ -175,21 +175,12 @@ impl NoteView {
         }
         let reply = self.runtime.submit(move |services| async move {
             let pool = services.db.pool();
-            let mut conn = pool.acquire().await.map_err(failure)?;
             let kind = match target {
                 Home::Device => anlg_db_app::NoteHomeKind::Device,
                 _ => anlg_db_app::NoteHomeKind::Personal,
             };
-            let home = anlg_db_app::list_note_homes(&mut conn)
-                .await
-                .map_err(failure)?
-                .into_iter()
-                .find(|home| home.kind == kind)
-                .ok_or_else(|| failure(anlg_db_app::NoteHomeError::UnknownHome))?;
-            drop(conn);
-            match anlg_db_app::begin_session_home_move(pool, &session.0, &home.workspace_id, true)
-                .await
-            {
+            let home = home_workspace(pool, kind).await?;
+            match anlg_db_app::begin_session_home_move(pool, &session.0, &home, true).await {
                 Ok(moved) => Ok(Ok(moved)),
                 Err(anlg_db_app::NoteHomeError::AttachmentBackups) => Ok(Err(
                     "Remove this note's attachments from cloud backup first.",
@@ -235,9 +226,19 @@ impl NoteView {
             return;
         };
         let reply = self.runtime.submit(move |services| async move {
-            anlg_db_app::cancel_session_home_move(services.db.pool(), &session.0)
+            let pool = services.db.pool();
+            let personal = home_workspace(pool, anlg_db_app::NoteHomeKind::Personal).await?;
+            let restoring: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM note_home_backups_off WHERE session_id = ?",
+            )
+            .bind(&session.0)
+            .fetch_one(pool)
+            .await
+            .map_err(failure)?;
+            anlg_db_app::begin_session_home_move(pool, &session.0, &personal, true)
                 .await
-                .map_err(failure)
+                .map_err(failure)?;
+            Ok(restoring)
         });
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
@@ -402,6 +403,20 @@ impl NoteView {
     }
 }
 
+async fn home_workspace(
+    pool: &sqlx::SqlitePool,
+    kind: anlg_db_app::NoteHomeKind,
+) -> Result<String, desktop_runtime::ServiceError> {
+    let mut conn = pool.acquire().await.map_err(failure)?;
+    anlg_db_app::list_note_homes(&mut conn)
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .find(|home| home.kind == kind)
+        .map(|home| home.workspace_id)
+        .ok_or_else(|| failure(anlg_db_app::NoteHomeError::UnknownHome))
+}
+
 fn failure(error: impl ToString) -> desktop_runtime::ServiceError {
     desktop_runtime::ServiceError::Failed(error.to_string().into())
 }
@@ -543,6 +558,122 @@ mod tests {
         window.update_view(|note, _, cx| note.choose_home(cx));
         settle(&window, Home::Personal);
         assert_eq!(workspace_of(&runtime, &session.0).0, before);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn back_up_audio(runtime: &RuntimeHandle, session: &SessionId, id: &'static str) {
+        let personal = workspace_of(runtime, &session.0).0;
+        sql(
+            runtime,
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, sha256, size_bytes,
+               cloud_sync_enabled, cloud_object_key
+             ) VALUES (?, ?, ?, ?, 1, 1, 'objects/' || ?)",
+            vec![
+                json!(id),
+                json!(personal),
+                json!(session.0),
+                json!("a".repeat(64)),
+                json!(id),
+            ],
+        );
+        sql(
+            runtime,
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path)
+             VALUES (?, ?, ? || '.wav')",
+            vec![json!(id), json!(session.0), json!(id)],
+        );
+    }
+
+    fn current(window: &TestA11yWindow<NoteView>) -> Option<SessionId> {
+        window.update_view(|note, _, _| note.current.as_ref().map(|s| s.summary.id.clone()))
+    }
+
+    #[test]
+    fn a_preview_started_on_one_note_never_confirms_on_the_next() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, first) = start(&directory, "Recording");
+        back_up_audio(&runtime, &first, "audio");
+        let second =
+            futures::executor::block_on(runtime.create_note("Next".into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id;
+        let window = open(&runtime, &first, true);
+        settle(&window, Home::Personal);
+
+        window.update_view(|note, _, cx| {
+            note.choose_home(cx);
+            note.open(second.clone(), cx);
+        });
+        block_until("the next note", || {
+            window.draw_tree();
+            current(&window).as_ref() == Some(&second)
+        });
+        settle(&window, Home::Personal);
+        assert_eq!(window.update_view(|note, _, _| note.home.confirm), None);
+        assert!(window.update_view(|note, _, _| note.home.moving.is_none()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn keeping_in_personal_after_the_move_finished_brings_the_note_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, session) = start(&directory, "Recording");
+        let personal = workspace_of(&runtime, &session.0).0;
+        back_up_audio(&runtime, &session, "audio");
+        let window = open(&runtime, &session, true);
+        settle(&window, Home::Personal);
+        window.update_view(|note, _, cx| note.choose_home(cx));
+        block_until("the confirm", || {
+            window.update_view(|note, _, _| note.home.confirm == Some(1))
+        });
+        window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
+        settle(&window, Home::Moving);
+
+        sql(
+            &runtime,
+            "UPDATE attachment_transfer_jobs SET phase = 'completed';
+             UPDATE session_attachments SET cloud_object_key = '' WHERE id = 'audio'",
+            vec![],
+        );
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    anlg_db_app::resume_session_home_moves(services.db.pool())
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let (moved, device) = workspace_of(&runtime, &session.0);
+        assert_eq!(moved, device);
+
+        window.update_view(|note, _, cx| note.cancel_home_move(cx));
+        block_until("the note back in Personal", || {
+            window.draw_tree();
+            workspace_of(&runtime, &session.0).0 == personal
+        });
+        let backup = futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'audio'"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(backup[0]["cloud_sync_enabled"], json!(1));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
