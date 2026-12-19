@@ -1744,7 +1744,7 @@ impl Uploads {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if !is_transcript(&path) {
+        if !is_transcript(&path) || self.slots.contains_key(&session) {
             return;
         }
         let reply = {
@@ -3458,5 +3458,147 @@ mod tests {
             );
             assert_eq!(after, slot, "{label}");
         }
+    }
+
+    struct Busy {
+        directory: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        uploads: Entity<Uploads>,
+    }
+
+    impl Busy {
+        fn new(cx: &mut gpui::TestAppContext) -> Self {
+            struct Vault(PathBuf);
+            impl anlg_storage::StorageRuntime for Vault {
+                fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                    Ok(self.0.clone())
+                }
+                fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                    Ok(self.0.clone())
+                }
+            }
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("db.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let session =
+                futures::executor::block_on(runtime.create_note("Busy".into()).unwrap().receive())
+                    .unwrap()
+                    .summary
+                    .id;
+            let resolver: super::super::capture::StartResolver =
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) }));
+            let capture = super::super::capture::CaptureService::spawn(
+                runtime.clone(),
+                Arc::new(anlg_audio_mock::MockAudio::new(1)),
+                Arc::new(Vault(directory.path().to_path_buf())),
+                resolver,
+            )
+            .unwrap();
+            let uploads = cx.update(|cx| {
+                cx.set_global(MeetingServices {
+                    capture,
+                    playback: super::super::playback::Playback::spawn().unwrap(),
+                    vault: directory.path().to_path_buf(),
+                });
+                cx.set_global(TranscriberGlobal(fake(&["Unused."])));
+                Uploads::global(cx)
+            });
+            Self {
+                directory,
+                runtime,
+                session,
+                uploads,
+            }
+        }
+
+        fn start_held(
+            &self,
+            cx: &mut gpui::TestAppContext,
+        ) -> futures::channel::oneshot::Sender<()> {
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            let (runtime, session) = (self.runtime.clone(), self.session.clone());
+            self.uploads.update(cx, |uploads, cx| {
+                uploads.start(
+                    &runtime,
+                    session,
+                    Phase::Transcribing,
+                    false,
+                    cx,
+                    move |_, _, _, _| {
+                        Box::pin(async move {
+                            let _ = released.await;
+                            Ok(())
+                        })
+                    },
+                )
+            });
+            assert!(
+                self.uploads
+                    .read_with(cx, |uploads, _| uploads.running(&self.session))
+            );
+            release
+        }
+    }
+
+    #[gpui::test]
+    fn upload_transcript_while_transcribing_is_refused(cx: &mut gpui::TestAppContext) {
+        let busy = Busy::new(cx);
+        let release = busy.start_held(cx);
+        let mut imported = futures::executor::block_on(
+            busy.runtime
+                .watch_query(
+                    "SELECT words_json FROM transcripts WHERE session_id = ? AND source = 'subtitle_import' AND deleted_at IS NULL".into(),
+                    vec![json!(busy.session)],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let import = |cx: &mut gpui::TestAppContext, name: &str, cue: &str| {
+            let path = busy.directory.path().join(name);
+            std::fs::write(
+                &path,
+                format!("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{cue}\n"),
+            )
+            .unwrap();
+            let (runtime, session) = (busy.runtime.clone(), busy.session.clone());
+            busy.uploads.update(cx, |uploads, cx| {
+                uploads.import_transcript(&runtime, session, path, cx)
+            });
+        };
+        import(cx, "early.vtt", "Too early.");
+        let id = busy.uploads.read_with(cx, |uploads, _| uploads.next_run);
+        busy.uploads.update(cx, |uploads, cx| {
+            uploads.finish(&busy.session, id, Ok(()), cx)
+        });
+        import(cx, "late.vtt", "Just in time.");
+        let rows = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(20),
+                    imported
+                        .snapshots
+                        .wait_for(|snapshot| !snapshot.rows.is_empty()),
+                )
+                .await
+            })
+            .unwrap()
+            .unwrap()
+            .rows
+            .clone();
+        let text = format!("{rows:?}");
+        assert!(
+            text.contains("Just in time.") && !text.contains("Too early."),
+            "{text}"
+        );
+        drop(release);
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
     }
 }
