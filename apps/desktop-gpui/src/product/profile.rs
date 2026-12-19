@@ -47,6 +47,7 @@ pub struct ProfileCard {
     photo: Option<SharedString>,
     exists: bool,
     open_after_save: bool,
+    name_edited: bool,
     load: Load,
     save: Save,
     loading: bool,
@@ -83,6 +84,7 @@ impl ProfileCard {
             photo: None,
             exists: false,
             open_after_save: false,
+            name_edited: false,
             load: Load::Loading,
             save: Save::Idle,
             loading: true,
@@ -183,6 +185,7 @@ impl ProfileCard {
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
+        self.name_edited = true;
         self.save = Save::Saving;
         cx.notify();
         self.pending = Some(cx.spawn(async move |this, cx| {
@@ -203,18 +206,12 @@ impl ProfileCard {
         if !matches!(self.load, Load::Ready) {
             return;
         }
-        if self.exists && !self.dirty && matches!(self.save, Save::Idle | Save::Saved) {
-            if let Some(id) = self.human_id.clone() {
-                cx.emit(OpenOwnContact(id));
-            }
-            return;
-        }
         self.open_after_save = true;
         self.save_now(cx);
     }
 
     fn save_now(&mut self, cx: &mut Context<Self>) {
-        let edited = self.dirty || matches!(self.save, Save::Failed);
+        let edited = self.name_edited;
         self.dirty = false;
         let Some(id) = self.human_id.clone() else {
             return;
@@ -248,19 +245,21 @@ impl ProfileCard {
                     .as_ref()
                     .is_some_and(|row| row.try_get::<bool, _>("live").unwrap_or(false))
                 {
-                    return Ok(human_id);
+                    return Ok((human_id, true));
                 }
-                let marked: Option<String> = sqlx::query_scalar(
-                    "SELECT value_json FROM app_settings WHERE id = 'self_human_id'",
-                )
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(failure)?;
-                if let Some(marked) = marked
+                let setting = |key: &'static str| {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT value_json FROM app_settings WHERE id = ?",
+                    )
+                    .bind(key)
+                };
+                let marked = setting(crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failure)?
                     .as_deref()
-                    .and_then(crate::meeting::speaker::parse_self_human_id)
-                    .filter(|marked| marked.as_str() != human_id.as_ref())
-                {
+                    .and_then(crate::meeting::speaker::parse_self_human_id);
+                if let Some(marked) = marked {
                     let live: Option<i64> = sqlx::query_scalar(
                         "SELECT 1 FROM humans WHERE id = ? AND deleted_at IS NULL",
                     )
@@ -269,7 +268,20 @@ impl ProfileCard {
                     .await
                     .map_err(failure)?;
                     if live.is_some() {
-                        return Ok(Arc::from(marked));
+                        let binding = setting(crate::meeting::speaker::SELF_HUMAN_OWNER_SETTING_KEY)
+                            .fetch_optional(&mut *tx)
+                            .await
+                            .map_err(failure)?
+                            .and_then(|json| serde_json::from_str::<Value>(&json).ok());
+                        let bound = binding.is_some_and(|binding| {
+                            binding["owner"].as_str() == Some(human_id.as_ref())
+                                && binding["human"].as_str() == Some(marked.as_str())
+                        });
+                        return Ok(if bound {
+                            (Arc::from(marked), false)
+                        } else {
+                            (human_id, false)
+                        });
                     }
                 }
             }
@@ -298,7 +310,7 @@ impl ProfileCard {
             .await
             .map_err(failure)?;
             tx.commit().await.map_err(failure)?;
-            Ok(human_id)
+            Ok((human_id, true))
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -307,10 +319,13 @@ impl ProfileCard {
             };
             crate::log_err!(result.as_ref());
             let _ = this.update(cx, |this, cx| {
-                if let Ok(target) = result {
-                    if target == id {
+                if let Ok((target, exists)) = result {
+                    if exists {
                         this.exists = true;
                         this.save = Save::Saved;
+                    }
+                    if !this.dirty {
+                        this.name_edited = false;
                     }
                     if std::mem::take(&mut this.open_after_save) && !this.dirty {
                         cx.emit(OpenOwnContact(target));
@@ -724,7 +739,41 @@ mod tests {
         wait_until(cx.executor(), "Contacts to open the marked contact", || {
             opened.borrow().len() == 5
         });
-        assert_eq!(opened.borrow()[4], Arc::<str>::from("x"));
+        assert_eq!(opened.borrow()[4], Arc::<str>::from("solo"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        let bind = |owner: &'static str| {
+            futures::executor::block_on(async {
+                runtime
+                    .submit(move |services| async move {
+                        let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+                        crate::meeting::speaker::bind_self_human_owner(
+                            &mut connection,
+                            owner,
+                            "x",
+                            "2026-04-01T00:00:00.000Z",
+                        )
+                        .await
+                    })?
+                    .receive()
+                    .await
+            })
+            .unwrap()
+        };
+        bind("solo");
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open the bound contact", || {
+            opened.borrow().len() == 6
+        });
+        assert_eq!(opened.borrow()[5], Arc::<str>::from("x"));
+        assert_eq!(super::tests::rows(&runtime, count), before);
+
+        bind("someone-else");
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(cx.executor(), "Contacts to open without a person", || {
+            opened.borrow().len() == 7
+        });
+        assert_eq!(opened.borrow()[6], Arc::<str>::from("solo"));
         assert_eq!(super::tests::rows(&runtime, count), before);
 
         futures::executor::block_on(async {
@@ -743,11 +792,33 @@ mod tests {
         .unwrap();
         card.update(cx, |card, cx| card.open_in_contacts(cx));
         wait_until(cx.executor(), "Contacts to open the new owner card", || {
-            opened.borrow().len() == 6
+            opened.borrow().len() == 8
         });
-        assert_eq!(opened.borrow()[5], Arc::<str>::from("solo"));
+        assert_eq!(opened.borrow()[7], Arc::<str>::from("solo"));
         let solo = super::tests::rows(&runtime, "SELECT email FROM humans WHERE id = 'solo'");
         assert_eq!(solo[0]["email"], "solo@example.com");
+
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("UPDATE humans SET deleted_at = '2026-05-01T00:00:00.000Z' WHERE id = 'solo'")
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
+        card.update(cx, |card, cx| card.open_in_contacts(cx));
+        wait_until(
+            cx.executor(),
+            "Contacts to open the restored owner card",
+            || opened.borrow().len() == 9,
+        );
+        assert_eq!(opened.borrow()[8], Arc::<str>::from("solo"));
+        let solo = super::tests::rows(&runtime, "SELECT deleted_at FROM humans WHERE id = 'solo'");
+        assert_eq!(solo[0]["deleted_at"], Value::Null);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

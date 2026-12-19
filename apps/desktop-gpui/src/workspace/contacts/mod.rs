@@ -351,7 +351,14 @@ impl Contacts {
     }
 
     fn set_self_human(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
-        self.write(Write::SetSelfHuman(id.map(|id| id.to_string())), cx);
+        let write = match id {
+            Some(id) => Write::MarkSelfHuman {
+                id: id.to_string(),
+                owner: self.owner().to_string(),
+            },
+            None => Write::SetSelfHuman(None),
+        };
+        self.write(write, cx);
     }
 
     fn delete(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
