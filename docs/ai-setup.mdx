@@ -8,7 +8,7 @@ Anarlog uses two model settings:
 - **Transcription** turns meeting audio into a transcript.
 - **Intelligence** creates summaries and powers chat.
 
-Open **Settings → Transcription** or **Settings → Intelligence** to choose a provider and model.
+Open **Settings → Voice** or **Settings → Intelligence** to choose a provider and model.
 
 [Models and providers](/models-and-providers) explains the current Anarlog Cloud routes, built-in on-device models, and how bring-your-own-provider requests work.
 
@@ -19,10 +19,10 @@ Open **Settings → Transcription** or **Settings → Intelligence** to choose a
     Sign in and choose Anarlog for the quickest setup. Hosted models require a paid Anarlog plan.
   </Card>
   <Card title="On-device transcription" icon="laptop">
-    Download Soniqo on a supported Apple Silicon Mac, use Apple Speech when macOS 26 reports it available, or choose **On-device file** to pick a whisper.cpp `.bin`.
+    Download Soniqo on a supported Apple Silicon Mac, use Apple Speech when macOS 26 reports it available, or choose **Whisper** with the **whisper.cpp .bin** model to pick your own `.bin` file.
   </Card>
   <Card title="Your API key" icon="key">
-    Configure a provider, enter its API key, then select it under Model being used. API keys stay on this computer and do not sync to other devices.
+    Add a provider with **Add model**, enter its API key, then select it under **Model**. API keys stay on this computer and do not sync to other devices.
   </Card>
   <Card title="Local language model" icon="server">
     Connect LM Studio, Ollama, or Unsloth, or use Apple Intelligence on an eligible Mac.
@@ -35,15 +35,15 @@ To keep transcription, summaries, and chat on your computer, follow [Use Anarlog
 
 ## Subscription providers
 
-You can use an existing paid plan for Intelligence without a separate API key. Open **Settings → Intelligence → Configure Providers** and connect **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. After the connection finishes, select that provider under **Model being used**.
+You can use an existing paid plan for Intelligence without a separate API key. Open **Settings → Intelligence**, select **Add model**, and choose **Anthropic** for **Claude**, **OpenAI** for **ChatGPT**, **xAI** for **Grok**, **Moonshot AI** for **Kimi Code**, or **GitHub Copilot**. Use **Connect** on its card. After the connection finishes, select that provider under **Model**.
 
 ## Apple Intelligence
 
 On an eligible Mac running macOS 26 or later:
 
 1. Turn on Apple Intelligence in **System Settings** and wait for its model to finish downloading.
-2. In Anarlog, open **Settings → Intelligence → Configure Providers → Apple Intelligence**.
-3. Select **System Language Model** under **Model being used**.
+2. In Anarlog, open **Settings → Intelligence**.
+3. Under **Model**, select **Apple Intelligence**, then **System Language Model**.
 
 <Note>
   Apple Intelligence support is experimental and currently handles text only.
@@ -53,8 +53,8 @@ On an eligible Mac running macOS 26 or later:
 
 1. Install [LM Studio](https://lmstudio.ai/download) and download a model.
 2. Start its local server on port `1234` and enable CORS.
-3. In Anarlog, open **Settings → Intelligence → Configure Providers → LM Studio**.
-4. Select the LM Studio model under **Model being used**.
+3. In Anarlog, open **Settings → Intelligence**, select **Add model**, and choose **LM Studio**.
+4. Select the LM Studio model under **Model**.
 
 ## Ollama
 
@@ -66,15 +66,15 @@ On an eligible Mac running macOS 26 or later:
    ollama pull llama3.2
    ```
 
-3. In Anarlog, open **Settings → Intelligence → Configure Providers → Ollama**.
-4. Select the Ollama model under **Model being used**.
+3. In Anarlog, open **Settings → Intelligence**, select **Add model**, and choose **Ollama**.
+4. Select the Ollama model under **Model**.
 
 ## Unsloth
 
 1. Install [Unsloth Desktop](https://unsloth.ai/docs/desktop) and load a model.
 2. Start its local server on port `8888` and copy the API key. It starts with `sk-unsloth-`.
-3. In Anarlog, open **Settings → Intelligence → Configure Providers → Unsloth** and paste the API key.
-4. Select the Unsloth model under **Model being used**.
+3. In Anarlog, open **Settings → Intelligence**, select **Add model**, choose **Unsloth**, and paste the API key.
+4. Select the Unsloth model under **Model**.
 
 Only models currently loaded in Unsloth appear in the list.
 

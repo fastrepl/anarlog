@@ -14,7 +14,6 @@ pub fn session_span(session_id: &str) -> tracing::Span {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionParams {
     pub session_id: String,
     #[serde(default)]
@@ -51,7 +50,6 @@ pub struct SessionParams {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionConfigUpdate {
     pub session_id: String,
     pub languages: Vec<anlg_language::Language>,

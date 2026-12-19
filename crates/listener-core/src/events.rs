@@ -1,7 +1,6 @@
 use crate::{DegradedError, LiveTranscriptDelta, LiveTranscriptSegmentDelta, TranscriptionMode};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionLifecycleEvent {
     #[serde(rename = "inactive")]
@@ -24,7 +23,6 @@ pub enum SessionLifecycleEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionProgressEvent {
     #[serde(rename = "audio_initializing")]
@@ -41,7 +39,6 @@ pub enum SessionProgressEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionErrorEvent {
     #[serde(rename = "audio_error")]
@@ -56,7 +53,6 @@ pub enum SessionErrorEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionDataEvent {
     #[serde(rename = "audio_amplitude")]

@@ -68,13 +68,6 @@ impl PyannoteAdapter {
     }
 }
 
-pub(super) fn documented_language_codes() -> Vec<&'static str> {
-    let mut codes = Vec::new();
-    codes.extend_from_slice(language::PARAKEET_TDT_06B_V3_LANGUAGES);
-    codes.extend_from_slice(language::FASTER_WHISPER_LARGE_V3_TURBO_LANGUAGES);
-    codes
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

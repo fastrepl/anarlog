@@ -3,7 +3,7 @@ title: "Webhooks reference"
 description: "Signed meeting events Anarlog delivers to an endpoint you configure."
 ---
 
-Webhooks let Anarlog push meeting events to your own endpoint. They are built into the desktop app and available on every plan. Configure them under **Settings → Developers → Webhooks**.
+Webhooks let Anarlog push meeting events to your own endpoint. They are built into the desktop app and available on every plan. Configure them under **Settings → Integrations → Advanced → Webhooks**.
 
 <Warning>
   Meeting events include the note, summaries, participants, action items, and full transcript text. Only add an endpoint you trust.
@@ -13,7 +13,7 @@ To read meeting data instead of receiving it, use the [CLI](/reference/cli), the
 
 ## Add an endpoint
 
-1. Open **Settings → Developers → Webhooks**.
+1. Open **Settings → Integrations → Advanced → Webhooks**.
 2. Enter an `https://` URL and click **Add webhook**.
 3. Copy the signing secret (`whsec_...`). It is shown once.
 4. Click **Test** to send one `webhook.test` delivery and confirm your endpoint responds.
