@@ -1162,3 +1162,291 @@ test("expected sync answers such as not_entitled set their phase without an erro
     controller.suspend();
   }
 });
+
+test("a status answer that lands after a token refresh fails does not report ready again", async () => {
+  let poll;
+  let resolveStatus;
+  let statusCalls = 0;
+  const controller = new MobileSyncController(
+    dependencies({
+      getStatus: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) return status;
+        return await new Promise((resolve) => {
+          resolveStatus = resolve;
+        });
+      },
+      bootstrap: async (activeSession) =>
+        activeSession.accessToken === "rotated-token"
+          ? "account_mismatch"
+          : "configured",
+    }),
+    5_000,
+    0,
+    {
+      setInterval: (callback) => {
+        poll = callback;
+        return 1;
+      },
+      clearInterval: () => {},
+      setTimeout,
+      clearTimeout,
+    },
+    instantSettle,
+  );
+  controller.activate(session);
+  await waitFor(() => poll !== undefined);
+  poll();
+  await waitFor(() => resolveStatus !== undefined);
+
+  controller.updateAccessToken({ ...session, accessToken: "rotated-token" });
+  await waitFor(() => controller.getSnapshot().phase === "account_mismatch");
+  resolveStatus(status);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(controller.getSnapshot().phase, "account_mismatch");
+  assert.equal(controller.getSnapshot().running, false);
+  controller.suspend();
+});
+
+test("the sync lifecycle moves through its states only on the expected events", async () => {
+  const { nextSyncLifecycle } = await import("./controller.ts");
+  const attempt = { nonce: null, approval: null, cancelled: false };
+  const freshAttempt = { nonce: null, approval: null, cancelled: false };
+  const rotated = { ...session, accessToken: "rotated-token" };
+  const code = { code: "123456", confirmed: false };
+  const base = { activationOwner: 1, generation: 4, session, attempt };
+  const inactive = { state: "inactive", generation: 4 };
+  const starting = (stage, extra = {}) => ({
+    ...base,
+    state: "starting",
+    stage,
+    pendingTokenRefresh: false,
+    hasRecoveryKey: false,
+    ...extra,
+  });
+  const approval = (stage, verification = null, extra = {}) => ({
+    ...base,
+    state: "approval_pending",
+    stage,
+    verification,
+    ...extra,
+  });
+  const ready = { ...base, state: "ready" };
+  const failed = (phase, extra = {}) => ({
+    ...base,
+    state: "failed",
+    phase,
+    hasRecoveryKey: false,
+    errorMessage: null,
+    ...extra,
+  });
+  const start = {
+    type: "start",
+    activationOwner: 2,
+    session: rotated,
+    attempt: freshAttempt,
+    hasRecoveryKey: true,
+  };
+  const started = {
+    state: "starting",
+    activationOwner: 2,
+    generation: 5,
+    session: rotated,
+    attempt: freshAttempt,
+    stage: "stopping_previous",
+    pendingTokenRefresh: false,
+    hasRecoveryKey: true,
+  };
+  const fail = (phase, hasRecoveryKey) => ({
+    type: "fail",
+    generation: 4,
+    phase,
+    hasRecoveryKey,
+  });
+
+  for (const [name, from, event, expected] of [
+    ["activation starts a new generation", inactive, start, started],
+    ["a restart supersedes a failure", failed("error"), start, started],
+    ["a restart supersedes approval", approval("polling"), start, started],
+    [
+      "suspending ends the lifecycle",
+      ready,
+      { type: "suspend" },
+      { state: "inactive", generation: 5 },
+    ],
+    [
+      "a token refresh during bootstrap asks for another round",
+      starting("bootstrapping"),
+      { type: "token", session: rotated },
+      starting("bootstrapping", {
+        session: rotated,
+        pendingTokenRefresh: true,
+      }),
+    ],
+    [
+      "a token refresh while ready only replaces the session",
+      ready,
+      { type: "token", session: rotated },
+      { ...ready, session: rotated },
+    ],
+    [
+      "a token refresh while inactive is ignored",
+      inactive,
+      { type: "token", session: rotated },
+      inactive,
+    ],
+    [
+      "an approval poll keeps waiting under a new generation",
+      approval("waiting", code),
+      { type: "poll" },
+      approval("polling", code, { generation: 5 }),
+    ],
+    [
+      "a second poll while one is in flight is ignored",
+      approval("polling"),
+      { type: "poll" },
+      approval("polling"),
+    ],
+    [
+      "confirming the code marks it confirmed",
+      approval("polling", code),
+      { type: "confirm", code: "123456" },
+      approval("polling", { code: "123456", confirmed: true }),
+    ],
+    [
+      "confirming outside approval is ignored",
+      ready,
+      { type: "confirm", code: "123456" },
+      ready,
+    ],
+    [
+      "cancelling approval fails under a new generation",
+      approval("polling", code),
+      { type: "cancel" },
+      failed("approval_cancelled", { generation: 5 }),
+    ],
+    [
+      "cancelling after the key commit starts is ignored",
+      approval("committing", code),
+      { type: "cancel" },
+      approval("committing", code),
+    ],
+    [
+      "cancelling outside approval is ignored",
+      starting("committing_enrollment"),
+      { type: "cancel" },
+      starting("committing_enrollment"),
+    ],
+    [
+      "a completion from an earlier generation is ignored",
+      starting("reading_key"),
+      { type: "stage", generation: 3, stage: "enrolling" },
+      starting("reading_key"),
+    ],
+    [
+      "entering bootstrap clears a pending token refresh",
+      starting("committing_enrollment", { pendingTokenRefresh: true }),
+      { type: "stage", generation: 4, stage: "bootstrapping" },
+      starting("bootstrapping"),
+    ],
+    [
+      "starting stages do not apply while waiting for approval",
+      approval("polling"),
+      { type: "stage", generation: 4, stage: "enrolling" },
+      approval("polling"),
+    ],
+    [
+      "a recovered key commits while approval stays on screen",
+      approval("polling", code),
+      { type: "commit", generation: 4, firstDevice: false },
+      approval("committing", code),
+    ],
+    [
+      "a first-device answer replaces a shown code with starting",
+      approval("polling", code),
+      { type: "commit", generation: 4, firstDevice: true },
+      starting("committing_enrollment"),
+    ],
+    [
+      "a first-device answer without a code keeps approval on screen",
+      approval("polling"),
+      { type: "commit", generation: 4, firstDevice: true },
+      approval("committing"),
+    ],
+    [
+      "a commit during a start moves to committing",
+      starting("enrolling", { hasRecoveryKey: true }),
+      { type: "commit", generation: 4, firstDevice: false },
+      starting("committing_enrollment", { hasRecoveryKey: true }),
+    ],
+    [
+      "a pending enrollment waits for approval",
+      starting("enrolling", { hasRecoveryKey: true }),
+      { type: "approval", generation: 4, verification: code },
+      approval("waiting", code),
+    ],
+    [
+      "a failed poll goes back to waiting",
+      approval("polling", code),
+      { type: "approval", generation: 4, verification: code },
+      approval("waiting", code),
+    ],
+    [
+      "a key in hand bootstraps",
+      approval("committing", code),
+      { type: "bootstrap", generation: 4 },
+      starting("bootstrapping", { hasRecoveryKey: true }),
+    ],
+    [
+      "a configured replica is ready",
+      starting("bootstrapping", { hasRecoveryKey: true }),
+      { type: "ready", generation: 4 },
+      ready,
+    ],
+    [
+      "ready only follows a start",
+      approval("waiting"),
+      { type: "ready", generation: 4 },
+      approval("waiting"),
+    ],
+    [
+      "a start failure keeps its phase, key and message",
+      starting("bootstrapping", { hasRecoveryKey: true }),
+      { type: "fail", generation: 4, phase: "error", errorMessage: "offline" },
+      failed("error", { hasRecoveryKey: true, errorMessage: "offline" }),
+    ],
+    [
+      "a failure while waiting for approval has no key",
+      approval("committing", code),
+      { type: "fail", generation: 4, phase: "error", errorMessage: "offline" },
+      failed("error", { errorMessage: "offline" }),
+    ],
+    [
+      "a denied enrollment drops a key shown before it",
+      starting("enrolling", { hasRecoveryKey: true }),
+      fail("approval_denied", false),
+      failed("approval_denied"),
+    ],
+    [
+      "a denied approval fails",
+      approval("polling", code),
+      fail("approval_denied", false),
+      failed("approval_denied"),
+    ],
+    [
+      "a token refresh failure leaves ready and keeps the key",
+      ready,
+      { type: "fail", generation: 4, phase: "account_mismatch" },
+      failed("account_mismatch", { hasRecoveryKey: true }),
+    ],
+    [
+      "inactive ignores lifecycle answers",
+      inactive,
+      fail("error", false),
+      inactive,
+    ],
+  ]) {
+    assert.deepEqual(nextSyncLifecycle(from, event), expected, name);
+  }
+});

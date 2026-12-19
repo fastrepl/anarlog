@@ -129,34 +129,64 @@ type FailedSyncPhase =
   | "reauth_required"
   | "account_mismatch";
 
+type EnrollmentAttempt = DeviceEnrollmentAttempt & { cancelled: boolean };
+
+type ActiveLifecycle = {
+  readonly activationOwner: number;
+  readonly generation: number;
+  readonly session: MobileSyncSession;
+  readonly attempt: EnrollmentAttempt;
+};
+
 type ControllerLifecycle =
   | { readonly state: "inactive"; readonly generation: number }
-  | {
+  | (ActiveLifecycle & {
       readonly state: "starting";
-      readonly activationOwner: number;
-      readonly generation: number;
-      session: MobileSyncSession;
-      stage: StartingStage;
-      pendingTokenRefresh: boolean;
-    }
-  | {
+      readonly stage: StartingStage;
+      readonly pendingTokenRefresh: boolean;
+      readonly hasRecoveryKey: boolean;
+    })
+  | (ActiveLifecycle & {
       readonly state: "approval_pending";
-      readonly activationOwner: number;
-      readonly generation: number;
-      session: MobileSyncSession;
-    }
-  | {
-      readonly state: "ready";
-      readonly activationOwner: number;
-      readonly generation: number;
-      session: MobileSyncSession;
-    }
-  | {
+      readonly stage: "waiting" | "polling" | "committing";
+      readonly verification: DeviceEnrollmentVerification | null;
+    })
+  | (ActiveLifecycle & { readonly state: "ready" })
+  | (ActiveLifecycle & {
       readonly state: "failed";
-      readonly activationOwner: number;
-      readonly generation: number;
-      session: MobileSyncSession;
       readonly phase: FailedSyncPhase;
+      readonly hasRecoveryKey: boolean;
+      readonly errorMessage: string | null;
+    });
+
+type LifecycleEvent =
+  | {
+      type: "start";
+      activationOwner: number;
+      session: MobileSyncSession;
+      attempt: EnrollmentAttempt;
+      hasRecoveryKey: boolean;
+    }
+  | { type: "suspend" }
+  | { type: "token"; session: MobileSyncSession }
+  | { type: "poll" }
+  | { type: "confirm"; code: string }
+  | { type: "cancel" }
+  | { type: "stage"; generation: number; stage: StartingStage }
+  | { type: "commit"; generation: number; firstDevice: boolean }
+  | {
+      type: "approval";
+      generation: number;
+      verification: DeviceEnrollmentVerification | null;
+    }
+  | { type: "bootstrap"; generation: number }
+  | { type: "ready"; generation: number }
+  | {
+      type: "fail";
+      generation: number;
+      phase: FailedSyncPhase;
+      hasRecoveryKey?: boolean;
+      errorMessage?: string;
     };
 
 const initialSnapshot: MobileSyncSnapshot = {
@@ -200,15 +230,136 @@ function errorMessage(error: unknown): string {
     : "Cloud sync is temporarily unavailable.";
 }
 
+export function nextSyncLifecycle(
+  state: ControllerLifecycle,
+  event: LifecycleEvent,
+): ControllerLifecycle {
+  if ("generation" in event && event.generation !== state.generation) {
+    return state;
+  }
+  if (event.type === "start") {
+    return {
+      state: "starting",
+      activationOwner: event.activationOwner,
+      generation: state.generation + 1,
+      session: event.session,
+      attempt: event.attempt,
+      stage: "stopping_previous",
+      pendingTokenRefresh: false,
+      hasRecoveryKey: event.hasRecoveryKey,
+    };
+  }
+  if (event.type === "suspend") {
+    return { state: "inactive", generation: state.generation + 1 };
+  }
+  if (state.state === "inactive") return state;
+  const { activationOwner, generation, session, attempt } = state;
+  const active = { activationOwner, generation, session, attempt };
+  switch (event.type) {
+    case "token":
+      return state.state === "starting" && state.stage === "bootstrapping"
+        ? { ...state, session: event.session, pendingTokenRefresh: true }
+        : { ...state, session: event.session };
+    case "poll":
+      return state.state === "approval_pending" && state.stage === "waiting"
+        ? { ...state, generation: state.generation + 1, stage: "polling" }
+        : state;
+    case "confirm":
+      return state.state === "approval_pending"
+        ? { ...state, verification: { code: event.code, confirmed: true } }
+        : state;
+    case "cancel":
+      return state.state === "approval_pending" && state.stage !== "committing"
+        ? {
+            ...active,
+            generation: state.generation + 1,
+            state: "failed",
+            phase: "approval_cancelled",
+            hasRecoveryKey: false,
+            errorMessage: null,
+          }
+        : state;
+    case "stage":
+      return state.state === "starting"
+        ? { ...state, stage: event.stage, pendingTokenRefresh: false }
+        : state;
+    case "commit":
+      if (state.state === "starting") {
+        return { ...state, stage: "committing_enrollment" };
+      }
+      if (state.state !== "approval_pending") return state;
+      return event.firstDevice && state.verification
+        ? {
+            ...active,
+            state: "starting",
+            stage: "committing_enrollment",
+            pendingTokenRefresh: false,
+            hasRecoveryKey: false,
+          }
+        : { ...state, stage: "committing" };
+    case "approval":
+      return {
+        ...active,
+        state: "approval_pending",
+        stage: "waiting",
+        verification: event.verification,
+      };
+    case "bootstrap":
+      return {
+        ...active,
+        state: "starting",
+        stage: "bootstrapping",
+        pendingTokenRefresh: false,
+        hasRecoveryKey: true,
+      };
+    case "ready":
+      return state.state === "starting" ? { ...active, state: "ready" } : state;
+    case "fail":
+      return {
+        ...active,
+        state: "failed",
+        phase: event.phase,
+        hasRecoveryKey:
+          event.hasRecoveryKey ??
+          snapshotOf(state, initialSnapshot).hasRecoveryKey,
+        errorMessage: event.errorMessage ?? null,
+      };
+  }
+}
+
+function snapshotOf(
+  state: ControllerLifecycle,
+  previous: MobileSyncSnapshot,
+): MobileSyncSnapshot {
+  if (state.state === "inactive") {
+    return {
+      ...initialSnapshot,
+      accountUserId: previous.accountUserId,
+      hasRecoveryKey: previous.hasRecoveryKey,
+    };
+  }
+  return {
+    ...initialSnapshot,
+    phase: state.state === "failed" ? state.phase : state.state,
+    accountUserId: state.session.accountUserId,
+    hasRecoveryKey:
+      state.state === "ready" ||
+      (state.state !== "approval_pending" && state.hasRecoveryKey),
+    running: state.state === "ready",
+    errorMessage: state.state === "failed" ? state.errorMessage : null,
+    verification:
+      state.state === "approval_pending" && state.verification
+        ? { ...state.verification, finishing: state.stage === "committing" }
+        : null,
+  };
+}
+
 export class MobileSyncController {
   private snapshot = initialSnapshot;
   private activity: MobileSyncActivity[] = [];
   private readonly listeners = new Set<() => void>();
   private nextActivationOwner = 0;
-  private generation = 0;
   private lifecycle: ControllerLifecycle = { state: "inactive", generation: 0 };
-  private enrollmentAttempt: DeviceEnrollmentAttempt & { cancelled: boolean } =
-    { nonce: null, approval: null, cancelled: false };
   private operationQueue: Promise<void> = Promise.resolve();
   private activeSync: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -254,8 +405,7 @@ export class MobileSyncController {
   activate(session: MobileSyncSession): () => void {
     this.nextActivationOwner += 1;
     const activationOwner = this.nextActivationOwner;
-    this.enrollmentAttempt = { nonce: null, approval: null, cancelled: false };
-    this.startAttempt(activationOwner, session);
+    this.startAttempt(activationOwner, session, { freshAttempt: true });
     return () => {
       if (
         this.lifecycle.state !== "inactive" &&
@@ -269,33 +419,29 @@ export class MobileSyncController {
   private startAttempt(
     activationOwner: number,
     session: MobileSyncSession,
-    options: { pollingApproval?: boolean; enteredRecoveryKey?: string } = {},
+    options: {
+      pollingApproval?: boolean;
+      enteredRecoveryKey?: string;
+      freshAttempt?: boolean;
+    } = {},
   ): void {
-    this.generation += 1;
-    const generation = this.generation;
+    const attempt: EnrollmentAttempt =
+      options.freshAttempt || this.lifecycle.state === "inactive"
+        ? { nonce: null, approval: null, cancelled: false }
+        : this.lifecycle.attempt;
     const hasRecoveryKey =
       this.snapshot.accountUserId === session.accountUserId &&
       this.snapshot.hasRecoveryKey;
-    this.lifecycle = {
-      state: "starting",
-      activationOwner,
-      generation,
-      session,
-      stage: "stopping_previous",
-      pendingTokenRefresh: false,
-    };
     this.clearTimers();
     this.activeSync = null;
-    if (!options.pollingApproval) {
-      this.update({
-        ...initialSnapshot,
-        phase: "starting",
-        accountUserId: session.accountUserId,
-        hasRecoveryKey,
-      });
-    }
+    this.transition(
+      options.pollingApproval
+        ? { type: "poll" }
+        : { type: "start", activationOwner, session, attempt, hasRecoveryKey },
+    );
+    const generation = this.generation;
     this.enqueue(async () =>
-      this.start(activationOwner, generation, session, options),
+      this.start(activationOwner, generation, session, attempt, options),
     );
   }
 
@@ -309,13 +455,7 @@ export class MobileSyncController {
       return;
     }
 
-    this.lifecycle.session = session;
-    if (this.lifecycle.state === "starting") {
-      if (this.lifecycle.stage === "bootstrapping") {
-        this.lifecycle.pendingTokenRefresh = true;
-      }
-      return;
-    }
+    this.transition({ type: "token", session });
     if (this.lifecycle.state === "ready") {
       const { activationOwner, generation } = this.lifecycle;
       this.enqueue(async () =>
@@ -332,15 +472,9 @@ export class MobileSyncController {
   }
 
   suspend(): void {
-    this.generation += 1;
-    this.lifecycle = { state: "inactive", generation: this.generation };
     this.clearTimers();
     this.activeSync = null;
-    this.update({
-      ...initialSnapshot,
-      accountUserId: this.snapshot.accountUserId,
-      hasRecoveryKey: this.snapshot.hasRecoveryKey,
-    });
+    this.transition({ type: "suspend" });
     this.enqueue(async () => {
       await this.stopSafely();
     });
@@ -348,64 +482,36 @@ export class MobileSyncController {
 
   retry(): void {
     if (this.lifecycle.state !== "inactive") {
-      this.enrollmentAttempt = {
-        nonce: null,
-        approval: null,
-        cancelled: false,
-      };
-      this.startAttempt(this.lifecycle.activationOwner, this.lifecycle.session);
-    }
-  }
-
-  confirmEnrollmentCode(code: string): void {
-    const approval = this.enrollmentAttempt.approval;
-    if (
-      this.lifecycle.state === "inactive" ||
-      this.snapshot.phase !== "approval_pending" ||
-      approval?.code !== code
-    ) {
-      return;
-    }
-    approval.confirmed = true;
-    this.update({
-      ...this.snapshot,
-      verification: { code, confirmed: true, finishing: false },
-    });
-    if (this.lifecycle.state === "approval_pending") {
       this.startAttempt(
         this.lifecycle.activationOwner,
         this.lifecycle.session,
         {
-          pollingApproval: true,
+          freshAttempt: true,
         },
       );
     }
   }
 
-  cancelEnrollment(): void {
-    if (
-      this.lifecycle.state === "inactive" ||
-      this.snapshot.phase !== "approval_pending" ||
-      (this.lifecycle.state === "starting" &&
-        this.lifecycle.stage === "committing_enrollment")
-    ) {
-      return;
+  confirmEnrollmentCode(code: string): void {
+    const previous = this.lifecycle;
+    if (previous.state !== "approval_pending") return;
+    const approval = previous.attempt.approval;
+    if (approval?.code !== code) return;
+    approval.confirmed = true;
+    this.transition({ type: "confirm", code });
+    if (previous.stage === "waiting") {
+      this.startAttempt(previous.activationOwner, previous.session, {
+        pollingApproval: true,
+      });
     }
-    this.enrollmentAttempt.cancelled = true;
-    this.generation += 1;
+  }
+
+  cancelEnrollment(): void {
+    const previous = this.lifecycle;
+    this.transition({ type: "cancel" });
+    if (previous === this.lifecycle || previous.state === "inactive") return;
+    previous.attempt.cancelled = true;
     this.clearTimers();
-    this.lifecycle = {
-      state: "failed",
-      activationOwner: this.lifecycle.activationOwner,
-      generation: this.generation,
-      session: this.lifecycle.session,
-      phase: "approval_cancelled",
-    };
-    this.update({
-      ...initialSnapshot,
-      phase: "approval_cancelled",
-      accountUserId: this.lifecycle.session.accountUserId,
-    });
   }
 
   async enterRecoveryKey(recoveryKey: string): Promise<void> {
@@ -440,14 +546,8 @@ export class MobileSyncController {
       : null;
   }
 
-  private setStartingStage(generation: number, stage: StartingStage): void {
-    if (
-      this.lifecycle.state !== "starting" ||
-      this.lifecycle.generation !== generation
-    ) {
-      return;
-    }
-    this.lifecycle.stage = stage;
+  private get generation(): number {
+    return this.lifecycle.generation;
   }
 
   private async runSyncNow(): Promise<void> {
@@ -480,10 +580,8 @@ export class MobileSyncController {
     activationOwner: number,
     generation: number,
     initialSession: MobileSyncSession,
-    {
-      pollingApproval = false,
-      enteredRecoveryKey,
-    }: { pollingApproval?: boolean; enteredRecoveryKey?: string },
+    attempt: EnrollmentAttempt,
+    { enteredRecoveryKey }: { enteredRecoveryKey?: string },
   ): Promise<void> {
     await this.stopSafely();
     if (generation !== this.generation) return;
@@ -492,13 +590,10 @@ export class MobileSyncController {
     let lastUsedSession =
       this.activeSessionFor(accountUserId) ?? initialSession;
     let generatedIdentity = false;
-    let hasRecoveryKey =
-      this.snapshot.accountUserId === accountUserId &&
-      this.snapshot.hasRecoveryKey;
     try {
       let recoveryKey: string | null;
       if (enteredRecoveryKey) {
-        this.setStartingStage(generation, "committing_enrollment");
+        this.transition({ type: "commit", generation, firstDevice: false });
         const identity =
           await this.dependencies.inspectRecoveryKey(enteredRecoveryKey);
         if (generation !== this.generation) return;
@@ -512,17 +607,16 @@ export class MobileSyncController {
         if (generation !== this.generation) return;
         recoveryKey = enteredRecoveryKey;
       } else {
-        this.setStartingStage(generation, "reading_key");
+        this.transition({ type: "stage", generation, stage: "reading_key" });
         recoveryKey = await this.dependencies.readRecoveryKey(accountUserId);
         if (generation !== this.generation) return;
       }
       if (!recoveryKey) {
         const device = await this.dependencies.getDevice();
         if (generation !== this.generation) return;
-        this.setStartingStage(generation, "enrolling");
+        this.transition({ type: "stage", generation, stage: "enrolling" });
         lastUsedSession =
           this.activeSessionFor(accountUserId) ?? lastUsedSession;
-        const attempt = this.enrollmentAttempt;
         const enrollment = await this.dependencies.enrollDevice(
           lastUsedSession,
           device,
@@ -534,7 +628,6 @@ export class MobileSyncController {
           this.waitForApproval(
             activationOwner,
             generation,
-            this.activeSessionFor(accountUserId) ?? lastUsedSession,
             enrollment.verification,
           );
           return;
@@ -543,32 +636,21 @@ export class MobileSyncController {
           enrollment.status === "denied" ||
           enrollment.status === "interrupted"
         ) {
-          if (generation !== this.generation) return;
-          const phase =
-            enrollment.status === "denied"
-              ? "approval_denied"
-              : "approval_interrupted";
-          this.lifecycle = {
-            state: "failed",
-            activationOwner,
+          this.transition({
+            type: "fail",
             generation,
-            session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
-            phase,
-          };
-          this.update({ ...initialSnapshot, phase, accountUserId });
+            phase:
+              enrollment.status === "denied"
+                ? "approval_denied"
+                : "approval_interrupted",
+            hasRecoveryKey: false,
+          });
           return;
         }
         if (enrollment.status === "first_device") {
           if (generation !== this.generation) return;
           generatedIdentity = true;
-          this.setStartingStage(generation, "committing_enrollment");
-          if (this.snapshot.verification) {
-            this.update({
-              ...this.snapshot,
-              phase: "starting",
-              verification: null,
-            });
-          }
+          this.transition({ type: "commit", generation, firstDevice: true });
           recoveryKey = await this.dependencies.generateRecoveryKey();
           if (generation !== this.generation) return;
           const identity =
@@ -585,13 +667,7 @@ export class MobileSyncController {
         } else {
           const activeForAccount = this.activeSessionFor(accountUserId);
           if (!activeForAccount || attempt.cancelled) return;
-          this.setStartingStage(generation, "committing_enrollment");
-          if (generation === this.generation && this.snapshot.verification) {
-            this.update({
-              ...this.snapshot,
-              verification: { ...this.snapshot.verification, finishing: true },
-            });
-          }
+          this.transition({ type: "commit", generation, firstDevice: false });
           recoveryKey = enrollment.recoveryKey;
           const identity =
             await this.dependencies.inspectRecoveryKey(recoveryKey);
@@ -608,34 +684,15 @@ export class MobileSyncController {
           await enrollment.completeEnrollment(consumeSession);
           if (generation !== this.generation) return;
         }
-        hasRecoveryKey = true;
-        this.update({
-          ...initialSnapshot,
-          phase: "starting",
-          accountUserId,
-          hasRecoveryKey: true,
-        });
       }
-      hasRecoveryKey = true;
-      this.update({
-        ...initialSnapshot,
-        phase: "starting",
-        accountUserId,
-        hasRecoveryKey: true,
-      });
+      this.transition({ type: "bootstrap", generation });
 
       const device = await this.dependencies.getDevice();
       if (generation !== this.generation) return;
 
       let result: "configured" | "account_mismatch";
       for (;;) {
-        this.setStartingStage(generation, "bootstrapping");
-        if (
-          this.lifecycle.state === "starting" &&
-          this.lifecycle.generation === generation
-        ) {
-          this.lifecycle.pendingTokenRefresh = false;
-        }
+        this.transition({ type: "stage", generation, stage: "bootstrapping" });
         lastUsedSession =
           this.activeSessionFor(accountUserId) ?? lastUsedSession;
         result = await this.dependencies.bootstrap(
@@ -656,35 +713,15 @@ export class MobileSyncController {
       }
 
       if (result === "account_mismatch") {
-        this.lifecycle = {
-          state: "failed",
-          activationOwner,
+        this.transition({
+          type: "fail",
           generation,
-          session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
           phase: "account_mismatch",
-        };
-        this.update({
-          ...initialSnapshot,
-          phase: "account_mismatch",
-          accountUserId,
-          hasRecoveryKey: true,
         });
         return;
       }
 
-      this.lifecycle = {
-        state: "ready",
-        activationOwner,
-        generation,
-        session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
-      };
-      this.update({
-        ...initialSnapshot,
-        phase: "ready",
-        accountUserId,
-        hasRecoveryKey: true,
-        running: true,
-      });
+      this.transition({ type: "ready", generation });
       await this.refreshStatus(generation);
       if (generation !== this.generation) return;
       this.startPolling(generation);
@@ -692,21 +729,16 @@ export class MobileSyncController {
       if (generation !== this.generation) return;
       const phase = errorPhase(error);
       const latestSession = this.activeSessionFor(accountUserId);
-      const committing =
-        this.lifecycle.state === "starting" &&
-        this.lifecycle.stage === "committing_enrollment";
       if (
-        pollingApproval &&
         phase === "error" &&
-        !hasRecoveryKey &&
-        !committing
+        this.lifecycle.state === "approval_pending" &&
+        this.lifecycle.stage === "polling"
       ) {
         this.reportPollFailure(error, "mobile_sync_enrollment_poll");
         this.waitForApproval(
           activationOwner,
           generation,
-          latestSession ?? lastUsedSession,
-          this.snapshot.verification,
+          this.lifecycle.verification,
         );
         return;
       }
@@ -720,29 +752,16 @@ export class MobileSyncController {
         return;
       }
       if (generatedIdentity && phase === "identity_mismatch") {
-        this.waitForApproval(
-          activationOwner,
-          generation,
-          latestSession ?? lastUsedSession,
-          null,
-        );
+        this.waitForApproval(activationOwner, generation, null);
         return;
       }
       if (!isExpectedOutcome(error)) {
         this.dependencies.reportError(error, "mobile_sync_start");
       }
-      this.lifecycle = {
-        state: "failed",
-        activationOwner,
+      this.transition({
+        type: "fail",
         generation,
-        session: latestSession ?? lastUsedSession,
         phase,
-      };
-      this.update({
-        ...initialSnapshot,
-        phase,
-        accountUserId,
-        hasRecoveryKey,
         errorMessage: errorMessage(error),
       });
       if (phase === "error") {
@@ -786,18 +805,10 @@ export class MobileSyncController {
       }
       if (result === "account_mismatch") {
         this.clearTimers();
-        this.lifecycle = {
-          state: "failed",
-          activationOwner,
+        this.transition({
+          type: "fail",
           generation,
-          session: this.lifecycle.session,
           phase: "account_mismatch",
-        };
-        this.update({
-          ...initialSnapshot,
-          phase: "account_mismatch",
-          accountUserId: attemptedSession.accountUserId,
-          hasRecoveryKey: true,
         });
         return;
       }
@@ -817,18 +828,10 @@ export class MobileSyncController {
       }
       this.dependencies.reportError(error, "mobile_sync_token_refresh");
       this.clearTimers();
-      this.lifecycle = {
-        state: "failed",
-        activationOwner,
+      this.transition({
+        type: "fail",
         generation,
-        session: currentSession,
         phase,
-      };
-      this.update({
-        ...initialSnapshot,
-        phase,
-        accountUserId: session.accountUserId,
-        hasRecoveryKey: true,
         errorMessage: errorMessage(error),
       });
       if (phase === "error") {
@@ -855,9 +858,9 @@ export class MobileSyncController {
   }
 
   private applyStatus(status: NativeSyncStatus): void {
+    if (this.lifecycle.state !== "ready") return;
     this.update({
       ...this.snapshot,
-      phase: "ready",
       running: status.running,
       hasUnsentChanges: status.has_unsent_changes,
       lastSyncAtMs: status.last_sync_at_ms,
@@ -902,21 +905,9 @@ export class MobileSyncController {
   private waitForApproval(
     activationOwner: number,
     generation: number,
-    session: MobileSyncSession,
     verification: DeviceEnrollmentVerification | null,
   ): void {
-    this.lifecycle = {
-      state: "approval_pending",
-      activationOwner,
-      generation,
-      session,
-    };
-    this.update({
-      ...initialSnapshot,
-      phase: "approval_pending",
-      accountUserId: session.accountUserId,
-      verification: verification && { ...verification, finishing: false },
-    });
+    this.transition({ type: "approval", generation, verification });
     if (this.approvalPollMs <= 0) return;
     this.retryTimer = this.timers.setTimeout(() => {
       if (
@@ -995,6 +986,14 @@ export class MobileSyncController {
     if (this.retryTimer) this.timers.clearTimeout(this.retryTimer);
     this.pollTimer = null;
     this.retryTimer = null;
+  }
+
+  private transition(event: LifecycleEvent): void {
+    const previous = this.lifecycle;
+    this.lifecycle = nextSyncLifecycle(previous, event);
+    if (previous === this.lifecycle) return;
+    if (["stage", "token", "poll"].includes(event.type)) return;
+    this.update(snapshotOf(this.lifecycle, this.snapshot));
   }
 
   private update(snapshot: MobileSyncSnapshot): void {
