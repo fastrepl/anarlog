@@ -1085,137 +1085,101 @@ impl PreferencesView {
         };
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
-        div()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(self.inverted_switch_row(
-                        "notification_disabled",
-                        i18n::t_resolved("Allow notifications", cx),
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "notification_summary_complete",
-                        i18n::t_resolved("Summary ready", cx),
-                        None,
-                        enabled,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "notification_event",
-                        i18n::t_resolved("Upcoming meetings", cx),
-                        None,
-                        enabled,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "notification_recording",
-                        i18n::t_resolved("Recording reminders", cx),
-                        None,
-                        enabled,
-                        &colors,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(self.switch_row(
-                                "notification_completion_sound",
-                                i18n::t_resolved(
-                                    "Play a sound when a summary or sync finishes",
-                                    cx,
-                                ),
-                                None,
+        let mut rows = vec![
+            self.grouped_inverted_switch_row(
+                "notification_disabled",
+                i18n::t_resolved("Allow notifications", cx),
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "notification_summary_complete",
+                i18n::t_resolved("Summary ready", cx),
+                enabled,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "notification_event",
+                i18n::t_resolved("Upcoming meetings", cx),
+                enabled,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "notification_recording",
+                i18n::t_resolved("Recording reminders", cx),
+                enabled,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "notification_completion_sound",
+                i18n::t_resolved("Play a sound when a summary or sync finishes", cx),
+                enabled,
+                &colors,
+                cx,
+            ),
+        ];
+        if self.flag("notification_completion_sound") {
+            let preview_label = i18n::t_resolved("Preview", cx);
+            rows.push((
+                setting_row(
+                    i18n::t_resolved("Sound", cx),
+                    None,
+                    true,
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(self.dropdown_select(
+                            "notification_completion_sound_name",
+                            vec![
+                                SelectOption::localized("ready", i18n::t_resolved("Ready", cx)),
+                                SelectOption::localized("success", i18n::t_resolved("Success", cx)),
+                                SelectOption::localized("chime", i18n::t_resolved("Chime", cx)),
+                                SelectOption::localized("sparkle", i18n::t_resolved("Sparkle", cx)),
+                                SelectOption::localized("bloom", i18n::t_resolved("Bloom", cx)),
+                            ],
+                            &sound,
+                            i18n::t_resolved("Select sound", cx),
+                            enabled && self.writable("notification_completion_sound_name"),
+                            false,
+                            controls::CONTROL_WIDTH - 72.,
+                            |this, value, cx| {
+                                preview_sound(&value);
+                                this.set("notification_completion_sound_name", json!(value), cx)
+                            },
+                            window,
+                            cx,
+                        )))
+                        .child(i18n::locale_scope(
+                            "locale:preview-sound",
+                            preview_label.locale,
+                            controls::outline_button(
+                                "preview-sound",
+                                preview_label.text,
                                 enabled,
                                 &colors,
-                                cx,
-                            ))
-                            .when(self.flag("notification_completion_sound"), |view| {
-                                let preview_label = i18n::t_resolved("Preview", cx);
-                                view.child(
-                                    controls::nested(&colors).child(setting_row(
-                                        i18n::t_resolved("Sound", cx),
-                                        None,
-                                        true,
-                                        div()
-                                            .w_full()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(div().flex_1().min_w_0().child(
-                                                self.dropdown_select(
-                                                    "notification_completion_sound_name",
-                                                    vec![
-                                                        SelectOption::localized(
-                                                            "ready",
-                                                            i18n::t_resolved("Ready", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "success",
-                                                            i18n::t_resolved("Success", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "chime",
-                                                            i18n::t_resolved("Chime", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "sparkle",
-                                                            i18n::t_resolved("Sparkle", cx),
-                                                        ),
-                                                        SelectOption::localized(
-                                                            "bloom",
-                                                            i18n::t_resolved("Bloom", cx),
-                                                        ),
-                                                    ],
-                                                    &sound,
-                                                    i18n::t_resolved("Select sound", cx),
-                                                    enabled
-                                                        && self.writable(
-                                                            "notification_completion_sound_name",
-                                                        ),
-                                                    false,
-                                                    controls::CONTROL_WIDTH - 72.,
-                                                    |this, value, cx| {
-                                                        preview_sound(&value);
-                                                        this.set(
-                                                            "notification_completion_sound_name",
-                                                            json!(value),
-                                                            cx,
-                                                        )
-                                                    },
-                                                    window,
-                                                    cx,
-                                                ),
-                                            ))
-                                            .child(i18n::locale_scope(
-                                                "locale:preview-sound",
-                                                preview_label.locale,
-                                                controls::outline_button(
-                                                    "preview-sound",
-                                                    preview_label.text,
-                                                    enabled,
-                                                    &colors,
-                                                    Some(Box::new(move |_, _, _| {
-                                                        preview_sound(&sound)
-                                                    })),
-                                                )
-                                                .h(px(28.))
-                                                .px_2()
-                                                .text_xs(),
-                                            )),
-                                        &colors,
-                                    )),
-                                )
-                            }),
-                    ),
-            )
+                                Some(Box::new(move |_, _, _| preview_sound(&sound))),
+                            ),
+                        )),
+                    &colors,
+                )
+                .into_any_element(),
+                None,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(controls::settings_group(
+                "notification-settings",
+                rows,
+                &colors,
+            ))
             .child(controls::disclosure_section(
                 self.advanced_toggle(&colors, cx),
                 self.advanced_open().then(|| {

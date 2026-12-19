@@ -444,6 +444,7 @@ impl CloudServices {
         mut publish: impl FnMut(Account),
     ) {
         let expected = self.core.auth.identity().account_id;
+        let fetch = self.core.account_order.0.fetch_add(1, Ordering::AcqRel) + 1;
         let Ok(account) = self.account().await else {
             return;
         };
@@ -452,7 +453,9 @@ impl CloudServices {
             && expected
                 .as_deref()
                 .is_some_and(|id| claim_trial_start(id, true));
-        if self.core.auth.identity().account_id == expected {
+        if self.core.auth.identity().account_id == expected
+            && self.core.account_order.1.fetch_max(fetch, Ordering::AcqRel) < fetch
+        {
             publish(account);
         }
         if !start {
@@ -471,8 +474,10 @@ impl CloudServices {
         };
         match started {
             Ok(true) => {
+                let fetch = self.core.account_order.0.fetch_add(1, Ordering::AcqRel) + 1;
                 if let Ok(account) = self.account().await
                     && self.core.auth.identity().account_id == expected
+                    && self.core.account_order.1.fetch_max(fetch, Ordering::AcqRel) < fetch
                 {
                     publish(account);
                 }

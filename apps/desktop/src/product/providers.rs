@@ -12,8 +12,7 @@ use crate::{
     meeting::{
         config::{ProviderKind, ProviderServices},
         subscription::{
-            self, CHATGPT_CALLBACK_PORT, CodeConnectSession, DeviceConnectSession, LoopbackServer,
-            OAuthEndpoints,
+            self, CodeConnectSession, DeviceConnectSession, LoopbackServer, OAuthEndpoints,
         },
     },
     ui::{
@@ -601,6 +600,7 @@ enum SubscriptionStatus {
     Disconnected,
     CleanupRequired,
     Connected,
+    Outdated,
     NeedsReauth(String),
 }
 
@@ -664,7 +664,9 @@ fn subscription_card_host(provider_id: &'static str, query_empty: bool) -> &'sta
 fn subscription_description(provider_id: &str) -> &'static str {
     match provider_id {
         "claude" => "Uses your Claude Pro or Max plan. No Anthropic API key needed.",
-        "chatgpt" => "Uses your ChatGPT Plus or Pro plan. Finishes connecting automatically.",
+        "chatgpt" => {
+            "Uses your ChatGPT plan through Sign in with ChatGPT. Anarlog's usage shows in ChatGPT Settings → Usage."
+        }
         "grok" => "Uses your SuperGrok or X Premium+ plan through xAI's subscription sign-in.",
         "github_copilot" => {
             "Uses your GitHub Copilot plan. Approve the device code in your browser."
@@ -704,6 +706,9 @@ pub struct ProviderView {
     antigravity: antigravity::Card,
     oauth_endpoints: OAuthEndpoints,
     chatgpt_callback_port: u16,
+    chatgpt_accounts: Vec<(String, String)>,
+    chatgpt_active: Option<String>,
+    chatgpt_connect_account: Option<Option<String>>,
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
@@ -893,7 +898,10 @@ impl ProviderView {
             connect_generation: 0,
             antigravity: Default::default(),
             oauth_endpoints: OAuthEndpoints::default(),
-            chatgpt_callback_port: CHATGPT_CALLBACK_PORT,
+            chatgpt_callback_port: 0,
+            chatgpt_accounts: Vec::new(),
+            chatgpt_active: None,
+            chatgpt_connect_account: None,
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
@@ -1148,12 +1156,35 @@ impl ProviderView {
                     }
                     Some(secret) => match subscription::is_reauth_required(&secret) {
                         Some(reason) => SubscriptionStatus::NeedsReauth(reason),
+                        None if provider_id == "chatgpt"
+                            && subscription::parse(&secret).is_some_and(|credential| {
+                                !subscription::chatgpt_plan::is_plan_credential(&credential)
+                            }) =>
+                        {
+                            SubscriptionStatus::Outdated
+                        }
                         None => SubscriptionStatus::Connected,
                     },
                 };
                 sub_states.insert(provider_id, state);
             }
-            Ok((snapshot, sub_states))
+            let chatgpt_accounts = secret_reader(
+                ProviderKind::Llm,
+                subscription::chatgpt_plan::REGISTRATION_SLOT.to_owned(),
+            )
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| subscription::chatgpt_plan::Registration::parse(&raw))
+            .map(|registration| registration.labels())
+            .unwrap_or_default();
+            let chatgpt_active = secret_reader(ProviderKind::Llm, "chatgpt".to_owned())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| subscription::parse(&raw))
+                .and_then(|credential| credential.client_id);
+            Ok((snapshot, sub_states, (chatgpt_accounts, chatgpt_active)))
         };
         let reply = self.services.runtime.service(move |services| async move {
             tokio::select! {
@@ -1176,7 +1207,9 @@ impl ProviderView {
                 this.on_device = Some(status);
                 this.on_device_loading = false;
                 match result {
-                    Ok((snapshot, sub_states)) => {
+                    Ok((snapshot, sub_states, (chatgpt_accounts, chatgpt_active))) => {
+                        this.chatgpt_accounts = chatgpt_accounts;
+                        this.chatgpt_active = chatgpt_active;
                         let card_dirty = this.has_unsaved_card_edits(cx);
                         let choice_dirty =
                             this.dirty_choice || this.model.read(cx).buffer.marked.is_some();
@@ -1521,7 +1554,7 @@ impl ProviderView {
         }
         if provider.subscription {
             return match self.subscription_state(provider.id) {
-                SubscriptionStatus::Connected => None,
+                SubscriptionStatus::Connected | SubscriptionStatus::Outdated => None,
                 SubscriptionStatus::NeedsReauth(_) => Some(format!(
                     "Session expired. Reconnect {} below.",
                     provider.name
@@ -1755,6 +1788,7 @@ impl ProviderView {
                 SubscriptionStatus::Disconnected => "disconnected",
                 SubscriptionStatus::CleanupRequired => "cleanup_required",
                 SubscriptionStatus::Connected => "connected",
+                SubscriptionStatus::Outdated => "outdated",
                 SubscriptionStatus::NeedsReauth(_) => "reauth",
             };
             signature.push('|');
@@ -2271,12 +2305,43 @@ impl ProviderView {
         }
         if let Some(active) = self.subscription_connect.take() {
             active.cancel.cancel();
+            if active.provider_id == "chatgpt" {
+                self.chatgpt_connect_account = None;
+                if let ConnectPhase::SaveRetry { pending, .. } = active.phase {
+                    self.abandon_chatgpt_grant(pending.encoded, cx);
+                }
+            }
             self.subscription_input
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             self.subscription_secret_input
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             cx.notify();
         }
+    }
+
+    fn abandon_chatgpt_grant(&mut self, encoded: String, cx: &mut Context<Self>) {
+        let Some(credential) = subscription::parse(&encoded) else {
+            return;
+        };
+        let services = self.services.clone();
+        let endpoints = self.oauth_endpoints.clone();
+        let Some(reply) = crate::log_err!(self.services.runtime.service(move |_| async move {
+            Ok(subscription::chatgpt_plan::abandon(&services, &credential, &endpoints).await)
+        })) else {
+            return;
+        };
+        let status = self.status.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(outcome) = reply.receive().await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.subscription_connect.is_none() && this.status == status {
+                        this.status = format!("ChatGPT sign-in cancelled. {outcome}");
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
@@ -2292,7 +2357,24 @@ impl ProviderView {
         self.restore_card(cx);
     }
 
+    fn reconnect_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        if provider_id == "chatgpt" {
+            self.start_chatgpt_connect(self.chatgpt_active.clone(), cx);
+        } else {
+            self.start_subscription_connect(provider_id, cx);
+        }
+    }
+
+    fn start_chatgpt_connect(&mut self, account: Option<String>, cx: &mut Context<Self>) {
+        self.chatgpt_connect_account = Some(account);
+        self.start_subscription_connect("chatgpt", cx);
+    }
+
     fn start_subscription_connect(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        let chatgpt_account = self
+            .chatgpt_connect_account
+            .clone()
+            .unwrap_or_else(|| self.chatgpt_active.clone());
         if self.has_pending_subscription_save() {
             return;
         }
@@ -2403,12 +2485,10 @@ impl ProviderView {
         cx.notify();
 
         if provider_id == "chatgpt" {
+            let account = chatgpt_account;
             let port = self.chatgpt_callback_port;
-            let session = subscription::start_chatgpt_connect();
-            let auth_url = session.url.clone();
-            let expected_state = session.state.clone();
-            let session_for_wait = session.clone();
             let bind_cancel = cancel.clone();
+            let plan_services = self.services.clone();
             let bind_reply = self
                 .services
                 .runtime
@@ -2418,20 +2498,48 @@ impl ProviderView {
                     {
                         return Err(ServiceError::Cancelled);
                     }
-                    Ok(LoopbackServer::bind(port).await.ok())
+                    let registration =
+                        subscription::chatgpt_plan::registration(&plan_services).await?;
+                    let server = LoopbackServer::bind(port).await.map_err(|error| {
+                        ServiceError::Failed(
+                            format!("Couldn't start ChatGPT sign-in on this computer: {error}")
+                                .into(),
+                        )
+                    })?;
+                    let account = account
+                        .as_deref()
+                        .and_then(|client_id| registration.account(client_id));
+                    let session =
+                        subscription::chatgpt_plan::start(&registration, account, server.port());
+                    Ok((server, session))
                 });
             cx.spawn(async move |this, cx| {
-                let server = match bind_reply {
-                    Ok(reply) => match reply.receive().await {
-                        Ok(server) => server,
-                        Err(ServiceError::Cancelled) => return,
-                        Err(_) => None,
-                    },
-                    Err(_) => return,
+                let started = match bind_reply {
+                    Ok(reply) => reply.receive().await,
+                    Err(error) => Err(error),
                 };
                 if cancel.is_cancelled() {
                     return;
                 }
+                let (server, session) = match started {
+                    Ok(started) => started,
+                    Err(ServiceError::Cancelled) => return,
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(active) = this.subscription_connect.as_mut()
+                                && active.generation == generation
+                            {
+                                active.error = Some(error.to_string());
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                };
+                let auth_url = session.url.clone();
+                let expected_state = session.state.clone();
+                let session_for_wait = session.clone();
+                let server = Some(server);
                 let listening_loopback = server.is_some();
                 #[cfg(test)]
                 let loopback_port = server.as_ref().map(LoopbackServer::port);
@@ -2443,7 +2551,7 @@ impl ProviderView {
                         return false;
                     }
                     this.subscription_input.update(cx, |input, _| {
-                        input.set_placeholder("Paste the localhost redirect URL")
+                        input.set_placeholder("Paste the 127.0.0.1 redirect URL")
                     });
                     active.phase = ConnectPhase::AwaitingCode {
                         session,
@@ -2722,6 +2830,7 @@ impl ProviderView {
 
         let services = self.services.clone();
         let pending_fallback = pending.clone();
+        let abandoned = pending.encoded.clone();
         let reply = self.services.runtime.service(move |_| async move {
             Ok(
                 subscription::rollback_dirty_subscription_settings(&services, provider_id, pending)
@@ -2766,6 +2875,10 @@ impl ProviderView {
                         let name = subscription::provider_display_name(provider_id);
                         this.status = format!("Restored previous {name} settings.");
                         this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        if provider_id == "chatgpt" {
+                            this.chatgpt_connect_account = None;
+                            this.abandon_chatgpt_grant(abandoned, cx);
+                        }
                     }
                     Err(subscription::SaveCredentialError {
                         error,
@@ -2816,6 +2929,7 @@ impl ProviderView {
         let cancel = active.cancel.clone();
         let exchange_cancel = cancel.clone();
         let endpoints = self.oauth_endpoints.clone();
+        let plan_services = self.services.clone();
         cx.notify();
 
         let reply = self
@@ -2823,18 +2937,39 @@ impl ProviderView {
             .runtime
             .service(move |runtime_services| async move {
                 let shutdown = runtime_services.shutdown_requested;
+                let plan = session.plan.is_some();
                 tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
-                    _ = exchange_cancel.cancelled() => Err(ServiceError::Cancelled),
+                    _ = exchange_cancel.cancelled(), if !plan => Err(ServiceError::Cancelled),
                     result = async {
-                        let credential = subscription::complete_code_connect_with_endpoints(
-                            provider_id,
-                            &session,
-                            &raw_input,
-                            &endpoints,
-                        )
-                        .await?;
+                        let credential = if plan {
+                            let credential = subscription::complete_chatgpt_plan_connect(
+                                &plan_services,
+                                &session,
+                                &raw_input,
+                                &endpoints,
+                            )
+                            .await?;
+                            if exchange_cancel.is_cancelled() {
+                                subscription::chatgpt_plan::abandon(
+                                    &plan_services,
+                                    &credential,
+                                    &endpoints,
+                                )
+                                .await;
+                                return Err(ServiceError::Cancelled);
+                            }
+                            credential
+                        } else {
+                            subscription::complete_code_connect_with_endpoints(
+                                provider_id,
+                                &session,
+                                &raw_input,
+                                &endpoints,
+                            )
+                            .await?
+                        };
                         subscription::serialize(&credential)
                     } => result,
                 }
@@ -2885,9 +3020,15 @@ impl ProviderView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        let base_url = subscription_info(provider_id)
-            .map(|info| info.base_url.to_owned())
-            .unwrap_or_default();
+        let plan = subscription::parse(&encoded)
+            .is_some_and(|credential| subscription::chatgpt_plan::is_plan_credential(&credential));
+        let base_url = if plan {
+            subscription::chatgpt_plan::API_BASE_URL.to_owned()
+        } else {
+            subscription_info(provider_id)
+                .map(|info| info.base_url.to_owned())
+                .unwrap_or_default()
+        };
         let pending = subscription::PendingSubscriptionSave::new(encoded, base_url);
         self.commit_pending_subscription_save(provider_id, pending, generation, cx);
     }
@@ -2916,14 +3057,21 @@ impl ProviderView {
 
         let services = self.services.clone();
         let pending_fallback = pending.clone();
+        let endpoints = self.oauth_endpoints.clone();
         let reply = self.services.runtime.service(move |_| async move {
-            Ok(subscription::commit_subscription_credential(
-                &services,
-                provider_id,
-                pending,
-                &cancel,
-            )
-            .await)
+            Ok(if provider_id == "chatgpt" {
+                subscription::commit_chatgpt_credential(&services, pending, &cancel, &endpoints)
+                    .await
+            } else {
+                subscription::commit_subscription_credential(
+                    &services,
+                    provider_id,
+                    pending,
+                    &cancel,
+                )
+                .await
+                .map(|()| None)
+            })
         });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -2942,7 +3090,7 @@ impl ProviderView {
                 }),
             };
             match result {
-                Ok(()) => {
+                Ok(notice) => {
                     let _ = this.update(cx, |this, cx| {
                         if this
                             .subscription_connect
@@ -2967,8 +3115,12 @@ impl ProviderView {
                         *rev = rev.wrapping_add(1);
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                        if provider_id == "chatgpt" {
+                            this.chatgpt_connect_account = None;
+                        }
                         let name = subscription::provider_display_name(provider_id);
-                        this.status = format!("Connected {name} subscription.");
+                        this.status =
+                            notice.unwrap_or_else(|| format!("Connected {name} subscription."));
                         crate::telemetry::track(
                             "ai_provider_configured",
                             &[
@@ -3056,27 +3208,43 @@ impl ProviderView {
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
         }
         let services = self.services.clone();
+        let endpoints = self.oauth_endpoints.clone();
         let is_active = self.current("provider") == provider_id;
         let reply = self.services.runtime.service(move |_| async move {
-            Ok(
-                subscription::disconnect_subscription_credential(&services, provider_id, is_active)
+            Ok(if provider_id == "chatgpt" {
+                subscription::disconnect_chatgpt_credential(&services, is_active, &endpoints).await
+            } else {
+                (
+                    subscription::disconnect_subscription_credential(
+                        &services,
+                        provider_id,
+                        is_active,
+                    )
                     .await,
-            )
+                    true,
+                )
+            })
         });
         self.operation = Some(Operation::Saving);
         cx.spawn(async move |this, cx| {
-            let result = match reply {
+            let (result, revoked) = match reply {
                 Ok(reply) => match reply.receive().await {
                     Ok(outcome) => outcome,
-                    Err(error) => Err(subscription::DisconnectCredentialError {
+                    Err(error) => (
+                        Err(subscription::DisconnectCredentialError {
+                            error,
+                            settings_changed: false,
+                        }),
+                        true,
+                    ),
+                },
+                Err(error) => (
+                    Err(subscription::DisconnectCredentialError {
                         error,
                         settings_changed: false,
                     }),
-                },
-                Err(error) => Err(subscription::DisconnectCredentialError {
-                    error,
-                    settings_changed: false,
-                }),
+                    true,
+                ),
             };
             let _ = this.update(cx, |this, cx| {
                 this.operation = None;
@@ -3098,7 +3266,13 @@ impl ProviderView {
                             this.dirty_choice = false;
                         }
                         let name = subscription::provider_display_name(provider_id);
-                        this.status = format!("Disconnected {name} subscription.");
+                        this.status = if revoked {
+                            format!("Disconnected {name} subscription.")
+                        } else {
+                            format!(
+                                "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
+                            )
+                        };
                         this.reload(ReloadRestore::PreserveDirtyCard, cx);
                     }
                     Err(subscription::DisconnectCredentialError {
@@ -3312,7 +3486,7 @@ impl ProviderView {
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
                             this.expand_card_for_subscription(provider_id, cx);
-                            this.start_subscription_connect(provider_id, cx);
+                            this.reconnect_subscription(provider_id, cx);
                         }))),
                     )),
             )
@@ -3339,6 +3513,15 @@ impl ProviderView {
             .filter(|active| active.provider_id == id);
         let is_current = self.provider() == id;
         let can_mutate = self.operation.is_none() && !self.has_pending_subscription_save();
+        let chatgpt_label = (id == "chatgpt")
+            .then_some(self.chatgpt_active.as_deref())
+            .flatten()
+            .and_then(|active| {
+                self.chatgpt_accounts
+                    .iter()
+                    .find(|(client_id, _)| client_id == active)
+            })
+            .map(|(_, label)| label.clone());
 
         div()
             .flex()
@@ -3349,12 +3532,47 @@ impl ProviderView {
                 view.child(self.render_connect_flow(flow, colors, cx))
             })
             .when(active_flow.is_none(), |view| match state {
+                SubscriptionStatus::Disconnected if id == "chatgpt" && !self.chatgpt_accounts.is_empty() => view.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .children(self.chatgpt_accounts.iter().enumerate().map(
+                            |(index, (client_id, label))| {
+                                let client_id = client_id.clone();
+                                outline_pill_button_with_icon(
+                                    SharedString::from(format!("subscription-connect-{id}-{index}")),
+                                    provider_logo(info, 12., colors),
+                                    format!("Continue as {label}"),
+                                    !self.has_pending_subscription_save(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_chatgpt_connect(Some(client_id.clone()), cx);
+                                    }))),
+                                )
+                            },
+                        ))
+                        .child(outline_pill_button(
+                            SharedString::from(format!("subscription-connect-{id}-new")),
+                            "Use another account",
+                            !self.has_pending_subscription_save(),
+                            colors,
+                            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                this.start_chatgpt_connect(None, cx);
+                            }))),
+                        )),
+                ),
                 SubscriptionStatus::Disconnected => view.child(
                     div().flex().items_center().gap_2().child(
                         outline_pill_button_with_icon(
                             SharedString::from(format!("subscription-connect-{id}")),
                             provider_logo(info, 12., colors),
-                            format!("Connect {name}"),
+                            if id == "chatgpt" {
+                                format!("Continue with {name}")
+                            } else {
+                                format!("Connect {name}")
+                            },
                             !self.has_pending_subscription_save(),
                             colors,
                             Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -3429,7 +3647,10 @@ impl ProviderView {
                                     div()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Connected with your {name} subscription.")),
+                                        .child(match &chatgpt_label {
+                                            Some(label) => format!("Connected as {label}."),
+                                            None => format!("Connected with your {name} subscription."),
+                                        }),
                                 ),
                         )
                         .child(
@@ -3454,9 +3675,75 @@ impl ProviderView {
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.start_subscription_connect(id, cx);
+                                        this.reconnect_subscription(id, cx);
                                     }))),
                                 ))
+                                .when(chatgpt_label.is_some(), |row| {
+                                    row.child(outline_pill_button(
+                                        SharedString::from(format!("subscription-switch-{id}")),
+                                        "Use another account",
+                                        can_mutate,
+                                        colors,
+                                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                            this.start_chatgpt_connect(None, cx);
+                                        }))),
+                                    ))
+                                })
+                                .child(destructive_ghost_button(
+                                    SharedString::from(format!("subscription-disconnect-{id}")),
+                                    "Disconnect",
+                                    can_mutate,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.disconnect_subscription(id, cx);
+                                    }))),
+                                )),
+                        ),
+                ),
+                SubscriptionStatus::Outdated => view.child(
+                    div()
+                        .p_3()
+                        .rounded(radius::LG)
+                        .border_1()
+                        .border_color(colors.border)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.foreground)
+                                .child(format!(
+                                    "Connected with an older {name} sign-in. Continue with {name} to connect through OpenAI's Sign in with ChatGPT, which shows Anarlog's usage in {name} Settings."
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(primary_pill_button(
+                                    SharedString::from(format!("subscription-reconnect-{id}")),
+                                    format!("Continue with {name}"),
+                                    can_mutate,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.reconnect_subscription(id, cx);
+                                    }))),
+                                ))
+                                .when(!is_current, |row| {
+                                    row.child(outline_pill_button(
+                                        SharedString::from(format!("subscription-use-{id}")),
+                                        format!("Use {name}"),
+                                        can_mutate,
+                                        colors,
+                                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                            this.pick_provider(id, cx);
+                                        }))),
+                                    ))
+                                })
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
                                     "Disconnect",
@@ -3513,7 +3800,7 @@ impl ProviderView {
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.start_subscription_connect(id, cx);
+                                        this.reconnect_subscription(id, cx);
                                     }))),
                                 ))
                                 .child(destructive_ghost_button(
@@ -4087,7 +4374,10 @@ impl ProviderView {
         } else {
             twin.map(|twin| self.subscription_state(twin.id))
         };
-        let sub_connected = matches!(sub_status, Some(SubscriptionStatus::Connected));
+        let sub_connected = matches!(
+            sub_status,
+            Some(SubscriptionStatus::Connected | SubscriptionStatus::Outdated)
+        );
         let sub_needs_reauth = matches!(sub_status, Some(SubscriptionStatus::NeedsReauth(_)));
         let sub_cleanup_required = matches!(sub_status, Some(SubscriptionStatus::CleanupRequired));
         let ready = if info.subscription {
@@ -7413,10 +7703,43 @@ mod tests {
                 })))
                 .mount(&server)
                 .await;
+            subscription::chatgpt_plan::test_support::mount_openid(&server).await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/revoke"))
+                .and(body_string_contains("client_id=oaiapp_test"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
             server
         });
 
         let base = server.uri();
+        let mount_plan_token = |nonce: &str| {
+            let exp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 600;
+            let id_token = subscription::chatgpt_plan::test_support::id_token(json!({
+                "iss": base, "aud": "oaiapp_test", "exp": exp, "sub": "acct_gpui", "nonce": nonce,
+            }));
+            futures::executor::block_on(
+                Mock::given(method("POST"))
+                    .and(path("/api/accounts/oauth/token"))
+                    .and(body_string_contains("grant_type=authorization_code"))
+                    .and(body_string_contains("code=cgpt-loopback-code"))
+                    .and(body_string_contains("client_id=oaiapp_test"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "access_token": "chatgpt-live-access",
+                        "refresh_token": "chatgpt-live-refresh",
+                        "id_token": id_token,
+                        "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+                        "expires_in": 3600
+                    })))
+                    .up_to_n_times(1)
+                    .mount(&server),
+            );
+        };
         let endpoints = OAuthEndpoints {
             claude_token_url: format!("{base}/v1/oauth/token"),
             chatgpt_token_url: format!("{base}/oauth/token"),
@@ -7425,6 +7748,9 @@ mod tests {
             copilot_session_token_url: format!("{base}/copilot_internal/v2/token"),
             grok_device_code_url: format!("{base}/oauth2/device/code"),
             grok_token_url: format!("{base}/oauth2/token"),
+            chatgpt_plan_token_url: format!("{base}/api/accounts/oauth/token"),
+            chatgpt_plan_discovery_url: format!("{base}/.well-known/openid-configuration"),
+            chatgpt_plan_issuer: base.clone(),
             strict_verification_hosts: false,
         };
 
@@ -7460,7 +7786,11 @@ mod tests {
                     ..
                 } = &active.phase
                 {
-                    Some((*port, session.state.clone()))
+                    Some((
+                        *port,
+                        session.state.clone(),
+                        session.plan.as_ref()?.nonce.clone(),
+                    ))
                 } else {
                     None
                 }
@@ -7470,14 +7800,15 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let (port, state) = loopback_info.expect("ChatGPT loopback listener should start");
+        let (port, state, nonce) = loopback_info.expect("ChatGPT loopback listener should start");
+        mount_plan_token(&nonce);
         let callback_status = futures::executor::block_on(
             fixture
                 .runtime
                 .service(move |_| async move {
                     let status = reqwest::Client::new()
                         .get(format!(
-                            "http://127.0.0.1:{port}/auth/callback?code=cgpt-loopback-code&state={state}"
+                            "http://127.0.0.1:{port}/auth/callback?code=cgpt-loopback-code&state={state}&client_id=oaiapp_test"
                         ))
                         .send()
                         .await
@@ -7523,6 +7854,17 @@ mod tests {
         let parsed_chatgpt = subscription::parse(&stored_chatgpt).unwrap();
         assert_eq!(parsed_chatgpt.access, "chatgpt-live-access");
         assert_eq!(parsed_chatgpt.account_id.as_deref(), Some("acct_gpui"));
+        assert_eq!(parsed_chatgpt.client_id.as_deref(), Some("oaiapp_test"));
+        assert_eq!(
+            fixture.view.read_with(cx, |view, _| (
+                view.chatgpt_accounts.clone(),
+                view.chatgpt_active.clone()
+            )),
+            (
+                vec![("oaiapp_test".to_owned(), "your ChatGPT account".to_owned())],
+                Some("oaiapp_test".to_owned())
+            )
+        );
 
         fixture.view.update(cx, |view, cx| {
             view.draft = Some("chatgpt");
@@ -7540,6 +7882,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct_gpui".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         futures::executor::block_on((fixture.services.secret_write)(
@@ -7579,7 +7922,7 @@ mod tests {
             reconnect_state = fixture.view.read_with(cx, |view, _| {
                 let active = view.subscription_connect.as_ref()?;
                 if let ConnectPhase::AwaitingCode { session, .. } = &active.phase {
-                    Some(session.state.clone())
+                    Some((session.state.clone(), session.plan.as_ref()?.nonce.clone()))
                 } else {
                     None
                 }
@@ -7589,12 +7932,14 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let reconnect_state = reconnect_state.expect("ChatGPT reconnect session should start");
+        let (reconnect_state, reconnect_nonce) =
+            reconnect_state.expect("ChatGPT reconnect session should start");
+        mount_plan_token(&reconnect_nonce);
         fixture.view.update(cx, |view, cx| {
             view.subscription_input.update(cx, |input, cx| {
                 input.set_text(
                     format!(
-                        "http://localhost:1455/auth/callback?code=cgpt-loopback-code&state={reconnect_state}"
+                        "http://127.0.0.1:1455/auth/callback?code=cgpt-loopback-code&state={reconnect_state}"
                     ),
                     cx,
                 );
@@ -7831,6 +8176,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         fixture.save_subscription(
@@ -8341,6 +8687,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         fixture.save_subscription(
@@ -8416,6 +8763,7 @@ mod tests {
                 expires: 4_102_444_800_000,
                 account_id: Some("acct_dirty".into()),
                 reauth_required: None,
+                client_id: None,
             })
             .unwrap();
             fixture.save_subscription("chatgpt", cred, "https://api.openai.com/v1");
@@ -8620,6 +8968,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_draft".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let services_for_seed = services.clone();
@@ -8860,6 +9209,7 @@ mod tests {
             expires: 0,
             account_id: Some("acct_stale".into()),
             reauth_required: Some("Refresh token expired".into()),
+            client_id: None,
         })
         .unwrap();
         let fresh_cred = subscription::serialize(&subscription::Credential {
@@ -8869,6 +9219,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_fresh".into()),
             reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
         })
         .unwrap();
         let seed_services = services.clone();
@@ -9078,6 +9429,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_unrec".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let seed_services = services.clone();
@@ -9120,7 +9472,7 @@ mod tests {
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
         assert_eq!(
             view.read_with(cx, |view, _| view.subscription_state("chatgpt")),
-            SubscriptionStatus::Connected
+            SubscriptionStatus::Outdated
         );
 
         fail_writes.store(true, Ordering::SeqCst);
@@ -9237,6 +9589,7 @@ mod tests {
             expires: 1,
             account_id: Some("acct-1".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let seed_services = fixture.services.clone();
@@ -9294,7 +9647,7 @@ mod tests {
             );
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected
+                SubscriptionStatus::Outdated
             );
         });
         assert_eq!(model_requests.load(Ordering::SeqCst), 0);
@@ -9636,6 +9989,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let new_cred = subscription::serialize(&subscription::Credential {
@@ -9645,6 +9999,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_new".into()),
             reauth_required: None,
+            client_id: Some("oaiapp_test".into()),
         })
         .unwrap();
         let legacy_doc = json!({
@@ -9723,7 +10078,7 @@ mod tests {
         });
         assert_eq!(
             view.read_with(cx, |view, _| view.subscription_state("chatgpt")),
-            SubscriptionStatus::Connected
+            SubscriptionStatus::Outdated
         );
 
         futures::executor::block_on(
@@ -9843,7 +10198,7 @@ mod tests {
             cx.run_until_parked();
             if view.read_with(cx, |view, _| {
                 view.subscription_connect.is_none()
-                    && view.subscription_state("chatgpt") == SubscriptionStatus::Connected
+                    && view.subscription_state("chatgpt") == SubscriptionStatus::Outdated
             }) {
                 break;
             }
@@ -9855,8 +10210,8 @@ mod tests {
             assert!(!view.has_unsaved(cx));
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected,
-                "repairing settings must unshadow legacy_settings_document and restore Connected"
+                SubscriptionStatus::Outdated,
+                "repairing settings must unshadow legacy_settings_document and restore Outdated"
             );
             assert!(
                 view.status.contains("Restored previous ChatGPT settings"),
@@ -9891,7 +10246,7 @@ mod tests {
             ));
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected
+                SubscriptionStatus::Outdated
             );
         });
         view.update(cx, |view, cx| {
@@ -9919,6 +10274,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct_legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
         let reauth_claude = subscription::serialize(&subscription::Credential {
@@ -9928,6 +10284,7 @@ mod tests {
             expires: 0,
             account_id: None,
             reauth_required: Some("Token revoked".into()),
+            client_id: None,
         })
         .unwrap();
         let copilot_keyring_only = subscription::serialize(&subscription::Credential {
@@ -9937,6 +10294,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: None,
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -9999,8 +10357,8 @@ mod tests {
         fixture.view.read_with(cx, |view, _| {
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected,
-                "legacy-only valid OAuth credential must report Connected on reload"
+                SubscriptionStatus::Outdated,
+                "legacy-only valid OAuth credential must report Outdated on reload"
             );
             assert_eq!(
                 view.subscription_state("claude"),
@@ -10094,6 +10452,7 @@ mod tests {
             expires: 4_102_444_800_000,
             account_id: Some("acct-legacy".into()),
             reauth_required: None,
+            client_id: None,
         })
         .unwrap();
 
@@ -10158,7 +10517,7 @@ mod tests {
         fixture.view.read_with(cx, |view, _| {
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected
+                SubscriptionStatus::Outdated
             );
         });
 
@@ -10175,7 +10534,7 @@ mod tests {
             assert_eq!(view.current("model"), "gpt-5.2");
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Connected,
+                SubscriptionStatus::Outdated,
                 "saving a model choice must not create a shadowing empty-key row over a legacy subscription"
             );
             assert_eq!(

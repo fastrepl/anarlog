@@ -1092,7 +1092,7 @@ impl DevelopersView {
                 cx,
             )))
             .child(small(colors).mt_1().child(i18n::t(
-                "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies.",
+                "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies.",
                 cx,
             )))
             .when_some(error, |view, error| {

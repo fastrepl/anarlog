@@ -28,11 +28,13 @@ import type { NoteActionsSheetProps } from "./note-actions-sheet";
 
 export function NoteActionsSheet({
   hasRecordingHistory,
+  homeAction,
   listening,
   onClose,
   onDelete,
   onExport,
   onImportRecording,
+  onMoveHome,
   onSelectFolder,
   onStartListening,
   onStopListening,
@@ -43,6 +45,7 @@ export function NoteActionsSheet({
   const colorScheme = useAppColorScheme();
   const handlers = {
     selectFolder: onSelectFolder,
+    moveHome: onMoveHome,
     export: onExport,
     versionHistory: onVersionHistory,
     importRecording: onImportRecording,
@@ -71,6 +74,18 @@ export function NoteActionsSheet({
 
   const actions = [
     { label: "Folder", icon: "folder", key: "selectFolder" as const },
+    ...(homeAction
+      ? [
+          {
+            label: homeAction.label,
+            icon:
+              homeAction.target === "device"
+                ? ("iphone" as const)
+                : ("cloud" as const),
+            key: "moveHome" as const,
+          },
+        ]
+      : []),
     { label: "Export", icon: "square.and.arrow.up", key: "export" as const },
     {
       label: "Version history",
