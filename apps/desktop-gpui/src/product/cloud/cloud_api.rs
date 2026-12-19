@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -52,6 +52,7 @@ pub struct Revision {
     pub id: String,
     pub deleted_at: Option<String>,
     pub revision: String,
+    pub kept_here: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -60,7 +61,19 @@ pub struct Changes {
     pub upserts: Vec<String>,
 }
 
-pub const REVISIONS_SQL: &str = "SELECT session.id, session.deleted_at AS deletedAt, max(\
+const KEPT_HERE_SQL: &str = "EXISTS(SELECT 1 FROM app_settings AS home \
+    WHERE home.id = 'device_home_workspace_id' \
+    AND (session.workspace_id = json_extract(home.value_json, '$') \
+    OR EXISTS(SELECT 1 FROM note_home_moves AS move WHERE move.session_id = session.id \
+    AND move.phase = 'attachments' AND move.to_workspace_id = json_extract(home.value_json, '$'))))";
+
+pub static REVISIONS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{REVISIONS_SELECT}, {KEPT_HERE_SQL} AS keptHere FROM sessions AS session ORDER BY session.id"
+    )
+});
+
+const REVISIONS_SELECT: &str = "SELECT session.id, session.deleted_at AS deletedAt, max(\
     session.updated_at, \
     COALESCE((SELECT max(document.updated_at) FROM session_documents AS document WHERE document.session_id = session.id), ''), \
     COALESCE((SELECT max(transcript.updated_at) FROM transcripts AS transcript WHERE transcript.session_id = session.id), ''), \
@@ -68,7 +81,7 @@ pub const REVISIONS_SQL: &str = "SELECT session.id, session.deleted_at AS delete
     COALESCE((SELECT max(human.updated_at) FROM session_participants AS participant JOIN humans AS human ON human.id = participant.human_id WHERE participant.session_id = session.id), ''), \
     COALESCE((SELECT max(organization.updated_at) FROM session_participants AS participant JOIN humans AS human ON human.id = participant.human_id JOIN organizations AS organization ON organization.id = human.organization_id WHERE participant.session_id = session.id), ''), \
     COALESCE((SELECT max(action_item.updated_at) FROM action_items AS action_item WHERE action_item.session_id = session.id), '')\
-    ) AS revision FROM sessions AS session ORDER BY session.id";
+    ) AS revision";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Account {
@@ -398,12 +411,13 @@ impl CloudApi {
     }
 
     async fn backfill(&self, services: &Services, user: &str) -> ApiResult<usize> {
-        let ids = local_ids(services.db.pool())
-            .await
-            .map_err(|error| ApiError::new("local_snapshot_unavailable", error.to_string()))?;
+        let pool = services.db.pool();
+        let unavailable = |error: String| ApiError::new("local_snapshot_unavailable", error);
+        let kept = kept_here(pool).await.map_err(unavailable)?;
+        let ids = local_ids(pool).await.map_err(unavailable)?;
         self.edit(user, |account| {
             for id in ids {
-                if !account.deletes.contains(&id) {
+                if !account.deletes.contains(&id) && !kept.contains(&id) {
                     account.upserts.insert(id);
                 }
             }
@@ -477,6 +491,18 @@ impl CloudApi {
                         account.upserts.remove(&id);
                     }
                 };
+                match kept_here(pool).await {
+                    Ok(kept) if kept.contains(&id) => {
+                        self.update(user, acknowledge);
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        first_error
+                            .get_or_insert(ApiError::new("local_snapshot_unavailable", error));
+                        continue;
+                    }
+                }
                 let result = match local_snapshot(pool, &id).await {
                     Ok(snapshot) => {
                         let path = format!("/v1/sync-snapshots/{}", encode(&id));
@@ -637,6 +663,7 @@ pub fn snapshot_changes(
     for row in revisions {
         let state = match &row.deleted_at {
             Some(at) => format!("deleted:{at}"),
+            None if row.kept_here => format!("kept:{}", row.revision),
             None => row.revision.clone(),
         };
         let before = previous.and_then(|previous| previous.get(&row.id));
@@ -644,7 +671,7 @@ pub fn snapshot_changes(
             if before != Some(&state) {
                 changes.deletes.push(row.id.clone());
             }
-        } else if before != Some(&state) {
+        } else if before != Some(&state) && !row.kept_here {
             changes.upserts.push(row.id.clone());
         }
         next.insert(row.id.clone(), state);
@@ -670,6 +697,16 @@ async fn is_live(pool: &SqlitePool, id: &str) -> std::result::Result<bool, Strin
         .await
         .map(|row| row.is_some())
         .map_err(|error| error.to_string())
+}
+
+async fn kept_here(pool: &SqlitePool) -> std::result::Result<BTreeSet<String>, String> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT session.id FROM sessions AS session WHERE {KEPT_HERE_SQL}"
+    )))
+    .fetch_all(pool)
+    .await
+    .map(BTreeSet::from_iter)
+    .map_err(|error| error.to_string())
 }
 
 async fn local_ids(pool: &SqlitePool) -> std::result::Result<Vec<String>, String> {
@@ -874,6 +911,7 @@ mod tests {
             id: id.into(),
             deleted_at: deleted.map(Into::into),
             revision: revision.into(),
+            kept_here: false,
         };
         let (first, known) = snapshot_changes(None, &[row("a", None, "1"), row("b", None, "1")]);
         assert_eq!(first.upserts, ["a", "b"]);
@@ -885,5 +923,23 @@ mod tests {
         let mut deletes = changes.deletes;
         deletes.sort();
         assert_eq!(deletes, ["b", "c"]);
+    }
+
+    #[test]
+    fn a_note_kept_on_this_device_is_neither_uploaded_nor_deleted_until_it_returns() {
+        let row = |revision: &str, kept_here| Revision {
+            id: "note".into(),
+            deleted_at: None,
+            revision: revision.into(),
+            kept_here,
+        };
+        let (_, exported) = snapshot_changes(None, &[row("1", false)]);
+        let (moved, kept) = snapshot_changes(Some(&exported), &[row("1", true)]);
+        assert_eq!(moved, Changes::default());
+        let (edited, kept) = snapshot_changes(Some(&kept), &[row("2", true)]);
+        assert_eq!(edited, Changes::default());
+        let (returned, _) = snapshot_changes(Some(&kept), &[row("2", false)]);
+        assert_eq!(returned.upserts, ["note"]);
+        assert!(returned.deletes.is_empty());
     }
 }

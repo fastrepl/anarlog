@@ -79,7 +79,7 @@ pub(super) fn start(native: &NativeServices, cx: &mut Context<ApplicationView>) 
             let rows = match user.as_ref().filter(|_| sequence > 0) {
                 Some(_) => match async {
                     runtime
-                        .read_rows(REVISIONS_SQL.into(), vec![])?
+                        .read_rows(REVISIONS_SQL.as_str().into(), vec![])?
                         .receive()
                         .await
                 }
@@ -163,6 +163,7 @@ fn revisions(rows: &[Value]) -> Vec<Revision> {
                 id: row["id"].as_str()?.to_owned(),
                 deleted_at: row["deletedAt"].as_str().map(str::to_owned),
                 revision: row["revision"].as_str().unwrap_or_default().to_owned(),
+                kept_here: row["keptHere"].as_i64() == Some(1),
             })
         })
         .collect()

@@ -3870,6 +3870,7 @@ async fn cloud_api_uploads_an_edit_saved_while_the_previous_upload_was_in_flight
             id: id.clone(),
             deleted_at: None,
             revision: revision.into(),
+            kept_here: false,
         }]
     };
     let uploaded_titles = async || {
@@ -3973,11 +3974,113 @@ async fn an_imported_delete_for_a_note_restored_by_undo_uploads_it_instead() {
             id: id.clone(),
             deleted_at: None,
             revision: "1".into(),
+            kept_here: false,
         }],
     );
     assert!(changes.upserts.is_empty() && changes.deletes.is_empty());
     api.sync(ACCOUNT.into(), true).await.unwrap();
     api.sync(ACCOUNT.into(), false).await.unwrap();
+    server.verify().await;
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cloud_api_never_uploads_or_deletes_a_note_kept_on_this_device() {
+    use super::cloud_api::{CloudApi, REVISIONS_SQL, Revision};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud-api.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let mut ids = Vec::new();
+    for title in ["Personal", "Kept", "Moving"] {
+        let note = runtime
+            .create_note(title.into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        ids.push(note.summary.id.0.to_string());
+    }
+    let [personal, kept, moving] = <[String; 3]>::try_from(ids).unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let api = CloudApi::new(cloud, directory.path().join("cloud-api.json"));
+    Mock::given(method("GET"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "enabled": true })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/v1/cloud-api/settings"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "enabled": true, "updated_at": null })),
+        )
+        .mount(&server)
+        .await;
+    for (id, uploads) in [(&personal, 1), (&kept, 1), (&moving, 0)] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/v1/sync-snapshots/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(uploads)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let revision = |revision: &str, kept_here| Revision {
+        id: kept.clone(),
+        deleted_at: None,
+        revision: revision.into(),
+        kept_here,
+    };
+
+    api.observe(ACCOUNT, &[revision("1", false)]);
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    api.observe(ACCOUNT, &[revision("2", false)]);
+    let (kept_id, moving_id) = (kept.clone(), moving.clone());
+    let flags = runtime
+        .service(move |services| async move {
+            let pool = services.db.pool();
+            let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
+            sqlx::query(
+                "UPDATE sessions SET workspace_id = ? WHERE id = ?;
+                 INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id, phase)
+                 SELECT 'move', id, workspace_id, ?, 'attachments' FROM sessions WHERE id = ?",
+            )
+            .bind(&device)
+            .bind(kept_id)
+            .bind(&device)
+            .bind(moving_id)
+            .execute(pool)
+            .await
+            .unwrap();
+            let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT id, keptHere FROM ({})",
+                REVISIONS_SQL.as_str()
+            )))
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            Ok(rows)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let flag = |id: &str| flags.iter().find(|(row, _)| row == id).unwrap().1;
+    assert_eq!((flag(&personal), flag(&kept), flag(&moving)), (0, 1, 1));
+
+    let changes = api.observe(ACCOUNT, &[revision("3", true)]);
+    assert!(changes.upserts.is_empty() && changes.deletes.is_empty());
+    api.sync(ACCOUNT.into(), false).await.unwrap();
+    let enabled = api.set_enabled(true).await.unwrap();
+    assert_eq!((enabled.uploaded, enabled.backfill_failed), (1, false));
     server.verify().await;
     runtime.shutdown().await.unwrap();
 }
