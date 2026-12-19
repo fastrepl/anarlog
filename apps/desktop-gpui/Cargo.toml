@@ -8,7 +8,7 @@ publish = false
 workspace = true
 
 [workspace]
-members = [".", "antigravity", "runtime"]
+members = [".", "acp", "antigravity", "runtime"]
 
 [workspace.lints.clippy]
 dbg_macro = "deny"

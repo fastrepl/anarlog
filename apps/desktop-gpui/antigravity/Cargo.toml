@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 anlg-model-downloader = { workspace = true }
+desktop-acp = { path = "../acp" }
 futures-util = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
 serde = { workspace = true, features = ["derive"] }

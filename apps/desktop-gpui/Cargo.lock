@@ -3374,9 +3374,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-acp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "desktop-antigravity"
 version = "0.1.0"
 dependencies = [
+ "desktop-acp",
  "futures-util",
  "model-downloader",
  "reqwest 0.13.2",
