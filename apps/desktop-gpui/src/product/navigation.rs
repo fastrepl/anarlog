@@ -283,6 +283,8 @@ pub const PAGES: &[Page] = &[
         &[
             "Notes and sync",
             "Cloud sync",
+            "Where notes are kept",
+            "New notes",
             "Devices",
             "Sync now",
             "Use recovery key instead",

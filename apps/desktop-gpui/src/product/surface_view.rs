@@ -6,7 +6,10 @@ use crate::contracts::ProductEvent;
 
 use super::{
     PlanRequired,
-    cloud::{CloudServices, calls, sync_view::SyncView, teams_view::TeamsView, view::CloudView},
+    cloud::{
+        CloudServices, calls, note_homes_view::NoteHomesView, sync_view::SyncView,
+        teams_view::TeamsView, view::CloudView,
+    },
     local::{developers_view::DevelopersView, view::LocalSettingsView},
     service_view::ServiceView,
     services::{ProductServices, Scope, Surface},
@@ -142,6 +145,13 @@ impl SurfaceView {
             Mounted::Local(view) => view.update(cx, |view, _| view.suspend()),
             Mounted::Developers(_) => {}
             Mounted::Generic(view) => view.update(cx, |view, _| view.suspend()),
+        }
+    }
+
+    pub fn note_homes(&self, cx: &gpui::App) -> Option<Entity<NoteHomesView>> {
+        match &self.mounted {
+            Mounted::Sync(view) => view.read(cx).note_homes(),
+            _ => None,
         }
     }
 
