@@ -1278,13 +1278,13 @@ impl LibraryView {
                 .map(|bounds| bounds.top() - self.scroll.viewport_bounds().top() + px(SECTION_GAP))
         };
         let mut y = pin;
-        let mut next = self
-            .timeline
-            .label_after(index)
-            .filter(|_| !self.banner_shown);
+        let mut next = self.timeline.label_after(index);
         while let Some((index, text)) = next {
             let Some(incoming) = line(index) else { break };
-            if incoming > pin {
+            if self.banner_shown && incoming > px(0.) {
+                break;
+            }
+            if !self.banner_shown && incoming > pin {
                 y = y.min(incoming - height);
                 fade = fade.min(((incoming - height) / px(FADE_HEIGHT)).clamp(0., 1.));
                 if incoming < height {
