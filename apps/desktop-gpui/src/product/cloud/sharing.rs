@@ -563,9 +563,7 @@ impl Core {
         .await
         .map_err(|_| failure("Cannot read meeting"))?;
         if device_home {
-            return Err(failure(
-                "Notes kept on this device can't be shared. Move it to Personal first.",
-            ));
+            return Err(failure(DEVICE_HOME_SHARE_REFUSED));
         }
         let local_access: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM workspace_memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND (m.role IN ('owner', 'admin') OR (w.kind = 'shared' AND m.role <> '' AND ?)) AND m.deleted_at IS NULL AND w.deleted_at IS NULL)")
@@ -1953,6 +1951,8 @@ pub const RECAP_INVITE_FAILED: &str =
 pub const RECAP_RECIPIENT_NOT_INVITED: &str =
     "Some recipients don't have access to this note yet. Invite them, then email the notes.";
 pub const EMAIL_QUOTA_EXCEEDED: &str = "You've reached today's email limit. Try again tomorrow.";
+pub const DEVICE_HOME_SHARE_REFUSED: &str =
+    "Notes kept on this device can't be shared. Move it to Personal first.";
 
 impl CloudServices {
     pub fn sign_in(&self) -> BoxFuture<'static, Result<()>> {

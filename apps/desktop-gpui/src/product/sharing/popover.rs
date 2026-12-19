@@ -29,7 +29,8 @@ use crate::{
     product::{
         account,
         cloud::{
-            EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED, RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
+            DEVICE_HOME_SHARE_REFUSED, EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED,
+            RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
             shared_attachments::{load_published_session_audio_id, load_session_share_attachments},
             shared_view::{SharedNoteAttachment, parse_attachments},
         },
@@ -773,6 +774,7 @@ fn recap_failure(error: &ServiceError) -> Option<&'static str> {
         RECAP_INVITE_FAILED,
         RECAP_RECIPIENT_NOT_INVITED,
         EMAIL_QUOTA_EXCEEDED,
+        DEVICE_HOME_SHARE_REFUSED,
     ]
     .into_iter()
     .find(|known| *known == message.as_ref())
@@ -2617,6 +2619,12 @@ mod tests {
         account::{Account, Claims, User},
         cloud::{CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore},
     };
+
+    #[test]
+    fn sharing_a_note_kept_on_this_device_explains_how_to_share_it() {
+        let refusal = ServiceError::Failed(DEVICE_HOME_SHARE_REFUSED.into());
+        assert_eq!(recap_failure(&refusal), Some(DEVICE_HOME_SHARE_REFUSED));
+    }
 
     const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
     const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
