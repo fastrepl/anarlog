@@ -46,9 +46,8 @@ impl SendState {
             (Self::Streaming(_), Sent) => Self::Streaming(now),
             (Self::Uncontrolled(_), Sent) => Self::Uncontrolled(now),
             (Self::Streaming(_), AudioEnded) => Self::InputEnded(now + TRAILING_MESSAGE_GRACE),
-            (Self::Uncontrolled(_), AudioEnded) | (Self::InputEnded(_), ControlClosed) => {
-                Self::Closing(grace_until)
-            }
+            (Self::Uncontrolled(_), AudioEnded) => Self::Closing(grace_until),
+            (Self::InputEnded(grace_until), ControlClosed) => Self::Closing(Some(grace_until)),
             (Self::Streaming(last_sent), ControlClosed) => Self::Uncontrolled(last_sent),
             (Self::InputEnded(_), GraceElapsed) => Self::Closing(None),
             (state @ (Self::Streaming(_) | Self::Uncontrolled(_)), GraceElapsed)
@@ -436,17 +435,13 @@ mod tests {
             (Uncontrolled(later), Stopped, Closing(None)),
             (InputEnded(later), Sent, InputEnded(later)),
             (InputEnded(later), AudioEnded, InputEnded(later)),
-            (InputEnded(later), ControlClosed, Closing(Some(grace))),
+            (InputEnded(later), ControlClosed, Closing(Some(later))),
             (InputEnded(later), Finalized, Closing(Some(grace))),
             (InputEnded(later), GraceElapsed, Closing(None)),
             (InputEnded(later), Stopped, Closing(None)),
             (Closing(Some(later)), Sent, Closing(Some(later))),
             (Closing(Some(later)), AudioEnded, Closing(Some(later))),
-            (
-                Closing(Some(later)),
-                ControlClosed,
-                Closing(Some(later)),
-            ),
+            (Closing(Some(later)), ControlClosed, Closing(Some(later))),
             (Closing(Some(later)), Finalized, Closing(Some(later))),
             (Closing(Some(later)), GraceElapsed, Closing(Some(later))),
             (Closing(Some(later)), Stopped, Closing(None)),
