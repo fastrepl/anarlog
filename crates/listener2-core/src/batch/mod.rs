@@ -71,6 +71,7 @@ pub enum BatchProvider {
     #[strum(serialize = "google_generative_ai")]
     GoogleGenerativeAi,
     Groq,
+    LiteLlm,
     RevAi,
     Speechmatics,
     Together,
@@ -108,6 +109,7 @@ impl BatchProvider {
             Self::GoogleCloud => Some(AdapterKind::GoogleCloud),
             Self::GoogleGenerativeAi => Some(AdapterKind::GoogleGenerativeAi),
             Self::Groq => Some(AdapterKind::Groq),
+            Self::LiteLlm => Some(AdapterKind::LiteLlm),
             Self::RevAi => Some(AdapterKind::RevAi),
             Self::Speechmatics => Some(AdapterKind::Speechmatics),
             Self::Together => Some(AdapterKind::Together),

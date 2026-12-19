@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     meeting::{
         config::{ProviderKind, ProviderServices},
-        openrouter,
+        litellm, openrouter,
         subscription::{
             self, CodeConnectSession, DeviceConnectSession, LoopbackServer, OAuthEndpoints,
         },
@@ -1776,6 +1776,10 @@ impl ProviderView {
                 Some(status) => status.apple_foundation_unavailable.clone(),
                 None => Some("Checking Apple Intelligence availability…".into()),
             },
+            (ProviderKind::Stt, litellm::PROVIDER) => self
+                .discovery_base(litellm::PROVIDER)
+                .is_empty()
+                .then(|| litellm::NEEDS_GATEWAY.into()),
             _ => None,
         }
     }
@@ -1833,7 +1837,7 @@ impl ProviderView {
         self.ensure_models(provider.to_owned(), false, cx);
         self.model
             .update(cx, |input, cx| input.set_text(model.clone(), cx));
-        if self.kind == ProviderKind::Stt || !model.is_empty() {
+        if (self.kind == ProviderKind::Stt && provider != litellm::PROVIDER) || !model.is_empty() {
             let next_from_catalog = self
                 .remembered
                 .get(&(self.kind, provider.to_owned()))
@@ -1949,26 +1953,39 @@ impl ProviderView {
         cx.notify();
     }
 
+    fn discovery_base(&self, provider: &str) -> String {
+        if provider == "anarlog" {
+            return self.services.api_url.clone();
+        }
+        let kind = litellm::connection_kind(self.kind, provider);
+        if kind == self.kind {
+            return self.stored_base(provider);
+        }
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.provider_config_value(kind, provider))
+            .and_then(|value| value["base_url"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     fn discovery_signature(&self, provider: &str, cx: &gpui::App) -> String {
-        let base_url = if provider == "anarlog" {
-            self.services.api_url.clone()
-        } else {
-            self.stored_base(provider)
-        };
+        let base_url = self.discovery_base(provider);
+        let kind = litellm::connection_kind(self.kind, provider);
         let key_marker = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| {
                 snapshot
                     .values
-                    .get(&format!("ai_provider:{}:{provider}", self.kind.key()))
+                    .get(&format!("ai_provider:{}:{provider}", kind.key()))
             })
             .cloned()
             .unwrap_or_default();
         let cloud_paid = provider == "anarlog" && super::account::is_paid(cx);
         let secret_rev = self
             .secret_revisions
-            .get(&(self.kind, provider.to_owned()))
+            .get(&(kind, provider.to_owned()))
             .copied()
             .unwrap_or(0);
         let mut signature = if secret_rev == 0 {
@@ -1976,6 +1993,12 @@ impl ProviderView {
         } else {
             format!("{base_url}|{key_marker}|{cloud_paid}|{secret_rev}")
         };
+        if provider == litellm::PROVIDER {
+            signature.push_str(&format!(
+                "|{}",
+                litellm::KEY_REVISION.load(std::sync::atomic::Ordering::Relaxed)
+            ));
+        }
         if self.kind == ProviderKind::Llm && subscription::is_subscription_provider(provider) {
             let sub_tag = match self.subscription_state(provider) {
                 SubscriptionStatus::Disconnected => "disconnected",
@@ -2010,7 +2033,15 @@ impl ProviderView {
         let models = self.models(provider, cx);
         let allow_unlisted = self.has_fresh_models(provider, cx)
             && models.is_empty()
-            && (self.kind == ProviderKind::Llm || matches!(provider, "custom" | "nvidia"));
+            && (self.kind == ProviderKind::Llm
+                || matches!(provider, "custom" | "nvidia" | litellm::PROVIDER));
+        if self.kind == ProviderKind::Stt && provider == litellm::PROVIDER {
+            return self
+                .remembered
+                .get(&(self.kind, provider.to_owned()))
+                .map(|(model, _)| model.clone())
+                .unwrap_or_default();
+        }
         self.remembered
             .get(&(self.kind, provider.to_owned()))
             .filter(|(model, from_catalog)| {
@@ -2052,17 +2083,15 @@ impl ProviderView {
         if provider.is_empty() || !super::provider_models::supports_live_models(kind, &provider) {
             return;
         }
-        let base_url = if provider == "anarlog" {
-            self.services.api_url.clone()
-        } else {
-            self.stored_base(&provider)
-        };
+        let base_url = self.discovery_base(&provider);
         if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(&base_url) {
             return;
         }
+        let key_kind = litellm::connection_kind(kind, &provider);
         let saved_api_key = self
             .snapshot
             .as_ref()
+            .filter(|_| provider != litellm::PROVIDER)
             .and_then(|snapshot| snapshot.provider_api_key(kind, &provider));
         let openrouter_rows = self.openrouter_rows();
         let signature = self.discovery_signature(&provider, cx);
@@ -2112,13 +2141,20 @@ impl ProviderView {
                         .filter(|key| !key.is_empty());
                     (key, None, None, false)
                 } else {
-                    let raw_key = (services.secret)(kind, provider_for_task.clone())
+                    let stored = (services.secret)(key_kind, provider_for_task.clone())
                         .await
                         .ok()
-                        .flatten()
-                        .map(|key| key.trim().to_owned())
-                        .filter(|key| !key.is_empty())
-                        .or(saved_api_key);
+                        .flatten();
+                    let raw_key = if provider_for_task == litellm::PROVIDER {
+                        stored.and_then(|stored| {
+                            litellm::key_for(&stored, &base_for_task).ok().flatten()
+                        })
+                    } else {
+                        stored
+                            .map(|key| key.trim().to_owned())
+                            .filter(|key| !key.is_empty())
+                            .or(saved_api_key)
+                    };
                     if kind == ProviderKind::Llm
                         && subscription::is_oauth_provider(&provider_for_task)
                     {
@@ -2240,7 +2276,9 @@ impl ProviderView {
                 entries
                     .into_iter()
                     .map(|entry| {
-                        let disabled_reason = if entry.id == "cloud" && !super::account::is_paid(cx)
+                        let disabled_reason = if provider == "anarlog"
+                            && entry.id == "cloud"
+                            && !super::account::is_paid(cx)
                         {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
                         } else if self.downloads_on_pick(provider, &entry.id) {
@@ -2462,6 +2500,23 @@ impl ProviderView {
             kind
         };
         let shared_voice = voice.is_some_and(|voice| voice.shared && remove);
+        let gateway = kind == ProviderKind::Llm && provider == litellm::PROVIDER;
+        let stored_secret = if gateway && !remove && !secret.is_empty() {
+            match litellm::bind_key(&base, &secret) {
+                Some(bound) => bound,
+                None => {
+                    self.status = "Enter the LiteLLM gateway URL before its key.".into();
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            secret.clone()
+        };
+        let gateway_changed = gateway
+            && !wrote_secret
+            && litellm::endpoint(&self.stored_base(provider))
+                .is_some_and(|saved| Some(saved) != litellm::endpoint(&base));
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
@@ -2535,20 +2590,37 @@ impl ProviderView {
                         wrote_secret,
                     )?],
                 };
-                if wrote_secret {
-                    writer(key_kind, provider.to_owned(), secret).await?;
+                let apply = move || async move {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute_transaction(statements)
+                                .await
+                                .map_err(failure)?;
+                            Ok(())
+                        })?
+                        .receive()
+                        .await
+                };
+                if gateway && wrote_secret {
+                    let stored = store_inline_key(
+                        kind,
+                        provider,
+                        stored_secret,
+                        remove,
+                        secret_reader,
+                        writer,
+                        apply,
+                    )
+                    .await;
+                    litellm::KEY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return stored;
                 }
-                runtime
-                    .submit(move |services| async move {
-                        services
-                            .executor
-                            .execute_transaction(statements)
-                            .await
-                            .map_err(failure)?;
-                        Ok(())
-                    })?
-                    .receive()
-                    .await
+                if wrote_secret {
+                    writer(key_kind, provider.to_owned(), stored_secret).await?;
+                }
+                apply().await
             })
         };
         self.finish(
@@ -2560,8 +2632,12 @@ impl ProviderView {
             },
             if shared_voice {
                 "Voice no longer uses the OpenRouter key from Intelligence."
+            } else if remove && gateway {
+                "Virtual key removed. Summaries, chat and Voice now call this gateway without a key."
             } else if remove {
                 "API key removed."
+            } else if gateway_changed {
+                "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
             } else {
                 "Provider saved. API keys are stored in the system keyring."
             },
@@ -2723,7 +2799,18 @@ impl ProviderView {
                         this.reload(ReloadRestore::None, cx);
                     }
                     Err(error) => {
-                        this.status = if matches!(part, Saved::Card { inline: true, .. }) {
+                        let gateway_key = this.kind == ProviderKind::Llm
+                            && matches!(
+                                part,
+                                Saved::Card {
+                                    provider: litellm::PROVIDER,
+                                    wrote_secret: true,
+                                    ..
+                                }
+                            );
+                        this.status = if gateway_key
+                            || matches!(part, Saved::Card { inline: true, .. })
+                        {
                             error.to_string()
                         } else {
                             format!(
@@ -2733,8 +2820,9 @@ impl ProviderView {
                         if let Saved::Card {
                             provider,
                             wrote_secret: true,
-                            inline: true,
+                            inline,
                         } = part
+                            && (inline || gateway_key)
                         {
                             this.submitted_keys.remove(&(this.kind, provider));
                             let rev = this
@@ -4684,6 +4772,9 @@ impl ProviderView {
     }
 
     fn connected(&self, info: &ProviderInfo) -> bool {
+        if self.kind == ProviderKind::Stt && info.id == litellm::PROVIDER {
+            return !self.discovery_base(info.id).is_empty();
+        }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return false;
         };
@@ -4763,8 +4854,14 @@ impl ProviderView {
         if self.card_managed(provider) {
             return;
         }
+        let inline = !(self.kind == ProviderKind::Llm && provider == litellm::PROVIDER);
+        if !inline && self.has_unsaved_card_edits(cx) {
+            self.status = "Save or undo the gateway changes before removing the key.".into();
+            cx.notify();
+            return;
+        }
         let base = self.stored_base(provider);
-        self.store_provider(provider, base, String::new(), true, true, cx);
+        self.store_provider(provider, base, String::new(), true, inline, cx);
     }
 
     fn typed_key(&self, cx: &gpui::App) -> bool {
@@ -4828,6 +4925,15 @@ impl ProviderView {
             None
         } else if id == openrouter::PROVIDER {
             self.openrouter_detail(connected, openrouter_voice_shared, openrouter_shareable, cx)
+        } else if id == litellm::PROVIDER {
+            Some(
+                match (self.kind, connected) {
+                    (ProviderKind::Stt, true) => "Uses the LiteLLM gateway and key saved in Intelligence. After recording, your gateway receives the meeting audio, language and hints such as the meeting title, participant names and dictionary terms.".into(),
+                    (ProviderKind::Stt, false) => litellm::NEEDS_GATEWAY.into(),
+                    (ProviderKind::Llm, true) => host_of(&self.stored_base(id)).into(),
+                    (ProviderKind::Llm, false) => "Enter your LiteLLM proxy URL, including any path prefix, and a virtual key if your gateway needs one. The key is sent only to this gateway. Your gateway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
+                },
+            )
         } else if connected && !inline && !info.needs_api_key {
             Some(host_of(&self.stored_base(id)).into())
         } else if connected {
@@ -4867,7 +4973,18 @@ impl ProviderView {
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_address(id, cx)))
         });
-        let control: Option<gpui::AnyElement> = if managed {
+        let voice_gateway = self.kind == ProviderKind::Stt && id == litellm::PROVIDER;
+        let card_edited = self.has_unsaved_card_edits(cx);
+        let gateway_key = self.kind == ProviderKind::Llm
+            && id == litellm::PROVIDER
+            && !managed
+            && self.adding != Some(id)
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .keyed
+                    .contains(&format!("ai_provider:llm:{}", litellm::PROVIDER))
+            });
+        let control: Option<gpui::AnyElement> = if managed || voice_gateway {
             None
         } else if inline && connected && !drafted {
             Some(
@@ -5038,6 +5155,34 @@ impl ProviderView {
                             ))
                         })
                         .child(controls::description("Press Return to save.", colors))
+                        .when(gateway_key, |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(div().flex_1().min_w_0().child(
+                                        controls::description(
+                                            "Removing the saved virtual key also stops Voice from using it. This gateway is then called without a key.",
+                                            colors,
+                                        ),
+                                    ))
+                                    .child(
+                                        Button::new(
+                                            "provider-remove-litellm",
+                                            ButtonVariant::Outline,
+                                            colors,
+                                        )
+                                        .label(crate::i18n::t("Remove key", cx))
+                                        .disabled(saving || card_edited)
+                                        .debug_selector(|| "provider-remove-litellm".into())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.remove_key(id, cx)
+                                        })),
+                                    ),
+                            )
+                        })
                         .when(self.adding == Some(id), |view| {
                             view.child(
                                 div().flex().justify_end().child(
@@ -9944,6 +10089,276 @@ mod tests {
                 .read_with(cx, |view, _| view.stored_base("custom")),
             "https://custom.example/v1"
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_litellm_key_stays_with_the_gateway_it_was_saved_for(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let save = |base: &str, key: &str, cx: &mut TestAppContext| {
+            let (base, key) = (base.to_owned(), key.to_owned());
+            fixture.view.update(cx, |view, cx| {
+                view.select_kind(ProviderKind::Llm, cx);
+                view.expanded = Some(litellm::PROVIDER);
+                view.base.update(cx, |input, cx| input.set_text(base, cx));
+                view.secret.update(cx, |input, cx| input.set_text(key, cx));
+                view.save_provider(cx);
+            });
+            fixture.settle(cx);
+        };
+        let saved_key = || {
+            let secret = fixture.services.secret.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(move |_| async move {
+                        secret(ProviderKind::Llm, litellm::PROVIDER.into()).await
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let key_for = |base: &str| litellm::key_for(&saved_key().unwrap_or_default(), base);
+        let status =
+            |cx: &mut TestAppContext| fixture.view.read_with(cx, |view, _| view.status.clone());
+
+        save(
+            "https://gw.example.com/litellm/v1",
+            "sk-virtual-fixture",
+            cx,
+        );
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/v1"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
+        assert!(!saved_key().unwrap().starts_with("sk-"));
+        let row = fixture.view.read_with(cx, |view, _| {
+            view.snapshot.as_ref().unwrap().parsed["ai_provider:llm:litellm"].clone()
+        });
+        assert_eq!(
+            row,
+            json!({"type": "llm", "base_url": "https://gw.example.com/litellm/v1", "api_key": ""})
+        );
+
+        save("https://gw.example.com/litellm/", "", cx);
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
+
+        save("https://other.example.net/v1", "", cx);
+        assert_eq!(
+            key_for("https://other.example.net/v1"),
+            Err(litellm::KEY_FOR_OTHER_GATEWAY)
+        );
+        assert_eq!(
+            key_for("https://gw.example.com/litellm/v1"),
+            Ok(Some("sk-virtual-fixture".into()))
+        );
+        assert!(status(cx).contains("never sent here"));
+
+        save("https://other.example.net/v1", "sk-other-fixture", cx);
+        assert_eq!(
+            key_for("https://other.example.net"),
+            Ok(Some("sk-other-fixture".into()))
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_rejected_litellm_key_change_keeps_the_working_key(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let (first, second) = (
+            "https://gw.example.com/litellm/v1",
+            "https://other.example.net/v1",
+        );
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        fixture.settle(cx);
+        let stale = |view: &mut ProviderView| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                "ai_provider:llm:litellm".into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        };
+        let save = |base: &str, key: &str, rejected: bool, cx: &mut TestAppContext| {
+            let (base, key) = (base.to_owned(), key.to_owned());
+            fixture.view.update(cx, |view, cx| view.refresh(cx));
+            fixture.settle(cx);
+            fixture.view.update(cx, |view, cx| {
+                if rejected {
+                    stale(view);
+                }
+                view.expanded = Some(litellm::PROVIDER);
+                view.base.update(cx, |input, cx| input.set_text(base, cx));
+                view.secret.update(cx, |input, cx| input.set_text(key, cx));
+                view.save_provider(cx);
+            });
+            fixture.settle(cx);
+            fixture.view.read_with(cx, |view, _| view.status.clone())
+        };
+        let key_for = |base: &str| {
+            litellm::key_for(
+                &stored_key(&fixture, litellm::PROVIDER).unwrap_or_default(),
+                base,
+            )
+        };
+        let saved_base = || {
+            let rows = futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(|services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT value_json ->> 'base_url' AS base FROM app_settings WHERE id = 'ai_provider:llm:litellm'".into(),
+                                vec![],
+                            )
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            rows[0]["base"].clone()
+        };
+
+        save(first, "sk-first-fixture", false, cx);
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("was not saved"), "{status}");
+        assert!(!status.contains("sk-"), "{status}");
+        assert_eq!(saved_base(), json!(first));
+        assert_eq!(key_for(first), Ok(Some("sk-first-fixture".into())));
+
+        let writer = fixture.services.secret_write.clone();
+        let newer = litellm::bind_key(second, "sk-newer-fixture").unwrap();
+        fixture.view.update(cx, |view, _| {
+            let writer = writer.clone();
+            view.services.secret_write = Arc::new(move |kind, provider, value: String| {
+                let (writer, newer) = (writer.clone(), newer.clone());
+                Box::pin(async move {
+                    let concurrent = value.contains("sk-second-fixture");
+                    writer(kind, provider.clone(), value).await?;
+                    if concurrent {
+                        writer(kind, provider, newer).await?;
+                    }
+                    Ok(())
+                })
+            });
+        });
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("another API key was saved"), "{status}");
+        assert_eq!(key_for(second), Ok(Some("sk-newer-fixture".into())));
+        fixture
+            .view
+            .update(cx, |view, _| view.services.secret_write = writer.clone());
+
+        save(first, "sk-first-fixture", false, cx);
+        assert_eq!(key_for(first), Ok(Some("sk-first-fixture".into())));
+
+        futures::executor::block_on(writer(
+            ProviderKind::Llm,
+            litellm::PROVIDER.into(),
+            String::new(),
+        ))
+        .unwrap();
+        let status = save(second, "sk-second-fixture", true, cx);
+        assert!(status.contains("was not saved"), "{status}");
+        assert_eq!(stored_key(&fixture, litellm::PROVIDER), None);
+        assert_eq!(saved_base(), json!(first));
+
+        save(second, "sk-second-fixture", false, cx);
+        assert_eq!(saved_base(), json!(second));
+        assert_eq!(key_for(second), Ok(Some("sk-second-fixture".into())));
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn removing_a_litellm_key_lets_a_new_gateway_run_without_one(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let (first, second) = (
+            "https://gw.example.com/litellm/v1",
+            "https://open.example.net/v1",
+        );
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:litellm",
+                json!({"type": "llm", "base_url": second, "api_key": ""}),
+            )],
+        );
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            litellm::PROVIDER.into(),
+            litellm::bind_key(first, "sk-first-fixture").unwrap(),
+        ))
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the provider view settled", || {
+                view.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                })
+            });
+            redraw(cx);
+        };
+        settled(cx);
+        click(cx, "provider-action-litellm");
+        draw_until(cx, "provider-remove-litellm");
+        let status =
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.status.clone());
+
+        view.update(cx, |view, _| {
+            view.snapshot.as_mut().unwrap().values.insert(
+                "ai_provider:llm:litellm".into(),
+                r#"{"type":"llm","base_url":"","api_key":"","stale":true}"#.into(),
+            );
+        });
+        click(cx, "provider-remove-litellm");
+        settled(cx);
+        assert!(status(cx).contains("was not removed"), "{}", status(cx));
+        assert_eq!(
+            litellm::key_for(&stored_key(&fixture, litellm::PROVIDER).unwrap(), first),
+            Ok(Some("sk-first-fixture".into()))
+        );
+
+        view.update(cx, |view, cx| {
+            view.base.update(cx, |input, cx| {
+                input.set_text("https://draft.example.org/v1".into(), cx)
+            });
+            view.remove_key(litellm::PROVIDER, cx);
+        });
+        assert!(
+            status(cx).contains("before removing the key"),
+            "{}",
+            status(cx)
+        );
+        assert!(stored_key(&fixture, litellm::PROVIDER).is_some());
+        view.update(cx, |view, cx| {
+            view.base
+                .update(cx, |input, cx| input.set_text(second.into(), cx));
+        });
+
+        click(cx, "provider-remove-litellm");
+        settled(cx);
+        assert!(status(cx).contains("without a key"), "{}", status(cx));
+        assert_eq!(stored_key(&fixture, litellm::PROVIDER), None);
+        assert_eq!(litellm::key_for("", second), Ok(None));
+        assert!(cx.debug_bounds("provider-remove-litellm").is_none());
+        let row = view.read_with(cx, |view, _| {
+            view.snapshot.as_ref().unwrap().parsed["ai_provider:llm:litellm"].clone()
+        });
+        assert_eq!(row["base_url"], json!(second));
+        drop(view);
         fixture.shutdown();
     }
 

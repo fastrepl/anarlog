@@ -8,9 +8,10 @@ use owhisper_client::{
     AssemblyAIAdapter, AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter, BatchUploadLimit,
     CartesiaAdapter, CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter,
     FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter,
-    MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
-    ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter,
-    TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter, ZoomScribeAdapter,
+    LiteLlmAdapter, MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter,
+    RevAiAdapter, ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter,
+    SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter,
+    ZoomScribeAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -124,6 +125,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         GoogleCloud => GoogleCloudAdapter,
         GoogleGenerativeAi => GoogleGenerativeAiAdapter,
         Groq => GroqAdapter,
+        LiteLlm => LiteLlmAdapter,
         RevAi => RevAiAdapter,
         Speechmatics => SpeechmaticsAdapter,
         Together => TogetherAdapter,
