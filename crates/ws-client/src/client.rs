@@ -1,5 +1,6 @@
 use hyper_util::client::proxy::matcher::Matcher;
 use serde::de::DeserializeOwned;
+use tokio::time::{Instant, sleep_until};
 
 use futures_util::{
     SinkExt, Stream, StreamExt,
@@ -15,6 +16,46 @@ const TRAILING_MESSAGE_GRACE: std::time::Duration = std::time::Duration::from_se
 
 enum ControlCommand {
     Finalize(Box<dyn FnOnce() -> Vec<Message> + Send>),
+}
+
+#[derive(Debug, PartialEq)]
+enum SendState {
+    Streaming(Instant),
+    Uncontrolled(Instant),
+    InputEnded(Instant),
+    Closing(Option<Instant>),
+}
+
+enum SendEvent {
+    Sent,
+    AudioEnded,
+    ControlClosed,
+    Finalized,
+    GraceElapsed,
+    Stopped,
+}
+
+impl SendState {
+    fn on(self, event: SendEvent, now: Instant) -> Self {
+        use SendEvent::*;
+        let grace_until = Some(now + TRAILING_MESSAGE_GRACE);
+        match (self, event) {
+            (_, Stopped) => Self::Closing(None),
+            (state @ Self::Closing(_), _) => state,
+            (_, Finalized) => Self::Closing(grace_until),
+            (Self::Streaming(_), Sent) => Self::Streaming(now),
+            (Self::Uncontrolled(_), Sent) => Self::Uncontrolled(now),
+            (Self::Streaming(_), AudioEnded) => Self::InputEnded(now + TRAILING_MESSAGE_GRACE),
+            (Self::Uncontrolled(_), AudioEnded) | (Self::InputEnded(_), ControlClosed) => {
+                Self::Closing(grace_until)
+            }
+            (Self::Streaming(last_sent), ControlClosed) => Self::Uncontrolled(last_sent),
+            (Self::InputEnded(_), GraceElapsed) => Self::Closing(None),
+            (state @ (Self::Streaming(_) | Self::Uncontrolled(_)), GraceElapsed)
+            | (state @ Self::Uncontrolled(_), ControlClosed)
+            | (state @ Self::InputEnded(_), Sent | AudioEnded) => state,
+        }
+    }
 }
 
 struct OutputDropGuard(Option<tokio::sync::oneshot::Sender<()>>);
@@ -231,13 +272,6 @@ impl WebSocketClient {
         let handle = WebSocketHandle { control_tx };
 
         let _send_task = tokio::spawn(async move {
-            enum SendLoopExit {
-                Finalize,
-                InputEnded,
-                Error,
-                Cancelled,
-            }
-
             if let Some(msg) = initial_message
                 && let Err(e) = ws_sender.send(msg).await
             {
@@ -246,95 +280,60 @@ impl WebSocketClient {
                 return;
             }
 
-            let mut last_outbound_at = tokio::time::Instant::now();
-            let mut audio_closed = false;
-            let mut control_closed = false;
-            let mut input_end_deadline: Option<tokio::time::Instant> = None;
-            let mut waited_for_input_end = false;
+            let failed = |label: &str, e: tokio_tungstenite::tungstenite::Error| {
+                tracing::error!("{label}: {:?}", e);
+                let _ = error_tx.send(e.into());
+                SendEvent::Stopped
+            };
+            let mut state = SendState::Streaming(Instant::now());
 
-            let exit_reason = 'send: loop {
-                if audio_closed && control_closed {
-                    break SendLoopExit::InputEnded;
-                }
-
-                let mut keep_alive_fut = if !audio_closed {
-                    if let Some(cfg) = keep_alive_config.as_ref() {
-                        tokio::time::sleep_until(last_outbound_at + cfg.interval).boxed()
-                    } else {
-                        pending().boxed()
-                    }
-                } else {
-                    pending().boxed()
+            let grace_until = loop {
+                let (last_sent, control_open, input_end) = match state {
+                    SendState::Streaming(last_sent) => (Some(last_sent), true, None),
+                    SendState::Uncontrolled(last_sent) => (Some(last_sent), false, None),
+                    SendState::InputEnded(grace_until) => (None, true, Some(grace_until)),
+                    SendState::Closing(grace_until) => break grace_until,
                 };
-                let mut input_end_fut = if let Some(deadline) = input_end_deadline {
-                    tokio::time::sleep_until(deadline).boxed()
-                } else {
-                    pending().boxed()
+                let keep_alive_fut = match keep_alive_config.as_ref().zip(last_sent) {
+                    Some((cfg, at)) => sleep_until(at + cfg.interval).map(move |_| cfg).boxed(),
+                    None => pending().boxed(),
                 };
+                let input_end_fut = sleep_until(input_end.unwrap_or_else(Instant::now));
 
-                tokio::select! {
+                let event = tokio::select! {
                     biased;
 
-                    _ = &mut cancel_rx => break SendLoopExit::Cancelled,
-                    _ = keep_alive_fut.as_mut() => {
-                        if let Some(cfg) = keep_alive_config.as_ref() {
-                            if let Err(e) = ws_sender.send(cfg.message.clone()).await {
-                                tracing::error!("ws_keepalive_failed: {:?}", e);
-                                let _ = error_tx.send(e.into());
-                                break SendLoopExit::Error;
-                            }
-                            last_outbound_at = tokio::time::Instant::now();
-                        }
-                    }
-                    maybe_data = audio_stream.next(), if !audio_closed => {
-                        match maybe_data {
-                            Some(data) => {
-                                let input = T::to_input(data);
-                                let msg = T::to_message(input);
-
-                                if let Err(e) = ws_sender.send(msg).await {
-                                    tracing::error!("ws_send_failed: {:?}", e);
-                                    let _ = error_tx.send(e.into());
-                                    break SendLoopExit::Error;
+                    _ = &mut cancel_rx => SendEvent::Stopped,
+                    cfg = keep_alive_fut => match ws_sender.send(cfg.message.clone()).await {
+                        Ok(()) => SendEvent::Sent,
+                        Err(e) => failed("ws_keepalive_failed", e),
+                    },
+                    maybe_data = audio_stream.next(), if last_sent.is_some() => match maybe_data {
+                        Some(data) => match ws_sender.send(T::to_message(T::to_input(data))).await {
+                            Ok(()) => SendEvent::Sent,
+                            Err(e) => failed("ws_send_failed", e),
+                        },
+                        None => SendEvent::AudioEnded,
+                    },
+                    _ = input_end_fut, if input_end.is_some() => SendEvent::GraceElapsed,
+                    command = control_rx.recv(), if control_open => match command {
+                        Some(ControlCommand::Finalize(message)) => 'finalize: {
+                            for message in message() {
+                                if let Err(e) = ws_sender.send(message).await {
+                                    break 'finalize failed("ws_finalize_failed", e);
                                 }
-                                last_outbound_at = tokio::time::Instant::now();
                             }
-                            None => {
-                                audio_closed = true;
-                                input_end_deadline = Some(tokio::time::Instant::now() + TRAILING_MESSAGE_GRACE);
-                            }
+                            SendEvent::Finalized
                         }
-                    }
-                    _ = input_end_fut.as_mut(), if input_end_deadline.is_some() => {
-                        waited_for_input_end = true;
-                        break SendLoopExit::InputEnded;
-                    }
-                    command = control_rx.recv(), if !control_closed => {
-                        match command {
-                            Some(ControlCommand::Finalize(message)) => {
-                                for message in message() {
-                                    if let Err(e) = ws_sender.send(message).await {
-                                        tracing::error!("ws_finalize_failed: {:?}", e);
-                                        let _ = error_tx.send(e.into());
-                                        break 'send SendLoopExit::Error;
-                                    }
-                                }
-                                break SendLoopExit::Finalize;
-                            }
-                            None => {
-                                control_closed = true;
-                            }
-                        }
-                    }
-                    else => break SendLoopExit::InputEnded,
-                }
+                        None => SendEvent::ControlClosed,
+                    },
+                };
+                state = state.on(event, Instant::now());
             };
 
-            if matches!(exit_reason, SendLoopExit::Finalize)
-                || (matches!(exit_reason, SendLoopExit::InputEnded) && !waited_for_input_end)
-            {
+            if let Some(grace_until) = grace_until {
                 tokio::select! {
-                    _ = tokio::time::sleep(TRAILING_MESSAGE_GRACE) => {}
+                    _ = sleep_until(grace_until) => {}
                     _ = &mut cancel_rx => {}
                 }
             }
@@ -407,5 +406,54 @@ impl WebSocketClient {
         };
 
         Ok((output_stream, handle))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_state_transitions() {
+        use SendEvent::*;
+        use SendState::*;
+
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_secs(1);
+        let grace = now + TRAILING_MESSAGE_GRACE;
+        let rows = [
+            (Streaming(later), Sent, Streaming(now)),
+            (Streaming(later), AudioEnded, InputEnded(grace)),
+            (Streaming(later), ControlClosed, Uncontrolled(later)),
+            (Streaming(later), Finalized, Closing(Some(grace))),
+            (Streaming(later), GraceElapsed, Streaming(later)),
+            (Streaming(later), Stopped, Closing(None)),
+            (Uncontrolled(later), Sent, Uncontrolled(now)),
+            (Uncontrolled(later), AudioEnded, Closing(Some(grace))),
+            (Uncontrolled(later), ControlClosed, Uncontrolled(later)),
+            (Uncontrolled(later), Finalized, Closing(Some(grace))),
+            (Uncontrolled(later), GraceElapsed, Uncontrolled(later)),
+            (Uncontrolled(later), Stopped, Closing(None)),
+            (InputEnded(later), Sent, InputEnded(later)),
+            (InputEnded(later), AudioEnded, InputEnded(later)),
+            (InputEnded(later), ControlClosed, Closing(Some(grace))),
+            (InputEnded(later), Finalized, Closing(Some(grace))),
+            (InputEnded(later), GraceElapsed, Closing(None)),
+            (InputEnded(later), Stopped, Closing(None)),
+            (Closing(Some(later)), Sent, Closing(Some(later))),
+            (Closing(Some(later)), AudioEnded, Closing(Some(later))),
+            (
+                Closing(Some(later)),
+                ControlClosed,
+                Closing(Some(later)),
+            ),
+            (Closing(Some(later)), Finalized, Closing(Some(later))),
+            (Closing(Some(later)), GraceElapsed, Closing(Some(later))),
+            (Closing(Some(later)), Stopped, Closing(None)),
+        ];
+
+        for (index, (state, event, expected)) in rows.into_iter().enumerate() {
+            assert_eq!(state.on(event, now), expected, "row {index}");
+        }
     }
 }
