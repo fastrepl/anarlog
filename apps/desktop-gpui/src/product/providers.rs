@@ -724,6 +724,7 @@ pub struct ProviderView {
     queued: bool,
     model: Entity<TextInput>,
     picker_search: Entity<TextInput>,
+    search: Entity<TextInput>,
     picker_scroll: gpui::ScrollHandle,
     picker_group: Option<&'static str>,
     picker_pinned: bool,
@@ -796,6 +797,8 @@ impl ProviderView {
             self.kind = kind;
             self.expanded = None;
             self.adding = None;
+            self.search
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -847,6 +850,11 @@ impl ProviderView {
         });
         let picker_search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Search models", cx), cx).inline());
+        let search = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Search providers...", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Search providers...", cx))
+        });
         let mut keys = std::collections::HashMap::new();
         for kind in [ProviderKind::Stt, ProviderKind::Llm] {
             for info in catalog(kind).iter().filter(|info| inline_key(info)) {
@@ -920,6 +928,7 @@ impl ProviderView {
                 },
             ),
         );
+        subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
         for (&(kind, provider), input) in &keys {
             subscriptions.push(cx.subscribe(input, move |this, _, event, cx| match event {
                 InputEvent::Changed => cx.notify(),
@@ -937,6 +946,11 @@ impl ProviderView {
             let search_ph = crate::i18n::t("Search models", cx);
             this.picker_search
                 .update(cx, |input, _| input.set_placeholder(search_ph));
+            let providers_ph = crate::i18n::t("Search providers...", cx);
+            this.search.update(cx, |input, _| {
+                input.set_placeholder(providers_ph);
+                input.set_label(providers_ph);
+            });
             let base_ph = crate::i18n::t("Base URL", cx);
             this.base.update(cx, |input, _| {
                 input.set_placeholder(base_ph);
@@ -963,6 +977,7 @@ impl ProviderView {
             queued: false,
             model,
             picker_search,
+            search,
             picker_scroll: gpui::ScrollHandle::new(),
             picker_group: None,
             picker_pinned: false,
@@ -2433,6 +2448,16 @@ impl ProviderView {
         }
     }
 
+    fn reconnect_from_banner(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        self.expand_card_for_subscription(provider_id, cx);
+        if self.subscription_card_visible_and_expanded(provider_id, cx) {
+            let name = subscription::provider_display_name(provider_id);
+            self.search
+                .update(cx, |input, cx| input.set_text(name.into(), cx));
+        }
+        self.start_subscription_connect(provider_id, cx);
+    }
+
     fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
         let target = subscription_card_host(provider_id, true);
         if (self.expanded == Some(target) && !self.address_open)
@@ -3426,8 +3451,7 @@ impl ProviderView {
                         can_start_reconnect,
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.expand_card_for_subscription(provider_id, cx);
-                            this.start_subscription_connect(provider_id, cx);
+                            this.reconnect_from_banner(provider_id, cx)
                         }))),
                     )),
             )
@@ -4174,6 +4198,22 @@ impl ProviderView {
             let input = input.read(cx);
             *kind == self.kind && (!input.buffer.text.is_empty() || input.buffer.marked.is_some())
         })
+    }
+
+    fn row_listed(&self, info: &ProviderInfo, query: &str, cx: &gpui::App) -> bool {
+        query.is_empty()
+            || info.name.to_lowercase().contains(query)
+            || info.id.contains(query)
+            || self.adding == Some(info.id)
+            || self.expanded == Some(info.id)
+            || self
+                .subscription_connect
+                .as_ref()
+                .is_some_and(|flow| flow.provider_id == info.id)
+            || self.keys.get(&(self.kind, info.id)).is_some_and(|input| {
+                let input = input.read(cx);
+                !input.buffer.text.is_empty() || input.buffer.marked.is_some()
+            })
     }
 
     fn key_rows(&self) -> Vec<&'static ProviderInfo> {
@@ -5927,20 +5967,27 @@ impl Render for ProviderView {
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.intelligence_off);
         let provider_locked = self.provider_locked();
+        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         let key_rows = self
             .key_rows()
+            .into_iter()
+            .filter(|info| self.row_listed(info, &query, cx))
+            .collect::<Vec<_>>()
             .into_iter()
             .map(|info| self.key_row_view(info, &colors, window, cx))
             .collect::<Vec<_>>();
         let subscription_rows = if self.kind == ProviderKind::Llm {
             catalog(self.kind)
                 .iter()
-                .filter(|info| info.subscription)
+                .filter(|info| info.subscription && self.row_listed(info, &query, cx))
+                .collect::<Vec<_>>()
+                .into_iter()
                 .map(|info| self.subscription_row(info, &colors, cx))
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
+        let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
         let trigger = self.model_trigger(&provider, &colors, window, cx);
         let section =
             |title: &'static str, detail: Option<&'static str>, cx: &mut Context<Self>| {
@@ -6034,15 +6081,41 @@ impl Render for ProviderView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(section(
-                        "API keys",
-                        Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
-                        cx,
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_4()
+                            .child(div().flex_1().min_w_0().child(section(
+                                "API keys",
+                                Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
+                                cx,
+                            )))
+                            .child(
+                                controls::search_field(
+                                    self.search.focus_handle(cx).is_focused(window),
+                                    self.search.clone(),
+                                    &colors,
+                                )
+                                .id("provider-search")
+                                .debug_selector(|| "provider-search".into())
+                                .flex_shrink_0()
+                                .w(px(224.)),
+                            ),
+                    )
                     .when(!self.status.is_empty(), |view| {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
-                    .child(group(&colors).children(divided(key_rows, &colors))),
+                    .when(no_match, |view| {
+                        view.child(controls::description(
+                            crate::i18n::t("No providers found.", cx),
+                            &colors,
+                        ))
+                    })
+                    .when(!key_rows.is_empty(), |view| {
+                        view.child(group(&colors).children(divided(key_rows, &colors)))
+                    }),
             )
             .when(!subscription_rows.is_empty(), |view| {
                 view.child(
@@ -7105,6 +7178,74 @@ mod tests {
         assert!(cx.debug_bounds("provider-key-deepseek").is_some());
         assert!(cx.debug_bounds("provider-save-deepseek").is_some());
         assert!(cx.debug_bounds("provider-remove-deepseek").is_none());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn provider_search_filters_rows_keeps_drafts_and_reveals_reconnect(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-key-deepseek");
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_some());
+
+        click(cx, "provider-key-deepseek");
+        cx.simulate_input("sk-draft");
+        click(cx, "provider-search");
+        cx.simulate_input("chatgpt");
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_some());
+        assert!(cx.debug_bounds("provider-card-claude").is_none());
+        assert!(cx.debug_bounds("provider-key-openrouter").is_none());
+        assert!(cx.debug_bounds("provider-key-deepseek").is_some());
+
+        view.update(cx, |view, cx| {
+            view.search
+                .update(cx, |input, cx| input.set_text("custom".into(), cx))
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-action-custom").is_some());
+        assert!(cx.debug_bounds("provider-card-chatgpt").is_none());
+
+        view.update(cx, |view, cx| {
+            view.search
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            view.keys[&(ProviderKind::Llm, "deepseek")]
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("provider-key-openrouter").is_some());
+        assert!(cx.debug_bounds("provider-card-claude").is_some());
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.keys[&(ProviderKind::Llm, "deepseek")]
+                .read(cx)
+                .buffer
+                .text
+                .clone()),
+            ""
+        );
+
+        view.update(cx, |view, cx| {
+            view.subscription_states.insert(
+                "claude",
+                SubscriptionStatus::NeedsReauth("Refresh token expired".into()),
+            );
+            view.reconnect_from_banner("claude", cx);
+        });
+        redraw(cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.search.read(cx).buffer.text.clone()),
+            "Claude"
+        );
+        assert!(cx.debug_bounds("provider-card-claude").is_some());
+        assert!(cx.debug_bounds("provider-key-openrouter").is_none());
+        let claude = cx.debug_bounds("provider-card-claude").unwrap();
+        let search = cx.debug_bounds("provider-search").unwrap();
+        assert!(claude.origin.y - search.origin.y < px(400.));
         drop(view);
         fixture.shutdown();
     }
