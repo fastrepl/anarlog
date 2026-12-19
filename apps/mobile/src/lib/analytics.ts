@@ -289,7 +289,9 @@ async function sendAnalytics(
 
 export function captureAnalytics<E extends AnalyticsEvent>(
   event: E,
-  properties: Partial<Record<AnalyticsProperty<E>, AnalyticsValue>> = {},
+  properties: [AnalyticsProperty<E>] extends [never]
+    ? Record<string, never>
+    : Partial<Record<AnalyticsProperty<E>, AnalyticsValue>> = {},
 ) {
   void sendAnalytics(event, properties);
 }
