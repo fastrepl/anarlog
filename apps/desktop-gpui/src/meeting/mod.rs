@@ -11,6 +11,7 @@ pub mod context;
 pub mod correction;
 pub mod floating;
 pub mod foundation;
+pub mod grok_build;
 pub mod hooks;
 pub mod host;
 pub mod icons;

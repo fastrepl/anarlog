@@ -8,7 +8,7 @@ publish = false
 workspace = true
 
 [workspace]
-members = [".", "antigravity", "runtime"]
+members = [".", "acp", "antigravity", "grok-build", "runtime"]
 
 [workspace.lints.clippy]
 dbg_macro = "deny"
@@ -165,6 +165,7 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 csv = "=1.4.0"
 desktop-antigravity = { path = "antigravity" }
+desktop-grok-build = { path = "grok-build" }
 desktop-runtime = { path = "runtime" }
 dirs = { workspace = true }
 flate2 = "=1.1.9"

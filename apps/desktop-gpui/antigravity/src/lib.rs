@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use agent::{Agent, Call, Incoming};
+use agent::{Agent, Call, Incoming, into_error};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{RwLock, mpsc};
@@ -220,7 +220,7 @@ impl Antigravity {
         prepare_profile(&profile)?;
         let cwd = workspace()?;
         let (links_tx, mut links) = mpsc::unbounded_channel();
-        let agent = Agent::spawn(runtime, &profile, cwd.path(), Some(links_tx))?;
+        let agent = agent::spawn(runtime, &profile, cwd.path(), Some(links_tx))?;
         let mut session = None;
         let signing_in = async {
             let info = within(START_TIMEOUT, initialize(&agent, &self.client_version)).await?;
@@ -277,7 +277,7 @@ impl Antigravity {
             && profile.exists()
             && prepare_profile(&profile).is_ok()
             && let Ok(cwd) = workspace()
-            && let Ok(agent) = Agent::spawn(runtime, &profile, cwd.path(), None)
+            && let Ok(agent) = agent::spawn(runtime, &profile, cwd.path(), None)
         {
             let logout = async {
                 let info = initialize(&agent, &self.client_version).await?;
@@ -285,7 +285,7 @@ impl Antigravity {
                     agent
                         .request("logout", json!({}))
                         .await
-                        .map_err(Call::into_error)?;
+                        .map_err(into_error)?;
                 }
                 Ok::<_, Error>(())
             };
@@ -320,7 +320,7 @@ impl Antigravity {
         let profile = self.profile();
         prepare_profile(&profile)?;
         let cwd = workspace()?;
-        let mut agent = Agent::spawn(runtime, &profile, cwd.path(), None)?;
+        let mut agent = agent::spawn(runtime, &profile, cwd.path(), None)?;
         let mut incoming = agent.incoming();
         let mut session = None;
         let result = async {
@@ -336,7 +336,7 @@ impl Antigravity {
                 let created = agent
                     .request("session/new", params)
                     .await
-                    .map_err(Call::into_error)?;
+                    .map_err(into_error)?;
                 let id = session_id(&created)?;
                 session = Some(id.clone());
                 select_model(&agent, &id, &created, model).await?;
@@ -366,7 +366,7 @@ impl Antigravity {
             let prompt = tokio::select! {
                 biased;
                 _ = self.stopped(cancel) => return Err(Error::Cancelled),
-                sent = agent.send("session/prompt", params) => sent.map_err(Call::into_error)?,
+                sent = agent.send("session/prompt", params) => sent.map_err(into_error)?,
                 _ = &mut deadline => return Err(late()),
             };
             tokio::pin!(prompt);
@@ -378,7 +378,7 @@ impl Antigravity {
                         let _ = tokio::time::timeout(Duration::from_secs(1), notice).await;
                         return Err(Error::Cancelled);
                     }
-                    done = &mut prompt => break done.map_err(Call::into_error)?,
+                    done = &mut prompt => break done.map_err(into_error)?,
                     Some(message) = incoming.recv() => reply.handle(message)?,
                     _ = &mut deadline => return Err(late()),
                 }
@@ -484,7 +484,7 @@ pub(crate) async fn initialize(agent: &Agent, client_version: &str) -> Result<Va
             }),
         )
         .await
-        .map_err(Call::into_error)
+        .map_err(into_error)
 }
 
 fn session_id(created: &Value) -> Result<String, Error> {
@@ -511,7 +511,7 @@ async fn list_models(
     let created = agent
         .request("session/new", json!({"cwd": cwd, "mcpServers": []}))
         .await
-        .map_err(Call::into_error)?;
+        .map_err(into_error)?;
     *session = Some(session_id(&created)?);
     Ok(account(&created))
 }
@@ -589,7 +589,7 @@ async fn select_model(
             json!({"sessionId": session, "modelId": model}),
         )
     };
-    request.await.map(drop).map_err(Call::into_error)
+    request.await.map(drop).map_err(into_error)
 }
 
 fn workspace() -> Result<tempfile::TempDir, Error> {
