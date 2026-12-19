@@ -61,7 +61,7 @@ When available, `speakers` provides the names referenced by transcript speaker a
 | `content` | string | required | Complete replacement summary in markdown. |
 | `target_id` | string | — | Summary document ID. Required when the meeting has multiple summaries. |
 
-The result is a pending proposal. It does not change the meeting until a human applies it in the desktop app.
+When the meeting has no summary, omit `target_id` to propose its first summary; the proposal kind is `summary_create`. The result is a pending proposal. It does not change the meeting until a human applies it in the desktop app.
 
 ### `propose_memo_edit`
 

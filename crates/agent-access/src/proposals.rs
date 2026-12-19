@@ -9,6 +9,7 @@ pub const MAX_PROPOSAL_LIST_LIMIT: u32 = MAX_LIST_LIMIT;
 
 const KIND_MEMO: &str = "memo_replace";
 const KIND_SUMMARY: &str = "summary_replace";
+const KIND_SUMMARY_CREATE: &str = "summary_create";
 const STATUS_PENDING: &str = "pending";
 const STATUS_DECLINED: &str = "declined";
 
@@ -100,6 +101,7 @@ pub async fn create_proposal(pool: &SqlitePool, input: CreateProposalInput) -> R
 
     let target = resolve_target(pool, &session.id, kind, input.target_id.as_deref()).await?;
     let id = uuid::Uuid::new_v4().to_string();
+    let kind = target.kind;
     let row = anlg_db_app::insert_session_proposal(
         pool,
         anlg_db_app::InsertSessionProposal {
@@ -248,6 +250,7 @@ pub fn proposal_unified_diff(current: &str, proposed: &str) -> String {
 }
 
 struct TargetSnapshot {
+    kind: &'static str,
     id: String,
     markdown: String,
     updated_at: String,
@@ -256,7 +259,7 @@ struct TargetSnapshot {
 async fn resolve_target(
     pool: &SqlitePool,
     meeting_id: &str,
-    kind: &str,
+    kind: &'static str,
     target_id: Option<&str>,
 ) -> Result<TargetSnapshot> {
     let meeting = crate::get_meeting(
@@ -272,6 +275,7 @@ async fn resolve_target(
             .note
             .ok_or_else(|| Error::NotFound(format!("note for meeting '{meeting_id}'")))?;
         return Ok(TargetSnapshot {
+            kind,
             id: note.id,
             markdown: note.markdown,
             updated_at: note.updated_at,
@@ -279,13 +283,17 @@ async fn resolve_target(
     }
 
     let summaries = meeting.summaries;
-    if summaries.is_empty() {
-        return Err(Error::NotFound(format!(
-            "summary for meeting '{meeting_id}'"
-        )));
+    let target_id = target_id.map(str::trim).filter(|value| !value.is_empty());
+    if summaries.is_empty() && target_id.is_none() {
+        return Ok(TargetSnapshot {
+            kind: KIND_SUMMARY_CREATE,
+            id: uuid::Uuid::new_v4().to_string(),
+            markdown: String::new(),
+            updated_at: String::new(),
+        });
     }
 
-    if let Some(target_id) = target_id.map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(target_id) = target_id {
         let summary = summaries
             .iter()
             .find(|document| document.id == target_id)
@@ -293,6 +301,7 @@ async fn resolve_target(
                 Error::NotFound(format!("summary '{target_id}' for meeting '{meeting_id}'"))
             })?;
         return Ok(TargetSnapshot {
+            kind,
             id: summary.id.clone(),
             markdown: summary.markdown.clone(),
             updated_at: summary.updated_at.clone(),
@@ -307,6 +316,7 @@ async fn resolve_target(
 
     let summary = &summaries[0];
     Ok(TargetSnapshot {
+        kind,
         id: summary.id.clone(),
         markdown: summary.markdown.clone(),
         updated_at: summary.updated_at.clone(),
@@ -468,6 +478,51 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(conflict, Error::Conflict(_)));
+    }
+
+    #[tokio::test]
+    async fn summary_proposal_without_a_summary_stages_a_first_summary() {
+        let db = test_db().await;
+        sqlx::query(
+            "INSERT INTO sessions (id, title, started_at) VALUES ('meeting-1', 'Planning', '2026-07-13')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let propose = |target_id: Option<&str>| CreateProposalInput {
+            meeting_id: "meeting-1".to_string(),
+            kind: "summary".to_string(),
+            target_id: target_id.map(str::to_string),
+            content: "## Decisions\n- Ship Tuesday".to_string(),
+            source: Some("mcp".to_string()),
+        };
+
+        let created = create_proposal(db.pool(), propose(None)).await.unwrap();
+        assert_eq!(created.kind, KIND_SUMMARY_CREATE);
+        assert!(!created.target_id.is_empty());
+        assert_ne!(created.target_id, "meeting-1");
+        assert_eq!(created.base_updated_at, "");
+        assert_eq!(created.current_markdown, "");
+        assert_eq!(created.status, STATUS_PENDING);
+        assert_eq!(
+            created.diff,
+            "--- current\n+++ proposed\n+## Decisions\n+- Ship Tuesday\n"
+        );
+
+        let missing = create_proposal(db.pool(), propose(Some("summary-9")))
+            .await
+            .unwrap_err();
+        assert!(matches!(missing, Error::NotFound(_)));
+
+        let declined = decline_proposal(
+            db.pool(),
+            DeclineProposalInput {
+                proposal_id: created.id,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(declined.status, STATUS_DECLINED);
     }
 
     #[tokio::test]
