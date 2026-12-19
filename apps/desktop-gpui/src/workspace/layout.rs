@@ -1,4 +1,6 @@
-use gpui::{Context, MouseButton, Render, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{
+    Context, MouseButton, Pixels, Render, SharedString, Window, canvas, div, prelude::*, px,
+};
 
 use super::{
     navigation::Route,
@@ -94,10 +96,16 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
-    fn home(&mut self, in_title_bar: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
-        if !self.home_shows_timeline(cx) {
+        let timeline = self.home_shows_timeline(cx);
+        let card = timeline
+            .then(|| self.star_prompt_card(window, cx))
+            .flatten();
+        self.library
+            .update(cx, |library, _| library.set_banner(card));
+        if !timeline {
             let header = div()
                 .absolute()
                 .top_0()
@@ -146,10 +154,8 @@ impl WorkspaceView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .when(!in_title_bar, |column| column.pt_2())
                 .px_2()
                 .pb(px(crate::chat::home_inset(&self.chat, cx)))
-                .children(self.star_prompt_card(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -161,18 +167,15 @@ impl WorkspaceView {
         )
     }
 
-    fn home_in_title_bar(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> bool {
-        if !cfg!(target_os = "macos") || self.shows_star_prompt() {
-            return false;
-        }
+    fn home_title_inset(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> Pixels {
         if self.sidebar.expanded {
-            return true;
+            return px(0.);
         }
         let surface = window.viewport_size().width - px(chat_width);
         let column = ((surface - px(HOME_COLUMN_WIDTH)) / 2.).max(px(0.)) + px(8.);
         let controls =
             crate::zoom::window_controls_gutter(cx) + px(super::sidebar::CHROME_BUTTON_SIZE + 8.);
-        column >= controls
+        (controls - column).max(px(0.))
     }
 
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
@@ -369,19 +372,32 @@ impl Render for WorkspaceView {
         let top_row = self
             .top_row(!self.sidebar.expanded, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
-        let home_in_title_bar = route == Route::Home
-            && self.route_content.is_none()
-            && contacts.is_none()
-            && self.home_in_title_bar(chat_width, window, cx);
+        let home_in_title_bar =
+            route == Route::Home && self.route_content.is_none() && contacts.is_none();
         if route == Route::Home {
-            let title_row = home_in_title_bar.then(|| crate::zoom::title_bar_height(cx));
+            let title_row = home_in_title_bar.then(|| {
+                (
+                    crate::zoom::title_bar_height(cx),
+                    self.home_title_inset(chat_width, window, cx),
+                )
+            });
             self.library
                 .update(cx, |library, cx| library.set_title_row(title_row, cx));
         }
-        let (top_row, title_row_over) = if home_in_title_bar {
-            (None, top_row)
+        let (top_row, title_row_under, title_controls) = if home_in_title_bar {
+            let controls = (!self.sidebar.expanded).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(crate::zoom::window_controls_gutter(cx))
+                    .h(crate::zoom::title_bar_height(cx))
+                    .flex()
+                    .items_center()
+                    .child(self.toolbar_leading(window, cx).block_mouse_except_scroll())
+            });
+            (None, self.top_row(false, px(0.), window, cx), controls)
         } else {
-            (top_row, None)
+            (top_row, None, None)
         };
         let dock_button = if matches!(route, Route::Session(_)) {
             self.note
@@ -438,7 +454,7 @@ impl Render for WorkspaceView {
                 surface.border_l_1().border_color(colors.border)
             })
             .children(top_row)
-            .children(title_row_over.map(|row| row.absolute().top_0().left_0().right_0()))
+            .children(title_row_under.map(|row| row.absolute().top_0().left_0().right_0()))
             .child(
                 div()
                     .flex()
@@ -462,7 +478,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Home => view.child(self.home(home_in_title_bar, window, cx)),
+                        Route::Home => view.child(self.home(window, cx)),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
                                 if self.focus.is_focused(window) {
@@ -534,6 +550,7 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
+            .children(title_controls)
             .children(overlay);
         div()
             .id("workspace")
