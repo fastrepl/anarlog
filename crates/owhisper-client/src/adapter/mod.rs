@@ -26,6 +26,7 @@ mod groq;
 pub mod http;
 mod inworld;
 mod language;
+mod litellm;
 pub(crate) mod meta;
 pub(crate) mod mistral;
 mod modulate;
@@ -71,6 +72,7 @@ pub use gradium::*;
 pub use groq::*;
 pub use inworld::*;
 pub use language::{LanguageQuality, LanguageSupport};
+pub use litellm::*;
 pub use meta::*;
 pub use mistral::*;
 pub use modulate::*;
@@ -569,6 +571,8 @@ pub enum AdapterKind {
     GoogleGenerativeAi,
     #[strum(serialize = "groq")]
     Groq,
+    #[strum(serialize = "litellm")]
+    LiteLlm,
     #[strum(serialize = "revai")]
     RevAi,
     #[strum(serialize = "speechmatics")]
@@ -697,7 +701,12 @@ impl AdapterKind {
                 OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES,
                 openai_batch_max_duration(model),
             ),
-            Self::Groq | Self::Scaleway | Self::Together | Self::Xai | Self::AmazonBedrock => (
+            Self::Groq
+            | Self::LiteLlm
+            | Self::Scaleway
+            | Self::Together
+            | Self::Xai
+            | Self::AmazonBedrock => (
                 OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES,
                 OPENAI_COMPATIBLE_MAX_DURATION,
             ),
@@ -733,6 +742,7 @@ impl AdapterKind {
             | Self::AzureSpeech
             | Self::GoogleCloud
             | Self::Groq
+            | Self::LiteLlm
             | Self::OpenRouter
             | Self::Scaleway
             | Self::SiliconFlow
@@ -804,6 +814,7 @@ impl AdapterKind {
             | Self::AzureSpeech
             | Self::GoogleCloud
             | Self::Groq
+            | Self::LiteLlm
             | Self::RevAi
             | Self::Scaleway
             | Self::Speechmatics
@@ -854,6 +865,7 @@ impl AdapterKind {
             Self::AzureSpeech => AzureSpeechAdapter::language_support_batch(languages),
             Self::GoogleCloud => GoogleCloudAdapter::language_support_batch(languages),
             Self::Groq => GroqAdapter::language_support_batch(languages),
+            Self::LiteLlm => LiteLlmAdapter::language_support_batch(languages),
             Self::RevAi => RevAiAdapter::language_support_batch(languages),
             Self::Scaleway => ScalewayAdapter::language_support_batch(languages),
             Self::Speechmatics => SpeechmaticsAdapter::language_support_batch(languages),

@@ -226,6 +226,7 @@ pub(super) async fn spawn_rx_task(
         AzureSpeech,
         GoogleCloud,
         Groq,
+        LiteLlm,
         OpenRouter,
         Scaleway,
         SiliconFlow,

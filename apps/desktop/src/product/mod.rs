@@ -1124,10 +1124,6 @@ impl ProductPane {
     ) -> Option<gpui::AnyElement> {
         let page = navigation::AiPage::of(self.active)
             .filter(|_| self.add_model && self.service.is_none())?;
-        let providers = self
-            .ai_providers()
-            .map(|view| view.read(cx).addable())
-            .unwrap_or_default();
         let models = self
             .local_models
             .as_ref()
@@ -1145,7 +1141,7 @@ impl ProductPane {
                 .text_color(colors.muted_foreground)
                 .child(crate::i18n::t(label, cx))
         };
-        let entry = |id: String, logo: Option<gpui::AnyElement>, name: SharedString| {
+        let entry = |id: String, name: SharedString| {
             div()
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
@@ -1160,45 +1156,28 @@ impl ProductPane {
                 .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
-                .children(logo)
                 .child(name)
         };
-        let provider_group = (!providers.is_empty()).then(|| group("Providers", cx));
-        let provider_entries = providers
-            .into_iter()
-            .map(|info| {
-                let id = info.id;
-                entry(
-                    format!("add-model-{id}"),
-                    Some(providers::provider_logo(info, 14., colors)),
-                    info.name.into(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some(view) = this.ai_providers() {
-                        view.update(cx, |view, cx| view.add_provider(id, cx));
-                    }
-                    cx.notify();
-                }))
-            })
-            .collect::<Vec<_>>();
+        let empty = models.is_empty().then(|| {
+            controls::description(
+                crate::i18n::t("No on-device models to add.", cx).to_owned(),
+                colors,
+            )
+        });
         let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
         let model_entries = models
             .into_iter()
             .map(|row| {
                 let id = row.id.clone();
-                entry(
-                    format!("add-model-{id}"),
-                    None,
-                    row.title.to_string().into(),
+                entry(format!("add-model-{id}"), row.title.to_string().into()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.add_model = false;
+                        if let Some((view, _)) = &this.local_models {
+                            view.update(cx, |view, cx| view.add_model(id.clone(), cx));
+                        }
+                        cx.notify();
+                    }),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_model = false;
-                    if let Some((view, _)) = &this.local_models {
-                        view.update(cx, |view, cx| view.add_model(id.clone(), cx));
-                    }
-                    cx.notify();
-                }))
             })
             .collect::<Vec<_>>();
         let dialog = workspace_list::glass_dialog(*colors)
@@ -1230,8 +1209,7 @@ impl ProductPane {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(provider_group)
-                    .children(provider_entries)
+                    .children(empty)
                     .children(model_group)
                     .children(model_entries),
             )
@@ -1664,15 +1642,30 @@ mod tests {
                         let device = anlg_db_app::ensure_device_home(pool).await.unwrap();
                         let mut conn = pool.acquire().await.unwrap();
                         if set_device {
+                            sqlx::query(
+                                "INSERT INTO folders (id, path) VALUES ('clients', 'Clients')",
+                            )
+                            .execute(&mut *conn)
+                            .await
+                            .unwrap();
                             anlg_db_app::set_note_home_default(&mut conn, &device)
                                 .await
                                 .unwrap();
+                            anlg_db_app::set_note_home_folder_rule(
+                                &mut conn,
+                                "Clients",
+                                Some(&device),
+                            )
+                            .await
+                            .unwrap();
                         }
-                        Ok(
-                            anlg_db_app::resolve_note_home(&mut conn, Default::default())
-                                .await
-                                .unwrap(),
-                        )
+                        let in_clients = anlg_db_app::NewNoteOrigin {
+                            folder_path: Some("Clients"),
+                            ..Default::default()
+                        };
+                        Ok(anlg_db_app::resolve_note_home(&mut conn, in_clients)
+                            .await
+                            .unwrap())
                     })
                     .unwrap()
                     .receive(),
@@ -1729,6 +1722,25 @@ mod tests {
         window.press(picker().unwrap());
         let personal = window.draw_tree().find(Role::ListBoxOption, "Personal").id;
         window.press(personal);
+        block_until("new notes back in Personal", || {
+            window
+                .draw_tree()
+                .all()
+                .into_iter()
+                .any(|node| node.role() == Role::ComboBox && node.value() == Some("Personal"))
+        });
+        let folders = window
+            .draw_tree()
+            .all()
+            .into_iter()
+            .find(|node| node.label() == "Folders" && node.expanded().is_some())
+            .unwrap()
+            .id;
+        window.press(folders);
+        block_until("the folder rule", || picker().is_some());
+        window.press(picker().unwrap());
+        let not_set = window.draw_tree().find(Role::ListBoxOption, "Not set").id;
+        window.press(not_set);
         block_until("the section to go once nothing is kept here", || {
             window
                 .draw_tree()

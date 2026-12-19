@@ -43,6 +43,7 @@ const BATCH_ONLY_PROVIDERS = new Set([
   "aquavoice",
   "fishaudio",
   "amazon_bedrock",
+  "litellm",
   "custom",
 ]);
 

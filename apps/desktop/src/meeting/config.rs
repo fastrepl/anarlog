@@ -285,7 +285,8 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let stt = matches!(kind, ProviderKind::Stt);
-        let config = preferences.provider(kind, &provider);
+        let config_kind = super::litellm::connection_kind(kind, &provider);
+        let config = preferences.provider(config_kind, &provider);
         let mut connection = Connection {
             provider,
             model,
@@ -354,12 +355,28 @@ impl ProviderServices {
             connection.api_key = access.access_token;
             connection.self_human_id = Some(access.user_id);
             connection.provider = "anarlog".into();
+        } else if connection.provider == super::openrouter::PROVIDER {
+            let llm_row = preferences.provider(ProviderKind::Llm, &connection.provider);
+            let stt_row = preferences.provider(ProviderKind::Stt, &connection.provider);
+            connection.base_url = super::openrouter::base(kind, llm_row, stt_row);
+            connection.api_key =
+                super::openrouter::key(kind, llm_row, stt_row, &self.secret).await?;
+            if connection.api_key.is_empty() {
+                return Err(if stt {
+                    Setup::ApiKey.into()
+                } else {
+                    failure(MISSING_API_KEY)
+                });
+            }
         } else {
             connection.base_url = config["base_url"]
                 .as_str()
                 .unwrap_or_default()
                 .trim()
                 .into();
+            if connection.base_url.is_empty() && connection.provider == super::litellm::PROVIDER {
+                return Err(failure(super::litellm::NEEDS_GATEWAY));
+            }
             if connection.base_url.is_empty() {
                 connection.base_url = match kind {
                     ProviderKind::Stt => stt_base(&connection.provider),
@@ -368,13 +385,20 @@ impl ProviderServices {
                 .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
             let key_optional = match kind {
-                ProviderKind::Stt => matches!(connection.provider.as_str(), "nvidia" | "custom"),
+                ProviderKind::Stt => matches!(
+                    connection.provider.as_str(),
+                    "nvidia" | "custom" | super::litellm::PROVIDER
+                ),
                 ProviderKind::Llm => matches!(
                     connection.provider.as_str(),
-                    "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                    "ollama"
+                        | "lmstudio"
+                        | "custom"
+                        | "apple_foundation"
+                        | super::litellm::PROVIDER
                 ),
             };
-            let stored = match (self.secret)(kind, connection.provider.clone()).await {
+            let stored = match (self.secret)(config_kind, connection.provider.clone()).await {
                 Ok(stored) => stored,
                 Err(_)
                     if key_optional
@@ -386,10 +410,16 @@ impl ProviderServices {
                 }
                 Err(error) => return Err(error),
             };
-            connection.api_key = stored
-                .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
-                .trim()
-                .into();
+            connection.api_key = if connection.provider == super::litellm::PROVIDER {
+                super::litellm::key_for(stored.as_deref().unwrap_or_default(), &connection.base_url)
+                    .map_err(failure)?
+                    .unwrap_or_default()
+            } else {
+                stored
+                    .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
+                    .trim()
+                    .into()
+            };
             if connection.api_key.is_empty() && !key_optional {
                 return Err(if stt {
                     Setup::ApiKey.into()
@@ -474,6 +504,7 @@ impl ProviderServices {
             onboarding: false,
             transcription_mode: if setup.is_some()
                 || connection.provider == "local_file"
+                || connection.provider == super::litellm::PROVIDER
                 || connection.model == "local-file"
             {
                 TranscriptionMode::Batch
@@ -732,6 +763,9 @@ pub(super) fn apple_speech_ready(
 }
 
 pub(crate) fn batch_provider(provider: &str, model: &str) -> Result<BatchProvider> {
+    if provider == super::litellm::PROVIDER {
+        return Ok(BatchProvider::LiteLlm);
+    }
     if provider == "local_file" || model == "local-file" {
         return Ok(BatchProvider::WhisperLocal);
     }

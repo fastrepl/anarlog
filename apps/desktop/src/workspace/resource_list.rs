@@ -26,7 +26,25 @@ pub fn watch<T: 'static>(
     cx: &mut Context<T>,
     apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
 ) {
-    let reply = runtime.watch_query(sql.into(), vec![]);
+    spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
+pub fn watch_changes<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.watch_changes(sql.into(), vec![]), cancel, cx, apply);
+}
+
+fn spawn_watch<T: 'static>(
+    reply: desktop_runtime::Result<desktop_runtime::Reply<desktop_runtime::QueryWatch>>,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
     cx.spawn(async move |this, cx| {
         let mut watch = match async { reply?.receive().await }.await {
             Ok(watch) => watch,

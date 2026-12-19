@@ -8,9 +8,10 @@ use owhisper_client::{
     AssemblyAIAdapter, AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter, BatchUploadLimit,
     CartesiaAdapter, CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter,
     FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter,
-    MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
-    ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter,
-    TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter, ZoomScribeAdapter,
+    LiteLlmAdapter, MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter,
+    RevAiAdapter, ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter,
+    SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter,
+    ZoomScribeAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -124,6 +125,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         GoogleCloud => GoogleCloudAdapter,
         GoogleGenerativeAi => GoogleGenerativeAiAdapter,
         Groq => GroqAdapter,
+        LiteLlm => LiteLlmAdapter,
         RevAi => RevAiAdapter,
         Speechmatics => SpeechmaticsAdapter,
         Together => TogetherAdapter,
@@ -653,7 +655,14 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
             Ok(Ok(response)) => response,
             Ok(Err(err)) => {
                 let raw_error = format!("{err:?}");
-                let message = format_user_friendly_error(&raw_error);
+                let message = match &err {
+                    owhisper_client::Error::UnexpectedStatus { body, .. }
+                        if provider == AdapterKind::OpenRouter.to_string() =>
+                    {
+                        body.clone()
+                    }
+                    _ => format_user_friendly_error(&raw_error),
+                };
                 log_batch_failure("direct_batch_transcription", &raw_error);
                 return Err(crate::BatchFailure::DirectRequestFailed {
                     provider: provider.to_string(),

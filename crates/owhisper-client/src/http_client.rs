@@ -39,6 +39,20 @@ pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
     .expect("valid Anarlog user agent")
 }
 
+pub(crate) fn create_client_without_redirects(destination: &str) -> ClientWithMiddleware {
+    let builder = reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none());
+    let builder = if url::Url::parse(destination).is_ok_and(|url| is_loopback(&url)) {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    ClientBuilder::new(builder.build().expect("valid Anarlog user agent"))
+        .with(TracingMiddleware::default())
+        .build()
+}
+
 pub fn create_client() -> ClientWithMiddleware {
     create_client_with_headers(&[], None)
 }

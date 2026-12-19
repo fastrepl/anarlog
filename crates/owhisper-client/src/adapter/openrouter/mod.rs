@@ -47,6 +47,31 @@ pub(crate) fn with_attribution_headers(
 pub struct OpenRouterAdapter;
 
 impl OpenRouterAdapter {
+    pub fn failure_message(status: u16) -> &'static str {
+        match status {
+            400 => {
+                "OpenRouter rejected the request for this model. Pick another model, or check that it supports this kind of request."
+            }
+            401 => "OpenRouter didn't accept the API key. Check the OpenRouter key in Settings.",
+            402 => {
+                "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
+            }
+            403 => {
+                "OpenRouter blocked this request. Your key's guardrails may not allow this model, provider or region, or a content filter flagged it. Pick a model listed for your key, or ask your OpenRouter admin."
+            }
+            404 => {
+                "OpenRouter has no provider for this model that fits your privacy, provider and region settings. Pick a model listed for your key, or review your OpenRouter privacy settings."
+            }
+            408 => "OpenRouter timed out waiting for the model. Try again.",
+            413 => "This request is too large for the selected OpenRouter model.",
+            429 => "OpenRouter is rate limiting this key or model. Try again in a moment.",
+            502 | 503 => {
+                "The model's providers on OpenRouter are unavailable right now. Try again, or pick another model."
+            }
+            _ => "OpenRouter couldn't complete the request. Try again.",
+        }
+    }
+
     pub fn language_support_batch(_languages: &[anlg_language::Language]) -> LanguageSupport {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
@@ -69,7 +94,7 @@ impl BatchSttAdapter for OpenRouterAdapter {
 
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
         &'a self,
-        client: &'a ClientWithMiddleware,
+        _client: &'a ClientWithMiddleware,
         api_base: &'a str,
         api_key: &'a str,
         params: &'a ListenParams,
@@ -77,44 +102,63 @@ impl BatchSttAdapter for OpenRouterAdapter {
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
         Box::pin(async move {
-            let model = current_model(openai_compatible_batch::resolve_model(
-                params,
-                DEFAULT_MODEL,
-            ));
-            let params = &ListenParams {
-                model: Some(model.to_string()),
-                ..params.clone()
-            };
-
-            match provider_options_for_model(model, params) {
-                Some(request) => {
-                    transcribe_with_provider_options(
-                        client, api_base, api_key, params, &path, model, request,
-                    )
-                    .await
-                }
-                None => {
-                    transcribe(
-                        client,
-                        api_base,
-                        api_key,
-                        params,
-                        &path,
-                        OpenAICompatibleBatchConfig {
-                            provider: "openrouter",
-                            default_api_base: DEFAULT_API_BASE,
-                            default_model: DEFAULT_MODEL,
-                            transcription_path: TRANSCRIPTION_PATH,
-                            response_format: None,
-                            timestamp_field: None,
-                            include_language: true,
-                            include_prompt: false,
-                        },
-                    )
-                    .await
-                }
-            }
+            let client = crate::http_client::create_client_without_redirects(api_base);
+            transcribe_openrouter(&client, api_base, api_key, params, &path)
+                .await
+                .map_err(|error| match error {
+                    Error::UnexpectedStatus { status, .. } => Error::UnexpectedStatus {
+                        status,
+                        body: Self::failure_message(status.as_u16()).into(),
+                    },
+                    error => error,
+                })
         })
+    }
+}
+
+async fn transcribe_openrouter(
+    client: &ClientWithMiddleware,
+    api_base: &str,
+    api_key: &str,
+    params: &ListenParams,
+    path: &Path,
+) -> Result<Response, Error> {
+    let model = current_model(openai_compatible_batch::resolve_model(
+        params,
+        DEFAULT_MODEL,
+    ));
+    let params = &ListenParams {
+        model: Some(model.to_string()),
+        ..params.clone()
+    };
+
+    match provider_options_for_model(model, params) {
+        Some(request) => {
+            transcribe_with_provider_options(
+                client, api_base, api_key, params, path, model, request,
+            )
+            .await
+        }
+        None => {
+            transcribe(
+                client,
+                api_base,
+                api_key,
+                params,
+                path,
+                OpenAICompatibleBatchConfig {
+                    provider: "openrouter",
+                    default_api_base: DEFAULT_API_BASE,
+                    default_model: DEFAULT_MODEL,
+                    transcription_path: TRANSCRIPTION_PATH,
+                    response_format: None,
+                    timestamp_field: None,
+                    include_language: true,
+                    include_prompt: false,
+                },
+            )
+            .await
+        }
     }
 }
 
@@ -476,5 +520,85 @@ mod tests {
                 assert_eq!(words[1].speaker, Some(0));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn failures_keep_the_status_but_not_the_openrouter_body() {
+        for status in [401u16, 402, 403, 404, 429, 503] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/audio/transcriptions"))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                        "error": {
+                            "code": status,
+                            "message": "Key sk-or-v1-fixture blocked: synthetic meeting words",
+                        }
+                    })),
+                )
+                .mount(&server)
+                .await;
+
+            let error = OpenRouterAdapter
+                .transcribe_file(
+                    &crate::http_client::create_client(),
+                    &server.uri(),
+                    "sk-or-v1-fixture",
+                    &ListenParams::default(),
+                    anlg_data::english_1::AUDIO_PATH,
+                )
+                .await
+                .unwrap_err();
+
+            let Error::UnexpectedStatus { status: got, body } = error else {
+                panic!("status {status}: unexpected error {error:?}");
+            };
+            assert_eq!(got.as_u16(), status);
+            assert_eq!(body, OpenRouterAdapter::failure_message(status));
+            assert!(body.starts_with("OpenRouter") || body.contains("OpenRouter"));
+            assert!(!body.contains("sk-or") && !body.contains("meeting words"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_never_carries_the_key_or_audio_elsewhere() {
+        let elsewhere = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "text": "should not be reached"
+            })))
+            .mount(&elsewhere)
+            .await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/audio/transcriptions"))
+            .respond_with(ResponseTemplate::new(307).insert_header(
+                "location",
+                format!("{}/audio/transcriptions", elsewhere.uri()),
+            ))
+            .mount(&server)
+            .await;
+
+        for model in ["openai/whisper-large-v3", "deepgram/nova-3"] {
+            let error = OpenRouterAdapter
+                .transcribe_file(
+                    &crate::http_client::create_client(),
+                    &server.uri(),
+                    "sk-or-v1-fixture",
+                    &ListenParams {
+                        model: Some(model.into()),
+                        ..Default::default()
+                    },
+                    anlg_data::english_1::AUDIO_PATH,
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, Error::UnexpectedStatus { status, .. } if status.as_u16() == 307),
+                "{model}: {error:?}"
+            );
+        }
+        assert!(elsewhere.received_requests().await.unwrap().is_empty());
     }
 }

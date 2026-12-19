@@ -133,7 +133,11 @@ fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home(
     let tree = app.tree();
     assert!(tree.root().items(Role::Dialog).is_empty());
     assert_eq!(
-        tree.find(Role::List, "Folders").items(Role::Button).len(),
+        tree.find(Role::List, "Folders")
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
         1
     );
 }
@@ -180,7 +184,14 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     app.click(outside);
     let tree = app.tree();
     let folders = tree.find(Role::List, "Folders");
-    assert_eq!(folders.items(Role::Button).len(), 2);
+    assert_eq!(
+        folders
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
+        2
+    );
     assert!(folders.items(Role::TextInput).is_empty());
 }
 
@@ -209,9 +220,13 @@ fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
     let tree = app.tree();
     let folder = tree
         .find(Role::List, "Folders")
-        .find(Role::Button, "Northwind");
+        .find(Role::Button, "Clients");
     app.click(center(folder.raw().bounds().unwrap()));
-    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.find(Role::Button, "Clients").expanded(), Some(true));
+    folders.find(Role::Button, "Northwind");
     assert!(
         app.tree()
             .find(Role::List, "Folders")
@@ -292,6 +307,263 @@ fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
     .unwrap();
     app.until("collapsed after removing the last folder", |tree| {
         tree.try_find(Role::Button, "Show sidebar").map(|_| ())
+    });
+}
+
+#[test]
+fn search_folders_asks_before_deleting_a_folder_before_any_folder_is_open() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    let research = |app: &Harness| {
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .raw()
+            .bounds()
+            .unwrap()
+    };
+    let delete = |app: &Harness| {
+        app.press(app.tree().find(Role::MenuItem, "Delete folder").id);
+        let tree = app.tree();
+        let dialogs = tree.root().items(Role::Dialog);
+        assert_eq!(dialogs.len(), 1);
+        dialogs[0].find(Role::Button, "Delete folder");
+        assert_eq!(current_route(app), Route::Folders);
+    };
+
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    delete(&app);
+    app.keys(&["escape"]);
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.right_click(center(research(&app)));
+    delete(&app);
+    app.press(
+        app.tree().root().items(Role::Dialog)[0]
+            .find(Role::Button, "Cancel")
+            .id,
+    );
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+    assert_eq!(current_route(&app), Route::Folders);
+}
+
+#[test]
+fn a_folder_note_blocked_by_unsaved_edits_does_not_keep_the_sidebar_for_a_later_open() {
+    let app = Harness::start();
+    let set_dirty = |dirty: bool| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |workspace, cx| {
+                        workspace.set_session_dirty(SessionId("s-korean".into()), dirty, cx)
+                    })
+                })
+                .unwrap()
+        });
+        app.settle();
+    };
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    set_dirty(true);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Weekly product sync")
+            .id,
+    );
+    assert_eq!(current_route(&app), Route::Home);
+    set_dirty(false);
+
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+}
+
+#[test]
+fn an_open_folder_lists_a_note_moved_into_it() {
+    let app = Harness::start();
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn an_open_folder_catches_up_after_a_refresh_meets_a_full_queue() {
+    let app = Harness::start();
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    let mut changes = futures::executor::block_on(
+        app.runtime
+            .watch_changes(
+                "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions".into(),
+                vec![],
+            )
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    while changes.snapshots.borrow_and_update().sequence == 0 {
+        futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    }
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let (started, blocking) = futures::channel::oneshot::channel::<()>();
+    let blocker = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = started.send(());
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(blocking).unwrap();
+    let mut queued = Vec::new();
+    while let Ok(reply) = app.runtime.submit(|_| async { Ok(()) }) {
+        queued.push(reply);
+    }
+    app.settle();
+    release.send(()).unwrap();
+    futures::executor::block_on(blocker.receive()).unwrap();
+    for reply in queued {
+        futures::executor::block_on(reply.receive()).unwrap();
+    }
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_hold_up_other_folders() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+                         INSERT INTO sessions (id, title, folder_path)
+                         SELECT 's-huge-' || i, replace(hex(zeroblob(200000)), '0', 'x'), 'Huge' FROM n"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let open = |app: &Harness, name: &str| {
+        let id = app.until(name, |tree| {
+            tree.try_find(Role::Navigation, "Workspace")?
+                .try_find(Role::Button, name)
+                .map(|node| node.id)
+        });
+        app.press(id);
+    };
+    open(&app, "Huge");
+    app.settle();
+    open(&app, "Research");
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
     });
 }
 
@@ -1139,24 +1411,33 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let clients = folders.find(Role::Button, "Clients");
     assert_eq!(
         (clients.raw().level(), clients.expanded()),
-        (Some(1), Some(true))
+        (Some(1), Some(false))
+    );
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    navigation.find(Role::Button, "Research");
+
+    app.press(clients.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Clients").expanded(),
+        Some(true)
     );
     let northwind = navigation.find(Role::Button, "Northwind");
     assert_eq!(northwind.raw().level(), Some(2));
-    navigation.find(Role::Button, "Research");
-
-    app.press(navigation.find(Role::Button, "Collapse").id);
+    assert_eq!(current_route(&app), Route::Home);
+    app.press(navigation.find(Role::Button, "Clients").id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
     assert!(navigation.try_find(Role::Button, "Northwind").is_none());
-    let expand = navigation.find(Role::Button, "Expand");
-    assert_eq!(expand.expanded(), Some(false));
-    app.press(expand.id);
+    app.press(navigation.find(Role::Button, "Clients").id);
     let tree = app.tree();
-    let navigation = tree.find(Role::Navigation, "Workspace");
-    let northwind = navigation.find(Role::Button, "Northwind");
+    let northwind = tree
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind");
 
-    app.press(northwind.id);
+    app.press(northwind.find(Role::Button, "Folder actions").id);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
     assert_eq!(
@@ -1215,16 +1496,25 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
 
-    let northwind = |app: &Harness| {
+    let folder = |app: &Harness, name: &str| {
         app.tree()
             .find(Role::Navigation, "Workspace")
-            .find(Role::Button, "Northwind")
+            .find(Role::Button, name)
             .id
     };
-    app.press(northwind(&app));
-    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
-    app.press(northwind(&app));
+    app.press(folder(&app, "Clients"));
     assert_eq!(current_route(&app), Route::Home);
+    let actions = app
+        .tree()
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind")
+        .find(Role::Button, "Folder actions")
+        .id;
+    app.press(actions);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.press(folder(&app, "Northwind"));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
 
     app.open(Route::Session(SessionId("s-sync".into())));
     app.app.update(|cx| {
@@ -1893,18 +2183,20 @@ fn settings_navigation_and_controls_are_named() {
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
     app.open(Route::Settings("intelligence".into()));
-    app.tree().find(Role::TextInput, "Model");
-    app.open(Route::Settings("ai".into()));
-    app.press(app.tree().find(Role::Button, "Add model").id);
     let tree = app.tree();
-    let dialog = tree.find(Role::Dialog, "Add model");
-    let middle = center(dialog.raw().bounds().unwrap());
-    let custom = center(dialog.find(Role::Button, "Custom").raw().bounds().unwrap());
-    app.scroll_at(middle, f32::from(middle.y - custom.y));
+    tree.find(Role::ComboBox, "Default model");
+    let custom = center(
+        tree.find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    app.scroll(300. - f32::from(custom.y));
     app.press(
         app.tree()
-            .find(Role::Dialog, "Add model")
-            .find(Role::Button, "Custom")
+            .find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
             .id,
     );
     let tree = app.tree();
@@ -2673,7 +2965,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let main_language_group = tree.find(Role::Group, "Language");
     let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
     let general_heading = tree.find(Role::Heading, "General");
-    let updates_switch = tree.find(Role::Switch, "Install updates automatically");
+    let updates_switch = tree.find(Role::Switch, "업데이트 자동 다운로드");
     let go_home = tree.find(Role::Button, "Go home");
     let nav = tree.find(Role::Navigation, "설정");
     assert_eq!(nav.effective_language(), Some("ko"));
@@ -2694,7 +2986,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     );
     assert_eq!(autostart_switch.effective_language(), Some("ko"));
     assert_eq!(general_heading.effective_language(), Some("en"));
-    assert_eq!(updates_switch.effective_language(), Some("en"));
+    assert_eq!(updates_switch.effective_language(), Some("ko"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
     app.open(Route::Settings("plan".into()));
