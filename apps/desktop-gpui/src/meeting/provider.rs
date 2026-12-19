@@ -368,6 +368,7 @@ impl ProviderAdapter for HttpProvider {
         let subscription_provider = subscription
             .is_some()
             .then(|| self.connection.provider.clone());
+        let openrouter = self.connection.provider == super::openrouter::PROVIDER;
         let litellm = self.connection.provider == super::litellm::PROVIDER;
         let timeout = self.timeout;
         Box::pin(async move {
@@ -429,6 +430,9 @@ impl ProviderAdapter for HttpProvider {
                         "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
                         super::subscription::provider_display_name(provider)
                     )));
+                }
+                if openrouter {
+                    return Err(failure(super::openrouter::http_failure(code)));
                 }
                 if litellm {
                     let error_type = tokio::time::timeout(

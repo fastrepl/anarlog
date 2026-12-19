@@ -355,6 +355,19 @@ impl ProviderServices {
             connection.api_key = access.access_token;
             connection.self_human_id = Some(access.user_id);
             connection.provider = "anarlog".into();
+        } else if connection.provider == super::openrouter::PROVIDER {
+            let llm_row = preferences.provider(ProviderKind::Llm, &connection.provider);
+            let stt_row = preferences.provider(ProviderKind::Stt, &connection.provider);
+            connection.base_url = super::openrouter::base(kind, llm_row, stt_row);
+            connection.api_key =
+                super::openrouter::key(kind, llm_row, stt_row, &self.secret).await?;
+            if connection.api_key.is_empty() {
+                return Err(if stt {
+                    Setup::ApiKey.into()
+                } else {
+                    failure(MISSING_API_KEY)
+                });
+            }
         } else {
             connection.base_url = config["base_url"]
                 .as_str()

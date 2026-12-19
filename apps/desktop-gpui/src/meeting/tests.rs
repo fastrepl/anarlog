@@ -9476,3 +9476,212 @@ async fn litellm_voice_uses_the_intelligence_gateway_and_keeps_its_key_on_that_g
     assert_eq!(error.to_string(), super::litellm::KEY_FOR_OTHER_GATEWAY);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn openrouter_summarizes_and_streams_chat_without_choosing_routes_for_the_user() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let fixture = Fixture::new().await;
+    let server = MockServer::start().await;
+    fixture
+        .setting("current_llm_provider", json!("openrouter"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("anthropic/claude-sonnet-5"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:llm:openrouter",
+            json!({"base_url": format!("{}/api/v1", server.uri())}),
+        )
+        .await;
+    let services = fixture.providers(&server.uri());
+    let stream = |text: &str| {
+        let delta = json!({"choices": [{"delta": {"content": text}, "finish_reason": null}]});
+        let stop = json!({"choices": [{"delta": {}, "finish_reason": "stop"}]});
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(format!(
+                ": OPENROUTER PROCESSING\n\ndata: {delta}\n\n: OPENROUTER PROCESSING\n\ndata: {stop}\n\ndata: [DONE]\n\n"
+            ))
+    };
+    let views = services.ai_services(Arc::new(|_| false)).unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .and(header("authorization", "Bearer fixture-key"))
+        .respond_with(stream("## OpenRouter summary"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (summary, context) = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap()
+        .summary
+        .unwrap();
+    let saved = views
+        .ai
+        .summarize(summary, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    assert!(saved.body.contains("OpenRouter summary"));
+    let reopened = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap()
+        .summary
+        .unwrap()
+        .0;
+    assert!(reopened.body.contains("OpenRouter summary"));
+    server.reset().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .respond_with(stream("Streamed through OpenRouter."))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let context = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap();
+    let chat = views
+        .ai
+        .chat(fixture.session.clone(), context.group)
+        .unwrap();
+    let reply = chat
+        .send(
+            Message {
+                id: "openrouter-user".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "What did we decide?".into(),
+                }],
+            },
+            context.history,
+            None,
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        reply.parts.iter().any(
+            |part| matches!(part, Part::Text { text } if text == "Streamed through OpenRouter.")
+        )
+    );
+    let request: Value =
+        serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+    assert_eq!(request["model"], "anthropic/claude-sonnet-5");
+    assert_eq!(request["stream"], true);
+    for chosen_for_user in ["provider", "models", "route"] {
+        assert!(request.get(chosen_for_user).is_none(), "{chosen_for_user}");
+    }
+    server.reset().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": {"code": 404, "message": "No endpoints found matching your data policy for sk-or-v1-fixture: What did we decide?"}
+        })))
+        .mount(&server)
+        .await;
+    let context = super::context::load(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap();
+    let error = chat
+        .send(
+            Message {
+                id: "openrouter-user-2".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "What did we decide?".into(),
+                }],
+            },
+            context.history,
+            None,
+            Arc::new(|_| {}),
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("privacy, provider and region settings"),
+        "{error}"
+    );
+    assert!(!error.contains("sk-or") && !error.contains("What did we decide"));
+    drop(chat);
+    drop(views);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn openrouter_voice_uses_the_intelligence_key_only_when_shared_picked_and_after_recording() {
+    use super::config::ProviderKind;
+
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    services.secret = Arc::new(|kind, provider| {
+        Box::pin(async move {
+            Ok((kind == ProviderKind::Llm && provider == "openrouter")
+                .then(|| "sk-or-v1-fixture".to_owned()))
+        })
+    });
+    fixture
+        .setting(
+            "ai_provider:llm:openrouter",
+            json!({"base_url": "https://eu.openrouter.ai/api/v1"}),
+        )
+        .await;
+    fixture
+        .setting("current_llm_provider", json!("openrouter"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("anthropic/claude-sonnet-5"))
+        .await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.setup, Some(super::config::Setup::ApiKey));
+    assert_ne!(capture.provider, "openrouter");
+    assert!(capture.params.api_key.is_empty());
+
+    fixture
+        .setting("current_stt_provider", json!("openrouter"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("openai/whisper-large-v3"))
+        .await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.setup, Some(super::config::Setup::ApiKey));
+    assert!(capture.params.api_key.is_empty());
+
+    fixture
+        .setting(
+            "ai_provider:stt:openrouter",
+            json!({"base_url": "", super::openrouter::SHARED: true}),
+        )
+        .await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.provider, "openrouter");
+    assert_eq!(capture.params.base_url, "https://eu.openrouter.ai/api/v1");
+    assert_eq!(capture.params.api_key, "sk-or-v1-fixture");
+    assert_eq!(
+        capture.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    );
+    let batch = services
+        .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        batch.provider,
+        anlg_listener2_core::BatchProvider::OpenRouter
+    ));
+    assert_eq!(batch.base_url, "https://eu.openrouter.ai/api/v1");
+    assert_eq!(batch.api_key, "sk-or-v1-fixture");
+    assert_eq!(batch.model.as_deref(), Some("openai/whisper-large-v3"));
+    fixture.close().await;
+}

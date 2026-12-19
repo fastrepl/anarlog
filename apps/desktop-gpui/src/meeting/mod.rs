@@ -17,6 +17,7 @@ pub mod icons;
 pub mod litellm;
 pub mod live;
 pub mod model;
+pub mod openrouter;
 pub mod persistence;
 pub mod playback;
 pub mod player_view;

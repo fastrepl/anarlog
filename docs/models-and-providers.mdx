@@ -138,6 +138,18 @@ Google's [Antigravity terms](https://antigravity.google/terms), not an API agree
 
 Recent bring-your-own Intelligence providers include **Venice**, configured with a Venice API key, and **Meta Muse** (`muse-spark-1.3` and the other `muse-spark` models), configured with a Meta Model API key.
 
+### OpenRouter
+
+One **OpenRouter** API key can cover Intelligence and, when you choose it there, Voice:
+
+1. Open **Settings → Intelligence**. If your OpenRouter workspace requires a data region, first open the **OpenRouter** row's **⋯** menu, set the base URL to `https://eu.openrouter.ai/api/v1` or `https://us.openrouter.ai/api/v1` and press Return, so Anarlog never sends your key to the global endpoint. Then enter your API key in the row and press Return.
+2. Pick a model. The list comes from OpenRouter's [user models](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails) endpoint, so it only shows chat models your key's guardrails, privacy settings and region allow. If OpenRouter returns no models for your key, the list stays empty. If the list can't be loaded, you can still enter a model ID.
+3. To transcribe recordings through OpenRouter, open **Settings → Voice** and select **Use Intelligence key** in the **OpenRouter** row, then choose an OpenRouter model. Voice then uses the key and region from Intelligence. The model list shows only the transcription models your key may use. After the meeting ends, Anarlog sends the saved recording to `/audio/transcriptions` in parts of up to 10 minutes; live transcription through OpenRouter isn't available. Choosing OpenRouter for Intelligence never changes where audio goes.
+
+Before you save a key in **Settings → Voice**, the OpenRouter row says where it goes. It also connects Intelligence only when neither place has an OpenRouter key yet, both use the same official endpoint, and your administrator hasn't set the Intelligence OpenRouter settings. Otherwise Voice alone uses it, and it never replaces the Intelligence key. To start in Voice with a data region, set the region's base URL under **⋯** first. A separate Voice key and its region keep working as before, and removing a key in one place never switches it to the other place's key. Voice sends the shared key only to `openrouter.ai`, `eu.openrouter.ai` or `us.openrouter.ai`, and transcription requests don't follow redirects.
+
+Anarlog doesn't add OpenRouter routing preferences such as fallbacks, provider order or model lists to requests, so your account's privacy, provider and guardrail settings decide which providers serve each request. If a request fails, the error says whether the key was rejected, ran out of credits, was blocked by a guardrail, had no provider matching your privacy or region settings, or was rate limited, without repeating OpenRouter's response.
+
 To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** for meetings and dictation or **Settings → Intelligence** for chat and summaries, then select a model. Anarlog uses your key to list models at `api.scaleway.ai`. Chat and summary requests can include messages, notes, transcripts, participants and dictionary terms. Chat tools can also send results from other meetings, contacts and calendar events directly to Scaleway.
 
 ### LiteLLM gateway

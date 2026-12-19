@@ -93,7 +93,8 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
         ),
         ProviderKind::Stt => matches!(
             provider,
-            "litellm"
+            "openrouter"
+                | "litellm"
                 | "deepgram"
                 | "soniox"
                 | "elevenlabs"
@@ -525,6 +526,30 @@ pub async fn fetch_models(
         }
         ProviderKind::Stt => fetch_stt_models(provider, trimmed_base, trimmed_key).await,
     }
+}
+
+pub async fn fetch_openrouter_models(
+    kind: ProviderKind,
+    base_url: &str,
+    key: Option<&str>,
+) -> Option<Vec<ModelEntry>> {
+    let key = key.map(str::trim).filter(|key| !key.is_empty())?;
+    let mut url = reqwest::Url::parse(&crate::meeting::provider::openai_compat_endpoint(
+        base_url,
+        "models/user",
+    )?)
+    .ok()?;
+    let filter: fn(&str, &Value) -> bool = match kind {
+        ProviderKind::Llm => is_openrouter_chat_item,
+        ProviderKind::Stt => {
+            url.set_query(Some("output_modalities=transcription"));
+            is_openrouter_transcription_item
+        }
+    };
+    let auth = format!("Bearer {key}");
+    let body = get_json(url.as_str(), &[("authorization", &auth)]).await?;
+    openai_like_items(&body)?;
+    Some(parse_openai_like_models(&body, Some(filter)))
 }
 
 async fn get_gateway_models(base_url: &str, key: Option<&str>) -> Option<Value> {
@@ -1197,6 +1222,23 @@ fn is_mistral_chat_item(id: &str, item: &Value) -> bool {
         return flag;
     }
     !is_vertex_non_chat_id(id)
+}
+
+fn serves_openrouter_endpoint(item: &Value, endpoint: &str) -> bool {
+    item["endpoints"].as_array().is_none_or(|endpoints| {
+        endpoints
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|path| path.trim_end_matches('/').ends_with(endpoint))
+    })
+}
+
+fn is_openrouter_chat_item(_id: &str, item: &Value) -> bool {
+    serves_openrouter_endpoint(item, "/chat/completions")
+}
+
+fn is_openrouter_transcription_item(_id: &str, item: &Value) -> bool {
+    serves_openrouter_endpoint(item, "/audio/transcriptions")
 }
 
 fn is_custom_chat_item(_id: &str, item: &Value) -> bool {
@@ -2831,6 +2873,134 @@ mod tests {
             ids,
             ["flux-general-multi", "flux-general-en", "nova-3-medical"]
         );
+    }
+
+    #[tokio::test]
+    async fn openrouter_lists_only_the_models_the_key_may_use_for_each_job() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/models/user"))
+            .and(wiremock::matchers::query_param(
+                "output_modalities",
+                "transcription",
+            ))
+            .and(header("authorization", "Bearer sk-or-v1-fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": "openai/whisper-large-v3",
+                        "name": "OpenAI: Whisper Large v3",
+                        "endpoints": ["/api/v1/audio/transcriptions"]
+                    },
+                    {
+                        "id": "openai/gpt-audio",
+                        "name": "OpenAI: GPT Audio",
+                        "endpoints": ["/api/v1/chat/completions"]
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/models/user"))
+            .and(header("authorization", "Bearer sk-or-v1-fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {
+                        "id": "anthropic/claude-sonnet-5",
+                        "name": "Anthropic: Claude Sonnet 5",
+                        "endpoints": ["/api/v1/chat/completions", "/api/v1/responses"]
+                    },
+                    {
+                        "id": "openai/text-embedding-3-small",
+                        "name": "OpenAI: Embedding",
+                        "endpoints": ["/api/v1/embeddings"]
+                    },
+                    { "id": "z-ai/glm-5", "name": "Z.ai: GLM 5" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let base = format!("{}/api/v1", server.uri());
+        let listed = |entries: Vec<ModelEntry>| {
+            entries
+                .into_iter()
+                .map(|entry| (entry.id, entry.label))
+                .collect::<Vec<_>>()
+        };
+
+        let intelligence =
+            fetch_openrouter_models(ProviderKind::Llm, &base, Some("sk-or-v1-fixture"))
+                .await
+                .unwrap();
+        assert_eq!(
+            listed(intelligence),
+            [
+                (
+                    "anthropic/claude-sonnet-5".to_owned(),
+                    "Anthropic: Claude Sonnet 5".to_owned()
+                ),
+                ("z-ai/glm-5".to_owned(), "Z.ai: GLM 5".to_owned()),
+            ]
+        );
+        let voice = fetch_openrouter_models(ProviderKind::Stt, &base, Some("sk-or-v1-fixture"))
+            .await
+            .unwrap();
+        assert_eq!(
+            listed(voice),
+            [(
+                "openai/whisper-large-v3".to_owned(),
+                "OpenAI: Whisper Large v3".to_owned()
+            )]
+        );
+        assert_eq!(
+            fetch_openrouter_models(ProviderKind::Stt, &base, None).await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn an_openrouter_key_allowed_no_models_lists_none_but_a_failed_listing_is_unknown() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/empty/api/v1/models/user"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": [] })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/filtered/api/v1/models/user"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{ "id": "openai/text-embedding-3-small", "endpoints": ["/api/v1/embeddings"] }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/denied/api/v1/models/user"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+                "data": [], "error": { "message": "sk-or-v1-fixture rejected" }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/odd/api/v1/models/user"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+            )
+            .mount(&server)
+            .await;
+        let fetch = |prefix: &str| {
+            let base = format!("{}/{prefix}/api/v1", server.uri());
+            async move {
+                fetch_openrouter_models(ProviderKind::Llm, &base, Some("sk-or-v1-fixture")).await
+            }
+        };
+
+        assert_eq!(fetch("empty").await, Some(Vec::new()));
+        assert_eq!(fetch("filtered").await, Some(Vec::new()));
+        assert_eq!(fetch("denied").await, None);
+        assert_eq!(fetch("odd").await, None);
     }
 
     #[tokio::test]
