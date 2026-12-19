@@ -23,6 +23,11 @@ const SETUP_CODES: &[(&str, &str)] = &[
     (MISSING_BASE_URL, "missing_base_url"),
     (NVIDIA_ONE_LANGUAGE, "unsupported_language"),
     (NEEDS_SAVED_AUDIO, "needs_saved_audio"),
+    (crate::meeting::litellm::NEEDS_GATEWAY, "missing_base_url"),
+    (
+        crate::meeting::litellm::KEY_FOR_OTHER_GATEWAY,
+        "missing_api_key",
+    ),
 ];
 
 const RETRYABLE_CODES: &[&str] = &[

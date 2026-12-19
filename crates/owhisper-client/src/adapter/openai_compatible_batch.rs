@@ -93,7 +93,10 @@ pub(crate) async fn transcribe(
     };
     append_path_if_missing(&mut url, config.transcription_path);
 
-    let mut request = client.post(url.to_string()).bearer_auth(api_key);
+    let mut request = client.post(url.to_string());
+    if !api_key.is_empty() {
+        request = request.bearer_auth(api_key);
+    }
     if config.provider == "openrouter" {
         request = super::openrouter::with_attribution_headers(request);
     }
