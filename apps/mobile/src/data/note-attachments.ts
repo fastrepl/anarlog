@@ -67,7 +67,7 @@ export async function pickAndCatalogNoteAttachment(
       : "application/octet-stream";
     const now = nowIso();
     const transferJobId = id();
-    const [inserted = 0, localized = 0, queued = 0] = await executeTransaction([
+    const [inserted = 0, localized = 0] = await executeTransaction([
       {
         sql: `
             INSERT INTO session_attachments (
@@ -77,7 +77,9 @@ export async function pickAndCatalogNoteAttachment(
               cloud_sync_enabled, created_at, updated_at, deleted_at
             )
             SELECT ?, workspace_id, id, ?, ?, ?, ?, ?, 'local_file', '',
-              'note_upload', ?, '{}', 1, ?, ?, NULL
+              'note_upload', ?, '{}',
+              workspace_id IS NOT (SELECT json_extract(value_json, '$') FROM app_settings WHERE id = 'device_home_workspace_id'),
+              ?, ?, NULL
             FROM sessions
             WHERE id = ? AND deleted_at IS NULL
           `,
@@ -119,10 +121,9 @@ export async function pickAndCatalogNoteAttachment(
               AND deleted_at IS NULL
           `,
         params: [transferJobId, attachmentId, sessionId],
-        expectedRowsAffected: 1,
       },
     ]);
-    if (inserted !== 1 || localized !== 1 || queued !== 1) {
+    if (inserted !== 1 || localized !== 1) {
       throw new Error("The attachment could not be added to this meeting.");
     }
     requestMobileAttachmentUploads();
