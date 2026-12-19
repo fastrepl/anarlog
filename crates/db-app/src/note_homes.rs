@@ -397,6 +397,10 @@ pub async fn resume_session_home_moves(pool: &SqlitePool) -> Result<usize, NoteH
         .bind(&session_id)
         .fetch_one(&mut *transaction)
         .await?;
+        if live && not_on_this_device(&mut transaction, &session_id).await? {
+            transaction.commit().await?;
+            continue;
+        }
         if live {
             turn_off_attachment_backups(
                 &mut transaction,
@@ -1749,6 +1753,30 @@ mod tests {
             HomeMove::Moved
         );
         assert_eq!(backup_flags(&db).await, ["audio:1", "synced:1"]);
+    }
+
+    #[tokio::test]
+    async fn a_recording_another_device_has_not_uploaded_keeps_its_backup_while_the_move_waits() {
+        let (db, device) = note_with_recording("objects/audio", None).await;
+        begin_session_home_move(db.pool(), "note", &device, true)
+            .await
+            .unwrap();
+        finish_cloud_deletes(&db).await;
+        add_attachment(&db, "elsewhere", 1, "", false).await;
+
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(note_home_of(&db).await, "me");
+        assert_eq!(pending_of(&db).await, Some(device.clone()));
+        assert_eq!(backup_flags(&db).await, ["audio:0", "elsewhere:1"]);
+        assert!(unfinished_jobs(&db).await.is_empty());
+
+        sqlx::query("UPDATE session_attachments SET cloud_object_key = 'objects/elsewhere' WHERE id = 'elsewhere'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(resume_session_home_moves(db.pool()).await.unwrap(), 0);
+        assert_eq!(backup_flags(&db).await, ["audio:0", "elsewhere:0"]);
+        assert_eq!(unfinished_jobs(&db).await, ["elsewhere:download"]);
     }
 
     #[tokio::test]
