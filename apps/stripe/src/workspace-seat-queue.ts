@@ -3,6 +3,7 @@ import type pg from "pg";
 import {
   WorkspaceSeatQuarantineError,
   type WorkspaceSeatEvent,
+  type WorkspaceSeatFollowUpReconciliation,
   type WorkspaceSeatReconciliationOptions,
   type WorkspaceSeatReconciliationOutcome,
 } from "./workspace-seat-reconciliation";
@@ -91,6 +92,114 @@ async function isLatestPrePeriodBoundaryEvent(
   return isBoundaryEvent;
 }
 
+type QuarantinedOutcome = Extract<
+  WorkspaceSeatReconciliationOutcome,
+  { state: "quarantined_failed" }
+>;
+
+export type WorkspaceSeatEventTransition =
+  | { state: "resolved"; quarantine?: QuarantinedOutcome }
+  | { state: "waiting"; retryDelaySeconds: number }
+  | {
+      state: "boundary_waiting";
+      retryDelaySeconds: number;
+      boundaryTimestampMs: number;
+      quarantine?: QuarantinedOutcome;
+    }
+  | { state: "boundary_rollover" }
+  | { state: "failed"; error: unknown };
+
+export function nextWorkspaceSeatEventTransition(
+  outcome: WorkspaceSeatReconciliationOutcome,
+  boundary?: {
+    followUp: WorkspaceSeatFollowUpReconciliation;
+    reported: boolean;
+    outcome?: WorkspaceSeatReconciliationOutcome;
+  },
+): WorkspaceSeatEventTransition {
+  if (outcome.state === "applied" || outcome.state === "superseded_noop") {
+    return { state: "resolved" };
+  }
+  if (outcome.state === "deferred") {
+    return { state: "waiting", retryDelaySeconds: outcome.retryDelaySeconds };
+  }
+  if (outcome.state !== "quarantined_failed") {
+    const exhaustive: never = outcome;
+    throw new Error(`Unhandled workspace seat outcome: ${exhaustive}`);
+  }
+  if (!boundary) return { state: "resolved", quarantine: outcome };
+  const boundaryTimestampMs = boundary.followUp.occurredAt.getTime();
+  const quarantine = boundary.reported ? undefined : outcome;
+  const next = boundary.outcome;
+  if (!next) {
+    return {
+      state: "boundary_waiting",
+      retryDelaySeconds: boundary.followUp.retryDelaySeconds,
+      boundaryTimestampMs,
+      quarantine,
+    };
+  }
+  if (next.state === "applied" || next.state === "superseded_noop") {
+    return { state: "resolved", quarantine };
+  }
+  if (next.state === "deferred") {
+    return {
+      state: "boundary_waiting",
+      retryDelaySeconds: next.retryDelaySeconds,
+      boundaryTimestampMs,
+      quarantine,
+    };
+  }
+  if (next.state !== "quarantined_failed") {
+    const exhaustive: never = next;
+    throw new Error(`Unhandled workspace seat boundary outcome: ${exhaustive}`);
+  }
+  const nextFollowUp = next.followUpReconciliation;
+  if (nextFollowUp && nextFollowUp.occurredAt.getTime() > boundaryTimestampMs) {
+    return { state: "boundary_rollover" };
+  }
+  if (nextFollowUp && nextFollowUp.retryDelaySeconds > 0) {
+    return {
+      state: "boundary_waiting",
+      retryDelaySeconds: nextFollowUp.retryDelaySeconds,
+      boundaryTimestampMs,
+      quarantine: boundary.reported ? undefined : next,
+    };
+  }
+  return { state: "resolved", quarantine: next };
+}
+
+const RETRY_AT = "clock_timestamp() + make_interval(secs => $2)";
+const TRANSITION_UPDATES = {
+  resolved: "processed_at = now()",
+  waiting: `next_attempt_at = ${RETRY_AT}`,
+  boundary_waiting: `next_attempt_at = ${RETRY_AT}`,
+  boundary_rollover: "next_attempt_at = now()",
+  failed:
+    "next_attempt_at = clock_timestamp() + make_interval(secs => LEAST(3600, 15 * power(2, LEAST(attempts, 8))::integer))",
+} satisfies Record<WorkspaceSeatEventTransition["state"], string>;
+
+async function applyWorkspaceSeatEventTransition(
+  client: Pick<pg.PoolClient, "query">,
+  event: WorkspaceSeatEvent,
+  transition: WorkspaceSeatEventTransition,
+  reportError: (error: unknown, event: WorkspaceSeatEvent) => void,
+) {
+  const failure =
+    transition.state === "failed"
+      ? { error: transition.error }
+      : "quarantine" in transition && transition.quarantine
+        ? { error: new WorkspaceSeatQuarantineError(transition.quarantine) }
+        : undefined;
+  await client.query(
+    `UPDATE private.workspace_seat_billing_events SET ${failure ? "attempts = attempts + 1, " : ""}${TRANSITION_UPDATES[transition.state]} WHERE id = $1`,
+    "retryDelaySeconds" in transition
+      ? [event.id, transition.retryDelaySeconds]
+      : [event.id],
+  );
+  if (failure) reportError(failure.error, event);
+}
+
 export async function processWorkspaceSeatEvent(
   pool: Pick<pg.Pool, "connect">,
   reconcile: (
@@ -101,11 +210,8 @@ export async function processWorkspaceSeatEvent(
 ) {
   const client = await pool.connect();
   let event: WorkspaceSeatEvent | undefined;
+  let transition: WorkspaceSeatEventTransition | undefined;
   let inTx = false;
-  let pendingBoundaryTracking:
-    | { action: "record"; eventId: string; boundaryTimestampMs: number }
-    | { action: "clear"; eventId: string }
-    | undefined;
   try {
     await client.query("BEGIN");
     inTx = true;
@@ -132,198 +238,58 @@ export async function processWorkspaceSeatEvent(
     if (event) {
       try {
         const outcome = await reconcile(event);
-        switch (outcome.state) {
-          case "applied":
-          case "superseded_noop":
-            await client.query(
-              "UPDATE private.workspace_seat_billing_events SET processed_at = now() WHERE id = $1",
-              [event.id],
-            );
-            pendingBoundaryTracking = { action: "clear", eventId: event.id };
-            break;
-          case "deferred":
-            await client.query(
-              "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
-              [event.id, outcome.retryDelaySeconds],
-            );
-            break;
-          case "quarantined_failed": {
-            const followUp = outcome.followUpReconciliation;
-            let handledBoundary = false;
-            if (
-              followUp &&
-              followUp.occurredAt.getTime() > event.occurred_at.getTime()
-            ) {
-              const boundaryTimestampMs = followUp.occurredAt.getTime();
-              const isBoundaryEvent = await isLatestPrePeriodBoundaryEvent(
-                client,
-                event,
-                followUp.occurredAt,
-                followUp.retryDelaySeconds === 0,
-              );
-              if (isBoundaryEvent) {
-                handledBoundary = true;
-                const alreadyReported =
+        const followUp =
+          outcome.state === "quarantined_failed"
+            ? outcome.followUpReconciliation
+            : undefined;
+        const boundary =
+          followUp &&
+          followUp.occurredAt.getTime() > event.occurred_at.getTime() &&
+          (await isLatestPrePeriodBoundaryEvent(
+            client,
+            event,
+            followUp.occurredAt,
+            followUp.retryDelaySeconds === 0,
+          ))
+            ? {
+                followUp,
+                reported:
                   reportedBoundaryQuarantines.get(pool)?.get(event.id) ===
-                  boundaryTimestampMs;
-
-                if (followUp.retryDelaySeconds > 0) {
-                  await client.query(
-                    alreadyReported
-                      ? "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1"
-                      : "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
-                    [event.id, followUp.retryDelaySeconds],
-                  );
-                  pendingBoundaryTracking = {
-                    action: "record",
-                    eventId: event.id,
-                    boundaryTimestampMs,
-                  };
-                  if (!alreadyReported) {
-                    reportError(
-                      new WorkspaceSeatQuarantineError(outcome),
-                      event,
-                    );
-                  }
-                } else {
-                  const boundaryOutcome = await reconcile(event, {
-                    boundaryProrationAt: followUp.occurredAt,
-                  });
-                  switch (boundaryOutcome.state) {
-                    case "applied":
-                    case "superseded_noop":
-                      await client.query(
-                        alreadyReported
-                          ? "UPDATE private.workspace_seat_billing_events SET processed_at = now() WHERE id = $1"
-                          : "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
-                        [event.id],
-                      );
-                      pendingBoundaryTracking = {
-                        action: "clear",
-                        eventId: event.id,
-                      };
-                      if (!alreadyReported) {
-                        reportError(
-                          new WorkspaceSeatQuarantineError(outcome),
-                          event,
-                        );
-                      }
-                      break;
-                    case "deferred":
-                      await client.query(
-                        alreadyReported
-                          ? "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1"
-                          : "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
-                        [event.id, boundaryOutcome.retryDelaySeconds],
-                      );
-                      pendingBoundaryTracking = {
-                        action: "record",
-                        eventId: event.id,
-                        boundaryTimestampMs,
-                      };
-                      if (!alreadyReported) {
-                        reportError(
-                          new WorkspaceSeatQuarantineError(outcome),
-                          event,
-                        );
-                      }
-                      break;
-                    case "quarantined_failed": {
-                      const nextFollowUp =
-                        boundaryOutcome.followUpReconciliation;
-                      if (
-                        nextFollowUp &&
-                        nextFollowUp.occurredAt.getTime() > boundaryTimestampMs
-                      ) {
-                        await client.query(
-                          "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE id = $1",
-                          [event.id],
-                        );
-                      } else if (
-                        nextFollowUp &&
-                        nextFollowUp.retryDelaySeconds > 0
-                      ) {
-                        await client.query(
-                          alreadyReported
-                            ? "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1"
-                            : "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
-                          [event.id, nextFollowUp.retryDelaySeconds],
-                        );
-                        pendingBoundaryTracking = {
-                          action: "record",
-                          eventId: event.id,
-                          boundaryTimestampMs,
-                        };
-                        if (!alreadyReported) {
-                          reportError(
-                            new WorkspaceSeatQuarantineError(boundaryOutcome),
-                            event,
-                          );
-                        }
-                      } else {
-                        await client.query(
-                          "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
-                          [event.id],
-                        );
-                        pendingBoundaryTracking = {
-                          action: "clear",
-                          eventId: event.id,
-                        };
-                        reportError(
-                          new WorkspaceSeatQuarantineError(boundaryOutcome),
-                          event,
-                        );
-                      }
-                      break;
-                    }
-                    default: {
-                      const exhaustive: never = boundaryOutcome;
-                      throw new Error(
-                        `Unhandled workspace seat boundary outcome: ${exhaustive}`,
-                      );
-                    }
-                  }
-                }
+                  followUp.occurredAt.getTime(),
+                outcome:
+                  followUp.retryDelaySeconds > 0
+                    ? undefined
+                    : await reconcile(event, {
+                        boundaryProrationAt: followUp.occurredAt,
+                      }),
               }
-            }
-            if (!handledBoundary) {
-              await client.query(
-                "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
-                [event.id],
-              );
-              pendingBoundaryTracking = { action: "clear", eventId: event.id };
-              reportError(new WorkspaceSeatQuarantineError(outcome), event);
-            }
-            break;
-          }
-          default: {
-            const exhaustive: never = outcome;
-            throw new Error(`Unhandled workspace seat outcome: ${exhaustive}`);
-          }
-        }
-      } catch (error) {
-        await client.query(
-          `UPDATE private.workspace_seat_billing_events
-           SET attempts = attempts + 1,
-               next_attempt_at = clock_timestamp() + make_interval(secs => LEAST(3600, 15 * power(2, LEAST(attempts, 8))::integer))
-           WHERE id = $1`,
-          [event.id],
+            : undefined;
+        transition = nextWorkspaceSeatEventTransition(outcome, boundary);
+        await applyWorkspaceSeatEventTransition(
+          client,
+          event,
+          transition,
+          reportError,
         );
-        reportError(error, event);
+      } catch (error) {
+        await applyWorkspaceSeatEventTransition(
+          client,
+          event,
+          { state: "failed", error },
+          reportError,
+        );
       }
     }
     await client.query("COMMIT");
     inTx = false;
-    if (pendingBoundaryTracking) {
-      if (pendingBoundaryTracking.action === "record") {
-        recordReportedBoundaryQuarantine(
-          pool,
-          pendingBoundaryTracking.eventId,
-          pendingBoundaryTracking.boundaryTimestampMs,
-        );
-      } else {
-        clearReportedBoundaryQuarantine(pool, pendingBoundaryTracking.eventId);
-      }
+    if (event && transition?.state === "boundary_waiting") {
+      recordReportedBoundaryQuarantine(
+        pool,
+        event.id,
+        transition.boundaryTimestampMs,
+      );
+    } else if (event && transition?.state === "resolved") {
+      clearReportedBoundaryQuarantine(pool, event.id);
     }
     return Boolean(event);
   } catch (error) {
