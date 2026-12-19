@@ -53,6 +53,16 @@ pub(super) fn device_name() -> &'static str {
     }
 }
 
+fn keep_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Keep on this Mac"
+    } else if cfg!(target_os = "windows") {
+        "Keep on this PC"
+    } else {
+        "Keep on this computer"
+    }
+}
+
 fn moving_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "Moving to this Mac"
@@ -103,16 +113,7 @@ impl NoteView {
                 _ => MenuItem::new(
                     MenuAction::Home,
                     "product/CloudOffIcon.svg",
-                    i18n::t(
-                        if cfg!(target_os = "macos") {
-                            "Keep on this Mac"
-                        } else if cfg!(target_os = "windows") {
-                            "Keep on this PC"
-                        } else {
-                            "Keep on this computer"
-                        },
-                        cx,
-                    ),
+                    i18n::t(keep_label(), cx),
                 ),
             }
             .disabled(busy),
@@ -334,16 +335,7 @@ impl NoteView {
                     .child(
                         list::dialog_button(
                             "dialog-confirm",
-                            i18n::t(
-                                if cfg!(target_os = "macos") {
-                                    "Keep on this Mac"
-                                } else if cfg!(target_os = "windows") {
-                                    "Keep on this PC"
-                                } else {
-                                    "Keep on this computer"
-                                },
-                                cx,
-                            ),
+                            i18n::t(keep_label(), cx),
                             false,
                             colors,
                         )
@@ -477,7 +469,7 @@ mod tests {
         assert_eq!(home_item(&window), None);
 
         set_pro(&window, true);
-        assert_eq!(home_item(&window), Some(("Keep on this computer", false)));
+        assert_eq!(home_item(&window), Some((keep_label(), false)));
         window.update_view(|note, _, cx| note.choose_home(cx));
         let (before, device) = workspace_of(&runtime, &session.0);
         assert_ne!(before, device);
