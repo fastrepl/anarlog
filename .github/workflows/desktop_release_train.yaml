@@ -60,7 +60,10 @@ jobs:
           echo "::add-mask::$INFISICAL_TOKEN"
           export INFISICAL_TOKEN
           if [[ "$DRY_RUN" == "true" ]]; then
-            node --input-type=module -e 'import { desktopUsers, sentryToken } from "./scripts/desktop-release-watch.mjs"; if ((await desktopUsers(await sentryToken())).length === 0) process.exit(1)' >/dev/null
+            node --input-type=module -e 'import { desktopUsers, sentryToken } from "./scripts/desktop-release-watch.mjs"; if ((await desktopUsers(await sentryToken())).length === 0) process.exit(1)' >/dev/null || {
+              echo "::error::The dry run couldn't read desktop release health from Sentry"
+              exit 1
+            }
             echo "Read desktop release health from Sentry"
           fi
           node scripts/desktop-release-train.mjs plan
