@@ -109,6 +109,7 @@ pub struct ChatView {
     stale: bool,
     groups: Vec<ChatGroup>,
     history_open: bool,
+    history_transition: Option<(std::time::Instant, f32)>,
     model_configured: Option<bool>,
     hosted_model: bool,
     composer: Entity<Composer>,
@@ -134,7 +135,7 @@ pub struct ChatView {
     restore_sidebar: bool,
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
-    panel_height: std::rc::Rc<std::cell::Cell<f32>>,
+    panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     focus_composer: bool,
     voice: voice::VoicePhase,
     recording: Option<Box<dyn voice::VoiceRecording>>,
@@ -192,6 +193,7 @@ impl ChatView {
             stale: false,
             groups: Vec::new(),
             history_open: false,
+            history_transition: None,
             model_configured: None,
             hosted_model: false,
             composer,
@@ -217,7 +219,7 @@ impl ChatView {
             restore_sidebar: false,
             revealed_at: None,
             reveals: 0,
-            panel_height: Default::default(),
+            panel_bounds: Default::default(),
             focus_composer: false,
             voice: voice::VoicePhase::Idle,
             recording: None,
@@ -274,6 +276,7 @@ impl ChatView {
         let (was_right, is_right) = (self.mode == right, mode == right);
         if mode != self.mode {
             self.history_open = false;
+            self.history_transition = None;
             self.markdown.close();
             if !self.mode.is_open() && mode.is_open() {
                 self.scroll.pin();
@@ -368,7 +371,7 @@ impl ChatView {
         self.loading = false;
         self.group = None;
         self.entries.clear();
-        self.history_open = false;
+        self.set_history_open(false, cx);
         self.scroll.pin();
         self.switch_draft(uuid::Uuid::new_v4().to_string(), cx);
         cx.notify();
@@ -378,7 +381,7 @@ impl ChatView {
         self.dropped.clear();
         self.detach_run();
         self.cancel_voice(cx);
-        self.history_open = false;
+        self.set_history_open(false, cx);
         self.group = Some(group.clone());
         self.switch_draft(group.to_string(), cx);
         self.entries.clear();
@@ -423,15 +426,36 @@ impl ChatView {
     }
 
     pub fn toggle_history(&mut self, cx: &mut Context<Self>) {
-        self.history_open = !self.history_open;
-        if self.history_open {
+        self.set_history_open(!self.history_open, cx);
+    }
+
+    fn history_progress(&self, cx: &gpui::App) -> f32 {
+        let target = if self.history_open { 1. } else { 0. };
+        let Some((start, from)) = self.history_transition.filter(|_| !cx.reduce_motion()) else {
+            return target;
+        };
+        let elapsed = cx.background_executor().now() - start;
+        let duration = if self.history_open { 0.19 } else { 0.15 };
+        let t = (elapsed.as_secs_f32() / duration).min(1.);
+        target + (from - target) * (1. - t).powi(3)
+    }
+
+    fn set_history_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.history_open == open {
+            return;
+        }
+        self.history_transition =
+            (!cx.reduce_motion() && !cx.is_test() && !crate::platform::os::reduce_motion())
+                .then(|| (cx.background_executor().now(), self.history_progress(cx)));
+        self.history_open = open;
+        if open {
             self.refresh_groups(cx);
         }
         cx.notify();
     }
 
     fn refresh_groups(&mut self, cx: &mut Context<Self>) {
-        let reply = store::recent_groups(&self.runtime, 5);
+        let reply = store::recent_groups(&self.runtime, 50);
         cx.spawn(async move |this, cx| {
             if let Ok(groups) = async { reply?.receive().await }.await {
                 let _ = this.update(cx, |this, cx| {
@@ -1735,6 +1759,59 @@ mod tests {
             );
             assert_eq!(crate::i18n::t("Transcribing…", cx), "Transcribiendo…");
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn user_message_pill_becomes_a_squircle_when_the_same_text_wraps(cx: &mut TestAppContext) {
+        use gpui::{px, size};
+
+        let (_directory, runtime) = start_runtime();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_corner_smoothing(crate::ui::theme::radius::SMOOTHING));
+        let (chat, cx) = cx
+            .add_window_view(|_, cx| ChatView::new(runtime.clone(), WeakEntity::new_invalid(), cx));
+        let mut bubble = |text: &str, width| {
+            chat.update(cx, |chat, cx| {
+                chat.mode = ChatMode::RightPanelOpen;
+                chat.entries = vec![Entry::new(ChatMessage {
+                    id: "question".into(),
+                    user: true,
+                    parts: vec![Display::Text(text.into())],
+                    created_at: None,
+                    refs: Vec::new(),
+                })];
+                cx.notify();
+            });
+            cx.simulate_resize(size(px(width), px(400.)));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| {
+                        quad.background == gpui::rgb(0xffedbb).into()
+                            && quad.corner_radii.top_left.as_f32() > 0.
+                    })
+                    .expect("painted user message")
+            })
+        };
+        for text in [
+            "Who owns the QA matrix for this release?",
+            "#### Who owns the QA matrix?",
+        ] {
+            let single = bubble(text, 640.);
+            let wrapped = bubble(text, 240.);
+            assert_eq!(
+                single.corner_radii.top_left.as_f32() * 2.,
+                single.bounds.size.height.as_f32()
+            );
+            assert!(wrapped.bounds.size.height > single.bounds.size.height);
+            assert!(
+                wrapped.corner_radii.top_left.as_f32() * 2. < wrapped.bounds.size.height.as_f32()
+            );
+            assert!(wrapped.corner_smoothing > 0.);
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
