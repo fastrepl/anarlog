@@ -483,6 +483,26 @@ async fn discard(
     }
 }
 
+pub async fn abandon(
+    services: &ProviderServices,
+    credential: &Credential,
+    endpoints: &OAuthEndpoints,
+) -> &'static str {
+    match credential.client_id.as_deref() {
+        Some(client_id) if is_plan_credential(credential) => {
+            discard(
+                services,
+                client_id,
+                &credential.refresh,
+                credential.account_id.as_deref(),
+                endpoints,
+            )
+            .await
+        }
+        _ => "",
+    }
+}
+
 pub async fn replaced(services: &ProviderServices, new: &Credential) -> Result<Option<Credential>> {
     if !is_plan_credential(new) {
         return Ok(None);

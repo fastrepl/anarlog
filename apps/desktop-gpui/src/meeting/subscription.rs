@@ -1278,6 +1278,19 @@ pub async fn commit_chatgpt_credential(
     cancel: &CancellationToken,
     endpoints: &OAuthEndpoints,
 ) -> std::result::Result<Option<String>, SaveCredentialError> {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let _refresh_lock = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let settings_dirty = pending.settings_dirty();
+            return Err(SaveCredentialError {
+                error: ServiceError::Cancelled,
+                pending,
+                settings_dirty,
+            });
+        }
+        guard = coord.refresh.lock() => guard,
+    };
     let replaced = match parse(&pending.encoded) {
         Some(new) => chatgpt_plan::replaced(services, &new).await,
         None => Ok(None),
@@ -1328,7 +1341,11 @@ pub async fn disconnect_chatgpt_credential(
     clear_active: bool,
     endpoints: &OAuthEndpoints,
 ) -> (std::result::Result<(), DisconnectCredentialError>, bool) {
-    match remove_subscription_credential(services, "chatgpt", clear_active).await {
+    let coord = services.subscription_coordinator.provider("chatgpt");
+    let refresh_lock = coord.refresh.lock().await;
+    let removed = remove_subscription_credential(services, "chatgpt", clear_active).await;
+    drop(refresh_lock);
+    match removed {
         Ok(Ok(removed)) => {
             let removed = removed.as_deref().and_then(parse);
             let revoked = chatgpt_plan::sign_out(services, removed.as_ref(), endpoints).await;
@@ -5319,6 +5336,21 @@ mod tests {
             "{error}"
         );
         assert!(fixture.revocations().await.is_empty());
+        assert_eq!(fixture.active().refresh, "first-refresh");
+
+        let same_client = plan_credential("oaiapp_first", "first-sub", "unsaved-refresh");
+        chatgpt_plan::abandon(&fixture.services, &same_client, &fixture.endpoints).await;
+        assert!(fixture.revocations().await.is_empty());
+        let separate = plan_credential("oaiapp_test", "second-sub", "unsaved-refresh");
+        let outcome = chatgpt_plan::abandon(&fixture.services, &separate, &fixture.endpoints).await;
+        assert!(
+            outcome.contains("signed out of that ChatGPT sign-in"),
+            "{outcome}"
+        );
+        assert_eq!(
+            fixture.revocations().await,
+            [("unsaved-refresh".to_owned(), "oaiapp_test".to_owned())]
+        );
         assert_eq!(fixture.active().refresh, "first-refresh");
 
         fixture.runtime.shutdown().await.unwrap();

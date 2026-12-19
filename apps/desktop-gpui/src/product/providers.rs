@@ -2305,12 +2305,40 @@ impl ProviderView {
         }
         if let Some(active) = self.subscription_connect.take() {
             active.cancel.cancel();
+            if active.provider_id == "chatgpt" {
+                self.chatgpt_connect_account = None;
+                if let ConnectPhase::SaveRetry { pending, .. } = active.phase {
+                    self.abandon_chatgpt_grant(pending.encoded, cx);
+                }
+            }
             self.subscription_input
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             self.subscription_secret_input
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             cx.notify();
         }
+    }
+
+    fn abandon_chatgpt_grant(&mut self, encoded: String, cx: &mut Context<Self>) {
+        let Some(credential) = subscription::parse(&encoded) else {
+            return;
+        };
+        let services = self.services.clone();
+        let endpoints = self.oauth_endpoints.clone();
+        let Some(reply) = crate::log_err!(self.services.runtime.service(move |_| async move {
+            Ok(subscription::chatgpt_plan::abandon(&services, &credential, &endpoints).await)
+        })) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(outcome) = reply.receive().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.status = format!("ChatGPT sign-in cancelled. {outcome}");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
@@ -2485,7 +2513,7 @@ impl ProviderView {
             cx.spawn(async move |this, cx| {
                 let started = match bind_reply {
                     Ok(reply) => reply.receive().await,
-                    Err(_) => return,
+                    Err(error) => Err(error),
                 };
                 if cancel.is_cancelled() {
                     return;
@@ -2799,6 +2827,7 @@ impl ProviderView {
 
         let services = self.services.clone();
         let pending_fallback = pending.clone();
+        let abandoned = pending.encoded.clone();
         let reply = self.services.runtime.service(move |_| async move {
             Ok(
                 subscription::rollback_dirty_subscription_settings(&services, provider_id, pending)
@@ -2843,6 +2872,10 @@ impl ProviderView {
                         let name = subscription::provider_display_name(provider_id);
                         this.status = format!("Restored previous {name} settings.");
                         this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        if provider_id == "chatgpt" {
+                            this.chatgpt_connect_account = None;
+                            this.abandon_chatgpt_grant(abandoned, cx);
+                        }
                     }
                     Err(subscription::SaveCredentialError {
                         error,
@@ -2901,19 +2934,30 @@ impl ProviderView {
             .runtime
             .service(move |runtime_services| async move {
                 let shutdown = runtime_services.shutdown_requested;
+                let plan = session.plan.is_some();
                 tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
-                    _ = exchange_cancel.cancelled() => Err(ServiceError::Cancelled),
+                    _ = exchange_cancel.cancelled(), if !plan => Err(ServiceError::Cancelled),
                     result = async {
-                        let credential = if session.plan.is_some() {
-                            subscription::complete_chatgpt_plan_connect(
+                        let credential = if plan {
+                            let credential = subscription::complete_chatgpt_plan_connect(
                                 &plan_services,
                                 &session,
                                 &raw_input,
                                 &endpoints,
                             )
-                            .await?
+                            .await?;
+                            if exchange_cancel.is_cancelled() {
+                                subscription::chatgpt_plan::abandon(
+                                    &plan_services,
+                                    &credential,
+                                    &endpoints,
+                                )
+                                .await;
+                                return Err(ServiceError::Cancelled);
+                            }
+                            credential
                         } else {
                             subscription::complete_code_connect_with_endpoints(
                                 provider_id,
@@ -3439,7 +3483,7 @@ impl ProviderView {
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
                             this.expand_card_for_subscription(provider_id, cx);
-                            this.start_subscription_connect(provider_id, cx);
+                            this.reconnect_subscription(provider_id, cx);
                         }))),
                     )),
             )
