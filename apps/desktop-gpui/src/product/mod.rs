@@ -1158,6 +1158,12 @@ impl ProductPane {
                 .hover(|style| style.bg(colors.accent))
                 .child(name)
         };
+        let empty = models.is_empty().then(|| {
+            controls::description(
+                crate::i18n::t("No on-device models to add.", cx).to_owned(),
+                colors,
+            )
+        });
         let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
         let model_entries = models
             .into_iter()
@@ -1203,6 +1209,7 @@ impl ProductPane {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
+                    .children(empty)
                     .children(model_group)
                     .children(model_entries),
             )

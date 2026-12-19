@@ -124,7 +124,7 @@ impl Catalog {
                         .get(provider)
                         .is_some_and(|route| route.as_deref() == Some(id))
             })
-            .map(|model| model.efforts.as_deref().unwrap_or_default())
+            .and_then(|model| model.efforts.as_deref())
     }
 
     pub fn label(&self, kind: Kind, provider: &str, id: &str) -> Option<&str> {

@@ -619,6 +619,7 @@ enum Saved {
     Card {
         provider: &'static str,
         wrote_secret: bool,
+        inline: bool,
     },
     Effort,
 }
@@ -734,6 +735,7 @@ pub struct ProviderView {
     model_menu: bool,
     manual_model: bool,
     keys: std::collections::HashMap<(ProviderKind, &'static str), Entity<TextInput>>,
+    submitted_keys: std::collections::HashMap<(ProviderKind, &'static str), String>,
     address_open: bool,
     expanded: Option<&'static str>,
     adding: Option<&'static str>,
@@ -972,6 +974,7 @@ impl ProviderView {
             model_menu: false,
             manual_model: false,
             keys,
+            submitted_keys: Default::default(),
             address_open: false,
             expanded: None,
 
@@ -2242,7 +2245,7 @@ impl ProviderView {
             cx.notify();
             return;
         }
-        self.store_provider(provider, base, secret, false, cx);
+        self.store_provider(provider, base, secret, false, false, cx);
     }
 
     fn store_provider(
@@ -2251,6 +2254,7 @@ impl ProviderView {
         base: String,
         secret: String,
         remove: bool,
+        inline: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(snapshot) = self.snapshot.clone() else {
@@ -2266,6 +2270,9 @@ impl ProviderView {
         }
         let wrote_secret = remove || !secret.is_empty();
         let kind = self.kind;
+        if inline && !remove {
+            self.submitted_keys.insert((kind, provider), secret.clone());
+        }
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
@@ -2305,6 +2312,7 @@ impl ProviderView {
             Saved::Card {
                 provider,
                 wrote_secret,
+                inline,
             },
             if remove {
                 "API key removed."
@@ -2337,20 +2345,26 @@ impl ProviderView {
                         if this.generation == generation {
                             match part {
                                 Saved::Choice => this.dirty_choice = false,
-                                Saved::Card { .. } => {
+                                Saved::Card { inline: false, .. } => {
                                     this.dirty_card = false;
                                     this.secret
                                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                                 }
+                                Saved::Card { inline: true, .. } => {}
                                 Saved::Effort => {}
                             }
                         }
                         if let Saved::Card {
                             provider,
                             wrote_secret,
+                            ..
                         } = part
                         {
-                            if let Some(input) = this.keys.get(&(this.kind, provider)).cloned() {
+                            let sent = this.submitted_keys.remove(&(this.kind, provider));
+                            if let Some(input) = this.keys.get(&(this.kind, provider)).cloned()
+                                && let Some(sent) = sent
+                                && input.read(cx).buffer.text.trim() == sent
+                            {
                                 input.update(cx, |input, cx| input.set_text(String::new(), cx));
                             }
                             if this.adding == Some(provider) {
@@ -2380,7 +2394,22 @@ impl ProviderView {
                         this.status = format!(
                             "{error}. Draft retained; reload to resolve a concurrent change."
                         );
-                        this.drain_pending_work(cx);
+                        if let Saved::Card {
+                            provider,
+                            wrote_secret: true,
+                            inline: true,
+                        } = part
+                        {
+                            this.submitted_keys.remove(&(this.kind, provider));
+                            let rev = this
+                                .secret_revisions
+                                .entry((this.kind, provider.to_owned()))
+                                .or_insert(0);
+                            *rev = rev.wrapping_add(1);
+                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        } else {
+                            this.drain_pending_work(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -4112,8 +4141,11 @@ impl ProviderView {
             cx.notify();
             return;
         }
+        let before = self.expanded;
         self.toggle_card(host, cx);
-        self.address_open = false;
+        if self.expanded != before {
+            self.address_open = false;
+        }
         cx.notify();
     }
 
@@ -4126,7 +4158,7 @@ impl ProviderView {
             return;
         }
         let base = self.stored_base(provider);
-        self.store_provider(provider, base, secret, false, cx);
+        self.store_provider(provider, base, secret, false, true, cx);
     }
 
     fn remove_key(&mut self, provider: &'static str, cx: &mut Context<Self>) {
@@ -4134,7 +4166,7 @@ impl ProviderView {
             return;
         }
         let base = self.stored_base(provider);
-        self.store_provider(provider, base, String::new(), true, cx);
+        self.store_provider(provider, base, String::new(), true, true, cx);
     }
 
     fn typed_key(&self, cx: &gpui::App) -> bool {
@@ -4873,6 +4905,15 @@ impl ProviderView {
         }
     }
 
+    fn uses_provider_default(&self, provider: &str, cx: &gpui::App) -> bool {
+        self.kind == ProviderKind::Stt
+            && !is_local_stt_provider(self.kind, provider)
+            && catalog(self.kind)
+                .iter()
+                .any(|info| info.id == provider && !info.built_in)
+            && self.models(provider, cx).is_empty()
+    }
+
     fn allows_manual(&self, provider: &str) -> bool {
         self.kind == ProviderKind::Llm && !matches!(provider, "anarlog" | "apple_foundation")
     }
@@ -4961,6 +5002,8 @@ impl ProviderView {
         let current = self.provider();
         if provider == current
             && self.downloading.is_none()
+            && self.operation.is_none()
+            && !self.queued
             && model == self.current("model")
             && provider == self.current("provider")
         {
@@ -5094,6 +5137,10 @@ impl ProviderView {
                     .map(|(_, label, _)| label.clone())
             })
             .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
+            .or_else(|| {
+                (current.trim().is_empty() && self.uses_provider_default(provider, cx))
+                    .then(|| crate::i18n::t("Provider default", cx).to_owned())
+            })
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
@@ -5253,14 +5300,19 @@ impl ProviderView {
                         .unwrap_or_else(|| kept.clone());
                     models.insert(0, (kept, label, None));
                 }
+                if self.uses_provider_default(info.id, cx) {
+                    models.push((
+                        String::new(),
+                        crate::i18n::t("Provider default", cx).to_owned(),
+                        None,
+                    ));
+                }
                 if !query.is_empty() && !info.name.to_lowercase().contains(&query) {
                     models.retain(|(id, label, _)| {
                         label.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
                     });
                 }
-                let manual = query.is_empty()
-                    && self.allows_manual(info.id)
-                    && (info.id == current_provider || models.is_empty());
+                let manual = query.is_empty() && self.allows_manual(info.id);
                 (info, models, manual)
             })
             .filter(|(_, models, manual)| !models.is_empty() || *manual)
@@ -6999,6 +7051,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn saving_one_key_keeps_unsaved_key_drafts_elsewhere(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services.clone(), cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        draw_until(cx, "provider-key-deepseek");
+
+        click(cx, "provider-action-azure_openai");
+        view.update(cx, |view, cx| {
+            view.secret
+                .update(cx, |input, cx| input.set_text("azure-draft".into(), cx))
+        });
+        click(cx, "provider-key-openai");
+        cx.simulate_input("sk-openai-draft");
+        click(cx, "provider-key-deepseek");
+        cx.simulate_input("sk-synthetic");
+        cx.simulate_keystrokes("enter");
+        crate::test_support::wait_until(cx.executor(), "the key saved", || {
+            view.read_with(cx, |view, _| {
+                view.connected_by_id("deepseek")
+                    && view.operation.is_none()
+                    && view.pending_reload.is_none()
+            })
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.secret.read(cx).buffer.text, "azure-draft");
+            assert_eq!(
+                view.keys[&(ProviderKind::Llm, "openai")]
+                    .read(cx)
+                    .buffer
+                    .text,
+                "sk-openai-draft"
+            );
+        });
+        assert_eq!(stored_key(&fixture, "openai"), None);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
     fn default_model_picker_searches_jumps_and_saves_model_with_effort(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         let local = "http://127.0.0.1:9/v1";
@@ -7174,6 +7268,48 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(cx);
         assert!(cx.debug_bounds("model-picker").is_none());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn default_model_picker_selects_a_custom_transcription_endpoint_without_models(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        let local = "http://127.0.0.1:9/v1";
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({"type": "stt", "base_url": local, "api_key": "dg-synthetic"}),
+                ),
+                (
+                    "ai_provider:stt:custom",
+                    json!({"type": "stt", "base_url": local, "api_key": ""}),
+                ),
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3-general")),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
+        draw_until(cx, "model-select");
+
+        click(cx, "model-select");
+        draw_until(cx, "model-option-custom:");
+        click(cx, "model-option-custom:");
+        crate::test_support::wait_until(cx.executor(), "the custom endpoint saved", || {
+            view.read_with(cx, |view, _| {
+                view.operation.is_none() && view.pending_reload.is_none() && view.draft.is_none()
+            })
+        });
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "custom");
+        assert_eq!(fixture.setting("current_stt_model").unwrap(), "");
         drop(view);
         fixture.shutdown();
     }

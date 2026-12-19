@@ -73,9 +73,17 @@ msgstr "Keys stay in the system keyring and go straight to the provider. Models 
 msgid "No models found."
 msgstr "No models found."
 
+#: src/product/mod.rs
+msgid "No on-device models to add."
+msgstr "No on-device models to add."
+
 #: src/product/providers.rs
 msgid "On device"
 msgstr "On device"
+
+#: src/product/providers.rs
+msgid "Provider default"
+msgstr "Provider default"
 
 #: src/product/providers.rs
 msgid "Remove key"
