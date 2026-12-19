@@ -18,10 +18,13 @@ tags:
     visible: Continue
     timeout: 15000
 - tapOn: Continue
-- extendedWaitUntil:
-    visible:
-      id: start-listening
-    timeout: 60000
+- retry:
+    maxRetries: 1
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: start-listening
+          timeout: 30000
 - assertVisible:
     id: note-list-empty
 - takeScreenshot: free-home
