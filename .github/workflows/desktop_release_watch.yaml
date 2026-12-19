@@ -65,10 +65,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         run: |
-          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
-          echo "::add-mask::$jwt"
-          INFISICAL_TOKEN=$(curl -sSf https://app.infisical.com/api/v1/auth/oidc-auth/login \
-            --data-urlencode identityId=98b3fb80-74f3-46d8-9e8b-d299894553d7 --data-urlencode "jwt=$jwt" | jq -er .accessToken)
+          jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value) &&
+            echo "::add-mask::$jwt" &&
+            INFISICAL_TOKEN=$(printf %s "$jwt" | curl -sSf https://app.infisical.com/api/v1/auth/oidc-auth/login \
+              --data-urlencode identityId=98b3fb80-74f3-46d8-9e8b-d299894553d7 --data-urlencode jwt@- | jq -er .accessToken) || {
+            gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+            echo "::error::The watch couldn't sign in to Infisical; the release train is held"
+            exit 1
+          }
           echo "::add-mask::$INFISICAL_TOKEN"
           export INFISICAL_TOKEN
           regressed=()
