@@ -623,12 +623,6 @@ async fn maybe_pause_before_brief_commit(event_id: &str) {
     }
 }
 
-fn live_folder_sql(path: &str) -> String {
-    format!(
-        "{path}<>'' AND EXISTS(SELECT 1 FROM (SELECT path AS live FROM folders WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM sessions WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL) WHERE live={path} OR substr(live,1,length({path})+1)={path}||'/')"
-    )
-}
-
 fn event_session_insert_statement(
     id: &str,
     event_json: &Value,
@@ -660,13 +654,14 @@ fn event_session_insert_statement(
     } else {
         String::new()
     };
-    let live_folder = live_folder_sql("?9");
+    let live_folder = "?9<>'' AND EXISTS(SELECT 1 FROM (SELECT path AS live FROM folders WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM sessions WHERE deleted_at IS NULL UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL) WHERE live=?9 OR substr(live,1,length(?9)+1)=?9||'/')";
     statement(
         format!(
-            "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
+            "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json,folder_path)
                 SELECT ?1,COALESCE((SELECT workspace_id FROM new_note_folder_homes WHERE {live_folder} AND workspace_id IS NOT NULL AND (folder_path=?9 OR substr(?9,1,length(folder_path)+1)=folder_path||'/') ORDER BY length(folder_path) DESC LIMIT 1),(SELECT workspace_id FROM new_note_homes WHERE event_id=?3)),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
-                    title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
+                    title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2,
+                    CASE WHEN {live_folder} THEN ?9 ELSE '' END
                 FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
                     AND NOT EXISTS(SELECT 1 FROM sessions WHERE deleted_at IS NULL AND event_id=?3)
                     AND (?4='' OR NOT EXISTS(
@@ -729,19 +724,8 @@ async fn series_folder(
 fn event_session_follow_up_statements(
     session_id: &str,
     participants: &[Value],
-    series_folder: Option<&str>,
 ) -> Vec<anlg_db_execute::TransactionStatement> {
     let mut statements = Vec::new();
-    if let Some(folder) = series_folder {
-        statements.push(statement(
-            format!(
-                "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND {}",
-                live_folder_sql("?1")
-            ),
-            vec![json!(folder), json!(session_id)],
-            None,
-        ));
-    }
     let mut emails = std::collections::HashSet::new();
     for person in participants {
         if person["is_current_user"] == true {
@@ -1104,7 +1088,6 @@ pub(super) fn commit_scheduled_brief_for_event(
         statements.extend(event_session_follow_up_statements(
             &id,
             participants,
-            folder.as_deref(),
         ));
         #[cfg(test)]
         maybe_pause_before_brief_commit(&event_id).await;
@@ -1212,7 +1195,6 @@ pub fn open_event_in(
         let statements = event_session_follow_up_statements(
             &id,
             participants,
-            folder.as_deref().filter(|_| id == created),
         );
         transaction(executor, statements).await?;
         Ok(id.into())
@@ -1772,22 +1754,26 @@ impl CalendarView {
         cx.notify();
         let runtime = self.runtime.clone();
         let session = item.session.clone();
-        let created = session.is_none().then(|| {
-            open_event_in(
-                &runtime,
-                item.id.clone(),
-                self.viewer.clone(),
-                Some(folder.clone()),
-            )
-        });
+        let event = item.id.clone();
+        let viewer = self.viewer.clone();
         cx.spawn(async move |this, cx| {
             let result = async {
-                let id = match (session, created) {
-                    (Some(id), _) => id,
-                    (None, Some(reply)) => reply?.receive().await?,
-                    (None, None) => return Err(ServiceError::Conflict),
+                let filed = session.is_some();
+                let id = match session {
+                    Some(id) => id,
+                    None => {
+                        if create {
+                            super::folders::create(&runtime, folder.clone())?
+                                .receive()
+                                .await?;
+                        }
+                        open_event_in(&runtime, event, viewer, Some(folder.clone()))?
+                            .receive()
+                            .await?
+                    }
                 };
-                super::folder_picker::move_notes(&runtime, vec![id].into(), folder, create).await
+                super::folder_picker::move_notes(&runtime, vec![id].into(), folder, create && filed)
+                    .await
             }
             .await;
             let _ = this.update(cx, |this, cx| {
