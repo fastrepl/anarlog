@@ -217,7 +217,11 @@ export default function SyncSettings() {
           </Row>
           <FieldGroup.SectionFooter>
             <Text>
-              {`Personal notes sync end-to-end encrypted to your devices. Notes kept on this ${deviceName} aren’t synced or backed up, though AI, transcription and integrations you’ve turned on still use them.`}
+              {!showHomes
+                ? `Your plan doesn’t include sync. Notes kept only on this ${deviceName} aren’t synced or backed up, though AI, transcription and integrations you’ve turned on still use them. You can set new notes back to Personal; this doesn’t turn on sync or move existing notes.`
+                : cloudSyncEnabled
+                  ? `Personal notes sync end-to-end encrypted to your devices. Notes kept only on this ${deviceName} aren’t synced or backed up, though AI, transcription and integrations you’ve turned on still use them. Changing this doesn’t move existing notes.`
+                  : `Cloud sync is off, so notes aren’t syncing. Notes kept only on this ${deviceName} aren’t synced or backed up, though AI, transcription and integrations you’ve turned on still use them. Changing this doesn’t move existing notes or turn on sync.`}
             </Text>
           </FieldGroup.SectionFooter>
           <SettingsError error={setDefaultHome.error} />
