@@ -73,7 +73,7 @@ pub(super) enum Transit {
     Title(Navigate),
     Memo { intent: Navigate, _save: Task<()> },
     Open(Navigate, bool),
-    NewNote(bool, Option<oneshot::Sender<SessionId>>, Arc<str>),
+    NewNote { _resume: Task<()> },
     Creating,
 }
 
@@ -542,7 +542,6 @@ impl WorkspaceView {
                 this.reload(cx);
                 match this.transit(Transit::Idle) {
                     Transit::Title(intent) => this.navigate(intent, cx),
-                    Transit::NewNote(listen, tx, path) => this.create_note(listen, tx, path, cx),
                     other => _ = this.transit(other),
                 }
                 cx.notify();
@@ -555,7 +554,7 @@ impl WorkspaceView {
                 this.navigate(Navigate::Open(Route::Edit(id.clone()), true), cx)
             }
             NoteEvent::RenameFailed | NoteEvent::Failed => {
-                if !matches!(this.transit, Transit::Memo { .. } | Transit::Creating) {
+                if matches!(this.transit, Transit::Title(_) | Transit::Open(..)) {
                     this.transit(Transit::Idle);
                 }
                 if matches!(event, NoteEvent::Failed) {
@@ -756,27 +755,26 @@ impl WorkspaceView {
                 if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening.is_some() {
                     return;
                 }
-                let event = event.clone();
-                let reply =
-                    super::calendar::open_event(&self.runtime, event.clone(), self.viewer.clone());
+                let (event, viewer) = (event.clone(), self.viewer.clone());
+                let reply = super::calendar::open_event(&self.runtime, event.clone(), viewer);
                 self.library.update(cx, |library, cx| {
                     library.set_opening(Some(event.clone()), cx)
                 });
                 cx.notify();
                 cx.spawn(async move |this, cx| {
-                    let result = match reply {
-                        Ok(reply) => reply.receive().await,
-                        Err(error) => Err(error),
-                    };
+                    let result = async { reply?.receive().await }.await;
                     let _ = this.update(cx, |this, cx| {
-                        if this.library.read(cx).opening.as_ref() == Some(&event) {
+                        let current = this.library.read(cx).opening.as_ref() == Some(&event);
+                        let held = matches!(this.transit, Transit::Title(_) | Transit::Memo { .. });
+                        if current {
                             this.library
                                 .update(cx, |library, cx| library.set_opening(None, cx));
-                            match result {
-                                Ok(id) => this.open_session(id, cx),
-                                Err(error) => {
-                                    this.set_status(format!("Could not open event: {error}"), cx)
-                                }
+                        }
+                        match result {
+                            Ok(id) if current && !held => this.open_session(id, cx),
+                            Ok(_) => {}
+                            Err(error) => {
+                                this.set_status(format!("Could not open event: {error}"), cx)
                             }
                         }
                     });
@@ -1198,8 +1196,6 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
-        self.library
-            .update(cx, |library, cx| library.set_opening(None, cx));
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1211,9 +1207,7 @@ impl WorkspaceView {
             self.transit(Transit::Title(intent));
             cx.notify();
             self.note.update(cx, |note, cx| note.rename(cx));
-            return;
-        }
-        if let Some(LeaveBlocker::MemoDraft) = self.leave_blocker(Leave::Navigate, cx)
+        } else if let Some(LeaveBlocker::MemoDraft) = self.leave_blocker(Leave::Navigate, cx)
             && let Some((_, editor)) = self.note.read(cx).dirty_memo(cx)
         {
             let flush = editor.update(cx, |editor, _| editor.flush());
@@ -1226,26 +1220,24 @@ impl WorkspaceView {
                 }
             });
             self.transit(Transit::Memo { intent, _save });
-            return;
-        }
-        if !self.may_leave(Leave::Navigate, cx) {
-            return;
-        }
-        let Some(route) = self.destination(&intent) else {
-            return;
-        };
-        self.note.update(cx, |note, _| note.cancel_open());
-        if let Route::Session(id) = &route
-            && self.current_route() != route
+        } else if self.may_leave(Leave::Navigate, cx)
+            && let Some(route) = self.destination(&intent)
         {
-            self.transit(Transit::Open(intent, false));
-            if matches!(self.current_route(), Route::Session(_)) {
-                cx.notify();
+            self.library
+                .update(cx, |library, cx| library.set_opening(None, cx));
+            self.note.update(cx, |note, _| note.cancel_open());
+            if let Route::Session(id) = &route
+                && self.current_route() != route
+            {
+                self.transit(Transit::Open(intent, false));
+                if matches!(self.current_route(), Route::Session(_)) {
+                    cx.notify();
+                }
+                self.note.update(cx, |note, cx| note.open(id.clone(), cx));
+            } else {
+                self.transit(Transit::Idle);
+                self.apply_navigation(intent, cx);
             }
-            self.note.update(cx, |note, cx| note.open(id.clone(), cx));
-        } else {
-            self.transit(Transit::Idle);
-            self.apply_navigation(intent, cx);
         }
     }
 
@@ -1681,9 +1673,17 @@ impl WorkspaceView {
         }
         self.dock_create = None;
         if !matches!(self.transit, Transit::Creating)
-            && let Some(_) = self.note.update(cx, |note, cx| note.save_title(cx))
+            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
-            self.transit(Transit::NewNote(listen, created, folder));
+            let _resume = cx.spawn(async move |this, cx| {
+                let saved = matches!(saved.await, Ok(Ok(())));
+                let _ = this.update(cx, |this, cx| {
+                    if let (Transit::NewNote { .. }, true) = (this.transit(Transit::Idle), saved) {
+                        this.create_note(listen, created, folder, cx);
+                    }
+                });
+            });
+            self.transit(Transit::NewNote { _resume });
             cx.notify();
             return;
         }

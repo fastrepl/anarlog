@@ -6952,6 +6952,16 @@ mod tests {
             cx
         ));
         open_route(Route::Calendar, cx);
+        cx.update(|cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_session_dirty(SessionId("elsewhere".into()), false, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(
+            matches!(route(cx), Route::Session(_)),
+            "a clean note elsewhere must not move"
+        );
         release.send(()).unwrap();
         futures::executor::block_on(hold.receive()).unwrap();
         wait_until(cx, |cx| route(cx) == Route::Calendar);
