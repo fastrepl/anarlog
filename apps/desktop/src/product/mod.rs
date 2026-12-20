@@ -1019,6 +1019,10 @@ impl ProductPane {
                     .child(
                         div().h(px(28.)).flex().items_center().child(
                             controls::page_title(title.text)
+                                .when(
+                                    self.service.is_none() && self.active.id == "shortcuts",
+                                    |title| title.text_size(px(20.)).line_height(px(28.)),
+                                )
                                 .debug_selector(|| "settings-title".into())
                                 .a11y_language(title.locale),
                         ),

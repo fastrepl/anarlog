@@ -2400,7 +2400,20 @@ impl PreferencesView {
     pub(super) fn shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
-        let section = |title, group| div().child(section_title(title).mb_4()).child(group);
+        let family = crate::ui::theme::system_font(cx);
+        let section = |title, group| {
+            div()
+                .child(
+                    section_title(title)
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .font_family(family.clone())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .opacity(1.)
+                        .mb_4(),
+                )
+                .child(group)
+        };
         let global = [
             (
                 plan_gate(pro, self.dictation_shortcut_control(&colors, cx), cx)
