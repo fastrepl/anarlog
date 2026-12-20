@@ -1988,7 +1988,7 @@ impl PreferencesView {
                                 .flex_1()
                                 .min_w_0()
                                 .text_sm()
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(error),
                         ))
                         .when_some(retry_status, |view, retry| {
