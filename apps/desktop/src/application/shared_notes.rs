@@ -21,17 +21,16 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
     let cache_runner = SharedAttachmentCacheRunner::new(cloud.clone(), &vault);
     let reconcile_cloud = cloud.clone();
     cx.spawn(async move |this, cx| {
-        let mut was_signed_in = reconcile_cloud.identity().account_id.is_some();
+        let mut observed = reconcile_cloud.identity().account_id;
         loop {
             let paused = this
                 .update(cx, |this, _| this.writers_paused || this.closing)
                 .unwrap_or(true);
-            let signed_in = reconcile_cloud.identity().account_id.is_some();
-            if was_signed_in && !signed_in {
+            let account = reconcile_cloud.identity().account_id;
+            if std::mem::replace(&mut observed, account.clone()).is_some() && account.is_none() {
                 crate::log_err!(reconcile_cloud.clear_preview_attachment_scopes().await);
             }
-            was_signed_in = signed_in;
-            if !paused && signed_in {
+            if !paused && account.is_some() {
                 let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
                     break;
                 };
