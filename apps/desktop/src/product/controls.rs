@@ -197,7 +197,7 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .id(SharedString::from(format!("lock-banner:{text}")))
         .a11y_text(text.clone())
         .flex()
-        .items_center()
+        .items_start()
         .gap_2()
         .px_3()
         .py_2()
@@ -207,12 +207,8 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .bg(colors.muted)
         .text_sm()
         .line_height(px(20.))
-        .child(icon(
-            "product/LockPasswordIcon.svg",
-            14.,
-            colors.muted_foreground,
-        ))
-        .child(text)
+        .child(icon("product/LockPasswordIcon.svg", 14., colors.muted_foreground).mt(px(3.)))
+        .child(div().flex_1().min_w_0().child(text))
 }
 
 pub fn nested(colors: &Theme) -> Div {
