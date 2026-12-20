@@ -202,7 +202,10 @@ impl ImportsView {
                         row.warnings = warnings;
                         row.error = None;
                     }
-                    Err(error) if manual => toasts::error(error.to_string(), cx),
+                    Err(error) if manual => {
+                        row.error = None;
+                        toasts::error(error.to_string(), cx);
+                    }
                     Err(error) => row.error = Some(error.to_string()),
                 }
                 this.load_history(cx);
