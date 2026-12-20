@@ -2827,21 +2827,36 @@ mod tests {
     }
 
     #[test]
-    fn a_start_that_fails_after_sync_was_paused_leaves_it_paused() {
-        use super::{ConfigureSession, DeleteOnlyState, Sync, SyncPhase};
+    fn a_start_that_fails_after_approval_was_cancelled_keeps_the_cancelled_block_and_keys() {
+        use super::{BlockedState, ConfigureSession, DeleteOnlyKeys, Sync, SyncPhase};
         use crate::product::cloud::calls::SyncBlock;
+        use anlg_e2ee::{WorkspaceKey, WorkspaceKeyring};
 
+        let key = WorkspaceKey::generate().unwrap();
+        let key_id = key.key_id().to_owned();
         let sync = Sync::default();
         let session = ConfigureSession {
             generation: 1,
             stop_epoch: 0,
             cancel: desktop_runtime::CancellationToken::new(),
         };
-        sync.lock_lifecycle().phase = SyncPhase::Paused(DeleteOnlyState {
+        sync.lock_lifecycle().phase = SyncPhase::Blocked(BlockedState {
             account: "account".into(),
-            keys: None,
+            block: SyncBlock::ApprovalCancelled,
+            delete_only: DeleteOnlyKeys::new(
+                "account",
+                [("workspace".to_owned(), WorkspaceKeyring::new(key))].into(),
+            ),
         });
         sync.finish_configure_blocked("account", &session, SyncBlock::SetupRequired);
-        assert!(matches!(sync.lock_lifecycle().phase, SyncPhase::Paused(_)));
+        assert!(matches!(
+            &sync.lock_lifecycle().phase,
+            SyncPhase::Blocked(blocked) if blocked.block == SyncBlock::ApprovalCancelled
+        ));
+        assert_eq!(
+            sync.workspace_key(Some("account"), "workspace")
+                .map(|key| key.key_id().to_owned()),
+            Some(key_id)
+        );
     }
 }
