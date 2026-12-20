@@ -967,21 +967,18 @@ impl WorkspaceView {
     }
 
     pub fn set_session_dirty(&mut self, id: SessionId, dirty: bool, cx: &mut Context<Self>) {
+        if dirty && matches!(self.transit, Transit::Title(_) | Transit::Open(..)) {
+            self.transit(Transit::Idle);
+            self.note.update(cx, |note, _| note.cancel_open());
+            self.set_status(
+                "Navigation was cancelled to preserve newer edits.".into(),
+                cx,
+            );
+        }
         if dirty {
             self.dirty.insert(id);
         } else {
             self.dirty.remove(&id);
-        }
-        match self.transit(Transit::Idle) {
-            Transit::Title(_) | Transit::Open(..) if dirty => {
-                self.note.update(cx, |note, _| note.cancel_open());
-                self.set_status(
-                    "Navigation was cancelled to preserve newer edits.".into(),
-                    cx,
-                );
-            }
-            Transit::Memo { intent, .. } if !dirty => self.navigate(intent, cx),
-            other => _ = self.transit(other),
         }
         cx.notify();
     }
@@ -1212,12 +1209,11 @@ impl WorkspaceView {
         {
             let flush = editor.update(cx, |editor, _| editor.flush());
             let _save = cx.spawn(async move |this, cx| {
-                if !matches!(flush.await, Ok(Ok(()))) {
-                    let _ = this.update(cx, |this, cx| {
-                        this.transit(Transit::Idle);
-                        this.may_leave(Leave::Navigate, cx)
-                    });
-                }
+                let saved = matches!(flush.await, Ok(Ok(())));
+                let _ = this.update(cx, |this, cx| match (this.transit(Transit::Idle), saved) {
+                    (Transit::Memo { intent, .. }, true) => this.navigate(intent, cx),
+                    _ => _ = this.may_leave(Leave::Navigate, cx),
+                });
             });
             self.transit(Transit::Memo { intent, _save });
         } else if self.may_leave(Leave::Navigate, cx)
@@ -2227,6 +2223,7 @@ mod tests {
         });
         release.send(()).unwrap();
         block_on(hold.receive()).unwrap();
+        drain(&runtime);
         let settled = |cx: &mut gpui::VisualTestContext| {
             workspace.read_with(cx, |workspace, cx| {
                 workspace
@@ -2241,6 +2238,11 @@ mod tests {
         settle(cx, |cx| settled(cx).is_some());
         assert_eq!(settled(cx), Some(chosen));
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn drain(runtime: &RuntimeHandle) {
+        futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
+            .unwrap();
     }
 
     #[gpui::test]

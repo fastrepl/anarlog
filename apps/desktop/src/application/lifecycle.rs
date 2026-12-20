@@ -7050,6 +7050,99 @@ mod tests {
         assert!(dirty && body.is_some_and(|body| body.contains("kept after a failed save")));
     }
 
+    #[gpui::test]
+    fn a_newer_memo_edit_that_fails_to_save_while_leaving_refuses_the_move(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{contracts::EditorEvent, workspace::navigation::Route};
+
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let fixture = open_app_with_detached_note(cx);
+        let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+        let runtime = fixture.runtime.clone();
+        let execute = move |sql: String| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql, Vec::new())
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        };
+        for event in ["INSERT", "UPDATE"] {
+            execute(format!(
+                "CREATE TRIGGER refuse_second_{event} BEFORE {event} ON session_documents
+                 WHEN NEW.kind = 'note' AND NEW.body LIKE '%second%'
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+            ));
+        }
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _failed = cx.update(|cx| {
+            let failed = failed.clone();
+            cx.subscribe(&fixture.main_memo, move |_, event: &EditorEvent, _| {
+                if matches!(event, EditorEvent::SaveFailed { .. }) {
+                    failed.set(true);
+                }
+            })
+        });
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = fixture
+            .runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " first",
+            cx
+        ));
+        cx.update(|cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_route(Route::Home, false, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " second",
+            cx
+        ));
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+        wait_until(cx, |_| failed.get());
+        cx.run_until_parked();
+        let refused = cx.read(|cx| crate::application::toasts::is_showing(UNSAVED, cx));
+        for event in ["INSERT", "UPDATE"] {
+            execute(format!("DROP TRIGGER refuse_second_{event}"));
+        }
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| !fixture.main_memo.read(cx).is_dirty())
+        });
+        cx.run_until_parked();
+        let route = cx.read(|cx| workspace.read(cx).current_route());
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        assert!(refused, "the failed save refuses the move");
+        assert!(
+            matches!(route, Route::Session(_)),
+            "retrying the save must not finish the refused move"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[gpui::test]
     fn the_quit_apple_event_gets_the_quit_outcome(cx: &mut gpui::TestAppContext) {
