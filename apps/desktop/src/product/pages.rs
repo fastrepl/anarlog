@@ -5,6 +5,8 @@ use gpui::{
 use serde_json::json;
 
 use crate::{
+    application::toasts,
+    dictation::controller::Phase,
     i18n,
     ui::{
         components::floating,
@@ -1851,24 +1853,12 @@ impl PreferencesView {
             }
         };
         let shortcut_label = i18n::t_resolved("Recording shortcut", cx);
-        let shortcut_detail =
-            i18n::t_resolved("Global shortcut to start a new meeting recording.", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
         let none_label = i18n::t_resolved("None", cx);
         let clear_label = i18n::t_resolved("Clear recording shortcut", cx);
-        let retry_label = i18n::t_resolved("Retry setup", cx);
-        let inline_error = self
-            .recording_shortcut_error
-            .clone()
-            .or_else(|| status_error.as_ref().map(|error| error.to_string()));
-        let retry_status = if self.recording_shortcut_error.is_none()
-            && status_error.is_some()
-            && !stored.trim().is_empty()
-        {
-            status
-        } else {
-            None
-        };
+        let retry = status
+            .zip(status_error)
+            .filter(|_| !capturing && !stored.trim().is_empty());
         let pill_a11y_label = if capturing {
             press_shortcut.text.to_owned()
         } else if keys.is_empty() {
@@ -1881,134 +1871,57 @@ impl PreferencesView {
         } else {
             shortcut_label.locale
         };
-        let pill = div()
-            .id("recording-shortcut")
-            .a11y_button(pill_a11y_label)
-            .a11y_disabled_language(!writable, pill_a11y_locale)
-            .track_focus(&self.recording_shortcut_focus.clone().tab_stop(writable))
-            .h(px(36.))
-            .px_4()
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded(radius::FULL)
-            .border_1()
-            .border_color(if capturing {
-                colors.foreground.opacity(0.5)
-            } else {
-                colors.input
-            })
-            .bg(colors.background)
-            .text_sm()
-            .font_weight(crate::ui::theme::MEDIUM)
-            .shadow_xs()
-            .when(!writable, |view| view.opacity(0.5))
-            .when(writable, |view| {
-                view.cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .focus_visible(|style| style.bg(colors.accent))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_shortcut_capture(ShortcutCapture::Recording, window, cx)
-                    }))
-                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        this.record_shortcut(ShortcutCapture::Recording, event, cx)
-                    }))
-            })
-            .when(capturing, |view| view.child(press_shortcut.text))
-            .when(!capturing && keys.is_empty(), |view| {
-                view.child(
-                    div()
-                        .text_color(colors.muted_foreground)
-                        .child(none_label.text),
-                )
-            })
-            .when(!capturing && !keys.is_empty(), |view| {
-                view.children(keys.into_iter().map(|label| shortcut_chip(label, &colors)))
-            });
-
-        let control = div().flex().items_center().gap_2().child(pill).when(
-            !stored.trim().is_empty() && !capturing,
-            |view| {
-                view.child(
-                    div()
-                        .id("clear-recording-shortcut")
-                        .a11y_button(clear_label.text)
-                        .a11y_disabled_language(!writable, clear_label.locale)
-                        .size(px(36.))
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(colors.input)
-                        .bg(colors.background)
-                        .shadow_xs()
-                        .when(!writable, |view| view.opacity(0.5))
-                        .when(writable, |view| {
-                            view.cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.clear_recording_shortcut(cx)),
-                                )
-                        })
-                        .child(controls::icon(
-                            "product/XIcon.svg",
-                            14.,
-                            colors.muted_foreground,
-                        )),
-                )
-            },
+        let pill = shortcut_button(
+            "recording-shortcut",
+            &self.recording_shortcut_focus.clone().tab_stop(writable),
+            (pill_a11y_label, pill_a11y_locale),
+            !writable,
+            capturing.then_some(press_shortcut.text),
+            keys,
+            none_label.text,
+            &colors,
+        )
+        .when(writable, |view| {
+            view.on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_shortcut_capture(ShortcutCapture::Recording, window, cx)
+            }))
+            .capture_key_down(cx.listener(
+                |this, event: &KeyDownEvent, window, cx| {
+                    this.record_shortcut(ShortcutCapture::Recording, event, window, cx)
+                },
+            ))
+        });
+        let clear = (capturing && writable && !stored.trim().is_empty()).then(|| {
+            self.recorder_button(
+                ShortcutCapture::Recording,
+                0,
+                "clear-recording-shortcut",
+                clear_label,
+                controls::icon("product/TrashIcon.svg", 14., colors.muted_foreground)
+                    .into_any_element(),
+                &colors,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.clear_recording_shortcut(cx);
+                this.recording_shortcut_focus.focus(window, cx);
+            }))
+            .into_any_element()
+        });
+        let control = shortcut_controls(
+            pill,
+            retry.map(|(status, error)| {
+                shortcut_retry("recording-shortcut-retry", error, &colors, cx, move |cx| {
+                    status.update(cx, |status, cx| status.retry(cx))
+                })
+            }),
+            capturing.then(|| self.shortcut_cancel(&colors, cx)),
+            clear,
         );
 
         div()
             .w_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(setting_row(
-                shortcut_label,
-                Some(shortcut_detail.text.into()),
-                false,
-                control,
-                &colors,
-            ))
-            .when_some(inline_error, |view, error| {
-                view.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(i18n::locale_scope(
-                            "locale:recording-shortcut-error",
-                            i18n::SOURCE_LOCALE,
-                            div()
-                                .id("recording-shortcut-error")
-                                .a11y_status(error.clone(), true)
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .text_color(colors.alert_foreground)
-                                .child(error),
-                        ))
-                        .when_some(retry_status, |view, retry| {
-                            view.child(i18n::locale_scope(
-                                "locale:recording-shortcut-retry",
-                                retry_label.locale,
-                                controls::outline_button(
-                                    "recording-shortcut-retry",
-                                    retry_label.text,
-                                    true,
-                                    &colors,
-                                    Some(Box::new(move |_, _, cx| {
-                                        retry.update(cx, |status, cx| status.retry(cx))
-                                    })),
-                                ),
-                            ))
-                        }),
-                )
-            })
+            .child(setting_row(shortcut_label, None, false, control, &colors))
             .into_any_element()
     }
 
@@ -2329,8 +2242,20 @@ impl PreferencesView {
     }
 
     fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
-            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        let status = crate::dictation::DictationStatus::global(cx);
+        let (assigned_shortcut, unavailable) = status
+            .as_ref()
+            .map(|status| {
+                let current = status.read(cx);
+                (
+                    current.assigned_shortcut.clone(),
+                    current
+                        .error
+                        .clone()
+                        .filter(|_| !current.ready && current.phase == Phase::Idle),
+                )
+            })
+            .unwrap_or((None, None));
         let keys = match assigned_shortcut.as_deref() {
             Some(assigned) if !assigned.is_empty() => {
                 super::dictation_shortcut::portal_labels(assigned)
@@ -2341,127 +2266,154 @@ impl PreferencesView {
         let enabled = super::account::is_pro(cx) && self.writable("dictation_shortcut");
         let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .flex_wrap()
-                    .gap_y_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(shortcut_label.text),
-                    )
-                    .child(
-                        div()
-                            .id("dictation-shortcut")
-                            .a11y_button(if capturing {
-                                press_shortcut.text.to_owned()
-                            } else {
-                                format!("{}, {}", shortcut_label.text, keys.join(" "))
-                            })
-                            .a11y_language(if capturing {
-                                press_shortcut.locale
-                            } else {
-                                shortcut_label.locale
-                            })
-                            .track_focus(&self.dictation_shortcut_focus.clone().tab_stop(enabled))
-                            .h(px(36.))
-                            .px_4()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .rounded(radius::FULL)
-                            .border_1()
-                            .border_color(colors.input)
-                            .bg(colors.background)
-                            .text_sm()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .shadow_xs()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(colors.accent))
-                            .focus_visible(|style| style.bg(colors.accent))
-                            .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, window, cx| {
-                                    if enabled || !event.is_keyboard() {
-                                        this.toggle_shortcut_capture(
-                                            ShortcutCapture::Dictation,
-                                            window,
-                                            cx,
-                                        )
-                                    }
-                                },
-                            ))
-                            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                                this.record_shortcut(ShortcutCapture::Dictation, event, cx)
-                            }))
-                            .when(capturing, |view| view.child(press_shortcut.text))
-                            .when(!capturing, |view| {
-                                view.children(
-                                    keys.into_iter().map(|label| shortcut_chip(label, colors)),
-                                )
-                            }),
-                    ),
+        let retry = status.zip(unavailable).filter(|_| {
+            !capturing
+                && self.section == "shortcuts"
+                && super::account::is_pro(cx)
+                && self.flag("dictation_enabled")
+        });
+        let a11y = if capturing {
+            (press_shortcut.text.to_owned(), press_shortcut.locale)
+        } else {
+            (
+                format!("{}, {}", shortcut_label.text, keys.join(" ")),
+                shortcut_label.locale,
             )
-            .when_some(self.dictation_shortcut_error.clone(), |view, error| {
-                view.child(i18n::locale_scope(
-                    "locale:shortcut-error",
-                    i18n::SOURCE_LOCALE,
-                    div()
-                        .id("shortcut-error")
-                        .a11y_status(error.clone(), true)
-                        .text_sm()
-                        .text_color(colors.destructive)
-                        .child(error),
-                ))
-            })
-            .when(cfg!(target_os = "macos"), |view| {
-                view.child(
-                    div().flex().gap_2().children(
-                        [
-                            ("Fn", i18n::t_resolved("Fn / Globe", cx)),
-                            ("RightCommand", i18n::t_resolved("Right Command", cx)),
-                        ]
-                        .into_iter()
-                        .map(|(value, label)| {
-                            div()
-                                .id(value)
-                                .a11y_button(label.text)
-                                .a11y_language(label.locale)
-                                .h(px(28.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(colors.input)
-                                .bg(colors.background)
-                                .shadow_xs()
-                                .text_xs()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.save_dictation_shortcut(value.into(), cx)
-                                }))
-                                .child(label.text)
-                        }),
-                    ),
-                )
-            })
+        };
+        let managed = !self.writable("dictation_shortcut");
+        let button = shortcut_button(
+            "dictation-shortcut",
+            &self.dictation_shortcut_focus.clone().tab_stop(enabled),
+            a11y,
+            managed,
+            capturing.then_some(press_shortcut.text),
+            keys,
+            "",
+            colors,
+        )
+        .when(!managed, |view| {
+            view.on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if enabled || !event.is_keyboard() {
+                        this.toggle_shortcut_capture(ShortcutCapture::Dictation, window, cx)
+                    }
+                }),
+            )
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.record_shortcut(ShortcutCapture::Dictation, event, window, cx)
+            }))
+        });
+        let presets = [
+            ("Fn", i18n::t_resolved("Fn / Globe", cx)),
+            ("RightCommand", i18n::t_resolved("Right Command", cx)),
+        ]
+        .into_iter()
+        .filter(|_| capturing && cfg!(target_os = "macos"))
+        .enumerate()
+        .map(|(index, (value, label))| {
+            self.recorder_button(
+                ShortcutCapture::Dictation,
+                index,
+                value,
+                label,
+                div().px_1().text_xs().child(label.text).into_any_element(),
+                colors,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.save_dictation_shortcut(value.into(), cx);
+                this.dictation_shortcut_focus.focus(window, cx);
+            }))
+            .into_any_element()
+        })
+        .collect::<Vec<_>>();
+        let control = shortcut_controls(
+            button,
+            retry.map(|(status, error)| {
+                shortcut_retry("dictation-shortcut-retry", error, colors, cx, move |cx| {
+                    status.update(cx, |status, cx| status.retry(cx))
+                })
+            }),
+            capturing.then(|| self.shortcut_cancel(colors, cx)),
+            presets,
+        );
+        div()
+            .w_full()
+            .child(setting_row(shortcut_label, None, false, control, colors))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn recorder_button(
+        &self,
+        target: ShortcutCapture,
+        index: usize,
+        id: &'static str,
+        label: i18n::LocalizedText,
+        content: AnyElement,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let hover = colors.accent;
+        div()
+            .id(id)
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .track_focus(&self.recorder_focus[index].clone().tab_stop(true))
+            .h(px(28.))
+            .min_w(px(28.))
+            .px(px(6.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(radius::FULL)
+            .whitespace_nowrap()
+            .text_color(colors.muted_foreground)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .focus_visible(move |style| style.bg(hover))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                this.recorder_key(target, index, event, window, cx)
+            }))
+            .child(content)
+    }
+
+    fn shortcut_cancel(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let cancel = i18n::t_resolved("Cancel", cx);
+        div()
+            .id("cancel-shortcut-capture")
+            .a11y_button(cancel.text)
+            .a11y_language(cancel.locale)
+            .h(px(28.))
+            .px(px(6.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .rounded(radius::FULL)
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.accent))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_shortcut_capture(cx)))
+            .child(keycap("Esc".into(), colors))
+            .into_any_element()
     }
 
     pub(super) fn shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
-        let section = |title, group| div().child(section_title(title).mb_4()).child(group);
+        let family = crate::ui::theme::system_font(cx);
+        let section = |title, group| {
+            div()
+                .child(
+                    section_title(title)
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .font_family(family.clone())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .opacity(1.)
+                        .mb_4(),
+                )
+                .child(group)
+        };
         let global = [
             (
                 plan_gate(pro, self.dictation_shortcut_control(&colors, cx), cx)
@@ -2486,10 +2438,10 @@ impl PreferencesView {
                         div()
                             .id(SharedString::from(format!("shortcut-keys:{label}")))
                             .a11y_text(keys.join(" "))
+                            .h(px(32.))
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .children(keys.into_iter().map(|key| shortcut_chip(key, &colors))),
+                            .child(keycap(shortcut_label(&keys), &colors)),
                         &colors,
                     );
                     (row.into_any_element(), None)
@@ -2507,7 +2459,7 @@ impl PreferencesView {
     }
 
     fn dictation_status(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        use crate::dictation::{DictationStatus, controller::Phase};
+        use crate::dictation::DictationStatus;
         let Some(status) = DictationStatus::global(cx) else {
             return div().into_any_element();
         };
@@ -2596,21 +2548,22 @@ impl PreferencesView {
                 )
             })
             .when_some(error, |view, error| {
-                view.child(div().mt_2().text_color(colors.destructive).child(error))
-                    .child(i18n::locale_scope(
-                        "locale:dictation-retry",
-                        retry_label.locale,
-                        controls::outline_button(
-                            "dictation-retry",
-                            retry_label.text,
-                            true,
-                            colors,
-                            Some(Box::new(move |_, _, cx| {
-                                retry.update(cx, |status, cx| status.retry(cx))
-                            })),
-                        )
-                        .mt_2(),
-                    ))
+                view.child(i18n::locale_scope(
+                    "locale:dictation-retry",
+                    retry_label.locale,
+                    controls::outline_button(
+                        "dictation-retry",
+                        retry_label.text,
+                        true,
+                        colors,
+                        Some(Box::new(move |_, _, cx| {
+                            retry.update(cx, |status, cx| status.retry(cx))
+                        })),
+                    )
+                    .aria_description(error.clone())
+                    .tooltip(crate::ui::components::tooltip(error))
+                    .mt_2(),
+                ))
             })
             .when(active, |view| {
                 view.child(i18n::locale_scope(
@@ -2871,7 +2824,7 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    fn toggle_shortcut_capture(
+    pub(super) fn toggle_shortcut_capture(
         &mut self,
         target: ShortcutCapture,
         window: &mut Window,
@@ -2886,11 +2839,11 @@ impl PreferencesView {
         if let Some(target) = next {
             match target {
                 ShortcutCapture::Dictation => {
-                    self.dictation_shortcut_error = None;
+                    toasts::dismiss(DICTATION_SHORTCUT_INVALID, cx);
                     self.dictation_shortcut_focus.focus(window, cx);
                 }
                 ShortcutCapture::Recording => {
-                    self.recording_shortcut_error = None;
+                    toasts::dismiss(RECORDING_SHORTCUT_INVALID, cx);
                     self.recording_shortcut_focus.focus(window, cx);
                 }
             }
@@ -2902,6 +2855,7 @@ impl PreferencesView {
         &mut self,
         target: ShortcutCapture,
         event: &KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use super::dictation_shortcut::{Recorded, record};
@@ -2912,7 +2866,12 @@ impl PreferencesView {
         if event.is_held {
             return;
         }
-        match record(&event.keystroke) {
+        let stroke = &event.keystroke;
+        if stroke.key == "tab" && !stroke.modifiers.shift && self.recorder_stops(target) > 0 {
+            self.recorder_focus[0].focus(window, cx);
+            return;
+        }
+        match record(stroke) {
             Recorded::Cancel => {
                 self.set_shortcut_capture(None, cx);
                 cx.notify();
@@ -2925,23 +2884,71 @@ impl PreferencesView {
         }
     }
 
+    fn recorder_stops(&self, target: ShortcutCapture) -> usize {
+        match target {
+            ShortcutCapture::Dictation if cfg!(target_os = "macos") => 2,
+            ShortcutCapture::Dictation => 0,
+            ShortcutCapture::Recording => usize::from(
+                self.writable("recording_shortcut")
+                    && !self.text("recording_shortcut").trim().is_empty(),
+            ),
+        }
+    }
+
+    fn recorder_key(
+        &mut self,
+        target: ShortcutCapture,
+        index: usize,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shortcut_capture != Some(target) {
+            return;
+        }
+        let field = match target {
+            ShortcutCapture::Dictation => self.dictation_shortcut_focus.clone(),
+            ShortcutCapture::Recording => self.recording_shortcut_focus.clone(),
+        };
+        let stroke = &event.keystroke;
+        match stroke.key.as_str() {
+            "escape" => {
+                self.set_shortcut_capture(None, cx);
+                field.focus(window, cx);
+            }
+            "tab" if stroke.modifiers.shift && index == 0 => field.focus(window, cx),
+            "tab" if stroke.modifiers.shift => self.recorder_focus[index - 1].focus(window, cx),
+            "tab" if index + 1 < self.recorder_stops(target) => {
+                self.recorder_focus[index + 1].focus(window, cx)
+            }
+            "tab" => {
+                self.set_shortcut_capture(None, cx);
+                field.focus(window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn save_dictation_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
         self.set_shortcut_capture(None, cx);
         if crate::recording_shortcut::hotkeys_conflict(&shortcut, &self.text("recording_shortcut"))
         {
-            self.dictation_shortcut_error = Some(
-                "This shortcut is already used for meeting recording. Choose another shortcut."
-                    .into(),
+            invalid_shortcut(
+                DICTATION_SHORTCUT_INVALID,
+                "This shortcut is already used for meeting recording. Choose another shortcut.",
+                cx,
             );
             cx.notify();
             return;
         }
         match crate::dictation::shortcut::validate(&shortcut) {
             Ok(()) => {
-                self.dictation_shortcut_error = None;
+                toasts::dismiss(DICTATION_SHORTCUT_INVALID, cx);
                 self.set("dictation_shortcut", json!(shortcut), cx);
             }
-            Err(error) => self.dictation_shortcut_error = Some(error.to_string()),
+            Err(error) => invalid_shortcut(DICTATION_SHORTCUT_INVALID, error.to_string(), cx),
         }
         cx.notify();
     }
@@ -2955,25 +2962,27 @@ impl PreferencesView {
                 &self.text("dictation_shortcut"),
             )
         {
-            self.recording_shortcut_error = Some(
-                "This shortcut is already used for dictation. Choose another shortcut.".into(),
+            invalid_shortcut(
+                RECORDING_SHORTCUT_INVALID,
+                "This shortcut is already used for dictation. Choose another shortcut.",
+                cx,
             );
             cx.notify();
             return;
         }
         match crate::recording_shortcut::validate(&shortcut) {
             Ok(()) => {
-                self.recording_shortcut_error = None;
+                toasts::dismiss(RECORDING_SHORTCUT_INVALID, cx);
                 self.set("recording_shortcut", json!(shortcut), cx);
             }
-            Err(error) => self.recording_shortcut_error = Some(error.to_string()),
+            Err(error) => invalid_shortcut(RECORDING_SHORTCUT_INVALID, error.to_string(), cx),
         }
         cx.notify();
     }
 
     pub(super) fn clear_recording_shortcut(&mut self, cx: &mut Context<Self>) {
         self.set_shortcut_capture(None, cx);
-        self.recording_shortcut_error = None;
+        toasts::dismiss(RECORDING_SHORTCUT_INVALID, cx);
         self.set("recording_shortcut", json!(""), cx);
         cx.notify();
     }
@@ -2997,6 +3006,13 @@ impl PreferencesView {
         self.dictionary_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
     }
+}
+
+pub(super) const DICTATION_SHORTCUT_INVALID: &str = "dictation-shortcut-invalid";
+pub(super) const RECORDING_SHORTCUT_INVALID: &str = "recording-shortcut-invalid";
+
+fn invalid_shortcut(id: &'static str, message: impl Into<SharedString>, cx: &mut gpui::App) {
+    toasts::show(toasts::Toast::error(message).id(id), cx);
 }
 
 const SHIFT: u8 = 1;
@@ -3076,16 +3092,147 @@ fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn shortcut_chip(label: String, colors: &Theme) -> Div {
+fn shortcut_label(keys: &[String]) -> String {
+    let modifiers = keys
+        .split_last()
+        .map_or(&[][..], |(_, modifiers)| modifiers);
+    if !cfg!(target_os = "macos") {
+        keys.join("+")
+    } else if modifiers.iter().all(|key| key.chars().count() == 1) {
+        keys.concat()
+    } else {
+        keys.join(" + ")
+    }
+}
+
+fn keycap(label: String, colors: &Theme) -> Div {
+    let dark = colors.background.l < 0.5;
     div()
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(radius::SM)
+        .h(px(20.))
+        .min_w(px(20.))
+        .px_1()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(radius::MD)
         .border_1()
         .border_color(colors.border)
-        .bg(colors.muted)
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(colors.background, 0.),
+            gpui::linear_color_stop(colors.muted, 1.),
+        ))
+        .shadow(vec![
+            gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., if dark { 0.45 } else { 0.1 }),
+                offset: gpui::point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 1., if dark { 0.12 } else { 0.8 }),
+                offset: gpui::point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ])
         .text_xs()
+        .line_height(px(12.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .whitespace_nowrap()
+        .text_color(colors.muted_foreground)
         .child(label)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shortcut_button(
+    id: &'static str,
+    focus: &gpui::FocusHandle,
+    (label, locale): (String, &'static str),
+    disabled: bool,
+    capturing: Option<&'static str>,
+    keys: Vec<String>,
+    empty: &'static str,
+    colors: &Theme,
+) -> gpui::Stateful<Div> {
+    let hover = colors.accent;
+    let idle = capturing.is_none();
+    let button = div()
+        .id(id)
+        .a11y_button(label)
+        .a11y_disabled_language(disabled, locale)
+        .track_focus(focus)
+        .h(px(32.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .rounded(radius::FULL)
+        .text_sm()
+        .text_color(colors.muted_foreground);
+    match capturing {
+        Some(press) => button
+            .w(px(176.))
+            .justify_end()
+            .px(px(10.))
+            .border_1()
+            .border_color(colors.input)
+            .child(press),
+        None if keys.is_empty() => button.px(px(6.)).child(empty),
+        None => button
+            .px(px(6.))
+            .child(keycap(shortcut_label(&keys), colors)),
+    }
+    .when(disabled, |view| view.opacity(0.5))
+    .when(!disabled, |view| view.cursor_pointer())
+    .when(!disabled && idle, |view| {
+        view.hover(move |style| style.bg(hover))
+            .focus_visible(move |style| style.bg(hover))
+    })
+}
+
+fn shortcut_retry(
+    id: &'static str,
+    error: SharedString,
+    colors: &Theme,
+    cx: &gpui::App,
+    retry: impl Fn(&mut gpui::App) + 'static,
+) -> AnyElement {
+    let label = i18n::t_resolved("Retry setup", cx);
+    i18n::locale_scope(
+        SharedString::from(format!("locale:{id}")),
+        label.locale,
+        controls::text_button(
+            id,
+            label.text,
+            true,
+            colors,
+            Some(Box::new(move |_, _, cx| retry(cx))),
+        )
+        .aria_description(error.clone())
+        .tooltip(crate::ui::components::tooltip(error)),
+    )
+    .into_any_element()
+}
+
+fn shortcut_controls(
+    button: impl IntoElement,
+    retry: Option<AnyElement>,
+    cancel: Option<AnyElement>,
+    extras: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .justify_end()
+        .items_center()
+        .gap_1()
+        .children(retry)
+        .child(button)
+        .children(extras)
+        .children(cancel)
 }
 
 fn preview_sound(name: &str) {
@@ -3118,7 +3265,6 @@ fn dictation_status_label(
     error: bool,
     microphone_missing: bool,
 ) -> &'static str {
-    use crate::dictation::controller::Phase;
     match phase {
         Phase::Recording => "Listening…",
         Phase::Transcribing => "Transcribing…",

@@ -835,10 +835,25 @@ impl RecordingShortcut {
     }
 
     fn update_status(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut RecordingShortcutStatus)) {
-        self.status.update(cx, |status, cx| {
+        let recovered = self.status.update(cx, |status, cx| {
+            let failing = status.error.is_some();
             f(status);
             cx.notify();
+            failing && status.error.is_none()
         });
+        if recovered {
+            crate::shortcut_failures::recovered(crate::shortcut_failures::Source::Recording, cx);
+        }
+    }
+
+    fn report_failure(&self, cx: &mut Context<Self>) {
+        if let Some(message) = self.status.read(cx).error.clone() {
+            crate::shortcut_failures::failed(
+                crate::shortcut_failures::Source::Recording,
+                message,
+                cx,
+            );
+        }
     }
 
     fn binding(&self) -> Option<&BindingState> {
@@ -987,6 +1002,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(MISSING_PORTAL_TRIGGER_ERROR.into());
                 });
+                self.report_failure(cx);
             }
             Ok(RecordingConfigureOutcome::Declined { message }) => {
                 self.set_binding(BindingState::Failed);
@@ -996,6 +1012,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message.into());
                 });
+                self.report_failure(cx);
             }
             Err(error) => {
                 self.set_binding(BindingState::Failed);
@@ -1005,6 +1022,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message);
                 });
+                self.report_failure(cx);
             }
         }
     }
@@ -1053,6 +1071,7 @@ impl RecordingShortcut {
                         status.ready = false;
                         status.error = Some(message);
                     });
+                    self.report_failure(cx);
                 }
             }
         }
@@ -1174,6 +1193,7 @@ impl RecordingShortcut {
                         status.assigned_shortcut = None;
                         status.error = Some(MISSING_PORTAL_TRIGGER_ERROR.into());
                     });
+                    self.report_failure(cx);
                 }
                 self.schedule_portal_retry(retry_action, cx);
             }
@@ -1211,6 +1231,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message.into());
                 });
+                self.report_failure(cx);
                 self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::Failed {
@@ -1247,6 +1268,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message.into());
                 });
+                self.report_failure(cx);
                 self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::Changed { shortcuts } => {
@@ -1285,6 +1307,7 @@ impl RecordingShortcut {
                         status.assigned_shortcut = None;
                         status.error = Some(MISSING_PORTAL_TRIGGER_ERROR.into());
                     });
+                    self.report_failure(cx);
                 }
                 self.schedule_portal_retry(retry_action, cx);
             }
@@ -1307,6 +1330,7 @@ impl RecordingShortcut {
                             .into(),
                     );
                 });
+                self.report_failure(cx);
                 self.schedule_portal_retry(retry_action, cx);
             }
         }

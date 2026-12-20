@@ -100,10 +100,9 @@ pub struct PreferencesView {
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
     pub(super) shortcut_capture: Option<ShortcutCapture>,
-    pub(super) dictation_shortcut_error: Option<String>,
-    pub(super) recording_shortcut_error: Option<String>,
     pub(super) dictation_shortcut_focus: gpui::FocusHandle,
     pub(super) recording_shortcut_focus: gpui::FocusHandle,
+    pub(super) recorder_focus: [gpui::FocusHandle; 2],
     pub(super) dictation_try: Entity<TextInput>,
     pub(super) dictation_copied: Option<SharedString>,
     pub(super) ticket: super::ticket::Ticket,
@@ -216,10 +215,9 @@ impl PreferencesView {
             authenticating: false,
             microphones: Vec::new(),
             shortcut_capture: None,
-            dictation_shortcut_error: None,
-            recording_shortcut_error: None,
             dictation_shortcut_focus: cx.focus_handle(),
             recording_shortcut_focus: cx.focus_handle(),
+            recorder_focus: [cx.focus_handle(), cx.focus_handle()],
             dictation_try,
             dictation_copied: None,
             ticket,
@@ -1710,6 +1708,78 @@ mod tests {
         assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
         assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
 
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("Control+Alt+KeyR".into(), cx)
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        let capture = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.update_in(cx, |view, window, cx| {
+                view.toggle_shortcut_capture(ShortcutCapture::Recording, window, cx)
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let focused = |cx: &mut gpui::VisualTestContext| {
+            view.update_in(cx, |view, window, _| {
+                (
+                    view.recording_shortcut_focus.is_focused(window),
+                    view.recorder_focus[0].is_focused(window),
+                )
+            })
+        };
+        let capturing = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, _| view.shortcut_capture) == Some(ShortcutCapture::Recording)
+        };
+
+        capture(cx);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(cx), (false, true), "Tab reaches the clear button");
+        assert!(capturing(cx));
+        assert!(recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused(cx), (true, false), "Shift-Tab returns to the field");
+        assert!(capturing(cx));
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            focused(cx),
+            (true, false),
+            "Tab past the last button ends capture"
+        );
+        assert!(!capturing(cx));
+        assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+
+        capture(cx);
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            focused(cx),
+            (true, false),
+            "Escape on a button ends capture"
+        );
+        assert!(!capturing(cx));
+
+        capture(cx);
+        cx.simulate_keystrokes("tab");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "");
+            assert_eq!(view.shortcut_capture, None);
+        });
+        assert_eq!(
+            focused(cx),
+            (true, false),
+            "focus returns to the shortcut button"
+        );
+
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
@@ -1719,6 +1789,15 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::application::toasts::install(cx);
+        });
+        let invalid = |cx: &gpui::App| {
+            crate::application::toasts::is_showing(
+                super::super::pages::RECORDING_SHORTCUT_INVALID,
+                cx,
+            )
+        };
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
@@ -1738,27 +1817,27 @@ mod tests {
         settle(cx, |cx| {
             view.read_with(cx, |view, cx| !view.has_unsaved(cx))
         });
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
-            assert_eq!(view.recording_shortcut_error, None);
+            assert!(!invalid(cx));
         });
 
         view.update(cx, |view, cx| {
             view.save_recording_shortcut("KeyR".into(), cx)
         });
         cx.run_until_parked();
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
-            assert!(view.recording_shortcut_error.is_some());
+            assert!(invalid(cx));
         });
 
         view.update(cx, |view, cx| view.clear_recording_shortcut(cx));
         settle(cx, |cx| {
             view.read_with(cx, |view, cx| !view.has_unsaved(cx))
         });
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.text("recording_shortcut"), "");
-            assert_eq!(view.recording_shortcut_error, None);
+            assert!(!invalid(cx));
         });
 
         view.update(cx, |view, cx| {
@@ -1778,9 +1857,9 @@ mod tests {
         settle(cx, |cx| {
             view.read_with(cx, |view, cx| !view.has_unsaved(cx))
         });
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.text("recording_shortcut"), "Control+Alt+Space");
-            assert_eq!(view.recording_shortcut_error, None);
+            assert!(!invalid(cx));
         });
 
         view.update(cx, |view, cx| {
@@ -1811,9 +1890,9 @@ mod tests {
             view.save_recording_shortcut("Control+Alt+Space".into(), cx)
         });
         cx.run_until_parked();
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
-            assert!(view.recording_shortcut_error.is_some());
+            assert!(invalid(cx));
         });
 
         drop(view);
