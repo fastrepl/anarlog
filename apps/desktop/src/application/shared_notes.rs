@@ -1,8 +1,8 @@
-use std::{path::PathBuf, time::Duration};
+use std::{mem, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::Context;
 
-use super::ApplicationView;
+use super::{ApplicationView, device_approval::active};
 use crate::product::{
     cloud::{
         CloudServices,
@@ -21,17 +21,15 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
     let cache_runner = SharedAttachmentCacheRunner::new(cloud.clone(), &vault);
     let reconcile_cloud = cloud.clone();
     cx.spawn(async move |this, cx| {
-        let mut was_signed_in = reconcile_cloud.identity().account_id.is_some();
+        let mut observed = reconcile_cloud.identity().account_id;
         loop {
             let paused = this
                 .update(cx, |this, _| this.writers_paused || this.closing)
                 .unwrap_or(true);
-            let signed_in = reconcile_cloud.identity().account_id.is_some();
-            if was_signed_in && !signed_in {
+            if signed_out(&mut observed, reconcile_cloud.identity().account_id) {
                 crate::log_err!(reconcile_cloud.clear_preview_attachment_scopes().await);
             }
-            was_signed_in = signed_in;
-            if !paused && signed_in {
+            if !paused && observed.is_some() {
                 let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
                     break;
                 };
@@ -57,10 +55,7 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
 
     cx.spawn(async move |this, cx| {
         loop {
-            let paused = this
-                .update(cx, |this, _| this.writers_paused || this.closing)
-                .unwrap_or(true);
-            if !paused && cloud.identity().account_id.is_some() {
+            if active(&this, &cloud, cx) {
                 loop {
                     let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
                         break;
@@ -87,10 +82,7 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                             break;
                         }
                     }
-                    let still_paused = this
-                        .update(cx, |this, _| this.writers_paused || this.closing)
-                        .unwrap_or(true);
-                    if still_paused || cloud.identity().account_id.is_none() {
+                    if !active(&this, &cloud, cx) {
                         break;
                     }
                 }
@@ -102,4 +94,34 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
         }
     })
     .detach();
+}
+
+fn signed_out(observed: &mut Option<Arc<str>>, account: Option<Arc<str>>) -> bool {
+    mem::replace(observed, account).is_some() && observed.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_out_is_the_only_edge_that_clears_previews() {
+        let (a, b): (Arc<str>, Arc<str>) = ("account-a".into(), "account-b".into());
+        let mut observed = None;
+        for (account, clears) in [
+            (Some(a.clone()), false),
+            (Some(a.clone()), false),
+            (Some(b.clone()), false),
+            (None, true),
+            (None, false),
+            (Some(b), false),
+        ] {
+            assert_eq!(
+                signed_out(&mut observed, account.clone()),
+                clears,
+                "{account:?}"
+            );
+            assert_eq!(observed, account);
+        }
+    }
 }
