@@ -69,6 +69,14 @@ pub(super) enum Navigate {
     History(bool),
 }
 
+#[derive(Clone, Copy)]
+enum Leave<'a> {
+    Navigate,
+    Close,
+    Flush(Option<&'a SessionId>),
+    Quit(Option<&'a SessionId>),
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
@@ -572,7 +580,7 @@ impl WorkspaceView {
             |this, _, event: &CalendarSidebarEvent, cx| match event {
                 CalendarSidebarEvent::Back => this.leave_overlay(cx),
                 CalendarSidebarEvent::Connect => {
-                    if this.can_navigate(cx) {
+                    if this.may_leave(Leave::Navigate, cx) {
                         cx.emit(WorkspaceEvent::Product(ProductRoute::Calendar));
                     }
                 }
@@ -728,7 +736,7 @@ impl WorkspaceView {
                 cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
             }
             OpenNote::Event(event) => {
-                if !self.can_navigate(cx) || self.library.read(cx).opening() {
+                if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening() {
                     return;
                 }
                 let reply =
@@ -756,7 +764,7 @@ impl WorkspaceView {
                 .detach();
             }
             OpenNote::Window(id) => {
-                if self.can_navigate(cx) {
+                if self.may_leave(Leave::Navigate, cx) {
                     cx.emit(WorkspaceAction::OpenNoteWindow(id.clone()));
                 }
             }
@@ -821,7 +829,7 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
@@ -1047,20 +1055,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub fn invalidate(&mut self, route: &Route, cx: &mut Context<Self>) {
-        if let Route::Session(id) = route
-            && (self.dirty.contains(id)
-                || self.note.read(cx).has_unsaved_title(cx)
-                || (self.note.read(cx).session_id() == Some(id)
-                    && self.note.read(cx).is_versions_busy()))
-        {
-            self.set_status("The note was removed remotely. Unsaved local work is retained; resolve it before leaving.".into(), cx);
-            return;
-        }
-        self.navigation.invalidate(route);
-        self.sync_route(cx);
-    }
-
     fn any_session_versions_busy(&self, ids: &[SessionId], cx: &App) -> bool {
         let note = self.note.read(cx);
         if note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id)) {
@@ -1083,14 +1077,7 @@ impl WorkspaceView {
     }
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.recording.is_empty() {
-            self.set_status(
-                "Stop recording and finish saving before closing the window.".into(),
-                cx,
-            );
-            return false;
-        }
-        self.can_navigate(cx)
+        self.may_leave(Leave::Close, cx)
     }
 
     pub fn can_flush_to_close(
@@ -1098,14 +1085,7 @@ impl WorkspaceView {
         mounted_editor: Option<&SessionId>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.recording.is_empty() {
-            self.set_status(
-                "Stop recording and finish saving before closing the window.".into(),
-                cx,
-            );
-            return false;
-        }
-        self.can_flush_drafts_to_close(mounted_editor, cx)
+        self.may_leave(Leave::Quit(mounted_editor), cx)
     }
 
     pub fn can_flush_drafts_to_close(
@@ -1113,38 +1093,33 @@ impl WorkspaceView {
         mounted_editor: Option<&SessionId>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let note = self.note.read(cx);
-        if self.creating
-            || note.is_busy()
-            || note.has_unsaved_title(cx)
-            || self.dirty.iter().any(|id| mounted_editor != Some(id))
-        {
-            self.set_status(
-                "Save or restore unsaved edits before closing or changing tabs.".into(),
-                cx,
-            );
-            false
-        } else {
-            true
-        }
+        self.may_leave(Leave::Flush(mounted_editor), cx)
     }
 
-    fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
+    fn may_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
         let note = self.note.read(cx);
-        if self.creating
+        let flushed = match leave {
+            Leave::Navigate | Leave::Close => None,
+            Leave::Flush(mounted) | Leave::Quit(mounted) => Some(mounted),
+        };
+        let status = if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty()
+        {
+            "Stop recording and finish saving before closing the window."
+        } else if self.creating
             || note.is_busy()
             || note.has_unsaved_title(cx)
-            || note.has_unsaved_summary(cx)
-            || !self.dirty.is_empty()
+            || (flushed.is_none() && note.has_unsaved_summary(cx))
+            || self
+                .dirty
+                .iter()
+                .any(|id| flushed.is_none_or(|mounted| mounted != Some(id)))
         {
-            self.set_status(
-                "Save or restore unsaved edits before closing or changing tabs.".into(),
-                cx,
-            );
-            false
+            "Save or restore unsaved edits before closing or changing tabs."
         } else {
-            true
-        }
+            return true;
+        };
+        self.set_status(status.into(), cx);
+        false
     }
 
     fn destination(&self, intent: &Navigate) -> Option<Route> {
@@ -1164,7 +1139,7 @@ impl WorkspaceView {
         let Some(slot) = self.navigation.active else {
             return;
         };
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         self.navigation.close(slot);
@@ -1199,7 +1174,7 @@ impl WorkspaceView {
             self.note.update(cx, |note, cx| note.rename(cx));
             return;
         }
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         let Some(route) = self.destination(&intent) else {
@@ -1678,7 +1653,7 @@ impl WorkspaceView {
             .detach();
             return;
         }
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
@@ -1702,7 +1677,7 @@ impl WorkspaceView {
                             "note_created",
                             &[("has_event_id", serde_json::json!(false))],
                         );
-                        if this.can_navigate(cx) {
+                        if this.may_leave(Leave::Navigate, cx) {
                             let id = session.summary.id.clone();
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
