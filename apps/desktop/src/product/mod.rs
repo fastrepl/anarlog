@@ -747,6 +747,7 @@ impl ProductPane {
             .child(crate::platform::windows::title_area());
         let search = div().pb_2().flex_shrink_0().child(
             controls::search_field(focused, self.search.clone(), colors)
+                .when(!focused, |view| view.bg(gpui::transparent_black()))
                 .w_full()
                 .h(px(28.))
                 .px_2()
