@@ -169,12 +169,16 @@ impl ImportsView {
         };
         for provider in providers.clone() {
             if self.connected(provider) {
-                self.sync(provider, cx);
+                self.sync_with(provider, false, cx);
             }
         }
     }
 
     fn sync(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+        self.sync_with(provider, true, cx);
+    }
+
+    fn sync_with(&mut self, provider: &'static Provider, manual: bool, cx: &mut Context<Self>) {
         let (Some(service), Some(connection)) = (
             self.service(cx),
             self.connection(provider).map(|c| c.connection_id.clone()),
@@ -198,7 +202,8 @@ impl ImportsView {
                         row.warnings = warnings;
                         row.error = None;
                     }
-                    Err(error) => toasts::error(error.to_string(), cx),
+                    Err(error) if manual => toasts::error(error.to_string(), cx),
+                    Err(error) => row.error = Some(error.to_string()),
                 }
                 this.load_history(cx);
                 cx.notify();
