@@ -200,7 +200,7 @@ impl DocumentLifecycle {
             (Loaded(_), Loaded(_)) => true,
             _ => false,
         };
-        debug_assert!(allowed, "{self:?} -> {next:?}");
+        debug_assert!(allowed);
         std::mem::replace(self, next)
     }
 }
