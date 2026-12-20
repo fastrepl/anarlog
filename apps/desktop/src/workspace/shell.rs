@@ -72,7 +72,7 @@ pub(super) enum Transit {
     Idle,
     Title(Navigate),
     Memo { intent: Navigate, _save: Task<()> },
-    Open(Navigate, bool),
+    Open(Navigate, Option<SessionId>),
     NewNote { _resume: Task<()> },
     Creating,
 }
@@ -526,12 +526,11 @@ impl WorkspaceView {
                     picker.remember(session.summary.id.clone(), cx)
                 });
                 match this.transit(Transit::Idle) {
-                    Transit::Open(intent, false) => this.apply_navigation(intent, cx),
-                    Transit::Open(intent, true) => {
+                    Transit::Open(intent, start) => {
                         this.apply_navigation(intent, cx);
-                        cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
-                            session_id: session.summary.id.clone(),
-                        }));
+                        if let Some(session_id) = start.filter(|id| *id == session.summary.id) {
+                            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }));
+                        }
                     }
                     other => _ = this.transit(other),
                 }
@@ -554,9 +553,8 @@ impl WorkspaceView {
                 this.navigate(Navigate::Open(Route::Edit(id.clone()), true), cx)
             }
             NoteEvent::RenameFailed | NoteEvent::Failed => {
-                if matches!(this.transit, Transit::Title(_) | Transit::Open(..)) {
-                    this.transit(Transit::Idle);
-                }
+                _ = matches!(this.transit, Transit::Title(_) | Transit::Open(..))
+                    .then(|| this.transit(Transit::Idle));
                 if matches!(event, NoteEvent::Failed) {
                     this.set_status(
                         "Could not open the destination. The current tab is unchanged.".into(),
@@ -1180,7 +1178,7 @@ impl WorkspaceView {
         };
         match self.navigation.current().map(|tab| tab.route.clone()) {
             Some(Route::Session(id)) => {
-                self.transit(Transit::Open(Navigate::Select(active), false));
+                self.transit(Transit::Open(Navigate::Select(active), None));
                 self.note.update(cx, |note, cx| note.open(id, cx));
             }
             _ => self.sync_route(cx),
@@ -1193,6 +1191,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        _ = matches!(self.transit, Transit::NewNote { .. }).then(|| self.transit(Transit::Idle));
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1225,7 +1224,7 @@ impl WorkspaceView {
             if let Route::Session(id) = &route
                 && self.current_route() != route
             {
-                self.transit(Transit::Open(intent, false));
+                self.transit(Transit::Open(intent, None));
                 if matches!(self.current_route(), Route::Session(_)) {
                     cx.notify();
                 }
@@ -1708,7 +1707,7 @@ impl WorkspaceView {
                         );
                         if this.may_leave(Leave::Navigate, cx) {
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
-                            this.transit(Transit::Open(Navigate::Open(Route::Session(session.summary.id.clone()), new_slot), listen));
+                            this.transit(Transit::Open(Navigate::Open(Route::Session(session.summary.id.clone()), new_slot), listen.then(|| session.summary.id.clone())));
                             let _ = created.map(|created| created.send(session.summary.id.clone()));
                             this.note.update(cx, |note, cx| note.show(session, cx));
                         } else {
@@ -2240,9 +2239,230 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    fn run_sql(runtime: &RuntimeHandle, sql: impl Into<String>) {
+        let sql = sql.into();
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql, Vec::new())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn hold(runtime: &RuntimeHandle) -> impl FnOnce() {
+        let (release, held) = oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        move || {
+            release.send(()).unwrap();
+            futures::executor::block_on(hold.receive()).unwrap();
+        }
+    }
+
     fn drain(runtime: &RuntimeHandle) {
         futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_refused_move_still_drops_the_new_meeting_waiting_on_the_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, started, cx) = shortcut_workspace(cx, directory.path());
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let titled = open(cx).unwrap();
+        run_sql(
+            &runtime,
+            format!(
+                "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                 VALUES ('generated-title', 'sessions', '{}', 'title', '\"Remote title\"')",
+                titled.0
+            ),
+        );
+        let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Board offsite".into(), cx)
+        });
+        let release = hold(&runtime);
+        let mut answer = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
+        assert!(note.read_with(cx, |note, _| note.is_versions_busy()));
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        release();
+        drain(&runtime);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                matches!(workspace.transit, Transit::Idle) && !workspace.note.read(cx).is_busy()
+            })
+        });
+        drain(&runtime);
+        cx.run_until_parked();
+        let route = workspace.read_with(cx, |workspace, _| workspace.current_route());
+        let retried = cx.update(|_, cx| {
+            crate::application::toasts::is_showing(
+                "Save or restore unsaved edits before closing or changing tabs.",
+                cx,
+            )
+        });
+        let _ = futures::executor::block_on(runtime.shutdown());
+        assert!(
+            !retried,
+            "the dropped new meeting must not be attempted later"
+        );
+        assert!(
+            !started.get(),
+            "an obsolete new meeting must not start recording"
+        );
+        assert_eq!(answer.try_recv(), Err(oneshot::Canceled));
+        assert_eq!(route, Route::Session(titled));
+    }
+
+    #[gpui::test]
+    fn a_move_while_a_note_is_created_keeps_the_title_draft_and_starts_nothing_stale(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let titled = open(cx).unwrap();
+        let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _started = cx.update(|_, cx| {
+            let started = started.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }) = event {
+                    started.borrow_mut().push(session_id.clone());
+                }
+            })
+        });
+        let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
+        let release = hold(&runtime);
+        let mut first = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Drafted meanwhile".into(), cx)
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        let mut second = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        release();
+        drain(&runtime);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                matches!(workspace.transit, Transit::Idle) && !workspace.note.read(cx).is_busy()
+            })
+        });
+        drain(&runtime);
+        cx.run_until_parked();
+        let first = first.try_recv().ok().flatten();
+        let kept = open(cx) == Some(titled.clone())
+            && note.read_with(cx, |note, cx| note.has_unsaved_title(cx));
+        let stored = futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT title FROM sessions WHERE id = ?".into(),
+                            vec![serde_json::json!(titled.0)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let saved = stored[0]["title"] == "Drafted meanwhile";
+        let started = started.borrow().clone();
+        let _ = futures::executor::block_on(runtime.shutdown());
+        assert_eq!(second.try_recv(), Err(oneshot::Canceled));
+        assert!(
+            started.iter().all(|id| Some(id) == first.as_ref()),
+            "only the note the first request created may start recording"
+        );
+        assert!(
+            kept || saved,
+            "the title typed during creation must not be lost"
+        );
+    }
+
+    #[gpui::test]
+    fn a_folder_note_refused_while_creating_leaves_the_sidebar_alone_later(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let kept = block_on(runtime.create_note("Folder note".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        workspace.update(cx, |workspace, cx| {
+            if workspace.sidebar_expanded() {
+                workspace.toggle_sidebar(cx)
+            }
+        });
+        run_sql(
+            &runtime,
+            "CREATE TRIGGER refuse_new_note BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.create(false, cx);
+            workspace.open_folder_note(kept.clone(), cx);
+        });
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| {
+                matches!(workspace.transit, Transit::Idle)
+            })
+        });
+        workspace.update(cx, |workspace, cx| workspace.open_session(kept.clone(), cx));
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx))
+                == Some(kept.clone())
+        });
+        let expanded = workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded());
+        block_on(runtime.shutdown()).unwrap();
+        assert!(
+            !expanded,
+            "a folder note click that was refused must not expand the sidebar on a later open"
+        );
     }
 
     #[gpui::test]

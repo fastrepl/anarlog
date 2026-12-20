@@ -9,7 +9,7 @@ use super::{
     folders,
     navigation::Route,
     resource_list::Glyph,
-    shell::{Navigate, WorkspaceView},
+    shell::{Navigate, Transit, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
@@ -99,8 +99,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.sidebar_folders.reading = Some(id.clone());
-        self.open_session(id, cx);
-        if matches!(self.transit, super::shell::Transit::Idle) {
+        self.open_session(id.clone(), cx);
+        if !matches!(
+            &self.transit,
+            Transit::Title(held) | Transit::Memo { intent: held, .. } | Transit::Open(held, _)
+                if matches!(held, Navigate::Open(Route::Session(target), _) if *target == id)
+        ) {
             self.sidebar_folders.reading = None;
         }
     }
