@@ -83,7 +83,7 @@ impl NoteWindow {
             note.set_standalone(main.as_ref(), cx);
             note
         });
-        let toasts = crate::application::toasts::stack(cx);
+        let toasts = crate::application::toasts::window_stack(window.window_handle(), cx);
         let chat = cx.new(|cx| {
             let mut chat = ChatView::new(runtime.clone(), workspace, cx);
             chat.set_note(note.downgrade());
