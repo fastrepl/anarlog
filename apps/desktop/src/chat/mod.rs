@@ -138,8 +138,6 @@ pub struct ChatView {
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     focus_composer: bool,
     voice: voice::VoicePhase,
-    recording: Option<Box<dyn voice::VoiceRecording>>,
-    voice_generation: u64,
     toasts: Option<Entity<crate::application::toasts::Toasts>>,
     focus: FocusHandle,
     scroll: BottomAnchor,
@@ -222,8 +220,6 @@ impl ChatView {
             panel_bounds: Default::default(),
             focus_composer: false,
             voice: voice::VoicePhase::Idle,
-            recording: None,
-            voice_generation: 0,
             toasts: None,
             focus: cx.focus_handle(),
             scroll: BottomAnchor::new(true),
@@ -288,7 +284,7 @@ impl ChatView {
         }
         self.mode = mode;
         if !mode.is_open() {
-            self.cancel_voice(cx);
+            self.voice_event(voice::VoiceEvent::Cancel, cx);
         }
         if was_right == is_right || self.note.is_some() {
             return;
@@ -366,7 +362,7 @@ impl ChatView {
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
         self.dropped.clear();
         self.detach_run();
-        self.cancel_voice(cx);
+        self.voice_event(voice::VoiceEvent::Cancel, cx);
         self.load.cancel();
         self.loading = false;
         self.group = None;
@@ -380,7 +376,7 @@ impl ChatView {
     pub fn select_group(&mut self, group: Arc<str>, cx: &mut Context<Self>) {
         self.dropped.clear();
         self.detach_run();
-        self.cancel_voice(cx);
+        self.voice_event(voice::VoiceEvent::Cancel, cx);
         self.set_history_open(false, cx);
         self.group = Some(group.clone());
         self.switch_draft(group.to_string(), cx);
@@ -981,116 +977,94 @@ impl ChatView {
     }
 
     fn start_voice(&mut self, cx: &mut Context<Self>) {
-        if self.voice != voice::VoicePhase::Idle {
-            return;
-        }
-        let recording = crate::meeting::live::LiveState::global(cx)
-            .and_then(|state| state.read(cx).current().map(|live| live.live()))
-            .unwrap_or(false);
-        if recording {
-            self.show_toast(
-                voice::Tone::Warning,
-                crate::i18n::t(
-                    "Voice input is unavailable while Anarlog is recording a meeting.",
-                    cx,
-                ),
-                cx,
-            );
-            return;
-        }
-        let Some(backend) = cx.try_global::<voice::Voice>().cloned() else {
-            self.show_toast(
-                voice::Tone::Error,
-                crate::i18n::t("Could not start voice input", cx),
-                cx,
-            );
-            return;
-        };
-        self.voice = voice::VoicePhase::Starting;
-        let generation = self.voice_generation;
-        let (recording, started) = backend.0.start();
-        self.recording = Some(recording);
-        cx.spawn(async move |this, cx| {
-            let result = started.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.voice_generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        this.voice = voice::VoicePhase::Recording(std::time::Instant::now());
-                        this.tick_voice(generation, cx);
-                    }
-                    Err(_) => {
-                        this.recording = None;
-                        this.voice = voice::VoicePhase::Idle;
-                        this.show_toast(
-                            voice::Tone::Error,
-                            crate::i18n::t("Could not start voice input", cx),
-                            cx,
-                        );
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn tick_voice(&mut self, generation: u64, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(250))
-                    .await;
-                let running = this.update(cx, |this, cx| {
-                    let voice::VoicePhase::Recording(started) = this.voice else {
-                        return false;
-                    };
-                    if this.voice_generation != generation {
-                        return false;
-                    }
-                    if started.elapsed() >= voice::MAX_RECORDING {
-                        this.stop_voice(cx);
-                        return false;
-                    }
-                    cx.notify();
-                    true
-                });
-                if !matches!(running, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.voice_event(voice::VoiceEvent::Start, cx);
     }
 
     fn stop_voice(&mut self, cx: &mut Context<Self>) {
-        let voice::VoicePhase::Recording(_) = self.voice else {
-            return;
-        };
-        let Some(recording) = self.recording.take() else {
-            self.voice = voice::VoicePhase::Idle;
-            return;
-        };
-        self.voice = voice::VoicePhase::Transcribing;
-        let generation = self.voice_generation;
-        let stop_started = std::time::Instant::now();
-        let stopped = recording.stop();
-        cx.spawn(async move |this, cx| {
-            let result = stopped.await;
-            let stop_to_text_ms = stop_started.elapsed().as_millis() as u64;
-            let _ = this.update(cx, |this, cx| {
-                this.voice = voice::VoicePhase::Idle;
-                if this.voice_generation != generation {
-                    cx.notify();
+        self.voice_event(voice::VoiceEvent::Stop, cx);
+    }
+
+    fn voice_event(&mut self, event: voice::VoiceEvent, cx: &mut Context<Self>) {
+        use voice::{VoiceEvent::*, VoicePhase::*};
+        self.voice = match (std::mem::take(&mut self.voice), event) {
+            (Idle, Start) => {
+                let recording = crate::meeting::live::LiveState::global(cx)
+                    .and_then(|state| state.read(cx).current().map(|live| live.live()))
+                    .unwrap_or(false);
+                if recording {
+                    self.show_toast(
+                        voice::Tone::Warning,
+                        crate::i18n::t(
+                            "Voice input is unavailable while Anarlog is recording a meeting.",
+                            cx,
+                        ),
+                        cx,
+                    );
                     return;
                 }
+                let Some(backend) = cx.try_global::<voice::Voice>().cloned() else {
+                    self.show_toast(
+                        voice::Tone::Error,
+                        crate::i18n::t("Could not start voice input", cx),
+                        cx,
+                    );
+                    return;
+                };
+                let (recording, started) = backend.0.start();
+                Starting(
+                    recording,
+                    cx.spawn(async move |this, cx| {
+                        let result = started.await;
+                        let _ = this.update(cx, |this, cx| this.voice_event(Started(result), cx));
+                    }),
+                )
+            }
+            (Starting(recording, _), Started(Ok(()))) => {
+                let started = std::time::Instant::now();
+                let tick = cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(250))
+                            .await;
+                        let ticked = this.update(cx, |this, cx| {
+                            if let Recording(_, started, _) = &this.voice
+                                && started.elapsed() >= voice::MAX_RECORDING
+                            {
+                                this.stop_voice(cx);
+                            }
+                            cx.notify();
+                        });
+                        if ticked.is_err() {
+                            break;
+                        }
+                    }
+                });
+                Recording(recording, started, tick)
+            }
+            (Starting(..), Started(Err(_))) => {
+                self.show_toast(
+                    voice::Tone::Error,
+                    crate::i18n::t("Could not start voice input", cx),
+                    cx,
+                );
+                Idle
+            }
+            (Recording(recording, ..), Stop) => {
+                let stop_started = std::time::Instant::now();
+                let stopped = recording.stop();
+                Transcribing(cx.spawn(async move |this, cx| {
+                    let result = stopped.await;
+                    let stop_to_text_ms = stop_started.elapsed().as_millis() as u64;
+                    let _ = this.update(cx, |this, cx| {
+                        this.voice_event(Transcribed(result, stop_to_text_ms), cx)
+                    });
+                }))
+            }
+            (Transcribing(_), Transcribed(result, stop_to_text_ms)) => {
                 match result {
                     Ok(text) if !text.trim().is_empty() => {
                         let insert_start = std::time::Instant::now();
-                        this.composer
+                        self.composer
                             .update(cx, |composer, cx| composer.insert_text(&text, cx));
                         let insert_ms = insert_start.elapsed().as_millis() as u64;
                         crate::telemetry::track(
@@ -1107,31 +1081,24 @@ impl ChatView {
                             ],
                         );
                     }
-                    Ok(_) => this.show_toast(
+                    Ok(_) => self.show_toast(
                         voice::Tone::Warning,
                         crate::i18n::t("No speech detected", cx),
                         cx,
                     ),
-                    Err(_) => this.show_toast(
+                    Err(_) => self.show_toast(
                         voice::Tone::Error,
                         crate::i18n::t("Could not transcribe voice input", cx),
                         cx,
                     ),
                 }
-                this.focus_composer = true;
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn cancel_voice(&mut self, cx: &mut Context<Self>) {
-        self.voice_generation += 1;
-        self.recording = None;
-        if self.voice != voice::VoicePhase::Transcribing {
-            self.voice = voice::VoicePhase::Idle;
-        }
+                self.focus_composer = true;
+                Idle
+            }
+            (Discarding(_), Transcribed(..)) | (Starting(..) | Recording(..), Cancel) => Idle,
+            (Transcribing(task) | Discarding(task), Cancel) => Discarding(task),
+            (phase, _) => phase,
+        };
         cx.notify();
     }
 
@@ -2377,6 +2344,298 @@ mod tests {
         });
         assert!(shown(&note_window, cx));
         assert!(!shown(&app, cx));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[derive(Clone, Default)]
+    struct Mic(
+        Arc<Mutex<Vec<futures::channel::oneshot::Sender<Result<()>>>>>,
+        Voice,
+        Arc<std::sync::atomic::AtomicUsize>,
+    );
+
+    struct MicRecording(Voice, Arc<std::sync::atomic::AtomicUsize>);
+
+    impl voice::VoiceRecording for MicRecording {
+        fn stop(self: Box<Self>) -> BoxFuture<'static, Result<String>> {
+            Box::new(self.0.clone()).stop()
+        }
+    }
+
+    impl Drop for MicRecording {
+        fn drop(&mut self) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl voice::VoiceInput for Mic {
+        fn start(
+            &self,
+        ) -> (
+            Box<dyn voice::VoiceRecording>,
+            BoxFuture<'static, Result<()>>,
+        ) {
+            let (sender, opened) = futures::channel::oneshot::channel();
+            self.0.lock().unwrap().push(sender);
+            let opened = async { opened.await.unwrap_or(Err(ServiceError::Cancelled)) };
+            let recording = MicRecording(self.1.clone(), self.2.clone());
+            (Box::new(recording), Box::pin(opened))
+        }
+    }
+
+    fn voice_phase(chat: &Entity<ChatView>, cx: &TestAppContext) -> &'static str {
+        chat.read_with(cx, |chat, _| match chat.voice {
+            voice::VoicePhase::Idle => "idle",
+            voice::VoicePhase::Starting(..) => "starting",
+            voice::VoicePhase::Recording(..) => "recording",
+            voice::VoicePhase::Transcribing(_) => "transcribing",
+            voice::VoicePhase::Discarding(_) => "discarding",
+        })
+    }
+
+    fn voice_chat(
+        backend: impl voice::VoiceInput + 'static,
+        cx: &mut TestAppContext,
+    ) -> (tempfile::TempDir, RuntimeHandle, Entity<ChatView>) {
+        let (directory, runtime, _, chat) = chat_with_model(cx);
+        cx.update(|cx| cx.set_global(voice::Voice(Arc::new(backend))));
+        (directory, runtime, chat)
+    }
+
+    fn voice_step(name: &str) -> voice::VoiceEvent {
+        use voice::VoiceEvent::*;
+        match name {
+            "start" => Start,
+            "opened" => Started(Ok(())),
+            "failed" => Started(Err(ServiceError::Cancelled)),
+            "stop" => Stop,
+            "transcribed" => Transcribed(Ok("hello".into()), 0),
+            "cancel" => Cancel,
+            _ => unreachable!("{name}"),
+        }
+    }
+
+    #[gpui::test]
+    fn voice_transitions(cx: &mut TestAppContext) {
+        let (_directory, runtime, chat) = voice_chat(Mic::default(), cx);
+        let reach = |phase: &str| match phase {
+            "idle" => &[][..],
+            "starting" => &["start"][..],
+            "recording" => &["start", "opened"][..],
+            "transcribing" => &["start", "opened", "stop"][..],
+            "discarding" => &["start", "opened", "stop", "cancel"][..],
+            _ => unreachable!("{phase}"),
+        };
+        let table = [
+            ("idle", "start", "starting"),
+            ("idle", "opened", "idle"),
+            ("idle", "failed", "idle"),
+            ("idle", "stop", "idle"),
+            ("idle", "transcribed", "idle"),
+            ("idle", "cancel", "idle"),
+            ("starting", "start", "starting"),
+            ("starting", "opened", "recording"),
+            ("starting", "failed", "idle"),
+            ("starting", "stop", "starting"),
+            ("starting", "transcribed", "starting"),
+            ("starting", "cancel", "idle"),
+            ("recording", "start", "recording"),
+            ("recording", "opened", "recording"),
+            ("recording", "failed", "recording"),
+            ("recording", "stop", "transcribing"),
+            ("recording", "transcribed", "recording"),
+            ("recording", "cancel", "idle"),
+            ("transcribing", "start", "transcribing"),
+            ("transcribing", "opened", "transcribing"),
+            ("transcribing", "failed", "transcribing"),
+            ("transcribing", "stop", "transcribing"),
+            ("transcribing", "transcribed", "idle"),
+            ("transcribing", "cancel", "discarding"),
+            ("discarding", "start", "discarding"),
+            ("discarding", "opened", "discarding"),
+            ("discarding", "failed", "discarding"),
+            ("discarding", "stop", "discarding"),
+            ("discarding", "transcribed", "idle"),
+            ("discarding", "cancel", "discarding"),
+        ];
+        for (from, event, to) in table {
+            chat.update(cx, |chat, cx| {
+                chat.voice = voice::VoicePhase::Idle;
+                for step in reach(from) {
+                    chat.voice_event(voice_step(step), cx);
+                }
+            });
+            assert_eq!(voice_phase(&chat, cx), from);
+            chat.update(cx, |chat, cx| chat.voice_event(voice_step(event), cx));
+            assert_eq!(voice_phase(&chat, cx), to, "{from} + {event}");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn dictated_text_lands_in_the_draft(cx: &mut TestAppContext) {
+        let input = Voice::default();
+        let (_directory, runtime, chat) = voice_chat(input.clone(), cx);
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
+        chat.update(cx, |chat, cx| chat.stop_voice(cx));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "transcribing");
+        let transcript = input.0.lock().unwrap().take().unwrap();
+        let _ = transcript.send(Ok("hello there".into()));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "idle");
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.composer.read(cx).text().trim(), "hello there")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_microphone_that_fails_to_open_shows_an_error_and_can_be_retried(cx: &mut TestAppContext) {
+        use crate::application::toasts;
+        const ERROR: &str = "Could not start voice input";
+        let mic = Mic::default();
+        let (_directory, runtime, chat) = voice_chat(mic.clone(), cx);
+        let app = cx.update(toasts::install);
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        let opening = mic.0.lock().unwrap().pop().unwrap();
+        let _ = opening.send(Err(ServiceError::Cancelled));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "idle");
+        assert!(app.read_with(cx, |stack, _| stack.showing(ERROR)));
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        assert_eq!(voice_phase(&chat, cx), "starting");
+        let opening = mic.0.lock().unwrap().pop().unwrap();
+        assert!(opening.send(Ok(())).is_ok());
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn dictation_stops_by_itself_at_the_five_minute_limit(cx: &mut TestAppContext) {
+        let (_directory, runtime, chat) = voice_chat(Voice::default(), cx);
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
+        chat.update(cx, |chat, _| {
+            if let voice::VoicePhase::Recording(_, started, _) = &mut chat.voice {
+                *started -= voice::MAX_RECORDING;
+            }
+        });
+        assert_eq!(voice_phase(&chat, cx), "recording");
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "transcribing");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn voice_input_stays_busy_until_a_switched_away_dictation_finishes(cx: &mut TestAppContext) {
+        let input = Voice::default();
+        let (_directory, runtime, chat) = voice_chat(input.clone(), cx);
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        cx.run_until_parked();
+        chat.update(cx, |chat, cx| {
+            chat.stop_voice(cx);
+            chat.new_chat(cx);
+            chat.start_voice(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "discarding");
+        let transcript = input.0.lock().unwrap().take().unwrap();
+        let _ = transcript.send(Ok("hello there".into()));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "idle");
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn leave(chat: &mut ChatView, how: &str, cx: &mut Context<ChatView>) {
+        match how {
+            "new chat" => chat.new_chat(cx),
+            "switch chat" => chat.select_group("other".into(), cx),
+            "close" => {
+                chat.set_mode(ChatMode::FloatingOpen, cx);
+                chat.set_mode(ChatMode::FloatingClosed, cx);
+            }
+            _ => unreachable!("{how}"),
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_the_chat_drops_the_dictation_work_of_every_phase(cx: &mut TestAppContext) {
+        const ERROR: &str = "Could not transcribe voice input";
+        let mic = Mic::default();
+        let (_directory, runtime, chat) = voice_chat(mic.clone(), cx);
+        let app = cx.update(crate::application::toasts::install);
+        let dropped = || mic.2.load(Ordering::SeqCst);
+        let open_mic = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            let opening = mic.0.lock().unwrap().pop().unwrap();
+            let sent = opening.send(Ok(())).is_ok();
+            cx.run_until_parked();
+            sent
+        };
+        for how in ["new chat", "switch chat", "close"] {
+            chat.update(cx, |chat, cx| chat.start_voice(cx));
+            assert_eq!(voice_phase(&chat, cx), "starting", "{how}");
+            let before = dropped();
+            chat.update(cx, |chat, cx| leave(chat, how, cx));
+            assert_eq!(voice_phase(&chat, cx), "idle", "{how} while starting");
+            assert_eq!(dropped(), before + 1, "{how} kept the starting recording");
+            assert!(!open_mic(cx), "{how} kept the stale start");
+            assert_eq!(voice_phase(&chat, cx), "idle", "{how} while starting");
+
+            chat.update(cx, |chat, cx| chat.start_voice(cx));
+            assert!(open_mic(cx));
+            assert_eq!(voice_phase(&chat, cx), "recording", "{how}");
+            let before = dropped();
+            chat.update(cx, |chat, cx| leave(chat, how, cx));
+            assert_eq!(voice_phase(&chat, cx), "idle", "{how} while recording");
+            assert_eq!(dropped(), before + 1, "{how} kept the recording");
+            cx.executor().advance_clock(voice::MAX_RECORDING * 2);
+            cx.run_until_parked();
+            assert_eq!(voice_phase(&chat, cx), "idle", "{how} kept the stale tick");
+            assert!(
+                mic.1.0.lock().unwrap().is_none(),
+                "{how} stopped a dropped recording"
+            );
+
+            for failed in [false, true] {
+                chat.update(cx, |chat, cx| chat.start_voice(cx));
+                assert!(open_mic(cx));
+                chat.update(cx, |chat, cx| {
+                    chat.stop_voice(cx);
+                    leave(chat, how, cx);
+                    chat.start_voice(cx);
+                });
+                cx.run_until_parked();
+                assert_eq!(
+                    voice_phase(&chat, cx),
+                    "discarding",
+                    "{how} while transcribing"
+                );
+                let transcript = mic.1.0.lock().unwrap().take().unwrap();
+                let result = match failed {
+                    true => Err(ServiceError::Cancelled),
+                    false => Ok("hello there".into()),
+                };
+                let _ = transcript.send(result);
+                cx.run_until_parked();
+                assert_eq!(voice_phase(&chat, cx), "idle", "{how}");
+                chat.read_with(cx, |chat, cx| {
+                    assert!(!chat.composer.read(cx).has_content(), "{how}")
+                });
+                assert!(!app.read_with(cx, |stack, _| stack.showing(ERROR)), "{how}");
+            }
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

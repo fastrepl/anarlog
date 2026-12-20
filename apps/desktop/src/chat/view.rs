@@ -1712,7 +1712,7 @@ impl ChatView {
             .hover(|style| style.bg(colors.accent))
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
-        let voice = self.voice != VoicePhase::Idle;
+        let voice = !matches!(self.voice, VoicePhase::Idle);
         let actions = if voice {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
@@ -1833,8 +1833,8 @@ impl ChatView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let recording = match self.voice {
-            VoicePhase::Recording(started) => Some(started),
+        let recording = match &self.voice {
+            VoicePhase::Recording(_, started, _) => Some(*started),
             _ => None,
         };
         let busy = self.busy();
@@ -1872,7 +1872,7 @@ impl ChatView {
                             14.,
                             colors.muted_foreground,
                         ))
-                        .child(if self.voice == VoicePhase::Starting {
+                        .child(if matches!(self.voice, VoicePhase::Starting(..)) {
                             crate::i18n::t("Starting…", cx)
                         } else {
                             crate::i18n::t("Transcribing…", cx)
@@ -1882,7 +1882,7 @@ impl ChatView {
         let voice_stop_label = crate::i18n::t_resolved(
             if recording.is_some() {
                 "Stop listening"
-            } else if self.voice == VoicePhase::Starting {
+            } else if matches!(self.voice, VoicePhase::Starting(..)) {
                 "Starting voice input"
             } else {
                 "Transcribing voice input"
