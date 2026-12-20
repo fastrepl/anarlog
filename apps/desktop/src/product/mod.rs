@@ -241,6 +241,7 @@ impl ProductPane {
         if self.scope != scope {
             self.preferences = None;
             self.preferences_root = None;
+            self.clear_shortcut_search(cx);
             self.settings_subscription = None;
             self.scope = scope.clone();
             if let Some(service) = &self.service {
@@ -1128,16 +1129,14 @@ impl ProductPane {
         }
         let field = div()
             .id("shortcut-search")
+            .debug_selector(|| "shortcut-search".into())
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.cancel_shortcut_capture(cx)))
             .h(px(32.))
             .min_w_0()
             .flex()
             .items_center()
             .gap_1()
             .text_sm()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.cancel_shortcut_capture(cx)),
-            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.clear_shortcut_search(cx);
@@ -1740,6 +1739,7 @@ mod tests {
 
         let button = cx.debug_bounds("shortcut-search-button").unwrap();
         cx.simulate_click(button.center(), Modifiers::none());
+        draw(cx);
         assert!(!pane.read_with(cx, |pane, cx| pane.is_capturing_shortcut(cx)));
         cx.simulate_input("code block");
         draw(cx);
@@ -1787,6 +1787,38 @@ mod tests {
             shown(cx, "shortcut-keys:Italic"),
             "the search resets when the page changes"
         );
+
+        pane.update(cx, |pane, cx| {
+            pane.shortcut_search
+                .update(cx, |input, cx| input.set_text("bold".into(), cx));
+            pane.filter_shortcuts("bold".into(), cx);
+        });
+        cx.update(|window, cx| {
+            let preferences = pane.read(cx).preferences.clone().unwrap();
+            let focus = preferences.read(cx).recording_shortcut_focus.clone();
+            focus.focus(window, cx);
+        });
+        pane.update(cx, |pane, cx| pane.start_recording_shortcut_capture(cx));
+        draw(cx);
+        let field = cx.debug_bounds("shortcut-search").unwrap();
+        cx.simulate_click(field.center(), Modifiers::none());
+        draw(cx);
+        assert!(
+            !pane.read_with(cx, |pane, cx| pane.is_capturing_shortcut(cx)),
+            "focusing the search field ends an assignment"
+        );
+        pane.update(cx, |pane, cx| {
+            pane.set_scope(
+                Scope {
+                    account_id: Some("other".into()),
+                    ..Scope::default()
+                },
+                cx,
+            )
+        });
+        assert!(pane.read_with(cx, |pane, cx| {
+            pane.shortcut_search.read(cx).buffer.text.is_empty()
+        }));
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();

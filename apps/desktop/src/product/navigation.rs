@@ -613,7 +613,7 @@ fn matches_terms<'a>(
             text[..at]
                 .chars()
                 .next_back()
-                .is_none_or(|before| !before.is_alphanumeric())
+                .is_none_or(|before| !before.is_ascii_alphanumeric())
         })
     })
 }
@@ -721,6 +721,7 @@ mod tests {
         assert_eq!(found_in("앱 기본 언어", "ko"), ["app"]);
         assert_eq!(found_in("회의 시작", "ko"), ["meetings"]);
         assert_eq!(found_in("メイン言語", "ja"), ["app"]);
+        assert_eq!(found_in("地域", "ja"), ["app"]);
         assert!(found_in("기본 언어", "en").is_empty());
     }
 }
