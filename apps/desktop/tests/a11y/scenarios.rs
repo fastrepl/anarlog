@@ -2163,6 +2163,18 @@ fn settings_navigation_and_controls_are_named() {
             .count(),
         1
     );
+    app.keys(&["escape"]);
+    let theme = app.tree().find(Role::Group, "Theme").items(Role::ComboBox)[0].id;
+    app.press(theme);
+    let tree = app.tree();
+    assert!(
+        tree.root()
+            .items(Role::ListBoxOption)
+            .iter()
+            .any(|option| option.label() == "Dark"),
+        "a select below the fold opens when pressed: {}",
+        tree.outline()
+    );
 
     let reply = app
         .runtime

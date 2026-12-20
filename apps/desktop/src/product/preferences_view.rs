@@ -1079,6 +1079,7 @@ impl PreferencesView {
         &self,
         key: &'static str,
         title: crate::i18n::LocalizedText,
+        detail: Option<&'static str>,
         enabled: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
@@ -1089,7 +1090,7 @@ impl PreferencesView {
                 as controls::Handler
         });
         (
-            self.switch_row(key, title, None, enabled, colors, cx),
+            self.switch_row(key, title, detail, enabled, colors, cx),
             toggle,
         )
     }
@@ -1190,7 +1191,7 @@ impl PreferencesView {
             })
             .aria_expanded(open)
             .when(enabled, |view| {
-                view.on_click(cx.listener(move |this, _, _, cx| {
+                let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
                     this.menu = Some(id);
                     if searchable {
                         let placeholder = crate::i18n::t("Search...", cx);
@@ -1200,7 +1201,9 @@ impl PreferencesView {
                         });
                     }
                     cx.notify();
-                }))
+                };
+                view.on_click(cx.listener(move |this, _, _, cx| open_menu(this, cx)))
+                    .a11y_press(cx, move |this, _, cx| open_menu(this, cx))
             });
         let trigger = crate::i18n::locale_scope(
             SharedString::from(format!("locale:{id}-trigger")),

@@ -82,10 +82,13 @@ pub fn locked_setting_row(
         .items_center()
         .justify_between()
         .gap_4()
+        .flex_wrap()
+        .gap_y_3()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .min_w(px(CONTROL_WIDTH / 2.))
                 .child(
                     div()
                         .when(has_detail || lock.is_some(), |view| view.mb_1())
