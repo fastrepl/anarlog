@@ -20,18 +20,19 @@
   }
 
   function createController(api, host) {
-    let port = null;
-    let tabId = null;
-    let url = null;
-    let state = "idle";
-    let pausable = false;
-    let connectTimer = null;
+    let link = null;
 
-    function show(next, title) {
-      state = next;
+    function transition(next, title, held = link) {
+      const kept = next === "error" || next === "done" ? null : held;
+      if (link && link !== kept) {
+        quietTab(link.tabId);
+        clearTimeout(link.timer);
+      }
+      link = kept;
+      if (link) link.state = next;
       if (api.contextMenus?.update)
         void Promise.resolve(
-          api.contextMenus.update(MENU.stop, { enabled: port !== null }),
+          api.contextMenus.update(MENU.stop, { enabled: link !== null }),
         ).catch(() => {});
       const text =
         {
@@ -64,7 +65,7 @@
       }
       const titles = {
         starting: "Starting a recording in Anarlog…",
-        recording: pausable
+        recording: link?.pausable
           ? "Anarlog is recording this call. Click on this Meet tab to pause."
           : "Anarlog is recording this call. Stop it from this button's menu or in Anarlog.",
         paused: "Recording paused. Click on this Meet tab to resume.",
@@ -102,33 +103,22 @@
         .catch(() => {});
     }
 
-    function release() {
-      quietTab(tabId);
-      clearTimeout(connectTimer);
-      connectTimer = null;
-      const connection = port;
-      port = null;
-      tabId = null;
-      url = null;
-      pausable = false;
-      return connection;
-    }
-
     function stop() {
-      if (!port || state === "stopping") return;
-      cancelNotice(tabId);
-      show("stopping");
-      port.postMessage({ type: "meeting_stop" });
+      if (!link || link.state === "stopping") return;
+      cancelNotice(link.tabId);
+      transition("stopping");
+      link.port.postMessage({ type: "meeting_stop" });
     }
 
     function leave() {
-      if (!port || state === "stopping" || state === "leaving") return;
-      cancelNotice(tabId);
-      show("leaving");
-      port.postMessage({ type: "meeting_detach" });
+      if (!link || link.state === "stopping" || link.state === "leaving")
+        return;
+      cancelNotice(link.tabId);
+      transition("leaving");
+      link.port.postMessage({ type: "meeting_detach" });
     }
 
-    function postNotice(id, notice, connection) {
+    function postNotice(id, notice, held) {
       if (!api.scripting) return;
       void api.scripting
         .executeScript({ target: { tabId: id }, files: ["meeting-chat.js"] })
@@ -141,13 +131,13 @@
         )
         .then((results) => {
           const outcome = results && results[0] && results[0].result;
-          if (port === connection && typeof outcome === "string")
-            connection.postMessage({ type: "meeting_chat", outcome });
+          if (link === held && typeof outcome === "string")
+            held.port.postMessage({ type: "meeting_chat", outcome });
         })
         .catch(() => {});
     }
 
-    function switchCamera(id, camera, connection) {
+    function switchCamera(id, camera, held) {
       if (!api.scripting) return Promise.resolve();
       return api.scripting
         .executeScript({ target: { tabId: id }, files: ["meeting-camera.js"] })
@@ -160,23 +150,23 @@
         )
         .then((results) => {
           const outcome = results && results[0] && results[0].result;
-          if (port === connection && typeof outcome === "string")
-            connection.postMessage({ type: "meeting_camera", outcome });
+          if (link === held && typeof outcome === "string")
+            held.port.postMessage({ type: "meeting_camera", outcome });
         })
         .catch(() => {});
     }
 
-    function disconnect(connection, next, title) {
-      release();
-      show(next, title);
-      connection.disconnect();
+    function disconnect(next, title) {
+      const { port } = link;
+      transition(next, title);
+      port.disconnect();
     }
 
     function start(tab) {
-      if (port) return;
+      if (link) return;
       const target = meetingUrl(tab && tab.url);
       if (!target || !Number.isInteger(tab.id)) {
-        show(
+        transition(
           "error",
           "Open a Google Meet call, then click Anarlog to record it.",
         );
@@ -186,25 +176,18 @@
       try {
         connection = api.runtime.connectNative(host);
       } catch {
-        show("error", SETUP);
+        transition("error", SETUP);
         return;
       }
-      port = connection;
-      tabId = tab.id;
-      url = target;
-      show("starting");
-      connectTimer = setTimeout(() => {
-        if (port === connection)
-          disconnect(
-            connection,
-            "error",
-            "Update Anarlog and the extension together.",
-          );
+      const held = { port: connection, tabId: tab.id, url: target };
+      transition("starting", undefined, held);
+      held.timer = setTimeout(() => {
+        if (link === held)
+          disconnect("error", "Update Anarlog and the extension together.");
       }, CONNECT_TIMEOUT_MS);
       connection.onMessage.addListener((message) => {
-        if (port !== connection || !message || typeof message !== "object")
-          return;
-        clearTimeout(connectTimer);
+        if (link !== held || !message || typeof message !== "object") return;
+        clearTimeout(held.timer);
         if (message.event === "connected") return;
         if (message.event === "refused") {
           const settled = {
@@ -212,17 +195,20 @@
             resuming: "paused",
             stopping: "recording",
           };
-          show(
-            settled[state] || state,
+          transition(
+            settled[held.state] || held.state,
             typeof message.message === "string" ? message.message : undefined,
           );
           return;
         }
         const wanted =
-          state === "stopping" || state === "leaving" ? null : message.event;
-        if (wanted === "started") pausable = message.pausable === true;
-        if (wanted === "started" || wanted === "resumed") show("recording");
-        if (wanted === "paused") show("paused");
+          held.state === "stopping" || held.state === "leaving"
+            ? null
+            : message.event;
+        if (wanted === "started") held.pausable = message.pausable === true;
+        if (wanted === "started" || wanted === "resumed")
+          transition("recording");
+        if (wanted === "paused") transition("paused");
         const notice =
           wanted === "started" &&
           typeof message.notice === "string" &&
@@ -234,14 +220,12 @@
           typeof message.camera === "string" &&
           message.camera
         )
-          void switchCamera(tab.id, message.camera, connection).then(() => {
-            if (notice && port === connection)
-              postNotice(tab.id, notice, connection);
+          void switchCamera(tab.id, message.camera, held).then(() => {
+            if (notice && link === held) postNotice(tab.id, notice, held);
           });
-        else if (notice) postNotice(tab.id, notice, connection);
+        else if (notice) postNotice(tab.id, notice, held);
         if (message.event === "ended" || message.event === "detached")
           disconnect(
-            connection,
             "done",
             message.event === "ended"
               ? "Recording saved in Anarlog."
@@ -249,7 +233,6 @@
           );
         else if (message.event === "error")
           disconnect(
-            connection,
             "error",
             typeof message.message === "string" && message.message
               ? message.message
@@ -258,9 +241,8 @@
       });
       connection.onDisconnect.addListener(() => {
         const error = api.runtime.lastError;
-        if (port !== connection) return;
-        release();
-        show(
+        if (link !== held) return;
+        transition(
           "error",
           error
             ? SETUP
@@ -275,15 +257,17 @@
             files: ["meeting-content.js", "meeting-speakers.js"],
           })
           .catch(() => {
-            if (port === connection) leave();
+            if (link === held) leave();
           });
     }
 
     function updated(id, change) {
       if (
-        id === tabId &&
+        link &&
+        id === link.tabId &&
         (change.status === "loading" ||
-          (typeof change.url === "string" && meetingUrl(change.url) !== url))
+          (typeof change.url === "string" &&
+            meetingUrl(change.url) !== link.url))
       )
         leave();
     }
@@ -294,35 +278,43 @@
       },
       updated,
       toolbar: (tab) => {
-        if (!port) {
+        if (!link) {
           start(tab);
           return;
         }
-        if (tab?.id !== tabId) return;
-        if (!pausable) {
-          show(state);
+        if (tab?.id !== link.tabId) return;
+        if (!link.pausable) {
+          transition(link.state);
           return;
         }
-        if (state === "recording") {
-          show("pausing");
-          port.postMessage({ type: "meeting_pause" });
-        } else if (state === "paused") {
-          show("resuming");
-          port.postMessage({ type: "meeting_resume" });
+        if (link.state === "recording") {
+          transition("pausing");
+          link.port.postMessage({ type: "meeting_pause" });
+        } else if (link.state === "paused") {
+          transition("resuming");
+          link.port.postMessage({ type: "meeting_resume" });
         }
       },
       ended: (sender) => {
-        if (sender?.tab?.id === tabId && meetingUrl(sender.url) === url)
+        if (
+          link &&
+          sender?.tab?.id === link.tabId &&
+          meetingUrl(sender.url) === link.url
+        )
           leave();
       },
       speakers: (sender, events) => {
-        if (!port || state === "stopping" || !Array.isArray(events)) return;
-        if (sender?.tab?.id === tabId && meetingUrl(sender.url) === url)
-          port.postMessage({ type: "meeting_cues", events });
+        if (!link || link.state === "stopping" || !Array.isArray(events))
+          return;
+        if (
+          sender?.tab?.id === link.tabId &&
+          meetingUrl(sender.url) === link.url
+        )
+          link.port.postMessage({ type: "meeting_cues", events });
       },
-      active: () => port !== null,
+      active: () => link !== null,
       removed: (id) => {
-        if (id === tabId) leave();
+        if (id === link?.tabId) leave();
       },
     };
   }
