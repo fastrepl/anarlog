@@ -2296,6 +2296,30 @@ fn scheduled_recording_row_toggles_only_for_plans_that_include_it() {
 }
 
 #[test]
+fn privacy_consent_rows_change_only_from_their_own_switch() {
+    let app = Harness::start();
+    app.open(Route::Settings("privacy".into()));
+    for label in ["Share usage data", "Share error reports"] {
+        let tree = app.tree();
+        let row = tree.find(Role::Group, label).raw().bounds().unwrap();
+        let switch = tree.find(Role::Switch, label);
+        let (saved, target) = (switch.toggled(), center(switch.raw().bounds().unwrap()));
+
+        app.click(gpui::point(gpui::px(row.x0 as f32 - 8.), center(row).y));
+        app.settle();
+        assert_eq!(
+            app.tree().find(Role::Switch, label).toggled(),
+            saved,
+            "{label} must not change from a row click"
+        );
+
+        app.click(target);
+        app.settle();
+        assert_ne!(app.tree().find(Role::Switch, label).toggled(), saved);
+    }
+}
+
+#[test]
 fn every_page_names_its_controls() {
     let app = Harness::start();
     assert_named(&app.tree(), "main");

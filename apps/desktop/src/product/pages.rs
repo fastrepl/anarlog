@@ -695,13 +695,17 @@ impl PreferencesView {
             .flex()
             .items_center()
             .gap_3()
+            .flex_wrap()
+            .gap_y_5()
             .child(
                 div()
                     .id(row_id)
                     .a11y_button(format!("{}, {shown}", title.text))
                     .a11y_language(title.locale)
+                    .ml(px(-8.))
+                    .my(px(-8.))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(144.))
                     .px_2()
                     .py_2()
                     .flex()
@@ -843,13 +847,17 @@ impl PreferencesView {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .flex_wrap()
+                    .gap_y_5()
                     .child(
                         div()
                             .id("open-export-location")
                             .a11y_button(format!("{}, {shown}", export_label.text))
                             .a11y_language(export_label.locale)
+                            .ml(px(-8.))
+                            .my(px(-8.))
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(144.))
                             .px_2()
                             .py_2()
                             .flex()
@@ -905,6 +913,7 @@ impl PreferencesView {
                         .id("reset-export-folder")
                         .a11y_button(reset_label.text)
                         .a11y_language(reset_label.locale)
+                        .ml(px(-8.))
                         .px_2()
                         .text_xs()
                         .font_weight(crate::ui::theme::MEDIUM)
@@ -2052,6 +2061,96 @@ impl PreferencesView {
         let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
         let retention = self.text("audio_retention");
         let retention_keys = ["audio_retention", "save_recordings"];
+        let section = |title, group| div().child(section_title(title).mb_4()).child(group);
+        let shared = [
+            self.switch_row(
+                "telemetry_consent",
+                i18n::t_resolved("Share usage data", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ),
+            self.switch_row(
+                "crash_reporting_consent",
+                i18n::t_resolved("Share error reports", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ),
+        ]
+        .map(|row| (row, None));
+        let keep_recordings = locked_setting_row(
+            i18n::t_resolved("Keep recordings", cx),
+            None,
+            retention_keys
+                .into_iter()
+                .find_map(|key| self.lock_note(key, cx)),
+            true,
+            self.dropdown_select(
+                "audio_retention",
+                [
+                    ("none", i18n::t_resolved("Don't save", cx)),
+                    ("oneDay", i18n::t_resolved("1 day", cx)),
+                    ("threeDays", i18n::t_resolved("3 days", cx)),
+                    ("oneWeek", i18n::t_resolved("1 week", cx)),
+                    ("oneMonth", i18n::t_resolved("1 month", cx)),
+                    ("forever", i18n::t_resolved("Forever", cx)),
+                ]
+                .into_iter()
+                .map(|(value, label)| SelectOption::localized(value, label))
+                .collect(),
+                &retention,
+                i18n::LocalizedText::english(""),
+                retention_keys.into_iter().all(|key| self.writable(key)),
+                false,
+                controls::CONTROL_WIDTH,
+                |this, value, cx| {
+                    this.set("save_recordings", json!(value != "none"), cx);
+                    this.set("audio_retention", json!(value), cx);
+                },
+                window,
+                cx,
+            ),
+            &colors,
+        );
+        let lock = {
+            let available = self.lock_available;
+            let checked = self.flag("lock_app") && available;
+            setting_row(
+                lock_label,
+                (!available).then_some(
+                    i18n::t(
+                        "Device authentication is not available on this computer.",
+                        cx,
+                    )
+                    .into(),
+                ),
+                false,
+                controls::switch(
+                    "switch-lock_app",
+                    checked,
+                    available && !self.authenticating && self.writable("lock_app"),
+                    &colors,
+                    cx.listener(move |this, _, _, cx| this.toggle_lock(!checked, cx)),
+                )
+                .aria_label(lock_label.text),
+                &colors,
+            )
+        };
+        let device = [keep_recordings.into_any_element(), lock.into_any_element()]
+            .into_iter()
+            .chain(
+                self.data_location(&colors, cx)
+                    .into_iter()
+                    .map(|row| row.w_full().into_any_element()),
+            )
+            .chain([self
+                .export_location(&colors, cx)
+                .w_full()
+                .into_any_element()])
+            .map(|row| (row, None));
         page(32.)
             .children(self.lock_banner(
                 &[
@@ -2063,102 +2162,14 @@ impl PreferencesView {
                 &colors,
                 cx,
             ))
-            .child(
-                div()
-                    .child(section_title(i18n::t_resolved("Shared with Anarlog", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(self.switch_row(
-                                "telemetry_consent",
-                                i18n::t_resolved("Share usage data", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
-                            ))
-                            .child(self.switch_row(
-                                "crash_reporting_consent",
-                                i18n::t_resolved("Share error reports", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .child(section_title(i18n::t_resolved("On this device", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(locked_setting_row(
-                                i18n::t_resolved("Keep recordings", cx),
-                                None,
-                                retention_keys
-                                    .into_iter()
-                                    .find_map(|key| self.lock_note(key, cx)),
-                                true,
-                                self.dropdown_select(
-                                    "audio_retention",
-                                    [
-                                        ("none", i18n::t_resolved("Don't save", cx)),
-                                        ("oneDay", i18n::t_resolved("1 day", cx)),
-                                        ("threeDays", i18n::t_resolved("3 days", cx)),
-                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
-                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
-                                        ("forever", i18n::t_resolved("Forever", cx)),
-                                    ]
-                                    .into_iter()
-                                    .map(|(value, label)| SelectOption::localized(value, label))
-                                    .collect(),
-                                    &retention,
-                                    i18n::LocalizedText::english(""),
-                                    retention_keys.into_iter().all(|key| self.writable(key)),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        this.set("save_recordings", json!(value != "none"), cx);
-                                        this.set("audio_retention", json!(value), cx);
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            ))
-                            .child({
-                                let available = self.lock_available;
-                                let checked = self.flag("lock_app") && available;
-                                setting_row(
-                            lock_label,
-                            (!available).then_some(
-                                i18n::t(
-                                    "Device authentication is not available on this computer.",
-                                    cx,
-                                )
-                                .into(),
-                            ),
-                            false,
-                            controls::switch(
-                                "switch-lock_app",
-                                checked,
-                                available && !self.authenticating && self.writable("lock_app"),
-                                &colors,
-                                cx.listener(move |this, _, _, cx| this.toggle_lock(!checked, cx)),
-                            )
-                            .aria_label(lock_label.text),
-                            &colors,
-                        )
-                            })
-                            .children(self.data_location(&colors, cx))
-                            .child(self.export_location(&colors, cx)),
-                    ),
-            )
+            .child(section(
+                i18n::t_resolved("Shared with Anarlog", cx),
+                controls::settings_group("shared-with-anarlog-settings", shared, &colors),
+            ))
+            .child(section(
+                i18n::t_resolved("On this device", cx),
+                controls::settings_group("on-this-device-settings", device, &colors),
+            ))
             .into_any_element()
     }
 

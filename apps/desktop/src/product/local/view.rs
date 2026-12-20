@@ -412,6 +412,7 @@ impl LocalSettingsView {
             );
             Some(
                 div()
+                    .w_full()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -486,7 +487,16 @@ impl LocalSettingsView {
                     ),
             )
         };
-        let group = |title: &'static str, rows: Vec<gpui::Div>| {
+        let card = |id: &'static str, rows: Vec<gpui::Div>| {
+            (!rows.is_empty()).then(|| {
+                controls::settings_group(
+                    id,
+                    rows.into_iter().map(|row| (row.into_any_element(), None)),
+                    colors,
+                )
+            })
+        };
+        let group = |id: &'static str, title: &'static str, rows: Vec<gpui::Div>| {
             div()
                 .child(
                     div()
@@ -497,9 +507,10 @@ impl LocalSettingsView {
                         .text_color(colors.muted_foreground)
                         .child(title),
                 )
-                .child(div().flex().flex_col().gap_4().children(rows))
+                .children(card(id, rows))
         };
         let audio = group(
+            "audio-permissions",
             "AUDIO",
             [row("microphone", cx), row("system_audio", cx)]
                 .into_iter()
@@ -512,7 +523,12 @@ impl LocalSettingsView {
             .gap_8()
             .child(audio)
             .when(cfg!(target_os = "macos"), |view| {
-                view.children(row("accessibility", cx)).child(group(
+                view.children(card(
+                    "accessibility-permission",
+                    row("accessibility", cx).into_iter().collect(),
+                ))
+                .child(group(
+                    "other-permissions",
                     "OTHERS",
                     [row("calendar", cx), row("screen_recording", cx)]
                         .into_iter()
