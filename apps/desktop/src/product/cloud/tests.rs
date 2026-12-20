@@ -10131,3 +10131,77 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_forced_refresh_restarts_running_sync_and_a_failed_restart_keeps_cleanup_keys() {
+    use super::calls::{CloudCalls, SyncBlock};
+
+    const SHARED_WS: &str = "5b0f2a3c-9d7e-4a51-8f6b-2c1d0e9a8b7c";
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    let shared_key = anlg_e2ee::WorkspaceKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery.expose_code(),
+        )
+        .await
+        .unwrap();
+    mount_empty_witness(&server, ACCOUNT).await;
+    mount_empty_witness(&server, SHARED_WS).await;
+    let creds = replica_credentials_for(ACCOUNT, &recovery, Some((SHARED_WS, &shared_key)));
+    let credentials = Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(creds))
+        .expect(2)
+        .mount_as_scoped(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(wiremock::matchers::query_param(
+            "grant_type",
+            "refresh_token",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .mount(&server)
+        .await;
+
+    cloud.refresh(false).await.unwrap();
+    assert!(cloud.sync_state().await.unwrap().status.running);
+    cloud.refresh(true).await.unwrap();
+    let state = cloud.sync_state().await.unwrap();
+    assert!(state.status.running);
+    assert_eq!(state.block, None);
+    assert!(cloud.e2ee_unlocked());
+    assert!(cloud.workspace_key(SHARED_WS).is_some());
+    drop(credentials);
+
+    Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .respond_with(
+            ResponseTemplate::new(426)
+                .set_body_json(json!({"error": {"code": "cloudsync_upgrade_required"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(cloud.refresh(true).await.is_err());
+    let state = cloud.sync_state().await.unwrap();
+    assert!(!state.status.running);
+    assert_eq!(state.block, Some(SyncBlock::UpdateRequired));
+    assert!(!cloud.e2ee_unlocked());
+    assert!(cloud.workspace_key(ACCOUNT).is_some());
+    assert!(cloud.workspace_key(SHARED_WS).is_some());
+    runtime.shutdown().await.unwrap();
+}

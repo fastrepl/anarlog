@@ -196,6 +196,21 @@ impl SyncPhase {
             Self::Blocked(blocked) => (None, retention.retain_opt(blocked.delete_only), None),
         }
     }
+
+    fn can_follow(&self, old: &SyncPhase) -> bool {
+        use SyncPhase::*;
+        matches!(
+            (old, self),
+            (_, Teardown(_))
+                | (
+                    Teardown(_),
+                    Stopped | Configuring(_) | Paused(_) | Blocked(_)
+                )
+                | (Configuring(_), Stopped | Running(_) | Blocked(_))
+                | (Stopped | Paused(_) | Blocked(_), Paused(_))
+                | (Blocked(_), Stopped)
+        )
+    }
 }
 
 #[derive(Default)]
@@ -207,14 +222,22 @@ struct SyncLifecycle {
     phase: SyncPhase,
 }
 
-enum StopTarget<'a> {
+impl SyncLifecycle {
+    fn enter(&mut self, next: SyncPhase) -> SyncPhase {
+        debug_assert!(next.can_follow(&self.phase));
+        std::mem::replace(&mut self.phase, next)
+    }
+}
+
+enum Target<'a> {
     Stopped,
     Paused(&'a str),
     Blocked(&'a str, SyncBlock),
+    Configuring(&'a str, CancellationToken),
 }
 
-impl StopTarget<'_> {
-    fn into_phase(self, keys: Option<DeleteOnlyKeys>) -> SyncPhase {
+impl Target<'_> {
+    fn into_phase(self, generation: u64, keys: Option<DeleteOnlyKeys>) -> SyncPhase {
         match self {
             Self::Stopped => {
                 drop(keys);
@@ -227,6 +250,12 @@ impl StopTarget<'_> {
             Self::Blocked(account, block) => SyncPhase::Blocked(BlockedState {
                 account: account.to_owned(),
                 block,
+                delete_only: keys,
+            }),
+            Self::Configuring(account, cancel) => SyncPhase::Configuring(ConfiguringState {
+                account: account.to_owned(),
+                generation,
+                cancel,
                 delete_only: keys,
             }),
         }
@@ -268,7 +297,7 @@ impl Drop for ConfigureGuard<'_> {
         if matches!(&lifecycle.phase, SyncPhase::Configuring(cfg) if cfg.generation == self.generation)
         {
             self.sync.hook.clear();
-            lifecycle.phase = SyncPhase::Stopped;
+            lifecycle.enter(SyncPhase::Stopped);
         }
     }
 }
@@ -524,10 +553,10 @@ impl Sync {
                 merge_delete_only_keys(&mut cfg.delete_only, account_id, snapshot);
             }
             _ => {
-                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                lifecycle.enter(SyncPhase::Paused(DeleteOnlyState {
                     account: account_id.to_owned(),
                     keys: DeleteOnlyKeys::new(account_id, snapshot),
-                });
+                }));
             }
         }
         Ok(())
@@ -537,10 +566,19 @@ impl Sync {
         self.synced_write_barrier.clone()
     }
 
-    async fn transition_to(&self, retention: KeyRetention<'_>, target: StopTarget<'_>) {
-        let mut target = Some(target);
-        let (runtime, preserved_keys, teardown_generation, entry_stop_epoch, cancels) = {
+    async fn transition_to(
+        &self,
+        retention: KeyRetention<'_>,
+        ticket: Option<&SyncTicket>,
+        target: Target<'_>,
+    ) -> Option<u64> {
+        let (runtime, preserved_keys, generation, entry_stop_epoch, cancels) = {
             let mut lifecycle = self.lock_lifecycle();
+            if ticket.is_some_and(|ticket| {
+                ticket.is_cancelled() || lifecycle.stop_epoch != ticket.stop_epoch
+            }) {
+                return None;
+            }
             let mut cancels = Vec::new();
             if matches!(retention, KeyRetention::ClearAll) {
                 lifecycle.stop_epoch = lifecycle.stop_epoch.wrapping_add(1);
@@ -551,50 +589,45 @@ impl Sync {
             }
             let entry_stop_epoch = lifecycle.stop_epoch;
             lifecycle.generation = lifecycle.generation.wrapping_add(1);
-            let teardown_generation = lifecycle.generation;
-            let old_phase = std::mem::replace(
-                &mut lifecycle.phase,
-                SyncPhase::Teardown(TeardownState {
-                    generation: teardown_generation,
-                }),
-            );
+            let generation = lifecycle.generation;
+            let old_phase = lifecycle.enter(SyncPhase::Teardown(TeardownState { generation }));
             let (runtime, preserved_keys, cfg_cancel) = old_phase.take_resources(retention);
             if let Some(cancel) = cfg_cancel {
                 cancels.push(cancel);
             }
             self.hook.clear();
-            if runtime.is_none() {
-                if let Some(target) = target.take() {
-                    lifecycle.phase = target.into_phase(preserved_keys);
+            let Some(runtime) = runtime else {
+                lifecycle.enter(target.into_phase(generation, preserved_keys));
+                drop(lifecycle);
+                for cancel in cancels {
+                    cancel.cancel();
                 }
-                (None, None, teardown_generation, entry_stop_epoch, cancels)
-            } else {
-                (
-                    runtime,
-                    preserved_keys,
-                    teardown_generation,
-                    entry_stop_epoch,
-                    cancels,
-                )
-            }
+                return Some(generation);
+            };
+            (
+                runtime,
+                preserved_keys,
+                generation,
+                entry_stop_epoch,
+                cancels,
+            )
         };
         for cancel in cancels {
             cancel.cancel();
         }
-        let Some(runtime) = runtime else {
-            return;
-        };
         runtime.stop().await;
         let mut lifecycle = self.lock_lifecycle();
-        if matches!(&lifecycle.phase, SyncPhase::Teardown(state) if state.generation == teardown_generation)
+        if !matches!(&lifecycle.phase, SyncPhase::Teardown(state) if state.generation == generation)
         {
-            if lifecycle.stop_epoch == entry_stop_epoch
-                && let Some(target) = target.take()
-            {
-                lifecycle.phase = target.into_phase(preserved_keys);
-            } else {
-                lifecycle.phase = SyncPhase::Stopped;
-            }
+            return None;
+        }
+        if lifecycle.stop_epoch == entry_stop_epoch && !ticket.is_some_and(SyncTicket::is_cancelled)
+        {
+            lifecycle.enter(target.into_phase(generation, preserved_keys));
+            Some(generation)
+        } else {
+            lifecycle.enter(SyncPhase::Stopped);
+            None
         }
     }
 
@@ -603,78 +636,13 @@ impl Sync {
         owner: &str,
         ticket: &SyncTicket,
     ) -> Result<ConfigureSession> {
-        let retention = KeyRetention::PreserveForAccount(owner);
-        let (runtime, preserved_keys, teardown_generation, entry_stop_epoch, cfg_cancel) = {
-            let mut lifecycle = self.lock_lifecycle();
-            if ticket.is_cancelled() || lifecycle.stop_epoch != ticket.stop_epoch {
-                return Err(ServiceError::Cancelled);
-            }
-            let entry_stop_epoch = ticket.stop_epoch;
-            lifecycle.generation = lifecycle.generation.wrapping_add(1);
-            let teardown_generation = lifecycle.generation;
-            let old_phase = std::mem::replace(
-                &mut lifecycle.phase,
-                SyncPhase::Teardown(TeardownState {
-                    generation: teardown_generation,
-                }),
-            );
-            let (runtime, preserved_keys, cfg_cancel) = old_phase.take_resources(retention);
-            self.hook.clear();
-            if runtime.is_none() {
-                let cancel = ticket.cancel.child_token();
-                lifecycle.phase = SyncPhase::Configuring(ConfiguringState {
-                    account: owner.to_owned(),
-                    generation: teardown_generation,
-                    cancel: cancel.clone(),
-                    delete_only: preserved_keys,
-                });
-                drop(lifecycle);
-                if let Some(old) = cfg_cancel {
-                    old.cancel();
-                }
-                return Ok(ConfigureSession {
-                    generation: teardown_generation,
-                    stop_epoch: entry_stop_epoch,
-                    cancel,
-                });
-            }
-            (
-                runtime,
-                preserved_keys,
-                teardown_generation,
-                entry_stop_epoch,
-                cfg_cancel,
-            )
-        };
-        if let Some(old) = cfg_cancel {
-            old.cancel();
-        }
-        if let Some(runtime) = runtime {
-            runtime.stop().await;
-        }
-        let mut lifecycle = self.lock_lifecycle();
-        let still_teardown = matches!(
-            &lifecycle.phase,
-            SyncPhase::Teardown(state) if state.generation == teardown_generation
-        );
-        if !still_teardown || ticket.is_cancelled() || lifecycle.stop_epoch != entry_stop_epoch {
-            if still_teardown {
-                lifecycle.phase = SyncPhase::Stopped;
-            }
-            return Err(ServiceError::Cancelled);
-        }
-        lifecycle.generation = lifecycle.generation.wrapping_add(1);
-        let generation = lifecycle.generation;
         let cancel = ticket.cancel.child_token();
-        lifecycle.phase = SyncPhase::Configuring(ConfiguringState {
-            account: owner.to_owned(),
-            generation,
-            cancel: cancel.clone(),
-            delete_only: preserved_keys,
-        });
+        let target = Target::Configuring(owner, cancel.clone());
+        let retention = KeyRetention::PreserveForAccount(owner);
+        let generation = self.transition_to(retention, Some(ticket), target).await;
         Ok(ConfigureSession {
-            generation,
-            stop_epoch: entry_stop_epoch,
+            generation: generation.ok_or(ServiceError::Cancelled)?,
+            stop_epoch: ticket.stop_epoch,
             cancel,
         })
     }
@@ -685,29 +653,29 @@ impl Sync {
             self.hook.clear();
             if matches!(&lifecycle.phase, SyncPhase::Configuring(cfg) if cfg.generation == session.generation)
             {
-                lifecycle.phase = SyncPhase::Stopped;
+                lifecycle.enter(SyncPhase::Stopped);
             }
             return;
         }
         self.hook.clear();
-        let old_phase = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
-        let delete_only = match old_phase {
+        let delete_only = match &mut lifecycle.phase {
             SyncPhase::Configuring(cfg) if cfg.generation == session.generation => {
-                KeyRetention::PreserveForAccount(owner).retain_opt(cfg.delete_only)
+                KeyRetention::PreserveForAccount(owner).retain_opt(cfg.delete_only.take())
             }
-            _ => None,
+            _ => return,
         };
-        lifecycle.phase = SyncPhase::Blocked(BlockedState {
+        lifecycle.enter(SyncPhase::Blocked(BlockedState {
             account: owner.to_owned(),
             block,
             delete_only,
-        });
+        }));
     }
 
     pub async fn pause(&self, owner: &str) {
         self.transition_to(
             KeyRetention::PreserveForAccount(owner),
-            StopTarget::Paused(owner),
+            None,
+            Target::Paused(owner),
         )
         .await;
     }
@@ -715,7 +683,8 @@ impl Sync {
     async fn block(&self, owner: &str, block: SyncBlock) {
         self.transition_to(
             KeyRetention::PreserveForAccount(owner),
-            StopTarget::Blocked(owner, block),
+            None,
+            Target::Blocked(owner, block),
         )
         .await;
     }
@@ -723,15 +692,15 @@ impl Sync {
     fn clear_block_for(&self, owner: &str) {
         let mut lifecycle = self.lock_lifecycle();
         if matches!(&lifecycle.phase, SyncPhase::Blocked(_)) {
-            let old = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
+            let old = lifecycle.enter(SyncPhase::Stopped);
             if let SyncPhase::Blocked(blocked) = old
                 && blocked.account == owner
                 && let Some(keys) = blocked.delete_only
             {
-                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                lifecycle.enter(SyncPhase::Paused(DeleteOnlyState {
                     account: owner.to_owned(),
                     keys: Some(keys),
-                });
+                }));
             }
         }
     }
@@ -739,7 +708,7 @@ impl Sync {
     pub async fn stop(&self) {
         *self.lock_enrollment() = None;
         self.lock_reviews().clear();
-        self.transition_to(KeyRetention::ClearAll, StopTarget::Stopped)
+        self.transition_to(KeyRetention::ClearAll, None, Target::Stopped)
             .await;
     }
 
@@ -796,10 +765,10 @@ impl Sync {
                 merge_delete_only_keys(&mut cfg.delete_only, owner, keys);
             }
             SyncPhase::Stopped | SyncPhase::Paused(_) | SyncPhase::Blocked(_) => {
-                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                lifecycle.enter(SyncPhase::Paused(DeleteOnlyState {
                     account: owner.to_owned(),
                     keys: DeleteOnlyKeys::new(owner, keys),
-                });
+                }));
             }
             SyncPhase::Running(_) | SyncPhase::Configuring(_) | SyncPhase::Teardown(_) => {
                 return Err(ServiceError::Cancelled);
@@ -1392,12 +1361,12 @@ impl Sync {
             let task = anlg_db_sync::spawn_replica_sync(services.db.clone(), self.hook.clone());
             let watch = anlg_db_sync::spawn_witness_watch(services.db.clone(), self.hook.clone());
             let snapshot = self.hook.snapshot();
-            let old_phase = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
-            let attachment_keys = match old_phase {
-                SyncPhase::Configuring(ConfiguringState {
-                    delete_only: Some(mut existing),
-                    ..
-                }) if existing.account == owner => {
+            let existing = match &mut lifecycle.phase {
+                SyncPhase::Configuring(cfg) => cfg.delete_only.take(),
+                _ => None,
+            };
+            let attachment_keys = match existing {
+                Some(mut existing) if existing.account == owner => {
                     existing.merge(snapshot);
                     existing
                 }
@@ -1406,7 +1375,7 @@ impl Sync {
                     keys: snapshot,
                 },
             };
-            lifecycle.phase = SyncPhase::Running(Box::new(ActiveReplica {
+            lifecycle.enter(SyncPhase::Running(Box::new(ActiveReplica {
                 account: owner.to_owned(),
                 access_token,
                 refresh_at,
@@ -1416,7 +1385,7 @@ impl Sync {
                     telemetry_task: AbortOnDrop(telemetry_task),
                 },
                 attachment_keys,
-            }));
+            })));
         }
         self.hook.request_replica_sync();
         Ok(())
@@ -2756,5 +2725,138 @@ mod tests {
             shown(true)
         );
         assert_eq!(code(Approval::Stopped(APPROVAL_INTERRUPTED)), None);
+    }
+
+    #[tokio::test]
+    async fn sync_phase_transitions() {
+        use super::{
+            AbortOnDrop, ActiveReplica, BlockedState, ConfiguringState, DeleteOnlyKeys,
+            DeleteOnlyState, ReplicaRuntime, SyncPhase, TeardownState,
+        };
+        use crate::product::cloud::calls::SyncBlock;
+        use desktop_runtime::{CancellationToken, Profile, RuntimeHandle};
+
+        async fn stop(phase: SyncPhase) {
+            if let SyncPhase::Running(active) = phase {
+                active.runtime.stop().await;
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("sync.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let db = runtime
+            .submit(|services| async move { Ok(services.db.clone()) })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let hook = std::sync::Arc::new(anlg_db_sync::E2eeSyncHook::default());
+        let phase = |name: &str| match name {
+            "stopped" => SyncPhase::Stopped,
+            "configuring" => SyncPhase::Configuring(ConfiguringState {
+                account: "account".into(),
+                generation: 1,
+                cancel: CancellationToken::new(),
+                delete_only: None,
+            }),
+            "running" => SyncPhase::Running(Box::new(ActiveReplica {
+                account: "account".into(),
+                access_token: zeroize::Zeroizing::new("token".into()),
+                refresh_at: 0,
+                runtime: ReplicaRuntime {
+                    task: anlg_db_sync::spawn_replica_sync(db.clone(), hook.clone()),
+                    watch: anlg_db_sync::spawn_witness_watch(db.clone(), hook.clone()),
+                    telemetry_task: AbortOnDrop(tokio::spawn(async {}).abort_handle()),
+                },
+                attachment_keys: DeleteOnlyKeys {
+                    account: "account".into(),
+                    keys: Default::default(),
+                },
+            })),
+            "paused" => SyncPhase::Paused(DeleteOnlyState {
+                account: "account".into(),
+                keys: None,
+            }),
+            "blocked" => SyncPhase::Blocked(BlockedState {
+                account: "account".into(),
+                block: SyncBlock::SetupRequired,
+                delete_only: None,
+            }),
+            _ => SyncPhase::Teardown(TeardownState { generation: 1 }),
+        };
+        let names = [
+            "stopped",
+            "configuring",
+            "running",
+            "paused",
+            "blocked",
+            "teardown",
+        ];
+        let allowed = [
+            ("stopped", vec!["paused", "teardown"]),
+            (
+                "configuring",
+                vec!["stopped", "running", "blocked", "teardown"],
+            ),
+            ("running", vec!["teardown"]),
+            ("paused", vec!["paused", "teardown"]),
+            ("blocked", vec!["stopped", "paused", "teardown"]),
+            (
+                "teardown",
+                vec!["stopped", "configuring", "paused", "blocked", "teardown"],
+            ),
+        ];
+        for (old_name, next_allowed) in allowed {
+            let old = phase(old_name);
+            for next_name in names {
+                let next = phase(next_name);
+                assert_eq!(
+                    next.can_follow(&old),
+                    next_allowed.contains(&next_name),
+                    "{old_name} -> {next_name}"
+                );
+                stop(next).await;
+            }
+            stop(old).await;
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_after_approval_was_cancelled_keeps_the_cancelled_block_and_keys() {
+        use super::{BlockedState, ConfigureSession, DeleteOnlyKeys, Sync, SyncPhase};
+        use crate::product::cloud::calls::SyncBlock;
+        use anlg_e2ee::{WorkspaceKey, WorkspaceKeyring};
+
+        let key = WorkspaceKey::generate().unwrap();
+        let key_id = key.key_id().to_owned();
+        let sync = Sync::default();
+        let session = ConfigureSession {
+            generation: 1,
+            stop_epoch: 0,
+            cancel: desktop_runtime::CancellationToken::new(),
+        };
+        sync.lock_lifecycle().phase = SyncPhase::Blocked(BlockedState {
+            account: "account".into(),
+            block: SyncBlock::ApprovalCancelled,
+            delete_only: DeleteOnlyKeys::new(
+                "account",
+                [("workspace".to_owned(), WorkspaceKeyring::new(key))].into(),
+            ),
+        });
+        sync.finish_configure_blocked("account", &session, SyncBlock::SetupRequired);
+        assert!(matches!(
+            &sync.lock_lifecycle().phase,
+            SyncPhase::Blocked(blocked) if blocked.block == SyncBlock::ApprovalCancelled
+        ));
+        assert_eq!(
+            sync.workspace_key(Some("account"), "workspace")
+                .map(|key| key.key_id().to_owned()),
+            Some(key_id)
+        );
     }
 }
