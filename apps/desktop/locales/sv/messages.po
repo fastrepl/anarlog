@@ -11,274 +11,368 @@ msgstr ""
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
-"Plural-Forms: \n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: src/services/enhancer/summary-notification.ts
 msgid "\"{title}\" is ready to read."
-msgstr ""
+msgstr "”{title}” är redo att läsas."
 
 #: src/settings/general/notification.tsx
 msgid "(default)"
-msgstr ""
+msgstr "(standard)"
 
 #: src/settings/general/audio-settings.tsx
 msgid "(Unavailable — using current default)"
-msgstr ""
+msgstr "(Otillgänglig – använder aktuell standard)"
+
+#: src/product/providers.rs
+msgid "API key"
+msgstr "API-nyckel"
+
+#: src/product/providers.rs
+msgid "API keys"
+msgstr "API-nycklar"
+
+#: src/product/account_view.rs
+msgid "Calendars"
+msgstr "Kalendrar"
+
+#: src/product/providers.rs
+msgid "Cloud"
+msgstr "Moln"
+
+#: src/product/account_view.rs
+msgid "Connected apps"
+msgstr "Anslutna appar"
+
+#: src/product/providers.rs
+msgid "Default model"
+msgstr "Standardmodell"
+
+#: src/product/providers.rs
+msgid "Enter a model ID…"
+msgstr "Ange ett modell-ID…"
+
+#: src/product/account_view.rs
+msgid "Import notes"
+msgstr "Importera anteckningar"
+
+#: src/product/account_view.rs
+msgid "Integrations"
+msgstr "Integrationer"
+
+#: src/product/providers.rs
+msgid "Key saved"
+msgstr "Nyckel sparad"
+
+#: src/product/providers.rs
+msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+msgstr "Nycklar sparas i systemets nyckelring och skickas direkt till leverantören. Modeller från en sparad nyckel visas i modellväljaren."
+
+#: src/product/providers.rs
+msgid "No models found."
+msgstr "Inga modeller hittades."
+
+#: src/product/mod.rs
+msgid "No on-device models to add."
+msgstr "Inga modeller på enheten att lägga till."
+
+#: src/product/providers.rs
+msgid "On device"
+msgstr "På enheten"
+
+#: src/product/providers.rs
+msgid "Remove key"
+msgstr "Ta bort nyckel"
+
+#: src/product/providers.rs
+msgid "Search models"
+msgstr "Sök modeller"
+
+#: src/product/providers.rs
+msgid "Set up"
+msgstr "Konfigurera"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Logga in med en plan du redan betalar för. Anrop räknas mot gränserna för den planen."
+
+#: src/product/providers.rs
+msgid "Subscription"
+msgstr "Prenumeration"
+
+#: src/product/providers.rs
+msgid "Subscriptions"
+msgstr "Prenumerationer"
 
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr ""
+msgstr "{0} {noteLabel} togs bort"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
 msgid "{0} could not be installed"
-msgstr ""
+msgstr "{0} kunde inte installeras"
 
 #. placeholder {0}: access.usedSeats
 #: src/settings/general/billing.tsx
 msgid "{0} in use"
-msgstr ""
+msgstr "{0} används"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
 msgid "{0} is ready to use"
-msgstr ""
+msgstr "{0} är redo att användas"
 
 #. placeholder {0}: the app on the microphone
 #: src/chat/view.rs
 msgid "{0} is using the mic. Click to start recording."
-msgstr ""
+msgstr "{0} använder mikrofonen. Klicka för att starta inspelningen."
 
 #. placeholder {0}: number.format(stats.medianMinutes)
 #: src/settings/stats/insights.tsx
 msgid "{0} min"
-msgstr ""
+msgstr "{0} min"
 
 #. placeholder {0}: transferTarget?.email
 #: src/settings/team/index.tsx
 msgid "{0} must accept before becoming Primary owner. Until then, ownership and permissions stay the same. After acceptance, you remain an Owner and they can delete the workspace."
-msgstr ""
+msgstr "{0} måste acceptera innan rollen som huvudägare träder i kraft. Fram till dess förblir ägarskap och behörigheter oförändrade. Efter godkännande kvarstår du som ägare och personen kan ta bort arbetsytan."
 
 #. placeholder {0}: access.usedSeats
 #. placeholder {1}: access.seatLimit
 #: src/settings/general/billing.tsx
 msgid "{0} of {1} used"
-msgstr ""
+msgstr "{0} av {1} används"
 
 #. placeholder {0}: issue.user?.login
 #: src/task/resource-view.tsx
 msgid "{0} opened on"
-msgstr ""
+msgstr "{0} öppnade den"
 
 #. placeholder {0}: proposals.length
 #: src/session/components/pending-proposals-banner.tsx
 msgid "{0} pending edits"
-msgstr ""
+msgstr "{0} väntande ändringar"
 
-#: src/product/cloud/sync_view.rs
+#. placeholder {0}: parked.tooLarge
+#: src/settings/sync/health.tsx
 msgid "{0} records are too large to apply"
-msgstr ""
+msgstr "{0} poster är för stora för att tillämpas"
 
-#: src/product/cloud/sync_view.rs
+#. placeholder {0}: parked.pendingUpdate
+#: src/settings/sync/health.tsx
 msgid "{0} records are waiting for an app update"
-msgstr ""
+msgstr "{0} poster väntar på en appuppdatering"
 
 #. placeholder {0}: Math.round((percentage ?? 0) * 100)
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "{0}% complete"
-msgstr ""
+msgstr "{0} % klart"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{absDays} days ago"
-msgstr ""
+msgstr "för {absDays} dagar sedan"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "{count} of {total} collected"
-msgstr ""
+msgstr "Samlade: {count} av {total}"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "{entryCount} selected"
-msgstr ""
+msgstr "Markerade: {entryCount}"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{months} months ago"
-msgstr ""
+msgstr "för {months} månader sedan"
 
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
-msgstr ""
+msgstr "{name} (du)"
 
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
-msgstr ""
+msgstr "{peakCount} av {total} samtal ({share}) startade på den här veckodagen under vald period."
 
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
-msgstr ""
+msgstr "{remaining} dagar kvar"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
-msgstr ""
+msgstr "{title} togs bort"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "{value} / {target} active weeks"
-msgstr ""
+msgstr "{value} / {target} aktiva veckor"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "{value} / {target} conversations"
-msgstr ""
+msgstr "{value} / {target} samtal"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{weeks} weeks ago"
-msgstr ""
+msgstr "för {weeks} veckor sedan"
 
 #. placeholder {0}: proPrice.monthly
 #: src/settings/general/billing.tsx
 msgid "${0} /month after trial"
-msgstr ""
+msgstr "${0}/månad efter provperioden"
 
 #: src/settings/general/audio-settings.tsx
 msgid "1 day"
-msgstr ""
+msgstr "1 dag"
 
 #: src/settings/general/billing.tsx
 msgid "1 day left"
-msgstr ""
+msgstr "1 dag kvar"
 
 #: src/settings/general/audio-settings.tsx
 msgid "1 month"
-msgstr ""
+msgstr "1 månad"
 
 #: src/session/components/pending-proposals-banner.tsx
 msgid "1 pending edit"
-msgstr ""
+msgstr "1 väntande ändring"
 
 #: src/settings/sync/health.tsx
 msgid "1 record is too large to apply"
-msgstr ""
+msgstr "1 post är för stor för att tillämpas"
 
 #: src/settings/sync/health.tsx
 msgid "1 record is waiting for an app update"
-msgstr ""
+msgstr "1 post väntar på en appuppdatering"
 
 #: src/settings/general/audio-settings.tsx
 msgid "1 week"
-msgstr ""
+msgstr "1 vecka"
 
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
-msgstr ""
+msgstr "3 dagar"
 
 #: src/settings/stats/date-range.tsx
 msgid "30 days"
-msgstr ""
+msgstr "30 dagar"
 
 #: src/settings/stats/date-range.tsx
 msgid "7 days"
-msgstr ""
+msgstr "7 dagar"
 
 #: src/automations/starters.tsx
 msgid "A dated Notion update with the meeting summary."
-msgstr ""
+msgstr "En daterad Notion-uppdatering med mötessammanfattningen."
+
+#: src/sidebar/folder-name-dialog.tsx
+msgid "A folder with this name already exists."
+msgstr "Det finns redan en mapp med det här namnet."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "A guest can access one shared item for free. Add them to your Team when they need more."
-msgstr ""
+msgstr "En gäst har gratis åtkomst till ett delat objekt. Lägg till personen i ditt team när mer behövs."
 
 #: src/settings/stats/insights.tsx
 msgid "A little more history will help"
-msgstr ""
+msgstr "Lite mer historik behövs"
 
 #: src/automations/starters.tsx
 msgid "A Markdown file or Google document with the meeting summary and transcript."
-msgstr ""
+msgstr "En Markdown-fil eller ett Google-dokument med mötessammanfattningen och transkriptionen."
 
 #: src/automations/starters.tsx
 msgid "A Markdown file with the note, summary, and transcript."
-msgstr ""
+msgstr "En Markdown-fil med anteckningen, sammanfattningen och transkriptionen."
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "a month ago"
-msgstr ""
+msgstr "för en månad sedan"
 
 #: src/automations/starters.tsx
 msgid "A Slack message with the meeting title and recap."
-msgstr ""
+msgstr "Ett Slack-meddelande med mötestiteln och en sammanfattning."
 
 #: src/templates/template-sidebar.tsx
 msgid "A to Z"
-msgstr ""
+msgstr "A till Ö"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "a week ago"
-msgstr ""
+msgstr "för en vecka sedan"
+
+#: src/product/pages.rs
+msgid "About"
+msgstr "Om"
 
 #: src/settings/team/index.tsx
 msgid "Accept"
-msgstr ""
+msgstr "Acceptera"
 
 #: src/settings/team/index.tsx
 msgid "Accept ownership"
-msgstr ""
+msgstr "Acceptera ägarskap"
 
 #: src/settings/team/index.tsx
 msgid "Accept workspace ownership?"
-msgstr ""
+msgstr "Acceptera ägarskap för arbetsytan?"
 
 #: src/settings/referrals.tsx
 msgid "Accepted"
-msgstr ""
+msgstr "Accepterad"
 
 #: src/settings/referrals.tsx
 msgid "Accepted · Waiting for trial to start"
-msgstr ""
+msgstr "Accepterad · Väntar på att provperioden ska börja"
 
 #: src/shared-notes/index.tsx
 msgid "Access no longer available"
-msgstr ""
+msgstr "Åtkomst inte längre tillgänglig"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Access settings could not be loaded."
-msgstr ""
+msgstr "Det gick inte att läsa in åtkomstinställningarna."
 
 #: src/onboarding/permissions.tsx
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Accessibility"
-msgstr ""
+msgstr "Hjälpmedel"
 
 #: src/onboarding/index.tsx
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Account"
-msgstr ""
+msgstr "Konto"
+
+#: src/product/account_view.rs
+msgid "Account and billing"
+msgstr "Konto och fakturering"
 
 #: src/settings/team/index.tsx
 msgid "Acme"
-msgstr ""
+msgstr "Acme"
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Action"
-msgstr ""
+msgstr "Åtgärd"
 
 #: src/settings/stats/index.tsx
 msgid "Active days"
-msgstr ""
+msgstr "Aktiva dagar"
 
 #: src/chat/components/message/normal.tsx
 #: src/templates/template-icon-picker.tsx
 msgid "Activity"
-msgstr ""
+msgstr "Aktivitet"
 
 #: src/settings/stats/index.tsx
 msgid "Activity over the past year"
-msgstr ""
+msgstr "Aktivitet under det senaste året"
 
 #: src/product/pages.rs
 msgid "Actual size"
-msgstr ""
+msgstr "Verklig storlek"
 
 #: src/contacts/shared.tsx
 #: src/resource-sharing/share-dialog.tsx
@@ -287,81 +381,85 @@ msgstr ""
 #: src/settings/todo/github.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Add"
-msgstr ""
+msgstr "Lägg till"
 
 #. placeholder {0}: option.name
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Add \"{0}\""
-msgstr ""
+msgstr "Lägg till ”{0}”"
 
 #. placeholder {0}: provider.displayName
 #: src/calendar/components/sidebar.tsx
 msgid "Add {0} account"
-msgstr ""
+msgstr "Lägg till {0}-konto"
 
 #: src/resource-sharing/library.tsx
 msgid "Add a copy"
-msgstr ""
+msgstr "Lägg till en kopia"
 
 #: src/automations/starters.tsx
 msgid "Add a dated update to the selected Notion page."
-msgstr ""
+msgstr "Lägg till en daterad uppdatering på den valda Notion-sidan."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Add a payment method before it ends to keep using Pro without an interruption."
-msgstr ""
+msgstr "Lägg till en betalningsmetod innan den tar slut för att fortsätta använda Pro utan avbrott."
+
+#: src/product/providers.rs
+msgid "Add a provider"
+msgstr "Lägg till en leverantör"
 
 #: src/settings/automations/index.tsx
 msgid "Add a trigger and actions. Chat on the right can help you refine the workflow."
-msgstr ""
+msgstr "Lägg till en utlösare och åtgärder. Chatten till höger kan hjälpa dig att finjustera arbetsflödet."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add a trigger, then stack actions like Zapier."
-msgstr ""
+msgstr "Lägg till en utlösare och stapla sedan åtgärder som i Zapier."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add an action"
-msgstr ""
+msgstr "Lägg till en åtgärd"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Add Anarlog Camera to macOS"
-msgstr ""
+msgstr "Lägg till Anarlog Camera i macOS"
 
 #: src/onboarding/calendar.tsx
 msgid "Add another account"
-msgstr ""
+msgstr "Lägg till ett annat konto"
 
 #: src/settings/sync/index.tsx
 msgid "Add another device"
-msgstr ""
+msgstr "Lägg till en annan enhet"
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Add API key"
-msgstr ""
+msgstr "Lägg till API-nyckel"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add at least one configured action before enabling."
-msgstr ""
+msgstr "Lägg till minst en konfigurerad åtgärd innan du aktiverar."
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Add camera"
-msgstr ""
+msgstr "Lägg till kamera"
 
 #: src/session/folder-instructions.tsx
 msgid "Add context for this folder"
-msgstr ""
+msgstr "Lägg till kontext för den här mappen"
 
 #: src/settings/sync/index.tsx
 msgid "Add device"
-msgstr ""
+msgstr "Lägg till enhet"
 
 #: src/contacts/details.tsx
 msgid "Add email"
-msgstr ""
+msgstr "Lägg till e-postadress"
 
 #: src/folders/folder-editor.tsx
 msgid "Add file"
-msgstr ""
+msgstr "Lägg till fil"
 
 #: src/settings/general/spoken-languages.tsx
 msgid "Add language"
@@ -369,58 +467,62 @@ msgstr "Lägg till språk"
 
 #: src/automations/starters.tsx
 msgid "Add meeting decisions and follow-ups to a Notion project."
-msgstr ""
+msgstr "Lägg till mötesbeslut och uppföljningar i ett Notion-projekt."
 
 #: src/settings/team/index.tsx
 msgid "Add members"
-msgstr ""
+msgstr "Lägg till medlemmar"
+
+#: src/product/mod.rs
+msgid "Add model"
+msgstr "Lägg till modell"
 
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add names, jargon, or product terms to prefer"
-msgstr ""
+msgstr "Lägg till namn, facktermer eller produktnamn att föredra"
 
 #: src/contacts/details.tsx
 msgid "Add notes about this contact..."
-msgstr ""
+msgstr "Lägg till anteckningar om den här kontakten..."
 
 #: src/contacts/details.tsx
 msgid "Add organization"
-msgstr ""
+msgstr "Lägg till organisation"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add payment method"
-msgstr ""
+msgstr "Lägg till betalningsmetod"
 
 #: src/contacts/new-person-form.tsx
 msgid "Add person"
-msgstr ""
+msgstr "Lägg till person"
 
 #: src/settings/todo/github.tsx
 msgid "Add repository"
-msgstr ""
+msgstr "Lägg till kodarkiv"
 
 #: src/settings/developers/skills.tsx
 msgid "Add skill to…"
-msgstr ""
+msgstr "Lägg till färdighet i…"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add step"
-msgstr ""
+msgstr "Lägg till steg"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Add to folder"
-msgstr ""
+msgstr "Lägg till i mapp"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Add webhook"
-msgstr ""
+msgstr "Lägg till webhook"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Adding…"
-msgstr ""
+msgstr "Lägger till…"
 
 #: src/settings/general/spoken-languages.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -429,208 +531,220 @@ msgstr "Ytterligare talade språk"
 
 #: src/settings/team/index.tsx
 msgid "Admin"
-msgstr ""
+msgstr "Admin"
 
 #: src/settings/ai/shared/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Advanced"
-msgstr ""
+msgstr "Avancerat"
 
 #: src/settings/ai/stt/local-file-model.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "After recording"
-msgstr ""
+msgstr "Efter inspelning"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "After the meeting ends"
-msgstr ""
+msgstr "När mötet slutar"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "After the meeting summary is ready"
-msgstr ""
+msgstr "När mötessammanfattningen är klar"
 
 #: src/settings/developers/skills.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Agent skills"
-msgstr ""
+msgstr "Agentfärdigheter"
+
+#: src/product/navigation.rs
+msgid "AI"
+msgstr "AI"
 
 #: src/settings/automations/index.tsx
 msgid "AI step"
-msgstr ""
+msgstr "AI-steg"
 
 #: src/contacts/details.tsx
 msgid "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes."
-msgstr ""
+msgstr "En AI-genererad sammanfattning av alla interaktioner och anteckningar med den här kontakten visas här. Den samlar viktiga diskussionspunkter, åtgärdspunkter och relationskontext från alla möten och anteckningar."
 
 #: src/settings/referrals.tsx
 msgid "All 3 invites have been accepted."
-msgstr ""
+msgstr "Alla 3 inbjudningar har accepterats."
 
 #: src/settings/developers/webhooks.tsx
 msgid "All events"
-msgstr ""
+msgstr "Alla händelser"
 
 #: src/shared/open-note-dialog.tsx
 msgid "All Notes"
-msgstr ""
+msgstr "Alla anteckningar"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "All Set"
-msgstr ""
+msgstr "Allt klart"
 
 #: src/settings/stats/date-range.tsx
 msgid "All time"
-msgstr ""
+msgstr "Hela tiden"
 
 #: src/product/pages.rs
 msgid "Allow Accessibility access so dictation can type into other apps."
-msgstr ""
+msgstr "Tillåt åtkomst till Hjälpmedel så att diktering kan skriva i andra appar."
 
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
-msgstr ""
+msgstr "Tillåt delning för alla med länken"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Allow camera"
-msgstr ""
+msgstr "Tillåt kamera"
 
 #: src/product/pages.rs
 msgid "Allow microphone access to dictate."
-msgstr ""
+msgstr "Tillåt mikrofonåtkomst för att diktera."
+
+#: src/product/pages.rs
+msgid "Allow notifications"
+msgstr "Tillåt aviseringar"
 
 #: src/settings/team/index.tsx
 msgid "Allow public indexing"
-msgstr ""
+msgstr "Tillåt offentlig indexering"
 
 #: src/settings/team/index.tsx
 msgid "Already taken"
-msgstr ""
+msgstr "Redan upptaget"
 
 #: src/product/pages.rs
 msgid "Also used for dictation."
-msgstr ""
+msgstr "Används även för diktering."
 
 #: src/product/pages.rs
 msgid "Also used for meetings."
-msgstr ""
+msgstr "Används även för möten."
 
 #: src/workspace/open_note/versions.rs
 msgid "Also edited on another device"
-msgstr ""
+msgstr "Redigerades även på en annan enhet"
 
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
-msgstr ""
+msgstr "Alltid överst"
 
 #: src/product/pages.rs
 msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr ""
+msgstr "En timme före ett möte skapas en kort förhandsöversikt från relaterade tidigare anteckningar, som tidigare möten med samma personer eller i samma återkommande serie. Din AI-modell får mötets detaljer och dessa anteckningar."
+
+#: src/shared/control.tsx
+msgid "An unexpected error occurred."
+msgstr "Ett oväntat fel inträffade."
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
-msgstr ""
+msgstr "Anagram"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Analyzing structure..."
-msgstr ""
+msgstr "Analyserar struktur..."
 
 #. placeholder {0}: update.version
 #: src/sidebar/toast/registry.tsx
 msgid "Anarlog {0} is available"
-msgstr ""
+msgstr "Anarlog {0} är tillgänglig"
 
 #. placeholder {0}: update.version
 #: src/sidebar/toast/registry.tsx
 msgid "Anarlog {0} is ready to install"
-msgstr ""
+msgstr "Anarlog {0} är redo att installeras"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Anarlog Camera"
-msgstr ""
+msgstr "Anarlog Camera"
 
 #: src/services/camera-guidance.tsx
 msgid "Anarlog Camera is hiding your room now. Turn off {app}'s blur or background: it hides the badge."
-msgstr ""
+msgstr "Anarlog Camera döljer nu ditt rum. Stäng av oskärpa eller bakgrund i {app}: det döljer märket."
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Anarlog Camera needs your camera to show you."
-msgstr ""
+msgstr "Anarlog Camera behöver din kamera för att visa dig."
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can hear others"
-msgstr ""
+msgstr "Anarlog kan höra andra"
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can hear your voice"
-msgstr ""
+msgstr "Anarlog kan höra din röst"
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can read meeting details"
-msgstr ""
+msgstr "Anarlog kan läsa mötesdetaljer"
 
 #: src/settings/developers/cli.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Anarlog CLI"
-msgstr ""
+msgstr "Anarlog CLI"
 
 #: src/shared-notes/index.tsx
 msgid "Anarlog could not read the local shared-note cache."
-msgstr ""
+msgstr "Anarlog kunde inte läsa den lokala cachen för delade anteckningar."
 
 #: src/settings/sync/index.tsx
 msgid "Anarlog could not start cloud sync on this device. It will keep retrying."
-msgstr ""
+msgstr "Anarlog kunde inte starta molnsynk på den här enheten. Den fortsätter att försöka igen."
 
 #: src/settings/general/account.tsx
 msgid "Anarlog couldn't sign you out. Try again."
-msgstr ""
+msgstr "Anarlog kunde inte logga ut dig. Försök igen."
 
 #: src/lock/gate.tsx
 msgid "Anarlog is Locked"
-msgstr ""
+msgstr "Anarlog är låst"
 
 #: src/services/camera-guidance.tsx
 msgid "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
-msgstr ""
+msgstr "Anarlog lät oskärpa eller bakgrund i {app} vara på eftersom det ännu inte gick att bekräfta att Anarlog Camera döljer ditt rum."
 
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
-msgstr ""
+msgstr "Anarlog-medlem"
 
 #. placeholder {0}: statuses[0].displayName
 #: src/settings/developers/skills.tsx
 msgid "Anarlog skill added to {0}"
-msgstr ""
+msgstr "Färdigheten för Anarlog lades till i {0}"
 
 #. placeholder {0}: statuses.length
 #: src/settings/developers/skills.tsx
 msgid "Anarlog skill added to {0} agents"
-msgstr ""
+msgstr "Färdigheten för Anarlog lades till i {0} agenter"
 
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog user"
-msgstr ""
+msgstr "Anarlog-användare"
 
 #: src/settings/sync/index.tsx
 msgid "Anarlog will keep retrying."
-msgstr ""
+msgstr "Anarlog fortsätter att försöka igen."
 
 #: src/onboarding/index.tsx
 msgid "Anarlog will sync your calendar to get meeting reminders"
-msgstr ""
+msgstr "Anarlog synkroniserar din kalender för att ge mötespåminnelser"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Animals & Nature"
-msgstr ""
+msgstr "Djur och natur"
 
 #: src/session-sharing/general-access.tsx
 msgid "Anyone with the link"
-msgstr ""
+msgstr "Alla med länken"
 
 #: src/settings/ai/shared/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "API Key"
-msgstr ""
+msgstr "API-nyckel"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "App"
@@ -639,149 +753,165 @@ msgstr "App"
 #: src/settings/appearance/app-icon.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "App icon"
-msgstr ""
+msgstr "Appikon"
 
 #: src/settings/appearance/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Appearance"
-msgstr ""
+msgstr "Utseende"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Append an update to Notion"
-msgstr ""
+msgstr "Lägg till en uppdatering i Notion"
 
 #: src/automations/starters.tsx
 msgid "Append the meeting update"
-msgstr ""
+msgstr "Lägg till mötesuppdateringen"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Apple Calendar access is off"
-msgstr ""
+msgstr "Åtkomst till Apple Kalender är avstängd"
+
+#: src/product/pages.rs
+msgid "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
+msgstr "Gäller för inspelningar och importerat ljud eller importerade transkriptioner. Du kan fortfarande skapa sammanfattningar manuellt."
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Apply to all"
-msgstr ""
+msgstr "Använd på alla"
 
 #: src/edit/tab-content.tsx
 msgid "Apply to memo"
-msgstr ""
+msgstr "Tillämpa på anteckning"
 
 #: src/edit/tab-content.tsx
 msgid "Apply to summary"
-msgstr ""
+msgstr "Tillämpa på sammanfattning"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approval cancelled"
-msgstr ""
+msgstr "Godkännandet avbröts"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approval denied"
-msgstr ""
+msgstr "Godkännandet nekades"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approval was interrupted"
-msgstr ""
+msgstr "Godkännandet avbröts oväntat"
 
 #: src/session-sharing/access-management.tsx
 msgid "Approve"
-msgstr ""
+msgstr "Godkänn"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
-msgstr ""
+msgstr "Godkänn Anarlog Camera i Systeminställningar under Inloggningsobjekt och tillägg."
 
 #: src/product/cloud/sync_view.rs
 msgid "Approve from another device"
-msgstr ""
+msgstr "Godkänn från en annan enhet"
+
+#: src/product/pages.rs
+msgid "Apps to ignore"
+msgstr "Appar att ignorera"
+
+#: src/product/pages.rs
+msgid "Ask after the microphone is in use for"
+msgstr "Fråga efter att mikrofonen använts i"
 
 #: src/chat/components/input/index.tsx
 #: src/shared/chat-cta.tsx
 msgid "Ask anything"
-msgstr ""
+msgstr "Fråga vad som helst"
+
+#: src/product/pages.rs
+msgid "Ask to record when a call starts"
+msgstr "Fråga om inspelning när ett samtal startar"
 
 #: src/task/resource-view.tsx
 msgid "Assignees:"
-msgstr ""
+msgstr "Tilldelade:"
 
 #: src/settings/general/index.tsx
 #: src/settings/general/permissions.tsx
 msgid "Audio"
-msgstr ""
+msgstr "Ljud"
 
 #: src/settings/general/audio-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Audio file retention"
-msgstr ""
+msgstr "Lagringstid för ljudfiler"
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Audio is not available on this device."
-msgstr ""
+msgstr "Ljud är inte tillgängligt på den här enheten."
 
 #: src/lock/screen.tsx
 msgid "Authenticate to continue."
-msgstr ""
+msgstr "Autentisera för att fortsätta."
 
 #: src/lock/screen.tsx
 msgid "Authenticating…"
-msgstr ""
+msgstr "Autentiserar…"
 
 #: src/instruction/index.tsx
 msgid "Authorize access in your browser, then return to Anarlog."
-msgstr ""
+msgstr "Godkänn åtkomst i din webbläsare och återvänd sedan till Anarlog."
 
 #: src/calendar/components/event-chip.tsx
 msgid "Auto-add"
-msgstr ""
+msgstr "Lägg till automatiskt"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Auto-add future meetings?"
-msgstr ""
+msgstr "Lägg till framtida möten automatiskt?"
 
 #: src/settings/automations/index.tsx
 msgid "Automate what happens before, during, or after meetings based on the conditions you choose."
-msgstr ""
+msgstr "Automatisera vad som händer före, under eller efter möten utifrån de villkor du väljer."
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Automatically install updates"
-msgstr ""
+msgstr "Installera uppdateringar automatiskt"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Automatically put all future instances of this recurring meeting into a folder."
-msgstr ""
+msgstr "Placera automatiskt alla framtida tillfällen av det här återkommande mötet i en mapp."
 
 #: src/automations/actions.ts
 msgid "Automation deleted"
-msgstr ""
+msgstr "Automatisering borttagen"
 
 #: src/settings/automations/index.tsx
 msgid "Automation disabled"
-msgstr ""
+msgstr "Automatisering inaktiverad"
 
 #: src/settings/automations/index.tsx
 msgid "Automation draft saved"
-msgstr ""
+msgstr "Utkast för automatisering sparat"
 
 #: src/settings/automations/index.tsx
 msgid "Automation enabled"
-msgstr ""
+msgstr "Automatisering aktiverad"
 
 #: src/automations/actions.ts
 msgid "Automation removed"
-msgstr ""
+msgstr "Automatisering borttagen"
 
 #: src/settings/automations/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Automations"
-msgstr ""
+msgstr "Automatiseringar"
 
 #: src/settings/team/index.tsx
 msgid "Available"
-msgstr ""
+msgstr "Tillgänglig"
 
 #: src/settings/stats/insights.tsx
 msgid "Average across the capture days counted above."
-msgstr ""
+msgstr "Genomsnitt över de registrerade dagar som räknas ovan."
 
 #: src/calendar/components/apple/permission.tsx
 #: src/calendar/components/event-chip.tsx
@@ -790,106 +920,110 @@ msgstr ""
 #: src/settings/general/e2ee-setup.tsx
 #: src/sidebar/custom-sidebar-header.tsx
 msgid "Back"
-msgstr ""
+msgstr "Tillbaka"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Background"
-msgstr ""
+msgstr "Bakgrund"
 
 #: src/settings/ai/shared/index.tsx
 msgid "Base URL"
-msgstr ""
+msgstr "Bas-URL"
 
 #: src/settings/stats/insights.tsx
 msgid "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
-msgstr ""
+msgstr "Baserat på inspelade samtal, inklusive importerade transkriptioner. Varje samtal räknas en gång, på sin första registreringsdag under vald period, enligt din kalenders tidszon. Borttagna samtal ingår inte."
 
 #: src/chat/components/body/empty.tsx
 msgid "Based on the conversation so far, suggest a few questions I could ask next."
-msgstr ""
+msgstr "Baserat på samtalet hittills, föreslå några frågor jag kan ställa härnäst."
 
 #: src/chat/components/body/empty.tsx
 msgid "Beta"
-msgstr ""
+msgstr "Beta"
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Billing"
-msgstr ""
+msgstr "Fakturering"
 
 #: src/settings/general/billing.tsx
 msgid "Billing period"
-msgstr ""
+msgstr "Faktureringsperiod"
 
 #: src/settings/general/notification.tsx
 msgid "Bloom"
-msgstr ""
+msgstr "Blomning"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Blueprint"
-msgstr ""
+msgstr "Blåkopia"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Blur"
-msgstr ""
+msgstr "Oskärpa"
 
 #: src/product/pages.rs
 msgid "Body text"
-msgstr ""
+msgstr "Brödtext"
 
 #: src/product/pages.rs
 msgid "Bold"
-msgstr ""
+msgstr "Fet"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
-msgstr ""
+msgstr "Studsa appikon"
+
+#: src/product/pages.rs
+msgid "Bounce the app icon"
+msgstr "Studsa appikonen"
 
 #: src/onboarding/index.tsx
 msgid "Bring your meeting history"
-msgstr ""
+msgstr "Ta med din möteshistorik"
 
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
-msgstr ""
+msgstr "Fungerar inte överlämningen från webbläsaren? Klistra in återanropslänken i stället"
 
 #: src/product/pages.rs
 msgid "Bulleted list"
-msgstr ""
+msgstr "Punktlista"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Busy"
-msgstr ""
+msgstr "Upptagen"
 
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Calendar"
-msgstr ""
+msgstr "Kalender"
 
 #: src/onboarding/index.tsx
 msgid "Calendar connected"
-msgstr ""
+msgstr "Kalender ansluten"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Camera"
-msgstr ""
+msgstr "Kamera"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Camera access"
-msgstr ""
+msgstr "Kameraåtkomst"
 
 #: src/session-sharing/access-management.tsx
 msgid "Can comment"
-msgstr ""
+msgstr "Kan kommentera"
 
 #: src/session-sharing/access-management.tsx
 msgid "Can edit"
-msgstr ""
+msgstr "Kan redigera"
 
 #: src/session-sharing/access-management.tsx
 msgid "Can view"
-msgstr ""
+msgstr "Kan visa"
 
 #: src/calendar/components/apple/permission.tsx
 #: src/folders/folder-editor.tsx
@@ -908,210 +1042,210 @@ msgstr ""
 #: src/sidebar/folder-name-dialog.tsx
 #: src/templates/auto-format-examples-dialog.tsx
 msgid "Cancel"
-msgstr ""
+msgstr "Avbryt"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Cancel date edit"
-msgstr ""
+msgstr "Avbryt datumredigering"
 
 #: src/settings/dictation.tsx
 msgid "Cancel dictation"
-msgstr ""
+msgstr "Avbryt diktering"
 
 #: src/settings/team/index.tsx
 msgid "Cancel invitation"
-msgstr ""
+msgstr "Avbryt inbjudan"
 
 #: src/settings/team/index.tsx
 msgid "Cancel invitation?"
-msgstr ""
+msgstr "Avbryta inbjudan?"
 
 #. placeholder {0}: cancelInviteTarget?.email
 #: src/settings/team/index.tsx
 msgid "Cancel the invitation for {0}? They will no longer be able to join using this invitation."
-msgstr ""
+msgstr "Avbryta inbjudan för {0}? Personen kommer inte längre att kunna gå med via den här inbjudan."
 
 #: src/settings/team/index.tsx
 msgid "Cancel transfer"
-msgstr ""
+msgstr "Avbryt överföring"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 10 conversations. More moments you can return to."
-msgstr ""
+msgstr "Spela in 10 samtal. Fler ögonblick att kunna återvända till."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 100 conversations. A hundred stories, saved in your own words."
-msgstr ""
+msgstr "Spela in 100 samtal. Hundra berättelser, sparade med dina egna ord."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 250 conversations. Your own library of shared knowledge."
-msgstr ""
+msgstr "Spela in 250 samtal. Ditt eget bibliotek av delad kunskap."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 50 conversations. A growing collection of ideas and decisions."
-msgstr ""
+msgstr "Spela in 50 samtal. En växande samling av idéer och beslut."
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr ""
+msgstr "Spela in minst 5 samtal under den här perioden för att se mönster."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
-msgstr ""
+msgstr "Spela in samtal under 12 olika veckor. Lite i taget, i din egen takt."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 4 different weeks. They don't need to be consecutive."
-msgstr ""
+msgstr "Spela in samtal under 4 olika veckor. De behöver inte ligga i följd."
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture meeting chat in Memos"
-msgstr ""
+msgstr "Spara möteschatt i Anteckningar"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture shared screens in Memos"
-msgstr ""
+msgstr "Spara delade skärmar i Anteckningar"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
-msgstr ""
+msgstr "Spela in ditt första samtal. Varje samling börjar någonstans."
 
 #: src/product/pages.rs
 msgid "Change"
-msgstr ""
+msgstr "Ändra"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Change auto-add folder"
-msgstr ""
+msgstr "Byt automatisk mapp"
 
 #: src/contacts/details.tsx
 #: src/contacts/organization-details.tsx
 #: src/contacts/profile-photo.tsx
 msgid "Change photo"
-msgstr ""
+msgstr "Byt bild"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Change speaker"
-msgstr ""
+msgstr "Byt talare"
 
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
-msgstr ""
+msgstr "Ändringar sparas på den här enheten tills du återupptar synkroniseringen."
 
 #: src/dictation/recovery.tsx
 msgid "Chat"
-msgstr ""
+msgstr "Chatt"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Chat history"
-msgstr ""
+msgstr "Chatthistorik"
 
 #. placeholder {0}: grouped(&approval.code)
 #: src/product/cloud/sync_view.rs
 msgid "Check that your other device shows {0}, then approve it there."
-msgstr ""
+msgstr "Kontrollera att din andra enhet visar {0} och godkänn den sedan där."
 
 #: src/settings/team/index.tsx
 msgid "Checking availability…"
-msgstr ""
+msgstr "Kontrollerar tillgänglighet…"
 
 #: src/imports/screen.tsx
 msgid "Checking connection"
-msgstr ""
+msgstr "Kontrollerar anslutning"
 
 #: src/settings/automations/starter-config.tsx
 #: src/settings/crm/index.tsx
 msgid "Checking connection…"
-msgstr ""
+msgstr "Kontrollerar anslutning…"
 
 #: src/imports/screen.tsx
 msgid "Checking installed meeting assistants…"
-msgstr ""
+msgstr "Söker efter installerade mötesassistenter…"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Checking trial eligibility..."
-msgstr ""
+msgstr "Kontrollerar behörighet för provperiod..."
 
 #: src/settings/developers/cli.tsx
 msgid "Checking…"
-msgstr ""
+msgstr "Kontrollerar…"
 
 #: src/product/pages.rs
 msgid "Checklist"
-msgstr ""
+msgstr "Checklista"
 
 #: src/settings/general/notification.tsx
 msgid "Chime"
-msgstr ""
+msgstr "Klockspel"
 
 #. placeholder {0}: provider.name
 #: src/imports/screen.tsx
 msgid "Choose {0} export files"
-msgstr ""
+msgstr "Välj exportfiler från {0}"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Choose a .bin model"
-msgstr ""
+msgstr "Välj en .bin-modell"
 
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/automations/starter-config.tsx
 msgid "Choose a channel"
-msgstr ""
+msgstr "Välj en kanal"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Choose a file format and what to include."
-msgstr ""
+msgstr "Välj ett filformat och vad som ska ingå."
 
 #: src/settings/automations/index.tsx
 msgid "Choose a starter from the sidebar, or create a workflow and add steps like Zapier."
-msgstr ""
+msgstr "Välj en startmall i sidofältet, eller skapa ett arbetsflöde och lägg till steg som i Zapier."
 
 #: src/settings/automations/starter-config.tsx
 msgid "Choose a team"
-msgstr ""
+msgstr "Välj ett team"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Choose a transcription model"
-msgstr ""
+msgstr "Välj en transkriberingsmodell"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Choose at least one section to export."
-msgstr ""
+msgstr "Välj minst ett avsnitt att exportera."
 
 #: src/settings/automations/starter-config.tsx
 #: src/settings/general/storage/export-location.tsx
 msgid "Choose export folder"
-msgstr ""
+msgstr "Välj exportmapp"
 
 #: src/imports/screen.tsx
 msgid "Choose files"
-msgstr ""
+msgstr "Välj filer"
 
 #: src/settings/automations/starter-config.tsx
 #: src/settings/general/storage/export-location.tsx
 msgid "Choose folder"
-msgstr ""
+msgstr "Välj mapp"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Choose Google Drive folder"
-msgstr ""
+msgstr "Välj mapp i Google Drive"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr ""
+msgstr "Välj hur Auto strukturerar och utformar dina sammanfattningar."
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
-msgstr ""
+msgstr "Välj hur länge inspelningar sparas på den här enheten."
 
 #: src/settings/team/index.tsx
 msgid "Claim email domain"
-msgstr ""
+msgstr "Gör anspråk på e-postdomän"
 
 #: src/product/pages.rs
 msgid "Clear recording shortcut"
-msgstr ""
+msgstr "Rensa inspelningsgenväg"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
@@ -1122,25 +1256,25 @@ msgstr ""
 #: src/templates/template-icon-picker.tsx
 #: src/templates/template-sidebar.tsx
 msgid "Clear search"
-msgstr ""
+msgstr "Rensa sökning"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Clear selection"
-msgstr ""
+msgstr "Rensa markering"
 
 #: src/settings/developers/cli.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "CLI & MCP"
-msgstr ""
+msgstr "CLI och MCP"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Click here, then use your dictation shortcut."
-msgstr ""
+msgstr "Klicka här och använd sedan ditt kortkommando för diktering."
 
 #: src/product/cloud/sync_view.rs
 msgid "Clipboard copies clear after 60 seconds when supported."
-msgstr ""
+msgstr "Urklipp rensas efter 60 sekunder när det stöds."
 
 #: src/changelog/index.tsx
 #: src/main/windows-title-bar.tsx
@@ -1148,156 +1282,160 @@ msgstr ""
 #: src/session/components/note-input/search/bar.tsx
 #: src/shared/open-note-dialog.tsx
 msgid "Close"
-msgstr ""
+msgstr "Stäng"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Close chat"
-msgstr ""
+msgstr "Stäng chatt"
 
 #: src/task/resource-view.tsx
 msgid "Closed"
-msgstr ""
+msgstr "Stängd"
 
 #: src/settings/developers/cloud-api.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Cloud API & Connectors"
-msgstr ""
+msgstr "Cloud API och kopplingar"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API disabled and readable copies deleted"
-msgstr ""
+msgstr "Cloud API inaktiverat och läsbara kopior borttagna"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — {uploaded} meetings uploaded"
-msgstr ""
+msgstr "Cloud API aktiverat – {uploaded} möten uppladdade"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — 1 meeting uploaded"
-msgstr ""
+msgstr "Cloud API aktiverat – 1 möte uppladdat"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled, but existing meetings could not be uploaded. Anarlog will retry."
-msgstr ""
+msgstr "Cloud API aktiverat, men befintliga möten kunde inte laddas upp. Anarlog försöker igen."
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API key copied"
-msgstr ""
+msgstr "Cloud API-nyckel kopierad"
 
 #: src/settings/developers/cloud-api.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Cloud API keys"
-msgstr ""
+msgstr "Cloud API-nycklar"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API URL copied"
-msgstr ""
+msgstr "Cloud API-URL kopierad"
 
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Cloud sync"
-msgstr ""
+msgstr "Molnsynk"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Cloud sync complete"
-msgstr ""
+msgstr "Molnsynk klar"
 
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
-msgstr ""
+msgstr "Molnsynk återupptas när pågående aktivitet är klar."
 
 #: src/product/pages.rs
 msgid "Code block"
-msgstr ""
+msgstr "Kodblock"
 
 #: src/product/cloud/sync_view.rs
 msgid "Codes match"
-msgstr ""
+msgstr "Koderna stämmer"
 
 #: src/automations/starters.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Collect action items"
-msgstr ""
+msgstr "Samla in åtgärdspunkter"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected"
-msgstr ""
+msgstr "Samlat"
 
 #. placeholder {0}: new Intl.DateTimeFormat(i18n.locale, { dateStyle: "medium", }).format(new Date(selected.collectedAt))
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected {0}"
-msgstr ""
+msgstr "Samlat {0}"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected badges stay yours on this device, even when you delete a note or take a break. Imported transcripts count; the welcome demo doesn't."
-msgstr ""
+msgstr "Samlade märken sparas på den här enheten, även om du tar bort en anteckning eller tar en paus. Importerade transkriptioner räknas; välkomstdemon gör inte det."
 
 #: src/automations/starters.tsx
 msgid "Combine metadata, summary, notes, and transcript."
-msgstr ""
+msgstr "Kombinera metadata, sammanfattning, anteckningar och transkription."
 
 #: src/task/resource-view.tsx
 msgid "comment"
-msgstr ""
+msgstr "kommentar"
 
 #: src/session-sharing/comments.tsx
 msgid "Comment"
-msgstr ""
+msgstr "Kommentera"
+
+#: src/session-sharing/comments.tsx
+msgid "Comment is too long."
+msgstr "Kommentaren är för lång."
 
 #: src/task/resource-view.tsx
 msgid "comments"
-msgstr ""
+msgstr "kommentarer"
 
 #: src/crm/enrich-contact.tsx
 msgid "company"
-msgstr ""
+msgstr "företag"
 
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Company"
-msgstr ""
+msgstr "Företag"
 
 #: src/settings/general/billing.tsx
 msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr ""
+msgstr "Jämför Gratis, Pro, Team och Enterprise."
 
 #: src/settings/general/billing.tsx
 msgid "Compare plans"
-msgstr ""
+msgstr "Jämför planer"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Complete onboarding"
-msgstr ""
+msgstr "Slutför introduktionen"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Complete onboarding. You're ready for your next conversation."
-msgstr ""
+msgstr "Slutför introduktionen. Du är redo för ditt nästa samtal."
 
 #: src/instruction/index.tsx
 msgid "Complete sign-in in your browser, then return to Anarlog."
-msgstr ""
+msgstr "Slutför inloggningen i din webbläsare och återvänd sedan till Anarlog."
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Completion sound"
-msgstr ""
+msgstr "Slutförandeljud"
 
 #: src/settings/ai/llm/configure.tsx
 #: src/settings/ai/stt/configure.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Configure Providers"
-msgstr ""
+msgstr "Konfigurera leverantörer"
 
 #: src/folders/folder-editor.tsx
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Confirm"
-msgstr ""
+msgstr "Bekräfta"
 
 #: src/imports/screen.tsx
 #: src/settings/ai/llm/subscriptions/connect.tsx
 #: src/settings/crm/index.tsx
 msgid "Connect"
-msgstr ""
+msgstr "Anslut"
 
 #. placeholder {0}: config.displayName
 #. placeholder {0}: integration.displayName
@@ -1308,130 +1446,130 @@ msgstr ""
 #: src/settings/ai/shared/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Connect {0}"
-msgstr ""
+msgstr "Anslut {0}"
 
 #. placeholder {0}: config.displayName
 #: src/calendar/components/oauth/provider-content.tsx
 msgid "Connect {0} Calendar"
-msgstr ""
+msgstr "Anslut {0}-kalender"
 
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM"
-msgstr ""
+msgstr "Anslut ett CRM"
 
 #: src/crm/enrich-contact.tsx
-msgid "Connect a CRM in Settings › CRM to enrich contacts."
-msgstr ""
+msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
+msgstr "Anslut ett CRM under Inställningar › Integrationer › CRM för att berika kontakter."
 
 #: src/settings/crm/index.tsx
 msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr ""
+msgstr "Anslut ett CRM för att slå upp dina kontakter från Anarlog. Anslutningar hanteras via ditt Anarlog-konto."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
 msgid "Connect calendar"
-msgstr ""
+msgstr "Anslut kalender"
 
 #: src/settings/todo/github.tsx
 msgid "Connect GitHub for private repos."
-msgstr ""
+msgstr "Anslut GitHub för privata kodarkiv."
 
 #: src/onboarding/calendar.tsx
 msgid "Connect Google Calendar"
-msgstr ""
+msgstr "Anslut Google Kalender"
 
 #: src/crm/enrich-contact.tsx
 msgid "Connect one in Settings"
-msgstr ""
+msgstr "Anslut ett i Inställningar"
 
 #: src/onboarding/calendar.tsx
 msgid "Connect Outlook"
-msgstr ""
+msgstr "Anslut Outlook"
 
 #: src/instruction/index.tsx
 msgid "Connect your integration"
-msgstr ""
+msgstr "Anslut din integration"
 
 #: src/imports/screen.tsx
 #: src/settings/crm/index.tsx
 msgid "Connected"
-msgstr ""
+msgstr "Ansluten"
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Connected accounts"
-msgstr ""
+msgstr "Anslutna konton"
 
 #: src/settings/crm/index.tsx
 msgid "Connected and working"
-msgstr ""
+msgstr "Ansluten och fungerar"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting"
-msgstr ""
+msgstr "Ansluter"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting — waiting for this device to finish"
-msgstr ""
+msgstr "Ansluter – väntar på att den här enheten ska bli klar"
 
 #: src/settings/sync/index.tsx
 msgid "Connecting this device"
-msgstr ""
+msgstr "Ansluter den här enheten"
 
 #: src/auth/connect-local-library-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "Connecting..."
-msgstr ""
+msgstr "Ansluter..."
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Connector"
-msgstr ""
+msgstr "Koppling"
 
 #: src/product/profile.rs
 msgid "Contact email"
-msgstr ""
+msgstr "Kontakt-e-post"
 
 #: src/contacts/contact-page-header.tsx
 msgid "Contact options"
-msgstr ""
+msgstr "Kontaktalternativ"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Contacts"
-msgstr ""
+msgstr "Kontakter"
 
 #: src/folders/folder-editor.tsx
 msgid "Context"
-msgstr ""
+msgstr "Kontext"
 
 #: src/imports/screen.tsx
 #: src/onboarding/calendar.tsx
 msgid "Continue"
-msgstr ""
+msgstr "Fortsätt"
 
 #: src/settings/team/index.tsx
 msgid "Continue to Pro checkout"
-msgstr ""
+msgstr "Fortsätt till kassan för Pro"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Continuing without trial"
-msgstr ""
+msgstr "Fortsätter utan provperiod"
 
 #: src/settings/stats/index.tsx
 msgid "Conversations"
-msgstr ""
+msgstr "Samtal"
 
 #: src/settings/stats/insights.tsx
 msgid "Conversations per active day"
-msgstr ""
+msgstr "Samtal per aktiv dag"
 
 #: src/settings/stats/insights.tsx
 msgid "Conversations: {total}"
-msgstr ""
+msgstr "Samtal: {total}"
 
 #: src/settings/dictation.tsx
 #: src/settings/referrals.tsx
 msgid "Copied"
-msgstr ""
+msgstr "Kopierat"
 
 #: src/dictation/recovery.tsx
 #: src/main/windows-title-bar.tsx
@@ -1440,324 +1578,324 @@ msgstr ""
 #: src/settings/developers/cloud-api.tsx
 #: src/settings/developers/webhooks.tsx
 msgid "Copy"
-msgstr ""
+msgstr "Kopiera"
 
 #: src/settings/developers/cli.tsx
 msgid "Copy config"
-msgstr ""
+msgstr "Kopiera konfiguration"
 
 #: src/settings/dictation.tsx
 msgid "Copy last dictation"
-msgstr ""
+msgstr "Kopiera senaste diktering"
 
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/management-panel.tsx
 #: src/settings/referrals.tsx
 msgid "Copy link"
-msgstr ""
+msgstr "Kopiera länk"
 
 #: src/chat/components/message/normal.tsx
 msgid "Copy message"
-msgstr ""
+msgstr "Kopiera meddelande"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Copy recovery key"
-msgstr ""
+msgstr "Kopiera återställningsnyckel"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Copy this key now — it is only shown once."
-msgstr ""
+msgstr "Kopiera den här nyckeln nu – den visas bara en gång."
 
 #: src/settings/developers/webhooks.tsx
 msgid "Copy this signing secret now — it is only shown once."
-msgstr ""
+msgstr "Kopiera signeringshemligheten nu – den visas bara en gång."
 
 #. placeholder {0}: error.message
 #: src/settings/developers/cli.tsx
 msgid "Could not check the CLI: {0}"
-msgstr ""
+msgstr "Det gick inte att kontrollera CLI: {0}"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not copy the share link."
-msgstr ""
+msgstr "Det gick inte att kopiera delningslänken."
 
 #: src/session/hooks/useCreatePreMeetingBrief.ts
 msgid "Could not create the pre-meeting brief. Try again."
-msgstr ""
+msgstr "Det gick inte att skapa förhandsöversikten. Försök igen."
 
 #: src/session-sharing/invitation-management.ts
 msgid "Could not create these invitations."
-msgstr ""
+msgstr "Det gick inte att skapa dessa inbjudningar."
 
 #: src/session-sharing/invitation-management.ts
 msgid "Could not create this invitation."
-msgstr ""
+msgstr "Det gick inte att skapa inbjudan."
 
 #: src/session/hooks/useDeleteSession.ts
 msgid "Could not delete this note. Please try again."
-msgstr ""
+msgstr "Det gick inte att ta bort anteckningen. Försök igen."
 
 #: src/session-sharing/delivery-management.ts
 msgid "Could not email the meeting notes."
-msgstr ""
+msgstr "Det gick inte att skicka mötesanteckningarna via e-post."
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
-msgstr ""
+msgstr "Det gick inte att exportera. Kontrollera exportplatsen i Inställningar och försök igen."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
-msgstr ""
+msgstr "Det gick inte att läsa in arbetsytans medlemmar."
 
 #: src/settings/general/primary-recording-device.tsx
 #: src/settings/sync/index.tsx
 msgid "Could not load your devices."
-msgstr ""
+msgstr "Det gick inte att läsa in dina enheter."
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not open the web copy."
-msgstr ""
+msgstr "Det gick inte att öppna webbkopian."
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not publish the desktop edits. Check the latest web copy and try again."
-msgstr ""
+msgstr "Det gick inte att publicera ändringarna från datorn. Kontrollera den senaste webbkopian och försök igen."
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "Could not restore deleted note"
-msgstr ""
+msgstr "Det gick inte att återställa den borttagna anteckningen"
 
 #: src/settings/automations/index.tsx
 msgid "Could not save the automation draft"
-msgstr ""
+msgstr "Det gick inte att spara utkastet för automatiseringen"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Could not save the automation setting"
-msgstr ""
+msgstr "Det gick inte att spara automatiseringsinställningen"
 
 #: src/sidebar/folder-name-dialog.tsx
 msgid "Could not save the folder."
-msgstr ""
+msgstr "Det gick inte att spara mappen."
 
 #: src/session-sharing/index.tsx
 msgid "Could not start sign-in."
-msgstr ""
+msgstr "Det gick inte att starta inloggningen."
 
 #: src/shared/integration.ts
 msgid "Could not start the integration setup. Try again."
-msgstr ""
+msgstr "Det gick inte att starta konfigurationen av integrationen. Försök igen."
 
 #: src/onboarding/account/after-login.tsx
 msgid "Could not start trial"
-msgstr ""
+msgstr "Det gick inte att starta provperioden"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Could not start voice input"
-msgstr ""
+msgstr "Det gick inte att starta röstinmatning"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Could not transcribe voice input"
-msgstr ""
+msgstr "Det gick inte att transkribera röstinmatningen"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not update general access."
-msgstr ""
+msgstr "Det gick inte att uppdatera allmän åtkomst."
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Could not update the automation"
-msgstr ""
+msgstr "Det gick inte att uppdatera automatiseringen"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Could not update the note date."
-msgstr ""
+msgstr "Det gick inte att uppdatera anteckningens datum."
 
 #: src/session-sharing/access-management.tsx
 msgid "Could not update this person's access."
-msgstr ""
+msgstr "Det gick inte att uppdatera den här personens åtkomst."
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Could not use the selected model"
-msgstr ""
+msgstr "Det gick inte att använda den valda modellen"
 
 #: src/settings/team/index.tsx
 msgid "Couldn’t check availability. You can still try Save."
-msgstr ""
+msgstr "Det gick inte att kontrollera tillgängligheten. Du kan ändå prova att klicka på Spara."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't load your badges. Reopen this page to try again."
-msgstr ""
+msgstr "Det gick inte att läsa in dina märken. Öppna den här sidan igen för att försöka på nytt."
 
 #: src/settings/stats/index.tsx
 msgid "Couldn't load your insights. Reopen this page to try again."
-msgstr ""
+msgstr "Det gick inte att läsa in dina insikter. Öppna den här sidan igen för att försöka på nytt."
 
 #: src/settings/general/account-profile.tsx
 msgid "Couldn't load your profile. Reopen this page to try again."
-msgstr ""
+msgstr "Det gick inte att läsa in din profil. Öppna den här sidan igen för att försöka på nytt."
 
 #: src/auth/context.tsx
 #: src/settings/referrals.tsx
 msgid "Couldn't open sign-in. Try again."
-msgstr ""
+msgstr "Det gick inte att öppna inloggningen. Försök igen."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't save your new badges."
-msgstr ""
+msgstr "Det gick inte att spara dina nya märken."
 
 #: src/contacts/profile-photo.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Couldn't save your profile. Try again."
-msgstr ""
+msgstr "Det gick inte att spara din profil. Försök igen."
 
 #: src/onboarding/account/after-login.tsx
 msgid "Couldn't switch accounts. Please try again."
-msgstr ""
+msgstr "Det gick inte att byta konto. Försök igen."
 
 #: src/folders/sidebar.tsx
 #: src/settings/team/index.tsx
 msgid "Create"
-msgstr ""
+msgstr "Skapa"
 
 #: src/session/components/folder-picker.tsx
 msgid "Create \"{folderName}\""
-msgstr ""
+msgstr "Skapa ”{folderName}”"
 
 #: src/session/components/note-input/create-brief-suggestion.tsx
 msgid "Create a brief to prepare this meeting"
-msgstr ""
+msgstr "Skapa en förhandsöversikt inför mötet"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Create a recovery key"
-msgstr ""
+msgstr "Skapa en återställningsnyckel"
 
 #: src/settings/team/index.tsx
 msgid "Create a shared workspace"
-msgstr ""
+msgstr "Skapa en delad arbetsyta"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Create a Team to share a library"
-msgstr ""
+msgstr "Skapa ett team för att dela ett bibliotek"
 
 #: src/onboarding/index.tsx
 msgid "Create account"
-msgstr ""
+msgstr "Skapa konto"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Create key"
-msgstr ""
+msgstr "Skapa nyckel"
 
 #: src/automations/starters.tsx
 msgid "Create Linear issues"
-msgstr ""
+msgstr "Skapa Linear-ärenden"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Create Linear issues from action items"
-msgstr ""
+msgstr "Skapa Linear-ärenden från åtgärdspunkter"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Create new speaker"
-msgstr ""
+msgstr "Skapa ny talare"
 
 #: src/templates/details.tsx
 msgid "Create template"
-msgstr ""
+msgstr "Skapa mall"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Create your account"
-msgstr ""
+msgstr "Skapa ditt konto"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Create your Anarlog account. A place for your conversations to call home."
-msgstr ""
+msgstr "Skapa ditt Anarlog-konto. En plats där dina samtal hör hemma."
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Created"
-msgstr ""
+msgstr "Skapad"
 
 #. placeholder {0}: apiKey.created_at.slice(0, 10)
 #: src/settings/developers/api-key-row.tsx
 msgid "Created {0}"
-msgstr ""
+msgstr "Skapad {0}"
 
 #: src/settings/automations/index.tsx
 msgid "Created {createdAt}"
-msgstr ""
+msgstr "Skapad {createdAt}"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Creating brief..."
-msgstr ""
+msgstr "Skapar översikt..."
 
 #: src/settings/crm/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "CRM"
-msgstr ""
+msgstr "CRM"
 
 #: src/settings/general/billing.tsx
 msgid "Current"
-msgstr ""
+msgstr "Nuvarande"
 
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr ""
+msgstr "Aktuell standard"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
-msgstr ""
+msgstr "Aktuell domän"
 
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
-msgstr ""
+msgstr "Anpassad"
 
 #: src/main/windows-title-bar.tsx
 msgid "Cut"
-msgstr ""
+msgstr "Klipp ut"
 
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Daily conversations"
-msgstr ""
+msgstr "Dagliga samtal"
 
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Dark"
-msgstr ""
+msgstr "Mörkt"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Data"
-msgstr ""
+msgstr "Data"
 
 #: src/settings/general/storage/data-location.tsx
 msgid "Data location"
-msgstr ""
+msgstr "Plats för data"
 
 #: src/settings/automations/markdown-export-options.tsx
 #: src/sidebar/note-filter-menu.tsx
 msgid "Date"
-msgstr ""
+msgstr "Datum"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Date and time are required"
-msgstr ""
+msgstr "Datum och tid krävs"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Daylight"
-msgstr ""
+msgstr "Dagsljus"
 
 #: src/edit/tab-content.tsx
 #: src/settings/team/index.tsx
 msgid "Decline"
-msgstr ""
+msgstr "Avböj"
 
 #: src/settings/ai/llm/select.tsx
 #: src/settings/appearance/app-icon.tsx
 msgid "Default"
-msgstr ""
+msgstr "Standard"
 
 #: src/settings/general/default-share-access.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Default sharing"
-msgstr ""
+msgstr "Standarddelning"
 
 #: src/contacts/contact-page-header.tsx
 #: src/folders/folder-editor.tsx
@@ -1768,128 +1906,128 @@ msgstr ""
 #: src/templates/sections-editor.tsx
 #: src/templates/template-form.tsx
 msgid "Delete"
-msgstr ""
+msgstr "Ta bort"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Delete {pendingDeleteCount} selected notes?"
-msgstr ""
+msgstr "Ta bort {pendingDeleteCount} markerade anteckningar?"
 
 #: src/settings/team/index.tsx
 msgid "Delete {workspaceName} for everyone?"
-msgstr ""
+msgstr "Ta bort {workspaceName} för alla?"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Delete 1 selected note?"
-msgstr ""
+msgstr "Ta bort 1 markerad anteckning?"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Delete All Recurring Events"
-msgstr ""
+msgstr "Ta bort alla återkommande händelser"
 
 #: src/settings/automations/index.tsx
 msgid "Delete automation"
-msgstr ""
+msgstr "Ta bort automatisering"
 
 #: src/session-sharing/comments.tsx
 msgid "Delete comment"
-msgstr ""
+msgstr "Ta bort kommentar"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Delete Event"
-msgstr ""
+msgstr "Ta bort händelse"
 
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Delete folder"
-msgstr ""
+msgstr "Ta bort mapp"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Delete Note"
-msgstr ""
+msgstr "Ta bort anteckning"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Delete Selected ({sessionCount})"
-msgstr ""
+msgstr "Ta bort markerade ({sessionCount})"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Delete This Event"
-msgstr ""
+msgstr "Ta bort den här händelsen"
 
 #: src/settings/team/index.tsx
 msgid "Delete workspace"
-msgstr ""
+msgstr "Ta bort arbetsyta"
 
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
-msgstr ""
+msgstr "Om du tar bort arbetsytan försvinner den för alla. Överför ägarskapet först om du bara vill lämna."
 
 #: src/session-sharing/access-management.tsx
 msgid "Deny"
-msgstr ""
+msgstr "Neka"
 
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
-msgstr ""
+msgstr "Beskriv mallens syfte..."
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Detection delay"
-msgstr ""
+msgstr "Identifieringsfördröjning"
 
 #: src/settings/developers/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Developers"
-msgstr ""
+msgstr "Utvecklare"
 
 #: src/settings/privacy/index.tsx
 msgid "Device authentication is not available on this computer."
-msgstr ""
+msgstr "Enhetsautentisering är inte tillgänglig på den här datorn."
 
 #: src/settings/sync/index.tsx
 msgid "Device limit reached"
-msgstr ""
+msgstr "Enhetsgränsen är nådd"
 
 #: src/settings/sync/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Devices"
-msgstr ""
+msgstr "Enheter"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Dictation"
-msgstr ""
+msgstr "Diktering"
 
 #: src/product/pages.rs
 msgid "Dictation needs microphone access"
-msgstr ""
+msgstr "Diktering kräver mikrofonåtkomst"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
-msgstr ""
+msgstr "Kortkommando för diktering"
 
 #: src/product/pages.rs
 msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
-msgstr ""
+msgstr "Diktering använder modellen du väljer under Röst. Om den modellen inte kan transkribera en diktering kan Pro-konton i stället använda molntranskribering via Pro."
 
 #: src/settings/dictation.tsx
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Dictionary"
-msgstr ""
+msgstr "Ordlista"
 
 #: src/settings/automations/index.tsx
 msgid "Disable"
-msgstr ""
+msgstr "Inaktivera"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Disable all notifications"
-msgstr ""
+msgstr "Inaktivera alla aviseringar"
 
 #: src/dictation/recovery.tsx
 msgid "Discard"
-msgstr ""
+msgstr "Förkasta"
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -1898,625 +2036,633 @@ msgstr ""
 #: src/settings/sync/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Disconnect"
-msgstr ""
+msgstr "Koppla från"
 
 #: src/product/cloud/sync_view.rs
 msgid "Disconnect another device below. This device will continue automatically."
-msgstr ""
+msgstr "Koppla från en annan enhet nedan. Den här enheten fortsätter automatiskt."
 
 #: src/settings/todo/github.tsx
 msgid "Disconnect private repo access."
-msgstr ""
+msgstr "Koppla från åtkomst till privata kodarkiv."
 
 #: src/settings/dictionary/replacements.tsx
 msgid "Dismiss"
-msgstr ""
+msgstr "Stäng"
 
 #: src/main/windows-title-bar.tsx
 #: src/settings/imports/index.tsx
 msgid "Documentation"
-msgstr ""
+msgstr "Dokumentation"
 
 #: src/settings/general/audio-settings.tsx
 msgid "Don't save"
-msgstr ""
+msgstr "Spara inte"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "Done"
-msgstr ""
+msgstr "Klar"
 
 #: src/settings/ai/stt/select.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Download"
-msgstr ""
+msgstr "Ladda ner"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Download recovery key (.txt)"
-msgstr ""
+msgstr "Ladda ner återställningsnyckel (.txt)"
+
+#: src/product/providers.rs
+msgid "Downloading"
+msgstr "Laddar ner"
 
 #. placeholder {0}: activeDownloads.length
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading {0} models"
-msgstr ""
+msgstr "Laddar ner {0} modeller"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading {downloadingModel}"
-msgstr ""
+msgstr "Laddar ner {downloadingModel}"
 
 #. placeholder {0}: update.version
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading Anarlog {0}{progress}"
-msgstr ""
+msgstr "Laddar ner Anarlog {0}{progress}"
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 #: src/sidebar/automations.tsx
 msgid "Draft"
-msgstr ""
+msgstr "Utkast"
 
 #: src/chat/components/body/empty.tsx
 msgid "Draft a follow-up email for my most recent meeting."
-msgstr ""
+msgstr "Skriv ett utkast till uppföljningsmejl för mitt senaste möte."
 
 #: src/chat/components/body/empty.tsx
 msgid "Draft a follow-up email to the participants"
-msgstr ""
+msgstr "Skriv ett utkast till uppföljningsmejl till deltagarna"
 
 #: src/chat/components/body/empty.tsx
 msgid "Draft follow-up email."
-msgstr ""
+msgstr "Skriv uppföljningsmejl."
 
 #: src/templates/details.tsx
 #: src/templates/template-form.tsx
 msgid "Duplicate"
-msgstr ""
+msgstr "Duplicera"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Duration"
-msgstr ""
+msgstr "Längd"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Dusk"
-msgstr ""
+msgstr "Skymning"
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
-msgstr ""
+msgstr "Tidigare versioner av den här anteckningen, nyaste först."
 
 #: src/product/account_view.rs
 msgid "Earn free months"
-msgstr ""
+msgstr "Tjäna gratismånader"
 
 #: src/main/windows-title-bar.tsx
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
-msgstr ""
+msgstr "Redigera"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
-msgstr ""
+msgstr "Redigera datum"
+
+#: src/product/profile.rs
+msgid "Edit in Contacts"
+msgstr "Redigera i Kontakter"
 
 #: src/crm/enrich-contact.tsx
 msgid "email"
-msgstr ""
+msgstr "e-post"
 
 #: src/contacts/details.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/general/account-profile.tsx
 #: src/settings/team/index.tsx
 msgid "Email"
-msgstr ""
+msgstr "E-post"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Email meeting notes"
-msgstr ""
+msgstr "Mejla mötesanteckningar"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Email or name"
-msgstr ""
+msgstr "E-postadress eller namn"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
 #: src/settings/team/invitation.ts
 msgid "Email unavailable. Invite link copied instead."
-msgstr ""
+msgstr "E-post inte tillgänglig. Inbjudningslänken kopierades i stället."
 
 #: src/settings/referrals.tsx
 msgid "Email us"
-msgstr ""
+msgstr "Mejla oss"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Emojis"
-msgstr ""
+msgstr "Emojier"
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Empty note"
-msgstr ""
+msgstr "Tom anteckning"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Enable"
-msgstr ""
+msgstr "Aktivera"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Enable Cloud API & Connectors"
-msgstr ""
+msgstr "Aktivera Cloud API och kopplingar"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Enable dictation"
-msgstr ""
+msgstr "Aktivera diktering"
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 #: src/sidebar/automations.tsx
 msgid "Enabled"
-msgstr ""
+msgstr "Aktiverad"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr ""
+msgstr "Aktivering laddar upp en separat serverläsbar kopia av dina mötestitlar, anteckningar, sammanfattningar, deltagare, åtgärdspunkter och transkriptioner. Din vanliga molnsynk förblir end-to-end-krypterad. Om du stänger av detta raderas de serverläsbara kopiorna."
 
 #. placeholder {0}: i18n.date(billing.trialEnd, BILLING_DATE_FORMAT)
 #: src/settings/general/billing.tsx
 msgid "Ends {0}"
-msgstr ""
+msgstr "Slutar {0}"
 
 #: src/settings/general/billing.tsx
 msgid "ends {formattedPeriodEnd}"
-msgstr ""
+msgstr "slutar {formattedPeriodEnd}"
 
 #: src/settings/general/billing.tsx
 msgid "ends {formattedTrialEnd}"
-msgstr ""
+msgstr "slutar {formattedTrialEnd}"
 
 #: src/session/components/outer-header/metadata/participants/chip.tsx
 msgid "Enhance contact {label}"
-msgstr ""
+msgstr "Berika kontakten {label}"
 
 #: src/crm/enrich-contact.tsx
 msgid "Enrich"
-msgstr ""
+msgstr "Berika"
 
 #: src/crm/enrich-contact.tsx
 msgid "Enrich contact from CRM"
-msgstr ""
+msgstr "Berika kontakt från CRM"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Enter a valid date and time"
-msgstr ""
+msgstr "Ange ett giltigt datum och en giltig tid"
 
 #: src/session/components/folder-picker.tsx
 #: src/sidebar/folder-name-dialog.tsx
 msgid "Enter a valid folder name."
-msgstr ""
+msgstr "Ange ett giltigt mappnamn."
 
 #: src/templates/template-form.tsx
 msgid "Enter template title"
-msgstr ""
+msgstr "Ange mallens titel"
 
 #: src/settings/ai/shared/index.tsx
 msgid "Enter your API key"
-msgstr ""
+msgstr "Ange din API-nyckel"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Enter your saved recovery key when another approved device is unavailable."
-msgstr ""
+msgstr "Ange din sparade återställningsnyckel när en annan godkänd enhet inte är tillgänglig."
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Event notifications"
-msgstr ""
+msgstr "Händelseaviseringar"
 
 #: src/settings/stats/index.tsx
 msgid "Every conversation adds to your story."
-msgstr ""
+msgstr "Varje samtal lägger till i din berättelse."
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
-msgstr ""
+msgstr "Varje anteckning som sammanfattas efter att du aktiverat den här automatiseringen sparas här som en fil med sammanfattning och transkription i valt format. Anarlog måste vara öppet."
 
 #: src/folders/sidebar.tsx
 msgid "Everyone in {name}"
-msgstr ""
+msgstr "Alla i {name}"
 
 #: src/settings/general/default-share-access.tsx
 msgid "Everyone in {workspaceLabel}"
-msgstr ""
+msgstr "Alla i {workspaceLabel}"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Everyone in the Team"
-msgstr ""
+msgstr "Alla i teamet"
 
 #: src/settings/general/default-share-access.tsx
 msgid "Everyone in the workspace"
-msgstr ""
+msgstr "Alla i arbetsytan"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Exclude apps from detection"
-msgstr ""
+msgstr "Undanta appar från identifiering"
 
 #: src/settings/automations/index.tsx
 msgid "Expected output"
-msgstr ""
+msgstr "Förväntat resultat"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Export"
-msgstr ""
+msgstr "Exportera"
 
 #: src/automations/starters.tsx
 msgid "Export every meeting as Markdown"
-msgstr ""
+msgstr "Exportera varje möte som Markdown"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Export folder"
-msgstr ""
+msgstr "Exportmapp"
 
 #: src/settings/general/storage/export-location.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Export location"
-msgstr ""
+msgstr "Exportplats"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Export the meeting as Markdown"
-msgstr ""
+msgstr "Exportera mötet som Markdown"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Exporting..."
-msgstr ""
+msgstr "Exporterar..."
 
 #: src/settings/referrals.tsx
 msgid "Extended through {end} when this reward was applied."
-msgstr ""
+msgstr "Förlängd till och med {end} när den här belöningen tillämpades."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Failed to load integration status"
-msgstr ""
+msgstr "Det gick inte att läsa in integrationsstatus"
 
 #: src/task/resource-view.tsx
 msgid "Failed to load issue"
-msgstr ""
+msgstr "Det gick inte att läsa in ärendet"
 
 #: src/task/resource-view.tsx
 msgid "Failed to load pull request"
-msgstr ""
+msgstr "Det gick inte att läsa in pull request"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Familiar Face"
-msgstr ""
+msgstr "Bekant ansikte"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Field Journal"
-msgstr ""
+msgstr "Fältdagbok"
 
 #: src/main/windows-title-bar.tsx
 msgid "File"
-msgstr ""
+msgstr "Arkiv"
 
 #: src/automations/starters.tsx
 msgid "File each action item as an issue in the selected team."
-msgstr ""
+msgstr "Skapa ett ärende för varje åtgärdspunkt i valt team."
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/google-drive-config.tsx
 msgid "File format"
-msgstr ""
+msgstr "Filformat"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Filename"
-msgstr ""
+msgstr "Filnamn"
 
 #: src/crm/enrich-contact.tsx
 msgid "Filled {filled} from {provider}."
-msgstr ""
+msgstr "Fyllde i {filled} från {provider}."
 
 #: src/product/pages.rs
 msgid "Find"
-msgstr ""
+msgstr "Sök"
 
 #: src/product/pages.rs
 msgid "Find and replace"
-msgstr ""
+msgstr "Sök och ersätt"
 
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
-msgstr ""
+msgstr "Hitta viktiga beslut."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Finding Your Rhythm"
-msgstr ""
+msgstr "Hittar rytmen"
 
 #: src/instruction/index.tsx
 msgid "Finish checkout in your browser to unlock more, then return to Anarlog."
-msgstr ""
+msgstr "Slutför betalningen i din webbläsare för att låsa upp mer och återvänd sedan till Anarlog."
 
 #: src/settings/general/account.tsx
 msgid "Finish sign-in"
-msgstr ""
+msgstr "Slutför inloggningen"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Finishing connection…"
-msgstr ""
+msgstr "Slutför anslutningen…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "First Words"
-msgstr ""
+msgstr "Första orden"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Flags"
-msgstr ""
+msgstr "Flaggor"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Float chat"
-msgstr ""
+msgstr "Flytande chatt"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Fn / Globe"
-msgstr ""
+msgstr "Fn / Glob"
 
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/note-filter-menu.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Folder"
-msgstr ""
+msgstr "Mapp"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Folder access controls and reusable sharing are included with Pro."
-msgstr ""
+msgstr "Åtkomstkontroller för mappar och återanvändbar delning ingår i Pro."
 
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-name-dialog.tsx
 msgid "Folder name"
-msgstr ""
+msgstr "Mappnamn"
 
 #: src/session/components/folder-picker.tsx
 msgid "Folder: {currentPath}"
-msgstr ""
+msgstr "Mapp: {currentPath}"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Folders"
-msgstr ""
+msgstr "Mappar"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Food & Drink"
-msgstr ""
+msgstr "Mat och dryck"
 
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
-msgstr ""
+msgstr "För alltid"
 
 #: src/product/pages.rs
 msgid "Formatting"
-msgstr ""
+msgstr "Formatering"
 
 #: src/product/pages.rs
 msgid "Forward"
-msgstr ""
+msgstr "Framåt"
 
 #: src/settings/general/billing.tsx
 msgid "Free"
-msgstr ""
+msgstr "Gratis"
 
 #: src/settings/referrals.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Free months earned"
-msgstr ""
+msgstr "Intjänade gratismånader"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Frequently used"
-msgstr ""
+msgstr "Ofta använda"
 
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/management-panel.tsx
 msgid "Full access"
-msgstr ""
+msgstr "Full åtkomst"
 
 #: src/main/windows-title-bar.tsx
 msgid "Full Screen"
-msgstr ""
+msgstr "Helskärmsläge"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Future meetings"
-msgstr ""
+msgstr "Framtida möten"
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "General"
-msgstr ""
+msgstr "Allmänt"
 
 #: src/session-sharing/general-access.tsx
 msgid "General access"
-msgstr ""
+msgstr "Allmän åtkomst"
 
 #: src/session/components/note-input/enhanced/index.tsx
 msgid "Generate summary"
-msgstr ""
+msgstr "Skapa sammanfattning"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Generating transcript..."
-msgstr ""
+msgstr "Skapar transkription..."
 
 #: src/settings/referrals.tsx
 msgid "Get one free month when a friend signs up through your link and starts their free trial. Invite up to 3 friends. Each friend gets 30 days of Pro free."
-msgstr ""
+msgstr "Få en gratismånad när en vän registrerar sig via din länk och startar sin kostnadsfria provperiod. Bjud in upp till 3 vänner. Varje vän får 30 dagar med Pro gratis."
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 #: src/settings/general/billing.tsx
 msgid "Get Pro"
-msgstr ""
+msgstr "Skaffa Pro"
 
 #: src/onboarding/account/before-login.tsx
 #: src/settings/general/account.tsx
 #: src/sidebar/automations.tsx
 msgid "Get started"
-msgstr ""
+msgstr "Kom igång"
 
 #: src/product/navigation.rs
 msgid "Global shortcut"
-msgstr ""
+msgstr "Globalt kortkommando"
 
 #: src/product/pages.rs
 msgid "Global shortcut to start a new meeting recording."
-msgstr ""
+msgstr "Globalt kortkommando för att starta en ny mötesinspelning."
 
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/custom-sidebar-header.tsx
 msgid "Go home"
-msgstr ""
+msgstr "Gå till start"
 
 #: src/shared/open-note-dialog.tsx
 msgid "Go to"
-msgstr ""
+msgstr "Gå till"
 
 #: src/chat/components/body/index.tsx
 msgid "Go to recent"
-msgstr ""
+msgstr "Gå till senaste"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Good Listener"
-msgstr ""
+msgstr "God lyssnare"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Google Docs"
-msgstr ""
+msgstr "Google Dokument"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Google Drive export did not finish."
-msgstr ""
+msgstr "Exporten till Google Drive slutfördes inte."
 
 #: src/billing/trial-started-dialog.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Got it"
-msgstr ""
+msgstr "Uppfattat"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Guest access"
-msgstr ""
+msgstr "Gäståtkomst"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "guest@company.com"
-msgstr ""
+msgstr "gast@foretag.se"
 
 #: src/settings/developers/index.tsx
 msgid "Guide"
-msgstr ""
+msgstr "Guide"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hands-free dictation"
-msgstr ""
+msgstr "Handsfree-diktering"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Having trouble?"
-msgstr ""
+msgstr "Har du problem?"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Having trouble? Paste the redirect URL"
-msgstr ""
+msgstr "Har du problem? Klistra in omdirigerings-URL:en"
 
 #: src/product/navigation.rs
 msgid "Heading"
-msgstr ""
+msgstr "Rubrik"
 
 #: src/product/pages.rs
 msgid "Heading 1–6"
-msgstr ""
+msgstr "Rubrik 1–6"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Hello, Anarlog"
-msgstr ""
+msgstr "Hej, Anarlog"
 
 #: src/main/windows-title-bar.tsx
 msgid "Help"
-msgstr ""
+msgstr "Hjälp"
 
 #: src/onboarding/permissions.tsx
 msgid "Help Anarlog listen to others"
-msgstr ""
+msgstr "Hjälp Anarlog att höra andra"
 
 #: src/onboarding/permissions.tsx
 msgid "Help Anarlog listen to you"
-msgstr ""
+msgstr "Hjälp Anarlog att höra dig"
 
 #: src/onboarding/permissions.tsx
 msgid "Help Anarlog read meeting activity"
-msgstr ""
+msgstr "Hjälp Anarlog att läsa mötesaktivitet"
 
 #: src/chat/components/body/empty.tsx
 msgid "Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help."
-msgstr ""
+msgstr "Hej, jag är Anarlog AI. Konfigurera en språkmodell så är jag redo att hjälpa till."
 
 #: src/settings/automations/index.tsx
 msgid "Hide preview"
-msgstr ""
+msgstr "Dölj förhandsgranskning"
 
 #: src/main/windows-title-bar.tsx
 msgid "Hide sidebar"
-msgstr ""
+msgstr "Dölj sidofält"
 
 #: src/main/windows-title-bar.tsx
 msgid "Hide Sidebar"
-msgstr ""
+msgstr "Dölj sidofält"
 
 #: src/settings/ai/llm/select.tsx
 msgid "High"
-msgstr ""
+msgstr "Hög"
 
 #: src/product/pages.rs
 msgid "Highlight"
-msgstr ""
+msgstr "Överstrykning"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "History"
-msgstr ""
+msgstr "Historik"
 
 #. placeholder {0}: history.position
 #. placeholder {1}: history.total
 #: src/chat/components/input/index.tsx
 msgid "History {0}/{1}"
-msgstr ""
+msgstr "Historik {0}/{1}"
 
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hours transcribed"
-msgstr ""
+msgstr "Transkriberade timmar"
 
 #: src/settings/ai/llm/select.tsx
 msgid "How much the model thinks before answering. Default leaves it to the provider."
-msgstr ""
+msgstr "Hur mycket modellen tänker innan den svarar. Standard överlåter valet till leverantören."
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "How to get a Kimi Code key"
-msgstr ""
+msgstr "Så skaffar du en nyckel för Kimi Code"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "I saved it"
-msgstr ""
+msgstr "Jag har sparat den"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Icons"
-msgstr ""
+msgstr "Ikoner"
 
 #: src/services/camera-guidance.tsx
 msgid "If {app} blurs or replaces your background, that hides the badge. Keep it on until Anarlog Camera hides your room, then check your video before turning off {app}'s background."
-msgstr ""
+msgstr "Om {app} gör din bakgrund oskarp eller ersätter den döljs märket. Låt den vara på tills Anarlog Camera döljer ditt rum, och kontrollera sedan videon innan du stänger av bakgrunden i {app}."
 
 #: src/settings/general/account.tsx
 msgid "If Anarlog stays closed, paste the link in the sign-in window."
-msgstr ""
+msgstr "Om Anarlog inte öppnas, klistra in länken i inloggningsfönstret."
 
 #: src/settings/referrals.tsx
 msgid "If your friend signed up through your link and started their free trial, but your free month hasn't appeared, email us and we'll help."
-msgstr ""
+msgstr "Om din vän registrerade sig via din länk och startade sin provperiod, men din gratismånad inte har dykt upp, mejla oss så hjälper vi dig."
 
 #: src/onboarding/index.tsx
 msgid "Import notes and transcripts from the meeting apps you already use."
-msgstr ""
+msgstr "Importera anteckningar och transkriptioner från de mötesappar du redan använder."
 
 #. placeholder {0}: result.imported
 #. placeholder {1}: result.matched
@@ -2524,219 +2670,235 @@ msgstr ""
 #. placeholder {3}: result.errors
 #: src/imports/screen.tsx
 msgid "Imported: {0}. Unchanged: {1}. Needs review: {2}. Failed: {3}."
-msgstr ""
+msgstr "Importerade: {0}. Oförändrade: {1}. Behöver granskas: {2}. Misslyckades: {3}."
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Importing audio..."
-msgstr ""
+msgstr "Importerar ljud..."
 
 #: src/settings/imports/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Imports"
-msgstr ""
+msgstr "Importer"
 
 #: src/templates/auto-form.tsx
 msgid "Improve with examples"
-msgstr ""
+msgstr "Förbättra med exempel"
 
 #: src/product/pages.rs
 msgid "In a note"
-msgstr ""
+msgstr "I en anteckning"
 
 #: src/product/pages.rs
 msgid "In Anarlog"
-msgstr ""
+msgstr "I Anarlog"
 
 #: src/product/pages.rs
 msgid "In any app"
-msgstr ""
+msgstr "I valfri app"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
-msgstr ""
+msgstr "om {absDays} dagar"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {months} months"
-msgstr ""
+msgstr "om {months} månader"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {weeks} weeks"
-msgstr ""
+msgstr "om {weeks} veckor"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Include"
-msgstr ""
+msgstr "Inkludera"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Include meeting ID"
-msgstr ""
+msgstr "Inkludera mötes-ID"
 
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr ""
+msgstr "Inkluderar importerade transkriptioner. Borttagna samtal ingår inte."
 
 #: src/product/pages.rs
 msgid "Inline code"
-msgstr ""
+msgstr "Infogad kod"
 
 #: src/templates/sections-editor.tsx
 msgid "Insert above"
-msgstr ""
+msgstr "Infoga ovanför"
 
 #: src/templates/sections-editor.tsx
 msgid "Insert below"
-msgstr ""
+msgstr "Infoga nedanför"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Insights"
-msgstr ""
+msgstr "Insikter"
 
 #: src/settings/developers/cli.tsx
 msgid "Install"
-msgstr ""
+msgstr "Installera"
 
 #: src/product/cloud/sync_view.rs
 msgid "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code."
-msgstr ""
+msgstr "Installera Anarlog och logga in med det här kontot på den nya enheten. Den här enheten kommer att be dig godkänna den efter att du kontrollerat att båda visar samma kod."
 
 #: src/settings/developers/skills.tsx
 msgid "Install to all agents"
-msgstr ""
+msgstr "Installera i alla agenter"
+
+#: src/product/pages.rs
+msgid "Install updates automatically"
+msgstr "Installera uppdateringar automatiskt"
 
 #: src/settings/developers/cli.tsx
 msgid "Installed"
-msgstr ""
+msgstr "Installerad"
 
 #: src/settings/ai/llm/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Intelligence"
-msgstr ""
+msgstr "Intelligens"
 
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr ""
+msgstr "Väntande inbjudan"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
 #: src/settings/team/invitation.ts
 msgid "Invitation sent."
-msgstr ""
+msgstr "Inbjudan skickad."
 
 #: src/settings/team/index.tsx
 msgid "Invitations"
-msgstr ""
+msgstr "Inbjudningar"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/invite-recipients.tsx
 msgid "Invite"
-msgstr ""
+msgstr "Bjud in"
 
 #: src/settings/referrals.tsx
 msgid "Invite {slot}"
-msgstr ""
+msgstr "Inbjudan {slot}"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 #: src/settings/referrals.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Invite friends"
-msgstr ""
+msgstr "Bjud in vänner"
 
 #: src/settings/team/index.tsx
 msgid "Invite teammates, share notes across the workspace, and manage who has access. Your personal notes stay private."
-msgstr ""
+msgstr "Bjud in kollegor, dela anteckningar i arbetsytan och hantera vem som har åtkomst. Dina personliga anteckningar förblir privata."
 
 #. placeholder {0}: invitation.invitedByEmail
 #: src/settings/team/index.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "Invited by {0}"
-msgstr ""
+msgstr "Inbjuden av {0}"
 
 #: src/settings/team/index.tsx
 msgid "Invited to join"
-msgstr ""
+msgstr "Inbjuden att gå med"
 
 #: src/settings/referrals.tsx
 msgid "Invites remaining"
-msgstr ""
+msgstr "Inbjudningar kvar"
 
 #: src/product/pages.rs
 msgid "Italic"
-msgstr ""
+msgstr "Kursiv"
 
 #: src/crm/enrich-contact.tsx
 msgid "job title"
-msgstr ""
+msgstr "yrkestitel"
 
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Job Title"
-msgstr ""
+msgstr "Yrkestitel"
 
 #: src/services/event-notification/index.ts
 #: src/session/components/outer-header/index.tsx
 msgid "Join & record"
-msgstr ""
+msgstr "Gå med och spela in"
 
 #: src/settings/team/email-auto-join.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Join automatically with a work email"
-msgstr ""
+msgstr "Gå med automatiskt med arbetsmejl"
 
 #: src/onboarding/final.tsx
 msgid "Join our community and stay updated:"
-msgstr ""
+msgstr "Gå med i vår community och håll dig uppdaterad:"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Join scheduled meetings"
-msgstr ""
+msgstr "Gå med i schemalagda möten"
 
 #. placeholder {0}: invitation.workspaceName
 #: src/settings/team/index.tsx
 msgid "Joined {0}"
-msgstr ""
+msgstr "Gick med i {0}"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Keep {PRO_TRIAL_DAYS} days"
-msgstr ""
+msgstr "Behåll {PRO_TRIAL_DAYS} dagar"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Keep desktop edits"
-msgstr ""
+msgstr "Behåll ändringar från datorn"
 
 #: src/settings/team/index.tsx
 msgid "Keep forever"
-msgstr ""
+msgstr "Behåll för alltid"
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes current automatically."
-msgstr ""
+msgstr "Håll anteckningar uppdaterade automatiskt."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
-msgstr ""
+msgstr "Håll anteckningar krypterade och synkroniserade mellan dina enheter."
+
+#: src/product/pages.rs
+msgid "Keep recordings"
+msgstr "Behåll inspelningar"
+
+#: src/product/cloud/teams_view.rs
+msgid "Keep shared notes for (days)"
+msgstr "Behåll delade anteckningar i (dagar)"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "Keep this version"
-msgstr ""
+msgstr "Behåll den här versionen"
 
 #: src/settings/sync/index.tsx
 msgid "Keep your recovery key saved somewhere safe. You can still use it if another synced device is unavailable."
-msgstr ""
+msgstr "Förvara din återställningsnyckel på en säker plats. Du kan fortfarande använda den om en annan synkroniserad enhet inte är tillgänglig."
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Key name (e.g. Claude Code)"
-msgstr ""
+msgstr "Nyckelnamn (t.ex. Claude Code)"
 
 #: src/product/navigation.rs
 msgid "Keyboard shortcuts"
-msgstr ""
+msgstr "Kortkommandon"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Kimi Code API key"
-msgstr ""
+msgstr "API-nyckel för Kimi Code"
+
+#: src/product/pages.rs
+msgid "Language"
+msgstr "Språk"
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2745,17 +2907,17 @@ msgstr "Språk och region"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Language model needed"
-msgstr ""
+msgstr "Språkmodell behövs"
 
 #. placeholder {0}: webhook.last_delivery_status
 #: src/settings/developers/webhooks.tsx
 msgid "Last delivery {0}"
-msgstr ""
+msgstr "Senaste leverans {0}"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Last dictation"
-msgstr ""
+msgstr "Senaste diktering"
 
 #. placeholder {0}: lastRun.imported
 #. placeholder {0}: result.imported
@@ -2763,169 +2925,183 @@ msgstr ""
 #. placeholder {1}: result.matched
 #: src/imports/screen.tsx
 msgid "Last import: {0} added, {1} unchanged"
-msgstr ""
+msgstr "Senaste import: {0} importerades, {1} utan ändring"
 
 #. placeholder {0}: lastRun.detail
 #: src/settings/automations/starter-config.tsx
 msgid "Last run {relative}: {0}"
-msgstr ""
+msgstr "Senaste körning {relative}: {0}"
 
 #. placeholder {0}: lastRun.detail
 #: src/settings/automations/starter-config.tsx
 msgid "Last run failed {relative}: {0}"
-msgstr ""
+msgstr "Senaste körning misslyckades {relative}: {0}"
+
+#. placeholder {0}: formatDistanceToNow(new Date(device.lastSeenAt))
+#: src/settings/sync/index.tsx
+msgid "Last seen {0}"
+msgstr "Senast sedd {0}"
+
+#. placeholder {0}: formatDistanceToNow( new Date(status.last_sync_at_ms), { addSuffix: true }, )
+#: src/settings/sync/index.tsx
+msgid "Last synced {0}"
+msgstr "Senast synkroniserad {0}"
 
 #. placeholder {0}: apiKey.last_used_at.slice(0, 10)
 #: src/settings/developers/api-key-row.tsx
 msgid "Last used {0}"
-msgstr ""
+msgstr "Senast använd {0}"
 
 #: src/chat/components/message/error.tsx
 msgid "Learn how to fix this"
-msgstr ""
+msgstr "Läs om hur du åtgärdar detta"
 
 #: src/settings/team/index.tsx
 msgid "Leave {workspaceName}?"
-msgstr ""
+msgstr "Lämna {workspaceName}?"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Leave blank to use the meeting date and title."
-msgstr ""
+msgstr "Lämna tomt för att använda mötets datum och titel."
 
 #: src/settings/team/index.tsx
 msgid "Leave workspace"
-msgstr ""
+msgstr "Lämna arbetsyta"
 
 #: src/settings/team/index.tsx
 msgid "Leaving gives up your access to shared notes here."
-msgstr ""
+msgstr "Om du lämnar förlorar du åtkomsten till delade anteckningar här."
 
 #: src/settings/stats/index.tsx
 msgid "Less"
-msgstr ""
+msgstr "Mindre"
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
-msgstr ""
+msgstr "Låt personer med åtkomst spela upp inspelningen."
 
 #: src/product/navigation.rs
 msgid "Library"
-msgstr ""
+msgstr "Bibliotek"
 
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Light"
-msgstr ""
+msgstr "Ljust"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Linear issues"
-msgstr ""
+msgstr "Linear-ärenden"
 
 #: src/automations/starters.tsx
 msgid "Linear issues created from meeting follow-ups."
-msgstr ""
+msgstr "Linear-ärenden skapade från mötesuppföljningar."
 
 #: src/settings/automations/starter-config.tsx
 msgid "Linear team"
-msgstr ""
+msgstr "Linear-team"
 
 #: src/contacts/details.tsx
 #: src/crm/enrich-contact.tsx
 #: src/settings/general/account-profile.tsx
 msgid "LinkedIn"
-msgstr ""
+msgstr "LinkedIn"
 
 #: src/chat/components/body/empty.tsx
 msgid "List action items so far."
-msgstr ""
+msgstr "Lista åtgärdspunkter hittills."
 
 #: src/chat/components/body/empty.tsx
 msgid "List action items."
-msgstr ""
+msgstr "Lista åtgärdspunkter."
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
-msgstr ""
+msgstr "Lyssnar…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr ""
+msgstr "Små steg värda att bevara. Samla dem i din egen takt."
+
+#: src/settings/ai/stt/select.tsx
+msgid "Live"
+msgstr "Realtid"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
-msgstr ""
+msgstr "Förhandsvisning av direkttranskription"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Living Library"
-msgstr ""
+msgstr "Levande bibliotek"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Loading calendars..."
-msgstr ""
+msgstr "Läser in kalendrar..."
 
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/automations/starter-config.tsx
 msgid "Loading channels…"
-msgstr ""
+msgstr "Läser in kanaler…"
 
 #: src/edit/tab-content.tsx
 msgid "Loading edit…"
-msgstr ""
+msgstr "Läser in redigering…"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Loading teams…"
-msgstr ""
+msgstr "Läser in team…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Loading your badges…"
-msgstr ""
+msgstr "Läser in dina märken…"
 
 #: src/settings/stats/index.tsx
 msgid "Loading your insights…"
-msgstr ""
+msgstr "Läser in dina insikter…"
 
 #: src/settings/referrals.tsx
 msgid "Loading your invites..."
-msgstr ""
+msgstr "Läser in dina inbjudningar..."
 
 #: src/changelog/index.tsx
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
 #: src/task/resource-view.tsx
 msgid "Loading..."
-msgstr ""
+msgstr "Laddar..."
 
 #: src/settings/privacy/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Lock app"
-msgstr ""
+msgstr "Lås appen"
 
 #: src/session/components/outer-header/overflow/lock-note.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Lock Note"
-msgstr ""
+msgstr "Lås anteckning"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Locked note"
-msgstr ""
+msgstr "Låst anteckning"
 
 #: src/settings/ai/llm/select.tsx
 msgid "Low"
-msgstr ""
+msgstr "Låg"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "macOS asks you to approve the camera once."
-msgstr ""
+msgstr "macOS ber dig godkänna kameran en gång."
 
 #: src/auth/cloudsync-keychain-repair.tsx
 #: src/settings/sync/index.tsx
 msgid "macOS could not access your recovery key. Repair Keychain access, then resume sync."
-msgstr ""
+msgstr "macOS kunde inte komma åt din återställningsnyckel. Reparera åtkomsten till Nyckelhanterare och återuppta sedan synkroniseringen."
 
 #: src/settings/general/camera-watermark.tsx
 msgid "macOS couldn't add the camera: {extensionFailure}"
-msgstr ""
+msgstr "macOS kunde inte lägga till kameran: {extensionFailure}"
 
 #: src/settings/general/main-language.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2934,118 +3110,118 @@ msgstr "Huvudspråk"
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the current summary more detailed than it is now. Add supporting context, rationale, and examples from the transcript without inventing anything."
-msgstr ""
+msgstr "Gör den aktuella sammanfattningen mer detaljerad än den är nu. Lägg till stödjande sammanhang, resonemang och exempel från transkriptionen utan att hitta på något."
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail."
-msgstr ""
+msgstr "Gör den aktuella sammanfattningen märkbart kortare än den är nu. Behåll varje beslut, ansvarig, deadline och öppen fråga; ta bort upprepningar och sekundära detaljer."
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the summary longer."
-msgstr ""
+msgstr "Gör sammanfattningen längre."
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the summary shorter."
-msgstr ""
+msgstr "Gör sammanfattningen kortare."
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
-msgstr ""
+msgstr "Hantera fakturering"
 
 #: src/settings/general/billing.tsx
 msgid "Manage or cancel your subscription in the billing portal."
-msgstr ""
+msgstr "Hantera eller avsluta din prenumeration i faktureringsportalen."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"
-msgstr ""
+msgstr "Hantera inloggningsmetoder"
 
 #: src/settings/team/index.tsx
 msgid "Manage workspace billing"
-msgstr ""
+msgstr "Hantera arbetsytans fakturering"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Markdown (.md)"
-msgstr ""
+msgstr "Markdown (.md)"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Markdown export"
-msgstr ""
+msgstr "Markdown-export"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Match case"
-msgstr ""
+msgstr "Matcha skiftläge"
 
 #: src/crm/enrich-contact.tsx
 msgid "Matched in {provider}; nothing new to add."
-msgstr ""
+msgstr "Matchades i {provider}; inget nytt att lägga till."
 
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Materials"
-msgstr ""
+msgstr "Material"
 
 #: src/main/windows-window-controls.tsx
 msgid "Maximize"
-msgstr ""
+msgstr "Maximera"
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Maybe later"
-msgstr ""
+msgstr "Kanske senare"
 
 #: src/settings/developers/cli.tsx
 msgid "MCP configuration copied"
-msgstr ""
+msgstr "MCP-konfiguration kopierad"
 
 #: src/settings/developers/cli.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "MCP server"
-msgstr ""
+msgstr "MCP-server"
 
 #. placeholder {0}: number.format(stats.timedConversations)
 #: src/settings/stats/insights.tsx
 msgid "Median transcribed time. Conversations with timing: {0}."
-msgstr ""
+msgstr "Median för transkriberad tid. Samtal med tidsdata: {0}."
 
 #: src/settings/ai/llm/select.tsx
 msgid "Medium"
-msgstr ""
+msgstr "Medel"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Meeting"
-msgstr ""
+msgstr "Möte"
 
 #: src/session/components/note-input/meeting-chat-highlights.tsx
 msgid "Meeting chat"
-msgstr ""
+msgstr "Möteschatt"
 
 #: src/automations/starters.tsx
 msgid "Meeting ends"
-msgstr ""
+msgstr "Mötet slutar"
 
 #: src/imports/screen.tsx
 msgid "Meeting exports"
-msgstr ""
+msgstr "Mötesexporter"
 
 #: src/onboarding/index.tsx
 msgid "Meeting history imported"
-msgstr ""
+msgstr "Möteshistorik importerad"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Meeting info"
-msgstr ""
+msgstr "Mötesinfo"
 
 #: src/session-sharing/delivery-management.ts
 #: src/session-sharing/index.tsx
 msgid "Meeting note sent."
-msgstr ""
+msgstr "Mötesanteckning skickad."
 
 #: src/session-sharing/delivery-management.ts
 #: src/session-sharing/index.tsx
 msgid "Meeting notes sent."
-msgstr ""
+msgstr "Mötesanteckningar skickade."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -3054,46 +3230,46 @@ msgstr "Möten"
 
 #: src/contacts/organization-details.tsx
 msgid "member"
-msgstr ""
+msgstr "medlem"
 
 #: src/settings/team/index.tsx
 msgid "Member"
-msgstr ""
+msgstr "Medlem"
 
 #: src/contacts/organization-details.tsx
 msgid "members"
-msgstr ""
+msgstr "medlemmar"
 
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Members"
-msgstr ""
+msgstr "Medlemmar"
 
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Memo"
-msgstr ""
+msgstr "Anteckning"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Memory Keeper"
-msgstr ""
+msgstr "Minnesbevarare"
 
 #: src/session/components/note-input/header-raw.tsx
 msgid "Memos"
-msgstr ""
+msgstr "Anteckningar"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Merge"
-msgstr ""
+msgstr "Slå samman"
 
 #: src/task/resource-view.tsx
 msgid "Merged"
-msgstr ""
+msgstr "Sammanslagen"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Metadata"
-msgstr ""
+msgstr "Metadata"
 
 #: src/onboarding/permissions.tsx
 #: src/settings/dictation.tsx
@@ -3101,238 +3277,242 @@ msgstr ""
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Microphone"
-msgstr ""
+msgstr "Mikrofon"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Microphone detection"
-msgstr ""
+msgstr "Mikrofonidentifiering"
 
 #: src/main/windows-window-controls.tsx
 msgid "Minimize"
-msgstr ""
+msgstr "Minimera"
 
 #: src/settings/referrals.tsx
 msgid "Missing a referral reward?"
-msgstr ""
+msgstr "Saknar du en värvningsbelöning?"
+
+#: src/product/providers.rs
+msgid "Model"
+msgstr "Modell"
 
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Model being used"
-msgstr ""
+msgstr "Modell som används"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Model is thinking..."
-msgstr ""
+msgstr "Modellen tänker..."
 
 #: src/settings/general/week-start.tsx
 msgid "Monday"
-msgstr ""
+msgstr "Måndag"
 
 #: src/settings/general/billing.tsx
 msgid "Monthly · ${monthlyPrice}/mo"
-msgstr ""
+msgstr "Månadsvis · ${monthlyPrice}/mån"
 
 #: src/settings/stats/index.tsx
 msgid "More"
-msgstr ""
+msgstr "Mer"
 
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx
 msgid "More options"
-msgstr ""
+msgstr "Fler alternativ"
 
 #: src/settings/stats/insights.tsx
 msgid "Most conversations: {busiestDay}"
-msgstr ""
+msgstr "Flest samtal: {busiestDay}"
 
 #: src/templates/sections-editor.tsx
 msgid "Move down"
-msgstr ""
+msgstr "Flytta ner"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Move this note"
-msgstr ""
+msgstr "Flytta den här anteckningen"
 
 #: src/workspace/open_note.rs
 msgid "Move to"
-msgstr ""
+msgstr "Flytta till"
 
 #: src/templates/sections-editor.tsx
 msgid "Move up"
-msgstr ""
+msgstr "Flytta upp"
 
 #: src/sidebar/automations.tsx
 msgid "My automations"
-msgstr ""
+msgstr "Mina automatiseringar"
 
 #: src/crm/enrich-contact.tsx
 msgid "name"
-msgstr ""
+msgstr "namn"
 
 #: src/contacts/details.tsx
 #: src/contacts/organization-details.tsx
 #: src/settings/general/account-profile.tsx
 #: src/settings/team/index.tsx
 msgid "Name"
-msgstr ""
+msgstr "Namn"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Need more time? Refer a friend."
-msgstr ""
+msgstr "Behöver du mer tid? Bjud in en vän."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Needs setup"
-msgstr ""
+msgstr "Behöver konfigureras"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "New chat"
-msgstr ""
+msgstr "Ny chatt"
 
 #: src/folders/sidebar.tsx
 msgid "New folder"
-msgstr ""
+msgstr "Ny mapp"
 
 #: src/imports/screen.tsx
 msgid "New meetings are imported automatically while Anarlog is running."
-msgstr ""
+msgstr "Nya möten importeras automatiskt medan Anarlog är igång."
 
 #: src/main/empty.tsx
 #: src/main/windows-title-bar.tsx
 msgid "New Note"
-msgstr ""
+msgstr "Ny anteckning"
 
 #: src/product/pages.rs
 msgid "New note"
-msgstr ""
+msgstr "Ny anteckning"
 
 #: src/product/pages.rs
 msgid "New note and start recording"
-msgstr ""
+msgstr "Ny anteckning och starta inspelning"
 
 #: src/settings/referrals.tsx
 msgid "New referral invites are available with an active personal Pro trial or paid subscription. Team-only subscriptions aren't eligible."
-msgstr ""
+msgstr "Nya värvningsinbjudningar är tillgängliga med en aktiv personlig Pro-provperiod eller betald prenumeration. Prenumerationer som enbart gäller Team omfattas inte."
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Ny mall"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/sidebar/note-filter-menu.tsx
 msgid "Newest"
-msgstr ""
+msgstr "Nyaste"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Next match"
-msgstr ""
+msgstr "Nästa träff"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "next month"
-msgstr ""
+msgstr "nästa månad"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "next week"
-msgstr ""
+msgstr "nästa vecka"
 
 #: src/calendar/components/event-chip.tsx
 msgid "No"
-msgstr ""
+msgstr "Nej"
 
 #: src/settings/referrals.tsx
 msgid "No accepted invites yet. Copying your link doesn't count as an accepted invite."
-msgstr ""
+msgstr "Inga accepterade inbjudningar ännu. Att kopiera din länk räknas inte som en accepterad inbjudan."
 
 #: src/imports/screen.tsx
 #: src/settings/general/notification.tsx
 msgid "No apps found."
-msgstr ""
+msgstr "Inga appar hittades."
 
 #: src/settings/automations/index.tsx
 msgid "No automation draft yet"
-msgstr ""
+msgstr "Inget automatiseringsutkast ännu"
 
 #: src/sidebar/automations.tsx
 msgid "No automations found"
-msgstr ""
+msgstr "Inga automatiseringar hittades"
 
 #: src/sidebar/automations.tsx
 msgid "No automations yet"
-msgstr ""
+msgstr "Inga automatiseringar ännu"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "No calendars found"
-msgstr ""
+msgstr "Inga kalendrar hittades"
 
 #: src/changelog/index.tsx
 msgid "No changelog available for this version."
-msgstr ""
+msgstr "Ingen ändringslogg tillgänglig för den här versionen."
 
 #: src/settings/automations/starter-config.tsx
 msgid "No channel selected yet."
-msgstr ""
+msgstr "Ingen kanal vald ännu."
 
 #: src/task/resource-view.tsx
 msgid "No content."
-msgstr ""
+msgstr "Inget innehåll."
 
 #: src/crm/enrich-contact.tsx
 msgid "No CRM connected."
-msgstr ""
+msgstr "Inget CRM anslutet."
 
 #: src/task/resource-view.tsx
 msgid "No description provided."
-msgstr ""
+msgstr "Ingen beskrivning angiven."
 
 #: src/settings/sync/index.tsx
 msgid "No devices registered yet."
-msgstr ""
+msgstr "Inga enheter registrerade ännu."
 
 #: src/session/components/version-history-dialog.tsx
 msgid "No earlier versions yet."
-msgstr ""
+msgstr "Inga tidigare versioner ännu."
 
 #: src/templates/template-icon-picker.tsx
 msgid "No emoji found"
-msgstr ""
+msgstr "Ingen emoji hittades"
 
 #: src/settings/automations/starter-config.tsx
 msgid "No folder selected yet."
-msgstr ""
+msgstr "Ingen mapp vald ännu."
 
 #: src/folders/sidebar.tsx
 msgid "No folders found"
-msgstr ""
+msgstr "Inga mappar hittades"
 
 #: src/session/components/folder-picker.tsx
 msgid "No folders found."
-msgstr ""
+msgstr "Inga mappar hittades."
 
 #: src/folders/sidebar.tsx
 msgid "No folders yet"
-msgstr ""
+msgstr "Inga mappar ännu"
 
 #: src/session/components/folder-picker.tsx
 msgid "No folders yet."
-msgstr ""
+msgstr "Inga mappar ännu."
 
 #: src/folders/index.tsx
 msgid "No folders yet. Create one to group notes and materials."
-msgstr ""
+msgstr "Inga mappar ännu. Skapa en för att gruppera anteckningar och material."
 
 #: src/templates/template-icon-picker.tsx
 msgid "No icons found"
-msgstr ""
+msgstr "Inga ikoner hittades"
 
 #: src/imports/screen.tsx
 msgid "No imports yet."
-msgstr ""
+msgstr "Inga importer ännu."
 
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
-msgstr ""
+msgstr "Ingen matchande kontakt hittades i {providers}."
 
 #: src/settings/general/main-language.tsx
 #: src/settings/general/spoken-languages.tsx
@@ -3341,38 +3521,38 @@ msgstr "Inga matchande språk hittades"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "No matching people"
-msgstr ""
+msgstr "Inga matchande personer"
 
 #: src/settings/automations/starter-config.tsx
 msgid "No page selected yet."
-msgstr ""
+msgstr "Ingen sida vald ännu."
 
 #: src/settings/automations/starter-config.tsx
 msgid "No pages found. Share the page with the Anarlog integration in Notion first."
-msgstr ""
+msgstr "Inga sidor hittades. Dela sidan med Anarlog-integrationen i Notion först."
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "No people"
-msgstr ""
+msgstr "Inga personer"
 
 #: src/contacts/organization-details.tsx
 msgid "No people in this organization"
-msgstr ""
+msgstr "Inga personer i den här organisationen"
 
 #: src/settings/ai/llm/configure.tsx
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/configure.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "No providers found."
-msgstr ""
+msgstr "Inga leverantörer hittades."
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "No recent chats"
-msgstr ""
+msgstr "Inga senaste chattar"
 
 #: src/contacts/related-notes.tsx
 msgid "No related notes found"
-msgstr ""
+msgstr "Inga relaterade anteckningar hittades"
 
 #: src/contacts/related-notes.tsx
 #: src/settings/ai/shared/model-combobox.tsx
@@ -3380,104 +3560,108 @@ msgstr ""
 #: src/shared/open-note-dialog.tsx
 #: src/sidebar/settings.tsx
 msgid "No results found."
-msgstr ""
+msgstr "Inga resultat hittades."
 
 #: src/settings/stats/insights.tsx
 msgid "No single busiest day"
-msgstr ""
+msgstr "Ingen enskild dag med flest samtal"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "No speech detected"
-msgstr ""
+msgstr "Inget tal upptäcktes"
 
 #: src/settings/sync/log.tsx
 msgid "No sync activity yet."
-msgstr ""
+msgstr "Ingen synkroniseringsaktivitet ännu."
 
 #: src/settings/automations/starter-config.tsx
 msgid "No team selected yet."
-msgstr ""
+msgstr "Inget team valt ännu."
 
 #: src/templates/details.tsx
 msgid "No templates yet"
-msgstr ""
+msgstr "Inga mallar ännu"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "No transcript available"
-msgstr ""
+msgstr "Ingen transkription tillgänglig"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
-msgstr ""
+msgstr "Ingen"
 
 #: src/settings/stats/insights.tsx
 msgid "Not available"
-msgstr ""
+msgstr "Inte tillgänglig"
 
 #: src/settings/ai/shared/index.tsx
 #: src/settings/crm/index.tsx
 msgid "Not connected"
-msgstr ""
+msgstr "Inte ansluten"
 
 #: src/settings/developers/cli.tsx
 msgid "Not installed"
-msgstr ""
+msgstr "Inte installerad"
 
 #: src/session-sharing/invite-recipients.tsx
 msgid "Not invited"
-msgstr ""
+msgstr "Inte inbjuden"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Not now"
-msgstr ""
+msgstr "Inte nu"
 
 #: src/settings/developers/webhooks.tsx
 msgid "not receiving events"
-msgstr ""
+msgstr "tar inte emot händelser"
 
 #: src/product/pages.rs
 msgid "Not set up"
-msgstr ""
+msgstr "Inte konfigurerad"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
-msgstr ""
+msgstr "Inte delad med ett team"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "note"
-msgstr ""
+msgstr "anteckning"
 
 #: src/lock/screen.tsx
 msgid "Note is Locked"
-msgstr ""
+msgstr "Anteckningen är låst"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Notepad"
-msgstr ""
+msgstr "Anteckningsblock"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "notes"
-msgstr ""
+msgstr "anteckningar"
 
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Notes"
-msgstr ""
+msgstr "Anteckningar"
+
+#: src/product/navigation.rs
+msgid "Notes and sync"
+msgstr "Anteckningar och synk"
 
 #: src/settings/general/storage/data-location.tsx
 msgid "Notes database"
-msgstr ""
+msgstr "Anteckningsdatabas"
 
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Notes list"
-msgstr ""
+msgstr "Anteckningslista"
 
 #. js-lingui-explicit-id
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Notes stay in All notes. Materials in this folder will be deleted."
-msgstr ""
+msgstr "Anteckningar ligger kvar i Alla anteckningar. Den här mappen, dess undermappar och allt deras material tas bort."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -3486,678 +3670,735 @@ msgstr "Aviseringar"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Notion page"
-msgstr ""
+msgstr "Notion-sida"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Notion update"
-msgstr ""
+msgstr "Notion-uppdatering"
 
 #: src/product/pages.rs
 msgid "Numbered list"
-msgstr ""
+msgstr "Numrerad lista"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Objects"
-msgstr ""
+msgstr "Objekt"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/sidebar/note-filter-menu.tsx
 msgid "Oldest"
-msgstr ""
+msgstr "Äldsta"
+
+#: src/product/pages.rs
+msgid "On this device"
+msgstr "På den här enheten"
+
+#: src/product/local/view.rs
+#: src/product/mod.rs
+msgid "On-device models"
+msgstr "Modeller på enheten"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "On-device models can take a few minutes to warm up before text appears."
-msgstr ""
+msgstr "Modeller på enheten kan ta några minuter att värma upp innan text visas."
 
 #: src/settings/general/billing.tsx
 msgid "On-device transcription, recordings, and your own keys."
-msgstr ""
+msgstr "Transkribering på enheten, inspelningar och dina egna nycklar."
 
 #: src/folders/folder-editor.tsx
 #: src/settings/general/default-share-access.tsx
 msgid "Only me"
-msgstr ""
+msgstr "Endast jag"
 
 #: src/session-sharing/general-access.tsx
 msgid "Only people invited"
-msgstr ""
+msgstr "Endast inbjudna personer"
 
 #: src/settings/todo/github.tsx
 msgid "Only public repositories are supported."
-msgstr ""
+msgstr "Endast offentliga kodarkiv stöds."
 
 #: src/calendar/components/apple/permission.tsx
 #: src/task/resource-view.tsx
 msgid "Open"
-msgstr ""
+msgstr "Öppna"
 
 #: src/chat/components/body/empty.tsx
 msgid "Open AI Settings"
-msgstr ""
+msgstr "Öppna AI-inställningar"
 
 #: src/composer/index.tsx
 #: src/onboarding/final.tsx
 #: src/services/enhancer/summary-notification.ts
 msgid "Open Anarlog"
-msgstr ""
+msgstr "Öppna Anarlog"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Open calendar"
-msgstr ""
+msgstr "Öppna kalender"
 
 #: src/calendar/components/calendar-selection.tsx
 #: src/calendar/components/sidebar.tsx
 msgid "Open calendar account actions"
-msgstr ""
+msgstr "Öppna åtgärder för kalenderkonto"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Open exported file in Google Drive"
-msgstr ""
+msgstr "Öppna exporterad fil i Google Drive"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Open floating panel"
-msgstr ""
+msgstr "Öppna flytande panel"
 
 #: src/settings/general/storage/data-location.tsx
 msgid "Open folder"
-msgstr ""
+msgstr "Öppna mapp"
 
 #: src/session/components/outer-header/overflow/index.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Open in New Window"
-msgstr ""
+msgstr "Öppna i nytt fönster"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Open in right panel"
-msgstr ""
+msgstr "Öppna i högerpanelen"
 
 #: src/services/event-notification/index.ts
 msgid "Open meeting"
-msgstr ""
+msgstr "Öppna möte"
 
 #: src/product/pages.rs
 msgid "Open Permissions"
-msgstr ""
+msgstr "Öppna Behörigheter"
 
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
-msgstr ""
+msgstr "Öppna post"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Open Settings"
-msgstr ""
+msgstr "Öppna Inställningar"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Open System Settings"
-msgstr ""
+msgstr "Öppna Systeminställningar"
 
 #: src/product/account_view.rs
 msgid "Open Team"
-msgstr ""
+msgstr "Öppna Team"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/general/billing.tsx
 msgid "Open Teams"
-msgstr ""
+msgstr "Öppna Team"
+
+#: src/product/pages.rs
+msgid "Open the meeting link when recording starts"
+msgstr "Öppna möteslänken när inspelningen startar"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Open web copy"
-msgstr ""
+msgstr "Öppna webbkopia"
 
 #: src/imports/screen.tsx
 #: src/session-sharing/index.tsx
 #: src/session/components/note-input/enhanced/enhance-error.tsx
 #: src/shared-notes/index.tsx
 msgid "Opening…"
-msgstr ""
+msgstr "Öppnar…"
 
 #: src/calendar/components/apple/permission.tsx
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/settings/ai/shared/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "or"
-msgstr ""
+msgstr "eller"
 
 #: src/contacts/details.tsx
 msgid "Organization"
-msgstr ""
+msgstr "Organisation"
 
 #: src/contacts/organization-details.tsx
 msgid "Organization name"
-msgstr ""
+msgstr "Organisationsnamn"
+
+#: src/workspace/search.rs
+msgid "Organizations"
+msgstr "Organisationer"
 
 #: src/settings/referrals.tsx
 msgid "Original offer: {amount} off your subscription after your friend's first payment."
-msgstr ""
+msgstr "Ursprungligt erbjudande: {amount} rabatt på din prenumeration efter din väns första betalning."
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Other device's version"
-msgstr ""
+msgstr "Version från en annan enhet"
+
+#: src/product/pages.rs
+msgid "Other languages in your meetings"
+msgstr "Andra språk i dina möten"
 
 #: src/settings/stats/index.tsx
 msgid "Overview"
-msgstr ""
+msgstr "Översikt"
 
 #: src/settings/team/index.tsx
 msgid "Owner"
-msgstr ""
+msgstr "Ägare"
 
 #: src/settings/team/index.tsx
 msgid "Ownership transfer Pending. Current ownership and permissions remain unchanged until the proposed owner accepts."
-msgstr ""
+msgstr "Ägaröverföring väntar. Nuvarande ägarskap och behörigheter gäller tills den föreslagna ägaren accepterar."
+
+#: src/shared/control.tsx
+msgid "Page not found"
+msgstr "Sidan hittades inte"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Participants"
-msgstr ""
+msgstr "Deltagare"
 
 #: src/main/windows-title-bar.tsx
 msgid "Paste"
-msgstr ""
+msgstr "Klistra in"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Paste the authorization code"
-msgstr ""
+msgstr "Klistra in auktoriseringskoden"
 
 #: src/instruction/index.tsx
 msgid "Paste the browser URL here if the browser button did not reopen Anarlog."
-msgstr ""
+msgstr "Klistra in webbläsarens URL här om webbläsarknappen inte öppnade Anarlog igen."
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Paste the localhost redirect URL"
-msgstr ""
+msgstr "Klistra in localhost-omdirigerings-URL:en"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Pause"
-msgstr ""
+msgstr "Pausa"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Paused"
-msgstr ""
+msgstr "Pausad"
 
 #: src/settings/team/index.tsx
 msgid "Pending"
-msgstr ""
+msgstr "Väntar"
 
 #: src/contacts/organization-details.tsx
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "People"
-msgstr ""
+msgstr "Personer"
 
 #: src/folders/folder-editor.tsx
 #: src/folders/sidebar.tsx
 #: src/settings/general/default-share-access.tsx
 msgid "People in the meeting"
-msgstr ""
+msgstr "Personer i mötet"
 
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/management-panel.tsx
 msgid "People with access"
-msgstr ""
+msgstr "Personer med åtkomst"
 
 #: src/session-sharing/access-management.tsx
 msgid "Permission for {label}"
-msgstr ""
+msgstr "Behörighet för {label}"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "permission panel."
-msgstr ""
+msgstr "behörighetspanelen."
 
 #: src/settings/dictation.tsx
 #: src/settings/general/index.tsx
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Permissions"
-msgstr ""
+msgstr "Behörigheter"
 
 #: src/onboarding/index.tsx
 msgid "Permissions granted"
-msgstr ""
+msgstr "Behörigheter beviljade"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Personal email"
-msgstr ""
+msgstr "Privat e-post"
 
 #: src/crm/enrich-contact.tsx
 msgid "phone"
-msgstr ""
+msgstr "telefon"
 
 #: src/contacts/details.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Phone"
-msgstr ""
+msgstr "Telefon"
 
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
-msgstr ""
+msgstr "Välj Anarlog Camera som din kamera. Anarlog kunde inte byta till den i {app}."
+
+#: src/product/providers.rs
+msgid "Pick a model to download."
+msgstr "Välj en modell att ladda ner."
 
 #: src/contacts/contact-page-header.tsx
 msgid "Pin"
-msgstr ""
+msgstr "Fäst"
 
 #: src/product/navigation.rs
 msgid "Plan and billing"
-msgstr ""
+msgstr "Plan och fakturering"
 
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
-msgstr ""
+msgstr "Plangränser"
 
 #: src/settings/general/billing.tsx
 msgid "Plans"
-msgstr ""
+msgstr "Planer"
+
+#: src/product/pages.rs
+msgid "Play a sound when a summary or sync finishes"
+msgstr "Spela ljud när sammanfattning eller synk är klar"
 
 #: src/product/pages.rs
 msgid "Play or pause the recording in Transcript"
-msgstr ""
+msgstr "Spela upp eller pausa inspelningen i Transkription"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
-msgstr ""
+msgstr "Policyer"
 
 #: src/automations/starters.tsx
 msgid "Post a meeting recap to a Slack channel."
-msgstr ""
+msgstr "Publicera en mötessammanfattning i en Slack-kanal."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Post a recap to Slack"
-msgstr ""
+msgstr "Publicera en sammanfattning i Slack"
+
+#: src/product/pages.rs
+msgid "Post a recording notice in the meeting chat"
+msgstr "Skicka ett inspelningsmeddelande i möteschatten"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Post recording disclosure in meeting chat"
-msgstr ""
+msgstr "Skicka meddelande om inspelning i möteschatten"
 
 #: src/automations/starters.tsx
 msgid "Post to a channel"
-msgstr ""
+msgstr "Publicera i en kanal"
 
 #: src/product/pages.rs
 msgid "Prepare a brief before meetings"
-msgstr ""
+msgstr "Förbered en översikt före möten"
 
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
-msgstr ""
+msgstr "Förbereder översikt…"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
-msgstr ""
+msgstr "Tryck på kortkommando…"
 
 #: src/settings/automations/index.tsx
 #: src/settings/general/notification.tsx
 msgid "Preview"
-msgstr ""
+msgstr "Förhandsgranska"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
-msgstr ""
+msgstr "Föregående träff"
 
 #: src/product/pages.rs
 msgid "Previous or next tab"
-msgstr ""
+msgstr "Föregående eller nästa flik"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Reward applied"
-msgstr ""
+msgstr "Tidigare värvningserbjudande · Belöning tillämpad"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Waiting for first payment"
-msgstr ""
+msgstr "Tidigare värvningserbjudande · Väntar på första betalningen"
 
 #: src/settings/referrals.tsx
 msgid "Previous referrals keep their original reward terms and count toward your 3-invite limit."
-msgstr ""
+msgstr "Tidigare värvningar behåller sina ursprungliga belöningsvillkor och räknas mot din gräns på 3 inbjudningar."
 
 #: src/settings/team/index.tsx
 msgid "Primary owner"
-msgstr ""
+msgstr "Huvudägare"
 
 #: src/settings/general/app-settings.tsx
 msgid "Privacy"
-msgstr ""
+msgstr "Integritet"
+
+#: src/product/pages.rs
+msgid "Privacy and data"
+msgstr "Integritet och data"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Pro"
-msgstr ""
+msgstr "Pro"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Pro features available"
-msgstr ""
+msgstr "Pro-funktioner tillgängliga"
 
 #: src/settings/team/index.tsx
 msgid "Pro for every member, shared workspaces, roles, and centralized billing. $14 per person monthly or $140 yearly."
-msgstr ""
+msgstr "Pro för varje medlem, delade arbetsytor, roller och centraliserad fakturering. $14 per person och månad eller $140 per år."
 
 #: src/settings/team/index.tsx
 msgid "Pro plan"
-msgstr ""
+msgstr "Pro-plan"
 
 #: src/settings/general/billing.tsx
 msgid "Pro trial"
-msgstr ""
+msgstr "Pro-provperiod"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Pro trial started"
-msgstr ""
+msgstr "Pro-provperioden har startat"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Production"
-msgstr ""
+msgstr "Produktion"
 
 #: src/product/navigation.rs
 msgid "Profile"
-msgstr ""
+msgstr "Profil"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
-msgstr ""
+msgstr "Skydda molnsynk"
 
 #. placeholder {0}: the workspace name
 #: src/product/account_view.rs
 msgid "provided by {0}"
-msgstr ""
+msgstr "tillhandahålls av {0}"
+
+#: src/product/mod.rs
+msgid "Providers"
+msgstr "Leverantörer"
 
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
-msgstr ""
+msgstr "Offentlig på webben"
 
 #: src/product/pages.rs
 msgid "Quote"
-msgstr ""
+msgstr "Citat"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Re-transcribe"
-msgstr ""
+msgstr "Transkribera igen"
 
 #: src/session/components/note-input/transcript/actions.ts
 msgid "Re-transcription failed"
-msgstr ""
+msgstr "Omtranskriberingen misslyckades"
 
 #: src/settings/general/notification.tsx
 msgid "Ready"
-msgstr ""
+msgstr "Redo"
 
 #: src/settings/dictation.tsx
 msgid "Ready to dictate"
-msgstr ""
+msgstr "Redo att diktera"
 
 #: src/onboarding/index.tsx
 msgid "Ready to go"
-msgstr ""
+msgstr "Redo att köra"
 
 #: src/settings/ai/llm/select.tsx
 msgid "Reasoning effort"
-msgstr ""
+msgstr "Resonemangsnivå"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Reasoning models think through the transcript before writing."
-msgstr ""
+msgstr "Resonerande modeller tänker igenom transkriptionen innan de skriver."
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap the last 5 minutes."
-msgstr ""
+msgstr "Sammanfatta de senaste 5 minuterna."
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
-msgstr ""
+msgstr "Sammanfatta vad som diskuterades under de senaste 5 minuterna av det här mötet. Använd tidsstämplarna i transkriptionen, där den senaste är nu."
 
 #: src/session/components/note-input/meeting-chat-highlights.tsx
 msgid "received"
-msgstr ""
+msgstr "mottaget"
 
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
-msgstr ""
+msgstr "Senaste"
 
 #: src/settings/sync/log.tsx
 msgid "Recent CloudSync entries from the app log."
-msgstr ""
+msgstr "Senaste CloudSync-posterna från apploggen."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
 msgid "Reconnect"
-msgstr ""
+msgstr "Återanslut"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Reconnect Google Drive"
-msgstr ""
+msgstr "Återanslut Google Drive"
 
 #: src/calendar/components/oauth/status.tsx
 #: src/settings/crm/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Reconnect required"
-msgstr ""
+msgstr "Återanslutning krävs"
 
 #. placeholder {0}: config.displayName
 #: src/calendar/components/oauth/provider-content.tsx
 msgid "Reconnect required for {0} Calendar"
-msgstr ""
+msgstr "Återanslutning krävs för {0}-kalender"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Reconnect your calendar account to resume syncing."
-msgstr ""
+msgstr "Återanslut ditt kalenderkonto för att återuppta synkroniseringen."
 
 #: src/session/components/outer-header/index.tsx
 msgid "Record"
-msgstr ""
+msgstr "Spela in"
+
+#: src/product/pages.rs
+msgid "Record scheduled meetings automatically"
+msgstr "Spela in schemalagda möten automatiskt"
 
 #: src/product/navigation.rs
 msgid "Recording"
-msgstr ""
+msgstr "Inspelning"
 
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
-msgstr ""
+msgstr "Inspelningen hittades inte. Den kan ha tagits bort."
+
+#: src/product/pages.rs
+msgid "Recording reminders"
+msgstr "Inspelningspåminnelser"
 
 #: src/product/pages.rs
 msgid "Recording shortcut"
-msgstr ""
+msgstr "Kortkommando för inspelning"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Recording status prompts"
-msgstr ""
+msgstr "Statusaviseringar för inspelning"
 
 #: src/main/windows-title-bar.tsx
 msgid "Redo"
-msgstr ""
+msgstr "Gör om"
 
 #: src/settings/referrals.tsx
 msgid "Refer friends, get a month free"
-msgstr ""
+msgstr "Bjud in vänner och få en gratismånad"
 
 #: src/settings/referrals.tsx
 msgid "Refresh"
-msgstr ""
+msgstr "Uppdatera"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Refresh calendars"
-msgstr ""
+msgstr "Uppdatera kalendrar"
 
 #: src/session/components/note-input/template-picker.tsx
 msgid "Regenerate"
-msgstr ""
+msgstr "Generera om"
 
 #: src/chat/components/message/normal.tsx
 msgid "Regenerate message"
-msgstr ""
+msgstr "Generera om meddelande"
 
 #: src/settings/developers/cli.tsx
 msgid "Reinstall"
-msgstr ""
+msgstr "Installera om"
 
 #: src/contacts/related-notes.tsx
 msgid "Related Notes"
-msgstr ""
+msgstr "Relaterade anteckningar"
 
 #: src/settings/todo/provider-content.tsx
 msgid "Reminders"
-msgstr ""
+msgstr "Påminnelser"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Remote MCP"
-msgstr ""
+msgstr "Fjärr-MCP"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Remote MCP URL copied"
-msgstr ""
+msgstr "URL för fjärr-MCP kopierad"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/access-management.tsx
 #: src/sidebar/automations.tsx
 msgid "Remove"
-msgstr ""
+msgstr "Ta bort"
 
 #. placeholder {0}: material.filename
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Remove {0}"
-msgstr ""
+msgstr "Ta bort {0}"
 
 #. placeholder {0}: removeTarget?.email
 #: src/settings/team/index.tsx
 msgid "Remove {0} from {workspaceName}? They will lose access to this workspace."
-msgstr ""
+msgstr "Ta bort {0} från {workspaceName}? Personen förlorar åtkomsten till den här arbetsytan."
 
 #: src/settings/automations/index.tsx
 msgid "Remove automation"
-msgstr ""
+msgstr "Ta bort automatisering"
 
 #: src/contacts/details.tsx
 msgid "Remove email"
-msgstr ""
+msgstr "Ta bort e-postadress"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"
-msgstr ""
+msgstr "Ta bort medlem"
 
 #: src/settings/team/index.tsx
 msgid "Remove member?"
-msgstr ""
+msgstr "Ta bort medlem?"
 
 #: src/contacts/contact-page-header.tsx
 #: src/contacts/profile-photo.tsx
 msgid "Remove photo"
-msgstr ""
+msgstr "Ta bort bild"
 
 #: src/automations/starters.tsx
 msgid "Render canonical Markdown"
-msgstr ""
+msgstr "Rendera kanonisk Markdown"
 
 #: src/settings/general/billing.tsx
 msgid "renews {formattedPeriodEnd}"
-msgstr ""
+msgstr "förnyas {formattedPeriodEnd}"
 
 #: src/instruction/index.tsx
 msgid "Reopen checkout page"
-msgstr ""
+msgstr "Öppna betalsidan igen"
 
 #: src/instruction/index.tsx
 msgid "Reopen in browser"
-msgstr ""
+msgstr "Öppna i webbläsaren igen"
 
 #: src/settings/general/account.tsx
 msgid "Reopen sign-in page"
-msgstr ""
+msgstr "Öppna inloggningssidan igen"
 
 #: src/auth/cloudsync-keychain-repair.tsx
 #: src/settings/ai/shared/index.tsx
 #: src/settings/sync/index.tsx
 msgid "Repair Keychain Access"
-msgstr ""
+msgstr "Reparera åtkomst till Nyckelhanterare"
 
 #: src/session/components/note-input/search/bar.tsx
 #: src/settings/sync/index.tsx
 msgid "Replace"
-msgstr ""
+msgstr "Ersätt"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Replace all"
-msgstr ""
+msgstr "Ersätt alla"
 
 #: src/settings/todo/github.tsx
 msgid "Replace repository"
-msgstr ""
+msgstr "Ersätt kodarkiv"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Replace with..."
-msgstr ""
+msgstr "Ersätt med..."
 
 #: src/main/windows-title-bar.tsx
 msgid "Report a Bug"
-msgstr ""
+msgstr "Rapportera ett fel"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Request"
-msgstr ""
+msgstr "Begära"
 
 #: src/settings/team/index.tsx
 msgid "Request ownership transfer?"
-msgstr ""
+msgstr "Begär överföring av ägarskap?"
 
 #: src/settings/team/index.tsx
 msgid "Request transfer"
-msgstr ""
+msgstr "Begär överföring"
 
 #. placeholder {0}: capabilityLabels[entry.capability].toLowerCase()
 #: src/session-sharing/access-management.tsx
 msgid "Requested {0}"
-msgstr ""
+msgstr "Begärde åtkomst: {0}"
 
 #: src/settings/team/index.tsx
 msgid "Require SSO"
-msgstr ""
+msgstr "Kräv SSO"
+
+#: src/product/pages.rs
+msgid "Require unlocking to open Anarlog"
+msgstr "Kräv upplåsning för att öppna Anarlog"
 
 #: src/shared/open-note-dialog.tsx
 #: src/sidebar/settings.tsx
 msgid "Requires Anarlog Pro"
-msgstr ""
+msgstr "Kräver Anarlog Pro"
 
 #: src/settings/team/index.tsx
 msgid "Resend invitation"
-msgstr ""
+msgstr "Skicka inbjudan igen"
 
 #: src/session-sharing/access-management.tsx
 msgid "Resend invite"
-msgstr ""
+msgstr "Skicka inbjudan igen"
 
 #: src/templates/auto-form.tsx
 msgid "Reset to default format"
-msgstr ""
+msgstr "Återställ till standardformat"
 
 #: src/settings/general/storage/export-location.tsx
 msgid "Reset to Downloads"
-msgstr ""
+msgstr "Återställ till Hämtade filer"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Resolve the web and desktop edits before inviting anyone."
-msgstr ""
+msgstr "Lös konflikten mellan webb- och datorändringarna innan du bjuder in någon."
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Respect Do-Not-Disturb mode"
-msgstr ""
+msgstr "Respektera Stör ej-läget"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "REST API"
-msgstr ""
+msgstr "REST-API"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Restart"
-msgstr ""
+msgstr "Starta om"
 
 #: src/main/windows-window-controls.tsx
 #: src/session/components/version-history-dialog.tsx
 msgid "Restore"
-msgstr ""
+msgstr "Återställ"
 
 #: src/settings/general/billing.tsx
 msgid "Resume"
-msgstr ""
+msgstr "Återuppta"
 
 #: src/chat/components/message/error.tsx
 #: src/contacts/profile-photo.tsx
@@ -4168,240 +4409,248 @@ msgstr ""
 #: src/settings/sync/log.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Retry"
-msgstr ""
+msgstr "Försök igen"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Retry Google Drive export"
-msgstr ""
+msgstr "Försök exportera till Google Drive igen"
 
 #: src/settings/dictation.tsx
 msgid "Retry setup"
-msgstr ""
+msgstr "Försök konfigurera igen"
 
 #: src/product/cloud/sync_view.rs
 msgid "Review"
-msgstr ""
+msgstr "Granska"
 
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review memo"
-msgstr ""
+msgstr "Granska anteckning"
 
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review summary"
-msgstr ""
+msgstr "Granska sammanfattning"
 
 #: src/settings/team/index.tsx
 msgid "Review transfer"
-msgstr ""
+msgstr "Granska överföring"
 
 #: src/settings/developers/api-key-row.tsx
 msgid "Revoke"
-msgstr ""
+msgstr "Återkalla"
 
 #: src/settings/referrals.tsx
 msgid "Reward applied · 1 free month added"
-msgstr ""
+msgstr "Belöning tillämpad · 1 gratismånad tillagd"
 
 #: src/settings/referrals.tsx
 msgid "Reward pending · Contact us for help"
-msgstr ""
+msgstr "Belöning väntar · Kontakta oss för hjälp"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Right Command"
-msgstr ""
+msgstr "Höger Command"
 
 #: src/automations/starters.tsx
 msgid "Runs once the AI summary for the meeting is ready."
-msgstr ""
+msgstr "Körs så snart AI-sammanfattningen för mötet är klar."
 
 #: src/settings/dictionary/index.tsx
 #: src/settings/sync/index.tsx
 #: src/templates/auto-form.tsx
 msgid "Save"
-msgstr ""
+msgstr "Spara"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr ""
+msgstr "Spara och aktivera"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."
-msgstr ""
+msgstr "Spara slutförda möten som lokala Markdown-filer."
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Save date"
-msgstr ""
+msgstr "Spara datum"
 
 #: src/settings/automations/index.tsx
 msgid "Save draft"
-msgstr ""
+msgstr "Spara utkast"
 
 #: src/automations/starters.tsx
 msgid "Save meeting summaries and transcripts to a Google Drive folder."
-msgstr ""
+msgstr "Spara mötessammanfattningar och transkriptioner i en Google Drive-mapp."
 
 #: src/automations/starters.tsx
 msgid "Save meetings to Google Drive"
-msgstr ""
+msgstr "Spara möten i Google Drive"
 
 #: src/settings/team/index.tsx
 msgid "Save policies"
-msgstr ""
+msgstr "Spara policyer"
 
 #: src/settings/team/index.tsx
 msgid "Save SCIM token"
-msgstr ""
+msgstr "Spara SCIM-token"
+
+#: src/product/pages.rs
+msgid "Save shared screens to Memos"
+msgstr "Spara delade skärmar i Anteckningar"
 
 #: src/settings/team/index.tsx
 msgid "Save subdomain"
-msgstr ""
+msgstr "Spara underdomän"
+
+#: src/product/pages.rs
+msgid "Save the meeting chat to Memos"
+msgstr "Spara möteschatten i Anteckningar"
 
 #: src/automations/starters.tsx
 msgid "Save the summary and transcript to the selected folder."
-msgstr ""
+msgstr "Spara sammanfattningen och transkriptionen i den valda mappen."
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Save this key in a password manager. New devices can usually be approved from another device; this key is your fallback and will not be shown again."
-msgstr ""
+msgstr "Spara nyckeln i en lösenordshanterare. Nya enheter kan vanligtvis godkännas från en annan enhet; den här nyckeln är din reservlösning och visas inte igen."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Save to Google Drive"
-msgstr ""
+msgstr "Spara i Google Drive"
 
 #: src/settings/ai/shared/index.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Saved"
-msgstr ""
+msgstr "Sparat"
 
 #: src/settings/sync/index.tsx
 msgid "Saved locally"
-msgstr ""
+msgstr "Sparat lokalt"
 
 #: src/contacts/profile-photo.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Saving..."
-msgstr ""
+msgstr "Sparar..."
 
 #: src/settings/team/index.tsx
 msgid "SCIM bearer token"
-msgstr ""
+msgstr "SCIM-bärartoken"
 
 #: src/session/components/note-input/transcript/renderer/index.tsx
 msgid "Scroll to bottom"
-msgstr ""
+msgstr "Rulla längst ner"
 
 #: src/session/components/note-input/transcript/renderer/index.tsx
 msgid "Scroll to top"
-msgstr ""
+msgstr "Rulla längst upp"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search"
-msgstr ""
+msgstr "Sök"
 
 #: src/sidebar/automations.tsx
 msgid "Search automations..."
-msgstr ""
+msgstr "Sök automatiseringar..."
 
 #: src/contacts/shared.tsx
 msgid "Search contacts..."
-msgstr ""
+msgstr "Sök kontakter..."
 
 #: src/templates/template-icon-picker.tsx
 msgid "Search emoji..."
-msgstr ""
+msgstr "Sök emoji..."
 
 #: src/folders/sidebar.tsx
 msgid "Search folders..."
-msgstr ""
+msgstr "Sök mappar..."
 
 #: src/templates/template-icon-picker.tsx
 msgid "Search icons..."
-msgstr ""
+msgstr "Sök ikoner..."
 
 #: src/settings/general/notification.tsx
 msgid "Search installed apps..."
-msgstr ""
+msgstr "Sök installerade appar..."
 
 #: src/shared/open-note-dialog.tsx
 msgid "Search notes and pages..."
-msgstr ""
+msgstr "Sök anteckningar och sidor..."
 
 #: src/contacts/details.tsx
 msgid "Search or add company"
-msgstr ""
+msgstr "Sök eller lägg till företag"
 
 #: src/session/components/folder-picker.tsx
 msgid "Search or create folder"
-msgstr ""
+msgstr "Sök eller skapa mapp"
 
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
-msgstr ""
+msgstr "Sök eller ange ägare/repo"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search pages shared with Anarlog…"
-msgstr ""
+msgstr "Sök sidor delade med Anarlog…"
 
 #: src/settings/ai/shared/provider-search.tsx
 msgid "Search providers..."
-msgstr ""
+msgstr "Sök leverantörer..."
 
 #: src/sidebar/settings.tsx
 msgid "Search settings..."
-msgstr ""
+msgstr "Sök inställningar..."
 
 #: src/session/components/note-input/template-picker.tsx
 #: src/templates/template-sidebar.tsx
 msgid "Search templates..."
-msgstr ""
+msgstr "Sök mallar..."
 
 #: src/contacts/related-notes.tsx
 #: src/session/components/note-input/search/bar.tsx
 #: src/settings/general/searchable-select.tsx
 msgid "Search..."
-msgstr ""
+msgstr "Sök..."
 
 #: src/settings/team/index.tsx
 msgid "Seats"
-msgstr ""
+msgstr "Användarplatser"
 
 #: src/session/components/folder-picker.tsx
 msgid "See all folders"
-msgstr ""
+msgstr "Visa alla mappar"
 
 #: src/session/components/note-input/template-picker.tsx
 msgid "See all templates"
-msgstr ""
+msgstr "Visa alla mallar"
 
 #: src/settings/ai/shared/model-combobox.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Select a model"
-msgstr ""
+msgstr "Välj en modell"
 
 #: src/contacts/details.tsx
 msgid "Select a person to view details"
-msgstr ""
+msgstr "Välj en person för att visa detaljer"
 
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Select a provider"
-msgstr ""
+msgstr "Välj en leverantör"
 
 #: src/main/windows-title-bar.tsx
 msgid "Select All"
-msgstr ""
+msgstr "Markera allt"
 
 #: src/contacts/organization-details.tsx
 msgid "Select an organization to view details"
-msgstr ""
+msgstr "Välj en organisation för att visa detaljer"
 
 #: src/settings/general/week-start.tsx
 msgid "Select day"
-msgstr ""
+msgstr "Välj dag"
 
 #: src/session/components/folder-picker.tsx
 msgid "Select folder"
-msgstr ""
+msgstr "Välj mapp"
 
 #: src/settings/general/main-language.tsx
 msgid "Select language"
@@ -4409,111 +4658,115 @@ msgstr "Välj språk"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Select or type to add speaker"
-msgstr ""
+msgstr "Välj eller skriv för att lägga till talare"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
-msgstr ""
+msgstr "Välj tidszon"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send"
-msgstr ""
+msgstr "Skicka"
 
 #: src/chat/components/input/index.tsx
 msgid "Send message"
-msgstr ""
+msgstr "Skicka meddelande"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Send sanitized crash and error reports to help improve Anarlog."
-msgstr ""
+msgstr "Skicka anonymiserade krasch- och felrapporter för att hjälpa till att förbättra Anarlog."
 
 #: src/automations/starters.tsx
 msgid "Send the recap to the selected Slack channel."
-msgstr ""
+msgstr "Skicka sammanfattningen till den valda Slack-kanalen."
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send the summary in the email. Replies go directly to you."
-msgstr ""
+msgstr "Skicka sammanfattningen i mejlet. Svar går direkt till dig."
 
 #: src/settings/sync/index.tsx
 msgid "Sending and receiving your latest changes."
-msgstr ""
+msgstr "Skickar och tar emot dina senaste ändringar."
 
 #: src/session/components/note-input/meeting-chat-highlights.tsx
 msgid "sent"
-msgstr ""
+msgstr "skickat"
 
 #: src/session/components/note-input/header.tsx
 msgid "Session note views"
-msgstr ""
+msgstr "Vyer för mötesanteckning"
 
 #: src/session/components/title-input.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Session title"
-msgstr ""
+msgstr "Sessionstitel"
 
 #: src/templates/auto-form.tsx
 #: src/templates/details.tsx
 msgid "Set as default"
-msgstr ""
+msgstr "Ange som standard"
+
+#: src/product/preferences_view.rs
+msgid "Set by your IT administrator"
+msgstr "Inställt av din IT-administratör"
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Set up AI summaries"
-msgstr ""
+msgstr "Konfigurera AI-sammanfattningar"
 
 #: src/settings/sync/index.tsx
 msgid "Set up your recovery key to start encrypted cloud sync."
-msgstr ""
+msgstr "Konfigurera din återställningsnyckel för att starta krypterad molnsynk."
 
 #: src/settings/dictation.tsx
 msgid "Setting up dictation…"
-msgstr ""
+msgstr "Konfigurerar diktering…"
 
 #: src/settings/sync/index.tsx
 msgid "Setting up encrypted cloud sync."
-msgstr ""
+msgstr "Konfigurerar krypterad molnsynk."
 
 #: src/main/empty.tsx
 #: src/main/windows-title-bar.tsx
 #: src/shared/open-note-dialog.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Settings"
-msgstr ""
+msgstr "Inställningar"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/draft-panel.tsx
 #: src/session-sharing/index.tsx
 #: src/session-sharing/management-panel.tsx
 msgid "Share"
-msgstr ""
+msgstr "Dela"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Share {title}"
-msgstr ""
+msgstr "Dela {title}"
 
 #: src/automations/starters.tsx
 msgid "Share a meeting recap in Slack"
-msgstr ""
+msgstr "Dela en mötessammanfattning i Slack"
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Share audio"
-msgstr ""
+msgstr "Dela ljud"
 
 #: src/settings/privacy/index.tsx
 msgid "Share error reports"
-msgstr ""
+msgstr "Dela felrapporter"
 
 #: src/session-sharing/index.tsx
 msgid "Share note"
-msgstr ""
+msgstr "Dela anteckning"
 
 #: src/session-sharing/index.tsx
 msgid "Share notes with others"
-msgstr ""
+msgstr "Dela anteckningar med andra"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Share one item with a guest, or add it to a Team for everyone."
-msgstr ""
+msgstr "Dela ett objekt med en gäst, eller lägg till det i ett team för alla."
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4522,123 +4775,143 @@ msgstr "Dela användningsdata"
 
 #: src/settings/general/billing.tsx
 msgid "Shared across cloud sync and your workspaces."
-msgstr ""
+msgstr "Delas mellan molnsynk och dina arbetsytor."
 
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
-msgstr ""
+msgstr "Delad länk · Endast visning"
 
 #: src/sidebar/shared-notes.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Shared note"
-msgstr ""
+msgstr "Delad anteckning"
 
 #: src/shared-notes/index.tsx
 msgid "Shared note · Owner"
-msgstr ""
+msgstr "Delad anteckning · Ägare"
 
 #: src/shared-notes/index.tsx
 msgid "Shared note unavailable"
-msgstr ""
+msgstr "Delad anteckning otillgänglig"
 
 #: src/shared-notes/index.tsx
 msgid "Shared notes are tied to the account they were shared with."
-msgstr ""
+msgstr "Delade anteckningar är kopplade till det konto de delades med."
 
 #: src/session/components/note-input/meeting-screen-gallery.tsx
 msgid "Shared screens"
-msgstr ""
+msgstr "Delade skärmar"
 
 #: src/session/components/note-input/header-shared-note.tsx
 msgid "Shared summary"
-msgstr ""
+msgstr "Delad sammanfattning"
+
+#: src/product/pages.rs
+msgid "Shared with Anarlog"
+msgstr "Delad med Anarlog"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · Can comment"
-msgstr ""
+msgstr "Delad med mig · Kan kommentera"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · Can edit"
-msgstr ""
+msgstr "Delad med mig · Kan redigera"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · View only"
-msgstr ""
+msgstr "Delad med mig · Endast visning"
 
 #: src/settings/team/index.tsx
 msgid "Shares (30d)"
-msgstr ""
+msgstr "Delningar (30 d)"
 
 #: src/settings/team/index.tsx
 msgid "Sharing domain"
-msgstr ""
+msgstr "Delningsdomän"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Sharing paused to protect your edits"
-msgstr ""
+msgstr "Delning pausad för att skydda dina ändringar"
 
 #: src/product/navigation.rs
 msgid "Shortcuts"
-msgstr ""
+msgstr "Kortkommandon"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show app in Dock"
-msgstr ""
+msgstr "Visa appen i Dock"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Explorer"
-msgstr ""
+msgstr "Visa ljud i Utforskaren"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Finder"
-msgstr ""
+msgstr "Visa ljud i Finder"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Folder"
-msgstr ""
+msgstr "Visa ljud i mapp"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show floating bar"
-msgstr ""
+msgstr "Visa flytande fält"
+
+#: src/product/pages.rs
+msgid "Show in Dock"
+msgstr "Visa i Dock"
 
 #: src/calendar/components/session-chip.tsx
 #: src/settings/ai/stt/select.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Show in Finder"
-msgstr ""
+msgstr "Visa i Finder"
 
 #: src/calendar/components/session-chip.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Show in folder"
-msgstr ""
+msgstr "Visa i mapp"
+
+#: src/product/pages.rs
+msgid "Show in menu bar"
+msgstr "Visa i menyraden"
+
+#: src/product/pages.rs
+msgid "Show in system tray"
+msgstr "Visa i meddelandefältet"
 
 #: src/product/pages.rs
 msgid "Show or hide chat"
-msgstr ""
+msgstr "Visa eller dölj chatt"
 
 #: src/product/pages.rs
 msgid "Show or hide the sidebar"
-msgstr ""
+msgstr "Visa eller dölj sidofältet"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show release notes"
-msgstr ""
+msgstr "Visa versionsinformation"
 
 #: src/main/windows-title-bar.tsx
 msgid "Show sidebar"
-msgstr ""
+msgstr "Visa sidofält"
 
 #: src/main/windows-title-bar.tsx
 msgid "Show Sidebar"
-msgstr ""
+msgstr "Visa sidofält"
+
+#: src/product/pages.rs
+msgid "Show the floating recording bar"
+msgstr "Visa det flytande inspelningsfältet"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show tray icon"
-msgstr ""
+msgstr "Visa ikon i meddelandefältet"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/index.tsx
@@ -4648,178 +4921,182 @@ msgstr ""
 #: src/shared-notes/index.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Sign in"
-msgstr ""
+msgstr "Logga in"
 
 #: src/auth/context.tsx
 msgid "Sign in again"
-msgstr ""
+msgstr "Logga in igen"
 
 #: src/settings/general/account.tsx
 msgid "Sign in for cloud transcription, AI models, and sharing."
-msgstr ""
+msgstr "Logga in för molntranskribering, AI-modeller och delning."
 
 #: src/settings/todo/github.tsx
 msgid "Sign in for private repo access."
-msgstr ""
+msgstr "Logga in för åtkomst till privata kodarkiv."
 
 #: src/settings/general/account.tsx
 #: src/settings/general/billing.tsx
 msgid "Sign in to Anarlog"
-msgstr ""
+msgstr "Logga in på Anarlog"
 
 #: src/imports/screen.tsx
 #: src/onboarding/calendar.tsx
 msgid "Sign in to connect"
-msgstr ""
+msgstr "Logga in för att ansluta"
 
 #: src/settings/crm/index.tsx
 msgid "Sign in to connect a CRM."
-msgstr ""
+msgstr "Logga in för att ansluta ett CRM."
 
 #: src/settings/team/index.tsx
 msgid "Sign in to create a shared workspace for your team."
-msgstr ""
+msgstr "Logga in för att skapa en delad arbetsyta för ditt team."
 
 #: src/sidebar/toast/registry.tsx
 msgid "Sign in to get the most out of Anarlog"
-msgstr ""
+msgstr "Logga in för att få ut mesta möjliga av Anarlog"
 
 #: src/settings/referrals.tsx
 msgid "Sign in to see your referral invites."
-msgstr ""
+msgstr "Logga in för att se dina värvningsinbjudningar."
 
 #: src/session-sharing/index.tsx
 msgid "Sign in to share"
-msgstr ""
+msgstr "Logga in för att dela"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Sign in to share folders, templates, and automations."
-msgstr ""
+msgstr "Logga in för att dela mappar, mallar och automatiseringar."
 
 #: src/session-sharing/index.tsx
 msgid "Sign in to share this note with others."
-msgstr ""
+msgstr "Logga in för att dela den här anteckningen med andra."
 
 #: src/settings/sync/index.tsx
 msgid "Sign in to use cloud sync"
-msgstr ""
+msgstr "Logga in för att använda molnsynk"
 
 #: src/shared-notes/index.tsx
 msgid "Sign in to view this shared note"
-msgstr ""
+msgstr "Logga in för att visa den här delade anteckningen"
 
 #: src/instruction/index.tsx
 msgid "Sign in to your account"
-msgstr ""
+msgstr "Logga in på ditt konto"
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sign out"
-msgstr ""
+msgstr "Logga ut"
 
 #: src/settings/general/account.tsx
 msgid "Sign out of Anarlog?"
-msgstr ""
+msgstr "Logga ut från Anarlog?"
 
 #: src/product/account_view.rs
 msgid "Sign-in"
-msgstr ""
+msgstr "Inloggning"
 
 #: src/product/account_view.rs
 msgid "Sign-in email"
-msgstr ""
+msgstr "E-post för inloggning"
 
 #: src/product/account_view.rs
 msgid "Sign-in methods"
-msgstr ""
+msgstr "Inloggningsmetoder"
 
 #: src/onboarding/account/after-login.tsx
 #: src/onboarding/index.tsx
 #: src/settings/general/account.tsx
 msgid "Signed in"
-msgstr ""
+msgstr "Inloggad"
 
 #: src/settings/general/account.tsx
 msgid "Signing out..."
-msgstr ""
+msgstr "Loggar ut..."
 
 #: src/settings/developers/webhooks.tsx
 msgid "Signing secret copied"
-msgstr ""
+msgstr "Signeringshemlighet kopierad"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Sketch"
-msgstr ""
+msgstr "Skiss"
 
 #: src/onboarding/shared.tsx
 msgid "Skip"
-msgstr ""
+msgstr "Hoppa över"
 
 #: src/onboarding/imports.tsx
 msgid "Skip for now"
-msgstr ""
+msgstr "Hoppa över nu"
 
 #: src/onboarding/index.tsx
 msgid "Skipped"
-msgstr ""
+msgstr "Överhoppad"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Slack"
-msgstr ""
+msgstr "Slack"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Slack channel"
-msgstr ""
+msgstr "Slack-kanal"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Slack recap"
-msgstr ""
+msgstr "Slack-sammanfattning"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Smileys & People"
-msgstr ""
+msgstr "Smileys och personer"
 
 #: src/contacts/details.tsx
 msgid "Software Engineer"
-msgstr ""
+msgstr "Mjukvaruutvecklare"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Some calendars could not sync. Refresh to try again."
-msgstr ""
+msgstr "Vissa kalendrar kunde inte synkroniseras. Uppdatera för att försöka igen."
+
+#: src/product/preferences_view.rs
+msgid "Some settings on this page are set by your IT administrator."
+msgstr "Vissa inställningar på den här sidan styrs av din IT-administratör."
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 #: src/shared/control.tsx
 msgid "Something went wrong"
-msgstr ""
+msgstr "Något gick fel"
 
 #: src/sidebar/note-filter-menu.tsx
 msgid "Sort notes"
-msgstr ""
+msgstr "Sortera anteckningar"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 msgid "Sort options"
-msgstr ""
+msgstr "Sorteringsalternativ"
 
 #: src/settings/general/notification.tsx
 msgid "Sound"
-msgstr ""
+msgstr "Ljud"
 
 #: src/settings/general/notification.tsx
 msgid "Sparkle"
-msgstr ""
+msgstr "Gnistra"
 
 #: src/product/pages.rs
 msgid "Speech-to-text"
-msgstr ""
+msgstr "Tal till text"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Stack another destination. Steps run top to bottom."
-msgstr ""
+msgstr "Lägg till ytterligare en destination. Stegen körs uppifrån och ned."
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Start a Pro trial or add your own LLM API key to generate a summary from this transcript."
-msgstr ""
+msgstr "Starta en Pro-provperiod eller lägg till en egen API-nyckel för LLM för att skapa en sammanfattning från den här transkriptionen."
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4828,98 +5105,106 @@ msgstr "Starta Anarlog vid inloggning"
 
 #: src/settings/general/billing.tsx
 msgid "Start free trial"
-msgstr ""
+msgstr "Starta gratis provperiod"
 
 #: src/settings/team/index.tsx
 msgid "Start Pro"
-msgstr ""
+msgstr "Starta Pro"
 
 #: src/services/event-notification/index.ts
 msgid "Start recording"
-msgstr ""
+msgstr "Starta inspelning"
 
 #: src/main/empty.tsx
 msgid "Start Recording"
-msgstr ""
+msgstr "Starta inspelning"
 
 #: src/chat/components/input/index.tsx
 msgid "Start voice input"
-msgstr ""
+msgstr "Starta röstinmatning"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Start when meeting begins"
-msgstr "Börja när mötet börjar"
+msgstr "Starta när mötet börjar"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Start with a favorite template"
-msgstr ""
+msgstr "Börja med en favoritmall"
 
 #: src/onboarding/index.tsx
 msgid "Start with permissions"
-msgstr ""
+msgstr "Börja med behörigheter"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Start writing..."
-msgstr ""
+msgstr "Börja skriva..."
 
 #: src/services/event-notification/index.ts
 msgid "Starting in {minutesUntil} minutes"
-msgstr ""
+msgstr "Börjar om {minutesUntil} minuter"
 
 #: src/services/event-notification/index.ts
 msgid "Starting in 1 minute"
-msgstr ""
+msgstr "Börjar om 1 minut"
 
 #: src/settings/dictation.tsx
 msgid "Starting microphone…"
-msgstr ""
+msgstr "Startar mikrofon…"
 
 #: src/chat/components/input/index.tsx
 msgid "Starting voice input"
-msgstr ""
+msgstr "Startar röstinmatning"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Starting your trial..."
-msgstr ""
+msgstr "Startar din provperiod..."
 
 #: src/chat/components/input/index.tsx
 msgid "Starting…"
-msgstr ""
+msgstr "Startar…"
+
+#: src/product/pages.rs
+msgid "Stay quiet during Do Not Disturb"
+msgstr "Var tyst under Stör ej"
 
 #: src/settings/automations/index.tsx
 msgid "Steps run from top to bottom."
-msgstr ""
+msgstr "Stegen körs uppifrån och ned."
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Stone"
-msgstr ""
+msgstr "Sten"
 
 #: src/composer/index.tsx
 #: src/session/components/outer-header/index.tsx
 msgid "Stop"
-msgstr ""
+msgstr "Stoppa"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Stop auto-add"
-msgstr ""
+msgstr "Sluta lägga till automatiskt"
 
 #: src/session/components/outer-header/index.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
-msgstr ""
+msgstr "Sluta lyssna"
+
+#: src/product/pages.rs
+msgid "Stop recording when the meeting ends"
+msgstr "Stoppa inspelningen när mötet slutar"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
-msgstr ""
+msgstr "Stoppa svar"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Stop sharing"
-msgstr ""
+msgstr "Sluta dela"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Stop transcription"
-msgstr ""
+msgstr "Stoppa transkribering"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4929,260 +5214,272 @@ msgstr "Stoppa när mötet slutar"
 #: src/settings/general/storage/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Storage"
-msgstr ""
+msgstr "Lagring"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Story Collector"
-msgstr ""
+msgstr "Berättelsesamlare"
 
 #: src/product/pages.rs
 msgid "Strikethrough"
-msgstr ""
+msgstr "Genomstruken"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Studio"
-msgstr ""
+msgstr "Studio"
 
 #: src/instruction/index.tsx
 msgid "Submit callback URL"
-msgstr ""
+msgstr "Skicka återanrops-URL"
 
 #: src/settings/general/notification.tsx
 msgid "Success"
-msgstr ""
+msgstr "Klart"
 
 #: src/main/windows-title-bar.tsx
 msgid "Suggest a Feature"
-msgstr ""
+msgstr "Föreslå en funktion"
 
 #: src/chat/components/body/empty.tsx
 msgid "Suggest what to ask next."
-msgstr ""
+msgstr "Föreslå vad jag kan fråga härnäst."
 
 #: src/session-sharing/invite-recipients.tsx
 msgid "Suggested attendees"
-msgstr ""
+msgstr "Föreslagna deltagare"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Suggested templates"
-msgstr ""
+msgstr "Föreslagna mallar"
+
+#: src/product/pages.rs
+msgid "Summarize meetings automatically"
+msgstr "Sammanfatta möten automatiskt"
 
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Summary"
-msgstr ""
+msgstr "Sammanfattning"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Summary complete"
-msgstr ""
+msgstr "Sammanfattning klar"
 
 #: src/templates/auto-form.tsx
 msgid "Summary format"
-msgstr ""
+msgstr "Sammanfattningsformat"
 
 #: src/templates/auto-form.tsx
 msgid "Summary format cannot be empty."
-msgstr ""
+msgstr "Sammanfattningsformatet får inte vara tomt."
 
 #: src/contacts/details.tsx
 #: src/session/components/note-input/enhanced/enhance-error.tsx
 msgid "Summary generation failed"
-msgstr ""
+msgstr "Det gick inte att skapa sammanfattningen"
 
 #: src/automations/starters.tsx
 #: src/services/enhancer/summary-notification.ts
 msgid "Summary ready"
-msgstr ""
+msgstr "Sammanfattning klar"
 
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
-msgstr ""
+msgstr "Söndag"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Switch my camera automatically"
-msgstr ""
+msgstr "Byt min kamera automatiskt"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Symbols"
-msgstr ""
+msgstr "Symboler"
 
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sync"
-msgstr ""
+msgstr "Synk"
+
+#: src/product/pages.rs
+msgid "Sync finished"
+msgstr "Synk klar"
 
 #: src/settings/sync/health.tsx
 msgid "Sync health"
-msgstr ""
+msgstr "Synkstatus"
 
 #: src/settings/sync/log.tsx
 msgid "Sync log"
-msgstr ""
+msgstr "Synklogg"
 
 #: src/settings/sync/index.tsx
 msgid "Sync needs attention"
-msgstr ""
+msgstr "Synk kräver åtgärd"
 
 #: src/imports/screen.tsx
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sync now"
-msgstr ""
+msgstr "Synkronisera nu"
 
 #: src/settings/sync/index.tsx
 msgid "Sync paused"
-msgstr ""
+msgstr "Synk pausad"
 
 #: src/settings/sync/index.tsx
 msgid "Sync status unavailable"
-msgstr ""
+msgstr "Synkstatus otillgänglig"
 
 #: src/session/components/version-history-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "Synced"
-msgstr ""
+msgstr "Synkroniserad"
 
 #: src/settings/sync/index.tsx
 msgid "Syncing..."
-msgstr ""
+msgstr "Synkroniserar..."
 
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "System"
-msgstr ""
+msgstr "System"
 
 #: src/onboarding/permissions.tsx
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "System audio"
-msgstr ""
+msgstr "Systemljud"
 
 #: src/product/local/view.rs
 msgid "System permissions"
-msgstr ""
+msgstr "Systembehörigheter"
 
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Tags"
-msgstr ""
+msgstr "Taggar"
 
 #: src/automations/starters.tsx
 msgid "Take the enhanced note with decisions and action items."
-msgstr ""
+msgstr "Ta den förbättrade anteckningen med beslut och åtgärdspunkter."
 
 #: src/automations/starters.tsx
 msgid "Take the enhanced note with decisions and follow-ups."
-msgstr ""
+msgstr "Ta den förbättrade anteckningen med beslut och uppföljningar."
 
 #: src/settings/general/billing.tsx
 msgid "Talk to sales"
-msgstr ""
+msgstr "Kontakta sälj"
 
 #: src/settings/developers/skills.tsx
 msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr ""
+msgstr "Lär kodningsagenter när och hur de ska använda Anarlog CLI och MCP"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
-msgstr ""
+msgstr "Team"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team library"
-msgstr ""
+msgstr "Teambibliotek"
 
 #: src/settings/general/billing.tsx
 msgid "Team seats"
-msgstr ""
+msgstr "Användarplatser i teamet"
 
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
-msgstr ""
+msgstr "kollega@foretag.se"
 
 #: src/settings/team/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Teams"
-msgstr ""
+msgstr "Team"
 
 #: src/templates/sections-editor.tsx
 msgid "Template content with Jinja2: {{ variable }}, {% if condition %}"
-msgstr ""
+msgstr "Mallinnehåll med Jinja2: {{ variable }}, {% if condition %}"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Templates"
-msgstr ""
+msgstr "Mallar"
 
 #: src/settings/automations/index.tsx
 #: src/settings/crm/index.tsx
 #: src/settings/developers/webhooks.tsx
 msgid "Test"
-msgstr ""
+msgstr "Testa"
 
 #. placeholder {0}: delivery.status
 #: src/settings/developers/webhooks.tsx
 msgid "Test delivered ({0})"
-msgstr ""
+msgstr "Test levererat ({0})"
 
 #. placeholder {0}: delivery.status
 #: src/settings/developers/webhooks.tsx
 msgid "Test failed ({0})"
-msgstr ""
+msgstr "Test misslyckades ({0})"
 
 #: src/shared-notes/index.tsx
 msgid "The link may have expired or its access may have changed."
-msgstr ""
+msgstr "Länken kan ha gått ut eller så har åtkomsten ändrats."
 
 #: src/settings/referrals.tsx
 msgid "The new referral offer is not available yet. Your previous referrals are shown below."
-msgstr ""
+msgstr "Det nya värvningserbjudandet är inte tillgängligt ännu. Dina tidigare värvningar visas nedan."
 
 #: src/shared-notes/index.tsx
 msgid "The note may have been unshared or moved out of a workspace you can access."
-msgstr ""
+msgstr "Anteckningen kan ha slutat delas eller flyttats bort från en arbetsyta du har åtkomst till."
 
 #: src/sidebar/toast/registry.tsx
 msgid "The update download failed"
-msgstr ""
+msgstr "Nedladdningen av uppdateringen misslyckades"
 
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
-msgstr ""
+msgstr "Tema"
+
+#: src/settings/automations/workflow-builder.tsx
+msgid "Then"
+msgstr "Sedan"
 
 #: src/settings/team/index.tsx
 msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr ""
+msgstr "Dessa regler gäller alla medlemmar. Delningsändringar avvisas som standard på servern vid fel."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
-msgstr ""
+msgstr "Personen har redan ett annat delat objekt. Bjud in personen till ditt team för mappar, mallar och automatiseringar."
 
 #: src/chat/components/message/loading.tsx
 msgid "Thinking..."
-msgstr ""
+msgstr "Tänker..."
 
 #: src/resource-sharing/library.tsx
 msgid "This adds a copy you can edit without changing the shared item."
-msgstr ""
+msgstr "Detta lägger till en kopia som du kan redigera utan att ändra det delade objektet."
 
 #: src/session/components/version-history-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "This device"
-msgstr ""
+msgstr "Den här enheten"
 
 #: src/edit/tab-content.tsx
 msgid "This edit is no longer pending."
-msgstr ""
+msgstr "Den här ändringen väntar inte längre."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "This guest needs Team access"
-msgstr ""
+msgstr "Den här gästen behöver teamåtkomst"
 
 #: src/calendar/components/event-chip.tsx
 msgid "This note"
-msgstr ""
+msgstr "Den här anteckningen"
 
 #: src/meeting/capture.rs
 msgid "This note is already recording."
@@ -5190,94 +5487,94 @@ msgstr "Den här anteckningen spelas redan in."
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
-msgstr ""
+msgstr "Det här Outlook-kontot behöver en aktiv molnbrevlåda. Be din Microsoft 365-administratör att aktivera Exchange Online, eller anslut ett annat konto."
 
 #: src/meeting/live.rs
 msgid "This recording started with on-device transcription."
-msgstr "Den här inspelningen startade med transkription på enheten."
+msgstr "Den här inspelningen startade med transkribering på enheten."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
-msgstr ""
+msgstr "Detta kräver Anarlog Pro"
 
 #: src/settings/sync/index.tsx
 msgid "This version can no longer sync. Your notes stay on this device, and changes made here will sync after you update."
-msgstr ""
+msgstr "Den här versionen kan inte längre synkronisera. Dina anteckningar stannar på den här enheten, och ändringar som görs här synkroniseras när du har uppdaterat."
 
 #: src/settings/todo/index.tsx
 msgid "Ticket"
-msgstr ""
+msgstr "Ärende"
 
 #: src/settings/general/timezone.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
-msgstr ""
+msgstr "Tidszon"
 
 #: src/settings/dictionary/index.tsx
 msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr ""
+msgstr "Tips: Lägg till kollegors namn, förkortningar, företagsjargong och produktnamn."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
-msgstr ""
+msgstr "Tips: Teamet bakom Anarlog älskar sina användare!"
 
 #: src/workspace/open_note/versions.rs
 msgid "Title"
-msgstr ""
+msgstr "Titel"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "Today"
-msgstr ""
+msgstr "Idag"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "Tomorrow"
-msgstr ""
+msgstr "Imorgon"
 
 #: src/chat/components/input/index.tsx
 msgid "Transcribing voice input"
-msgstr ""
+msgstr "Transkriberar röstinmatning"
 
 #: src/chat/components/input/index.tsx
 #: src/settings/dictation.tsx
 msgid "Transcribing…"
-msgstr ""
+msgstr "Transkriberar…"
 
 #: src/session/components/note-input/header-transcript.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
-msgstr ""
+msgstr "Transkription"
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Transcription"
-msgstr ""
+msgstr "Transkribering"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/stt/useRunBatch.ts
 msgid "Transcription failed"
-msgstr ""
+msgstr "Transkriberingen misslyckades"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Transcription provider needed"
-msgstr ""
+msgstr "Transkriberingsleverantör behövs"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Travel & Places"
-msgstr ""
+msgstr "Resor och platser"
 
 #: src/settings/general/billing.tsx
 msgid "Trial"
-msgstr ""
+msgstr "Provperiod"
 
 #: src/settings/referrals.tsx
 msgid "Trial started · Applying your free month"
-msgstr ""
+msgstr "Provperioden har startat · Din gratismånad tillämpas"
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Trigger"
-msgstr ""
+msgstr "Utlösare"
 
 #: src/contacts/details.tsx
 #: src/onboarding/permissions.tsx
@@ -5288,103 +5585,103 @@ msgstr ""
 #: src/settings/stats/badge-collection.tsx
 #: src/settings/team/index.tsx
 msgid "Try again"
-msgstr ""
+msgstr "Försök igen"
 
 #: src/product/cloud/sync_view.rs
 msgid "Try again to get a new code."
-msgstr ""
+msgstr "Försök igen för att få en ny kod."
 
 #: src/settings/dictation.tsx
 msgid "Try dictation"
-msgstr ""
+msgstr "Testa diktering"
 
 #: src/automations/starters.tsx
 msgid "Turn action items into Linear issues"
-msgstr ""
+msgstr "Gör åtgärdspunkter till Linear-ärenden"
 
 #: src/automations/starters.tsx
 msgid "Turn assigned follow-ups into Linear issue drafts."
-msgstr ""
+msgstr "Gör tilldelade uppföljningar till utkast för Linear-ärenden."
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera."
-msgstr ""
+msgstr "Slå på Anarlog Camera i Systeminställningar under Integritet och säkerhet, Kamera."
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
-msgstr ""
+msgstr "Slå på Anarlog i Systeminställningar → Integritet och säkerhet → Kalendrar och återvänd sedan hit."
 
 #: src/product/pages.rs
 msgid "Turn on notifications in Notifications to get this prompt."
-msgstr ""
+msgstr "Slå på aviseringar under Aviseringar för att få den här frågan."
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Typewriter Key"
-msgstr ""
+msgstr "Skrivmaskinstangent"
 
 #: src/settings/stats/insights.tsx
 msgid "Typical conversation length"
-msgstr ""
+msgstr "Typisk samtalslängd"
 
 #: src/settings/developers/cli.tsx
 msgid "Unavailable"
-msgstr ""
+msgstr "Otillgänglig"
 
 #: src/product/pages.rs
 msgid "Underline"
-msgstr ""
+msgstr "Understruken"
 
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "Undo"
-msgstr ""
+msgstr "Ångra"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Unfiled"
-msgstr ""
+msgstr "Utan mapp"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Unknown"
-msgstr ""
+msgstr "Okänd"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Unknown date"
-msgstr ""
+msgstr "Okänt datum"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "unknown error"
-msgstr ""
+msgstr "okänt fel"
 
 #: src/session/components/outer-header/overflow/lock-note.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Unlock Note"
-msgstr ""
+msgstr "Lås upp anteckning"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Unlock sync"
-msgstr ""
+msgstr "Lås upp synk"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Unlock the Team library"
-msgstr ""
+msgstr "Lås upp teambiblioteket"
 
 #: src/contacts/details.tsx
 #: src/contacts/organization-details.tsx
 msgid "Unnamed"
-msgstr ""
+msgstr "Namnlös"
 
 #: src/settings/general/primary-recording-device.tsx
 #: src/settings/sync/index.tsx
 msgid "Unnamed device"
-msgstr ""
+msgstr "Namnlös enhet"
 
 #: src/contacts/contact-page-header.tsx
 msgid "Unpin"
-msgstr ""
+msgstr "Lossa"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Until {endsOn}"
-msgstr ""
+msgstr "Till och med {endsOn}"
 
 #: src/session/components/note-input/raw.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
@@ -5398,103 +5695,107 @@ msgstr ""
 #: src/templates/details.tsx
 #: src/templates/sections-editor.tsx
 msgid "Untitled"
-msgstr ""
+msgstr "Namnlös"
 
 #: src/settings/automations/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Untitled automation"
-msgstr ""
+msgstr "Namnlös automatisering"
 
 #: src/contacts/related-notes.tsx
 msgid "Untitled Note"
-msgstr ""
+msgstr "Namnlös anteckning"
 
 #: src/edit/tab-content.tsx
 msgid "Untitled session"
-msgstr ""
+msgstr "Namnlös session"
 
 #: src/templates/template-form.tsx
 msgid "Untitled template"
-msgstr ""
+msgstr "Namnlös mall"
 
 #: src/services/event-notification/index.ts
 msgid "Upcoming Event"
-msgstr ""
+msgstr "Kommande händelse"
+
+#: src/product/pages.rs
+msgid "Upcoming meetings"
+msgstr "Kommande möten"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Update"
-msgstr ""
+msgstr "Uppdatera"
 
 #: src/settings/sync/index.tsx
 msgid "Update Anarlog to keep syncing"
-msgstr ""
+msgstr "Uppdatera Anarlog för att fortsätta synkronisera"
 
 #: src/automations/starters.tsx
 msgid "Update project notes in Notion"
-msgstr ""
+msgstr "Uppdatera projektanteckningar i Notion"
 
 #: src/settings/general/account-profile.tsx
 msgid "Update your personal contact card. Your sign-in email is managed separately."
-msgstr ""
+msgstr "Uppdatera ditt personliga kontaktkort. Din e-postadress för inloggning hanteras separat."
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Updating a note replaces the Google document's content, including edits made in Google Docs. Changing formats keeps previously exported files."
-msgstr ""
+msgstr "När en anteckning uppdateras ersätts innehållet i Google-dokumentet, inklusive ändringar som gjorts i Google Dokument. Om du byter format behålls tidigare exporterade filer."
 
 #: src/settings/plan-gate.tsx
 #: src/sidebar/toast/registry.tsx
 msgid "Upgrade"
-msgstr ""
+msgstr "Uppgradera"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Upgrade this workspace to share folders, templates, and automations with everyone on the Team."
-msgstr ""
+msgstr "Uppgradera den här arbetsytan för att dela mappar, mallar och automatiseringar med alla i teamet."
 
 #: src/billing/trial-ended-dialog.tsx
 #: src/instruction/index.tsx
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/index.tsx
 msgid "Upgrade to Pro"
-msgstr ""
+msgstr "Uppgradera till Pro"
 
 #: src/session-sharing/index.tsx
 msgid "Upgrade to Pro to invite people and share this note with them."
-msgstr ""
+msgstr "Uppgradera till Pro för att bjuda in personer och dela den här anteckningen med dem."
 
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Upgrade to Pro to use this provider."
-msgstr ""
+msgstr "Uppgradera till Pro för att använda den här leverantören."
 
 #: src/settings/ai/stt/select.tsx
 msgid "Upgrade to use"
-msgstr ""
+msgstr "Uppgradera för att använda"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Upload audio"
-msgstr ""
+msgstr "Ladda upp ljud"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Upload audio or a transcript file to populate this note."
-msgstr ""
+msgstr "Ladda upp ljud eller en transkriptionsfil för att fylla den här anteckningen."
 
 #: src/automations/starters.tsx
 msgid "Upload to Google Drive folder"
-msgstr ""
+msgstr "Ladda upp till Google Drive-mapp"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Upload transcript"
-msgstr ""
+msgstr "Ladda upp transkription"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Uploads meeting content for remote access while Anarlog is closed."
-msgstr ""
+msgstr "Laddar upp mötesinnehåll för fjärråtkomst medan Anarlog är stängt."
 
 #: src/settings/team/index.tsx
 msgid "Usage"
-msgstr ""
+msgstr "Användning"
 
 #: src/settings/appearance/time-format.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5503,376 +5804,412 @@ msgstr "Använd 24-timmarsformat"
 
 #: src/settings/team/index.tsx
 msgid "Use 3–63 lowercase letters, numbers, or hyphens."
-msgstr ""
+msgstr "Använd 3–63 gemener, siffror eller bindestreck."
 
 #: src/automations/starters.tsx
 msgid "Use a stable filename in the configured export directory."
-msgstr ""
+msgstr "Använd ett stabilt filnamn i den konfigurerade exportkatalogen."
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Use an existing key"
-msgstr ""
+msgstr "Använd en befintlig nyckel"
 
 #: src/imports/screen.tsx
 msgid "Use files"
-msgstr ""
+msgstr "Använd filer"
 
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Use recovery key instead"
-msgstr ""
+msgstr "Använd återställningsnyckel i stället"
 
 #: src/automations/starters.tsx
 msgid "Use the AI meeting summary"
-msgstr ""
+msgstr "Använd AI-mötessammanfattningen"
 
 #: src/automations/starters.tsx
 msgid "Use the meeting's action items and summary tasks."
-msgstr ""
+msgstr "Använd mötets åtgärdspunkter och uppgifter från sammanfattningen."
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
-msgstr ""
+msgstr "Använd den andra versionen"
 
 #: src/settings/team/index.tsx
 msgid "Use this domain for links shared from this workspace."
-msgstr ""
+msgstr "Använd den här domänen för länkar som delas från den här arbetsytan."
 
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
-msgstr ""
+msgstr "Använd den här titeln"
 
 #: src/lock/screen.tsx
 msgid "Use Touch ID or enter your password to view."
-msgstr ""
+msgstr "Använd Touch ID eller ange ditt lösenord för att visa."
 
 #: src/lock/screen.tsx
 msgid "Use Windows Hello face, PIN, or password to view."
-msgstr ""
+msgstr "Använd Windows Hello-ansiktsigenkänning, PIN-kod eller lösenord för att visa."
 
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
-msgstr ""
+msgstr "Använd arbetsmejl"
+
+#: src/product/navigation.rs
+msgid "Used for dictation and meetings."
+msgstr "Används för diktering och möten."
+
+#: src/product/navigation.rs
+msgid "Used for summaries and chat."
+msgstr "Används för sammanfattningar och chatt."
+
+#: src/product/pages.rs
+msgid "Used for the app, transcripts, and summaries"
+msgstr "Används för appen, transkriptioner och sammanfattningar"
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
-msgstr ""
+msgstr "Verifiera domän"
 
 #: src/workspace/open_note/versions.rs
 msgid "Version from another device"
-msgstr ""
+msgstr "Version från en annan enhet"
 
 #: src/session/components/outer-header/overflow/index.tsx
 #: src/session/components/version-history-dialog.tsx
 msgid "Version history"
-msgstr ""
+msgstr "Versionshistorik"
 
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
-msgstr ""
+msgstr "Visa"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"
-msgstr ""
+msgstr "Visa Anarlog"
 
 #: src/settings/referrals.tsx
 msgid "View billing"
-msgstr ""
+msgstr "Visa fakturering"
 
 #: src/lock/screen.tsx
 msgid "View Note"
-msgstr ""
+msgstr "Visa anteckning"
+
+#: src/product/pages.rs
+msgid "Vocabulary"
+msgstr "Ordförråd"
+
+#: src/product/navigation.rs
+msgid "Voice"
+msgstr "Röst"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Voice input is unavailable while Anarlog is recording a meeting."
-msgstr ""
+msgstr "Röstinmatning är inte tillgänglig medan Anarlog spelar in ett möte."
 
 #: src/automations/starters.tsx
 msgid "Wait until the meeting recording ends."
-msgstr ""
+msgstr "Vänta tills mötesinspelningen är slut."
 
 #: src/automations/starters.tsx
 msgid "Wait until the transcript and note are complete."
-msgstr ""
+msgstr "Vänta tills transkriptionen och anteckningen är klara."
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
-msgstr ""
+msgstr "Väntar på en befintlig enhet"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval"
-msgstr ""
+msgstr "Väntar på godkännande"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval on a device that's already syncing."
-msgstr ""
+msgstr "Väntar på godkännande på en enhet som redan synkroniserar."
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Waiting for authorization in your browser…"
-msgstr ""
+msgstr "Väntar på godkännande i din webbläsare…"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Walnut"
-msgstr ""
+msgstr "Valnöt"
 
 #: src/settings/referrals.tsx
 msgid "We couldn't load your invites. Please try again."
-msgstr ""
+msgstr "Det gick inte att läsa in dina inbjudningar. Försök igen."
 
 #: src/settings/developers/webhooks.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Webhooks"
-msgstr ""
+msgstr "Webhooks"
 
 #: src/settings/general/week-start.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Week starts on"
-msgstr ""
+msgstr "Veckan börjar på"
 
 #. placeholder {0}: stats.streak
 #: src/settings/stats/index.tsx
 msgid "Weekly streak: {0}"
-msgstr ""
+msgstr "Veckosvit: {0}"
 
 #: src/onboarding/index.tsx
 msgid "Welcome to Anarlog"
-msgstr ""
+msgstr "Välkommen till Anarlog"
 
 #: src/chat/components/body/empty.tsx
 msgid "What action items have come up so far in this meeting?"
-msgstr ""
+msgstr "Vilka åtgärdspunkter har dykt upp hittills under det här mötet?"
 
 #: src/chat/components/body/empty.tsx
 msgid "What are my action items from this meeting?"
-msgstr ""
+msgstr "Vilka är mina åtgärdspunkter från det här mötet?"
 
 #: src/chat/components/body/empty.tsx
 msgid "What are my outstanding action items across my meetings?"
-msgstr ""
+msgstr "Vilka öppna åtgärdspunkter har jag kvar från mina möten?"
 
 #: src/chat/components/body/empty.tsx
 msgid "What key decisions were made in my recent meetings?"
-msgstr ""
+msgstr "Vilka viktiga beslut fattades på mina senaste möten?"
 
 #: src/folders/folder-editor.tsx
 msgid "What these notes are usually about"
-msgstr ""
+msgstr "Vad de här anteckningarna vanligtvis handlar om"
 
 #: src/chat/components/body/empty.tsx
 msgid "What were the key decisions that have been made?"
-msgstr ""
+msgstr "Vilka viktiga beslut har fattats?"
+
+#: src/product/pages.rs
+msgid "What's new"
+msgstr "Nyheter"
 
 #: src/changelog/index.tsx
 msgid "What's new in {version}?"
-msgstr ""
+msgstr "Vad är nytt i {version}?"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
-msgstr ""
+msgstr "När Anarlog spelar in ett samtal i {switchApps}, byt dess kamera till Anarlog Camera."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
-msgstr ""
+msgstr "När de startar sin kostnadsfria provperiod förlängs din med ytterligare en månad. Upp till 3 vänner."
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "When this happens"
-msgstr ""
+msgstr "När detta händer"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"
-msgstr ""
+msgstr "whisper.cpp-modeller"
+
+#: src/product/pages.rs
+msgid "Who can open new meeting notes"
+msgstr "Vem som kan öppna nya mötesanteckningar"
 
 #: src/task/tab-content.tsx
 msgid "Work on this task"
-msgstr ""
+msgstr "Arbeta med den här uppgiften"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Workflow"
-msgstr ""
+msgstr "Arbetsflöde"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Workspace"
-msgstr ""
+msgstr "Arbetsyta"
 
 #: src/settings/team/index.tsx
 msgid "Workspace activity from metadata only. Note content stays unreadable on the server."
-msgstr ""
+msgstr "Arbetsytans aktivitet enbart från metadata. Anteckningarnas innehåll förblir oläsbart på servern."
 
 #: src/settings/team/index.tsx
 msgid "Workspace name"
-msgstr ""
+msgstr "Arbetsytans namn"
 
 #: src/automations/starters.tsx
 msgid "Write to a folder"
-msgstr ""
+msgstr "Skriv till en mapp"
 
 #: src/settings/general/billing.tsx
 msgid "Yearly · ${yearlyPrice}/yr (save ${yearlySavings})"
-msgstr ""
+msgstr "Årsvis · ${yearlyPrice}/år (spara ${yearlySavings})"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "Yesterday"
-msgstr ""
+msgstr "Igår"
 
 #: src/session-sharing/comments.tsx
 #: src/settings/team/index.tsx
 msgid "You"
-msgstr ""
+msgstr "Du"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "You can"
-msgstr ""
+msgstr "Du kan"
 
 #: src/sidebar/timeline/index.tsx
 msgid "You can undo this action for a short time."
-msgstr ""
+msgstr "Du kan ångra den här åtgärden under en kort stund."
 
 #. placeholder {0}: grouped(&approval.code)
 #: src/product/cloud/sync_view.rs
 msgid "You confirmed {0}. Approve this device on your other device to finish."
-msgstr ""
+msgstr "Du bekräftade {0}. Godkänn den här enheten på din andra enhet för att slutföra."
 
 #: src/onboarding/account/after-login.tsx
 msgid "You have an active plan"
-msgstr ""
+msgstr "Du har en aktiv plan"
 
 #: src/settings/team/index.tsx
 msgid "You will become the Primary owner of {workspaceName}, with control over its members, billing, and deletion. The current Primary owner will remain an Owner."
-msgstr ""
+msgstr "Du blir huvudägare för {workspaceName}, med kontroll över medlemmar, fakturering och borttagning. Den nuvarande huvudägaren kvarstår som ägare."
 
 #: src/settings/general/account.tsx
 msgid "You'll need to sign in again to use cloud sync and account features."
-msgstr ""
+msgstr "Du behöver logga in igen för att använda molnsynk och kontofunktioner."
 
 #: src/onboarding/account/after-login.tsx
 msgid "You're on a Pro trial"
-msgstr ""
+msgstr "Du har en Pro-provperiod"
 
 #: src/settings/general/billing.tsx
 msgid "You're on the <0>{planLabel}</0> plan"
-msgstr ""
+msgstr "Du har planen <0>{planLabel}</0>"
 
 #. placeholder {0}: invitation.workspaceName
 #: src/settings/team/invitation-toast.tsx
 msgid "You've been invited to join {0}"
-msgstr ""
+msgstr "Du har bjudits in att gå med i {0}"
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro."
-msgstr ""
+msgstr "Din Pro-provperiod på {days} dagar börjar nu. Lägg till en betalningsmetod innan den tar slut för att behålla Pro."
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Pro will continue automatically when it ends."
-msgstr ""
+msgstr "Din Pro-provperiod på {days} dagar börjar nu. Pro fortsätter automatiskt när den tar slut."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Your badges"
-msgstr ""
+msgstr "Dina märken"
 
 #: src/settings/stats/insights.tsx
 msgid "Your busiest weekdays are tied at {peakCount} conversations each in the selected period."
-msgstr ""
+msgstr "Dina mest intensiva veckodagar ligger lika med {peakCount} samtal vardera under vald period."
 
 #: src/settings/stats/insights.tsx
 msgid "Your conversation patterns"
-msgstr ""
+msgstr "Dina samtalsmönster"
 
 #: src/settings/dictionary/index.tsx
 msgid "Your dictionary is empty"
-msgstr ""
+msgstr "Din ordlista är tom"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Your Google account changed. Choose a folder again."
-msgstr ""
+msgstr "Ditt Google-konto har ändrats. Välj en mapp igen."
 
 #: src/settings/general/account-profile.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Your info"
-msgstr ""
+msgstr "Din information"
 
 #: src/settings/stats/index.tsx
 msgid "Your insights"
-msgstr ""
+msgstr "Dina insikter"
+
+#: src/product/providers.rs
+msgid "Your IT administrator turned off AI summaries and chat on this device."
+msgstr "Din IT-administratör har stängt av AI-sammanfattningar och chatt på den här enheten."
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
-msgstr ""
+msgstr "Dina anteckningar och inspelningar är i säkert förvar. Kostnadsfri lokal transkribering fungerar fortfarande. Uppgradera när du vill för att behålla Pro-funktioner."
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
-msgstr ""
+msgstr "Dina anteckningar och inspelningar är i säkert förvar. Uppgradera när du vill för att behålla molntranskribering och Pro-funktioner, eller konfigurera din egen transkriberingsleverantör."
 
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
-msgstr ""
+msgstr "Dina anteckningar finns kvar lokalt. Försök igen om en stund."
 
 #: src/product/cloud/sync_view.rs
 msgid "Your other device denied this request."
-msgstr ""
+msgstr "Din andra enhet nekade den här begäran."
+
+#: src/product/providers.rs
+msgid "Your own providers"
+msgstr "Dina egna leverantörer"
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Your plan"
-msgstr ""
+msgstr "Din plan"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Your Pro trial ends in {daysRemaining} days"
-msgstr ""
+msgstr "Din Pro-provperiod slutar om {daysRemaining} dagar"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Your Pro trial ends in 1 day"
-msgstr ""
+msgstr "Din Pro-provperiod slutar om 1 dag"
 
 #: src/billing/trial-ended-dialog.tsx
 #: src/settings/general/billing.tsx
 msgid "Your Pro trial has ended"
-msgstr ""
+msgstr "Din Pro-provperiod har tagit slut"
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your Pro trial just started"
-msgstr ""
+msgstr "Din Pro-provperiod har just börjat"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Your recovery key encrypts synced notes before they leave this device. Anarlog cannot read or recover it."
-msgstr ""
+msgstr "Din återställningsnyckel krypterar synkroniserade anteckningar innan de lämnar den här enheten. Anarlog kan inte läsa eller återställa den."
 
 #: src/settings/referrals.tsx
 msgid "Your referrals"
-msgstr ""
+msgstr "Dina värvningar"
 
 #: src/auth/context.tsx
 msgid "Your session has expired. Sign in again to reconnect."
-msgstr ""
+msgstr "Din session har gått ut. Logga in igen för att återansluta."
 
 #: src/services/enhancer/summary-notification.ts
 msgid "Your summary is ready."
-msgstr ""
+msgstr "Din sammanfattning är klar."
 
 #: src/settings/referrals.tsx
 msgid "Your trial or paid subscription is extended by one month. No payment from your friend is required."
-msgstr ""
+msgstr "Din provperiod eller betalda prenumeration förlängs med en månad. Ingen betalning från din vän krävs."
 
 #: src/workspace/open_note/versions.rs
 msgid "Your version from this device"
-msgstr ""
+msgstr "Din version från den här enheten"
 
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"
-msgstr ""
+msgstr "Din vecka i överblick"
 
 #: src/product/account_view.rs
 msgid "Your workspace provides this plan. Its owners and admins manage billing in Team."
-msgstr ""
+msgstr "Din arbetsyta tillhandahåller den här planen. Dess ägare och administratörer hanterar faktureringen under Team."
 
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
-msgstr ""
+msgstr "Ö till A"
 
 #: src/product/pages.rs
 msgid "Zoom in"
-msgstr ""
+msgstr "Zooma in"
 
 #: src/product/pages.rs
 msgid "Zoom out"
-msgstr ""
+msgstr "Zooma ut"
