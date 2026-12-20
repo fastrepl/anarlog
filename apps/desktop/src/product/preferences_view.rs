@@ -1453,36 +1453,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_refused_setting_change_is_reported_once_without_an_inline_error(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
-        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
-        let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let _subscription = cx.update(|cx| {
-            let reported = reported.clone();
-            cx.subscribe(&view, move |_, error: &ServiceError, _| {
-                reported.borrow_mut().push(error.to_string())
-            })
-        });
-
-        view.update(cx, |view, cx| {
-            view.set("cloud_sync_enabled", Value::Bool(true), cx)
-        });
-        cx.run_until_parked();
-
-        assert_eq!(reported.borrow().len(), 1);
-        view.read_with(cx, |view, _| assert_eq!(view.status, None));
-        drop(view);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
     fn rapid_changes_to_one_setting_persist_the_last_value(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
@@ -1513,6 +1483,20 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+
+        let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscription = cx.update(|cx| {
+            let reported = reported.clone();
+            cx.subscribe(&view, move |_, error: &ServiceError, _| {
+                reported.borrow_mut().push(error.to_string())
+            })
+        });
+        view.update(cx, |view, cx| {
+            view.set("cloud_sync_enabled", Value::Bool(true), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(reported.borrow().len(), 1);
+        view.read_with(cx, |view, _| assert_eq!(view.status, None));
         #[cfg(target_os = "macos")]
         verify_shared_screen_toggle(&view, cx);
         drop(view);
