@@ -66,7 +66,6 @@ pub struct ResourceShareDialog {
     draft: Option<Option<Arc<str>>>,
     select_open: bool,
     pending: Option<Pending>,
-    error: Option<SharedString>,
     upsell: Option<Upsell>,
     cancel: CancellationToken,
     _subscriptions: Vec<gpui::Subscription>,
@@ -88,7 +87,6 @@ impl ResourceShareDialog {
                 InputEvent::Submitted => this.invite(cx),
                 _ => {
                     this.upsell = None;
-                    this.error = None;
                     cx.notify();
                 }
             }),
@@ -106,7 +104,6 @@ impl ResourceShareDialog {
             draft: None,
             select_open: false,
             pending: None,
-            error: None,
             upsell: None,
             cancel: CancellationToken::new(),
             _subscriptions: subscriptions,
@@ -197,12 +194,10 @@ impl ResourceShareDialog {
 
     fn run(&mut self, pending: Pending, command: ResourceCommand, cx: &mut Context<Self>) {
         let Some(cloud) = Self::cloud(cx) else {
-            self.error = Some("Shared resource request failed".into());
-            cx.notify();
+            crate::application::toasts::error("Shared resource request failed", cx);
             return;
         };
         self.pending = Some(pending.clone());
-        self.error = None;
         let (kind, source, title) = (self.kind, self.source.clone(), self.title.clone());
         cx.spawn(async move |this, cx| {
             let result = cloud.resource_command(kind, source, title, command).await;
@@ -230,7 +225,7 @@ impl ResourceShareDialog {
                                 Upsell::Workspace
                             });
                         } else {
-                            this.error = Some(error.to_string().into());
+                            crate::application::toasts::error(error.to_string(), cx);
                         }
                     }
                 }
@@ -543,15 +538,6 @@ impl ResourceShareDialog {
             .when_some(self.upsell, |view, upsell| view.child(self.upsell_box(upsell, colors, cx)))
             .when_some(self.owned.clone(), |view, owned| {
                 view.child(self.access_rows(&owned, colors, cx))
-            })
-            .when_some(self.error.clone().filter(|_| self.upsell.is_none()), |view, error| {
-                view.child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(error),
-                )
             })
             .child(self.footer(colors, window, cx))
     }

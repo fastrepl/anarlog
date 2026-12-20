@@ -313,7 +313,7 @@ impl Contacts {
             _ => None,
         };
         let reply = ops::submit(&self.runtime, write);
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
@@ -335,10 +335,11 @@ impl Contacts {
                 },
                 Err(error) => {
                     tracing::error!(%error, "contacts write failed");
-                    let _ = this.update(cx, |this, cx| {
-                        this.load_error_owner = None;
-                        this.message = format!("Could not save the contact: {error}").into();
-                        cx.notify();
+                    cx.update(|cx| {
+                        crate::application::toasts::error(
+                            format!("Could not save the contact: {error}"),
+                            cx,
+                        )
                     });
                 }
             }

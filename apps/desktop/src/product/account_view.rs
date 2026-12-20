@@ -13,6 +13,7 @@ use super::{
     controls,
     services::{Action, Mutation, Operation, Outcome, ProductServices, Request, Surface},
 };
+use crate::application::toasts;
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, radius};
 
@@ -29,7 +30,6 @@ pub struct AccountUi {
     pub signing_out: bool,
     pub busy: bool,
     pub yearly: bool,
-    pub error: Option<String>,
 }
 
 struct PlanTier {
@@ -336,7 +336,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) {
         let Some(cloud) = self.cloud.clone() else {
-            self.account_ui.error = Some(UNCONFIGURED.into());
+            toasts::error(UNCONFIGURED, cx);
             self.account_ui.signing_out = false;
             cx.notify();
             return;
@@ -366,7 +366,6 @@ impl ProductPane {
             );
         }
         self.account_ui.busy = true;
-        self.account_ui.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cloud.perform(surface, request, mutation).await;
@@ -408,11 +407,14 @@ impl ProductPane {
                             );
                         }
                         this.account_ui.signing_out = false;
-                        this.account_ui.error = Some(if action == Action::SignOut {
-                            crate::i18n::t("Anarlog couldn't sign you out. Try again.", cx).into()
-                        } else {
-                            error.to_string()
-                        });
+                        if action == Action::SignOut {
+                            toasts::error(
+                                crate::i18n::t("Anarlog couldn't sign you out. Try again.", cx),
+                                cx,
+                            );
+                        } else if !matches!(error, desktop_runtime::ServiceError::Cancelled) {
+                            toasts::error(error.to_string(), cx);
+                        }
                     }
                 }
                 cloud.publish_account(cx);
@@ -430,8 +432,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) {
         let Some(cloud) = self.cloud.clone() else {
-            self.account_ui.error = Some(UNCONFIGURED.into());
-            cx.notify();
+            toasts::error(UNCONFIGURED, cx);
             return;
         };
         self.account_ui.busy = true;
@@ -440,7 +441,11 @@ impl ProductPane {
             let result = cloud.open_web(path, params, fragment).await;
             let _ = this.update(cx, |this, cx| {
                 this.account_ui.busy = false;
-                this.account_ui.error = result.err().map(|error| error.to_string());
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    toasts::error(error.to_string(), cx);
+                }
                 cx.notify();
             });
         })
@@ -482,15 +487,6 @@ impl ProductPane {
         self.profile.as_ref().map(|(_, card, _)| card.clone())
     }
 
-    fn error_notice(&self, colors: &Theme) -> Option<Div> {
-        self.account_ui.error.as_ref().map(|error| {
-            div()
-                .text_sm()
-                .text_color(colors.destructive)
-                .child(error.clone())
-        })
-    }
-
     pub(super) fn account_page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let account = account::current(cx);
         let now = account::now();
@@ -514,7 +510,6 @@ impl ProductPane {
                     .when(!signed_in, |view| {
                         view.child(self.account(&account, colors, cx))
                     })
-                    .when(signed_in, |view| view.children(self.error_notice(colors)))
                     .child(self.billing(&account, colors, cx))
                     .when(referrals, |view| {
                         view.child(self.page_links(
@@ -597,7 +592,6 @@ impl ProductPane {
     }
 
     fn account(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
             if self.account_ui.signing_in {
                 let reopen = crate::i18n::t_resolved("Reopen sign-in page", cx);
@@ -643,7 +637,7 @@ impl ProductPane {
                                     )),
                             ),
                     )
-                    .children(error);
+                    ;
             }
             let hover = colors.primary.opacity(0.9);
             let get_started = crate::i18n::t_resolved("Get started", cx);
@@ -695,8 +689,7 @@ impl ProductPane {
                                 this.account_action(Surface::Account, Action::SignIn, vec![], cx)
                             }))
                             .child(get_started.text),
-                    )
-                    .children(error),
+                    ),
             );
         };
         let email_hover = colors.foreground;
@@ -796,7 +789,6 @@ impl ProductPane {
                     .into_any_element(),
                 ),
             ))
-            .children(error)
     }
 
     fn page_links(

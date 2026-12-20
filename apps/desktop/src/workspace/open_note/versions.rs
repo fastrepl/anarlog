@@ -230,7 +230,6 @@ struct History {
     rows: Vec<Value>,
     dismissed: Vec<Conflict>,
     entries: Vec<(Entry, SharedString)>,
-    error: Option<String>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
@@ -323,7 +322,6 @@ impl NoteView {
             rows: Vec::new(),
             dismissed: Vec::new(),
             entries: Vec::new(),
-            error: None,
             focus: focus.clone(),
             return_focus: window.focused(cx),
             scroll: ScrollHandle::new(),
@@ -670,7 +668,6 @@ impl NoteView {
         let Some((entry, _)) = history.entries.get(index).cloned() else {
             return;
         };
-        history.error = None;
         let generation = self
             .versions
             .begin(|generation| VersionOperation::RestoringHistory {
@@ -689,9 +686,7 @@ impl NoteView {
                 match result {
                     Ok(()) => this.close_history(window, cx),
                     Err(error) => {
-                        if let Some(history) = &mut this.versions.history {
-                            history.error = Some(error);
-                        }
+                        crate::application::toasts::error_in(window.window_handle(), error, cx)
                     }
                 }
                 this.settle_named_refresh(cx);
@@ -1249,15 +1244,6 @@ impl NoteView {
                         ),
                 )
                 .child(list)
-                .children(history.error.clone().map(|error| {
-                    div()
-                        .id("version-history-error")
-                        .a11y_status(error.clone(), true)
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(rgb(0xef4444))
-                        .child(error)
-                }))
                 .child(
                     div()
                         .id("version-history-close")

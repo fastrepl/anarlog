@@ -219,7 +219,6 @@ struct Panel {
     menu: Option<Menu>,
     dialog: Option<Dialog>,
     busy: Option<Busy>,
-    error: Option<String>,
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
     blur: Option<Subscription>,
@@ -487,7 +486,6 @@ impl TeamsView {
             menu: None,
             dialog: None,
             busy: None,
-            error: None,
             dialog_error: None,
             subscriptions,
             blur: None,
@@ -611,7 +609,6 @@ impl TeamsView {
             return;
         }
         panel.busy = Some(busy);
-        panel.error = None;
         panel.dialog_error = None;
         panel.menu = None;
         let generation = panel.generation;
@@ -631,7 +628,7 @@ impl TeamsView {
                         if panel.dialog.is_some() {
                             panel.dialog_error = Some(error.to_string());
                         } else {
-                            panel.error = Some(error.to_string());
+                            toasts::error(error.to_string(), cx);
                         }
                     }
                 }
@@ -2153,12 +2150,6 @@ impl TeamsView {
                 .flex_col()
                 .gap_8()
                 .child(header)
-                .children(panel.error.as_ref().map(|error| {
-                    div()
-                        .text_xs()
-                        .text_color(colors.destructive)
-                        .child(error.clone())
-                }))
                 .children(billing)
                 .child(
                     div()

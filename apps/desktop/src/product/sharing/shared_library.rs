@@ -22,7 +22,6 @@ pub struct SharedLibrary {
     resources: Vec<SharedResource>,
     selected: Option<SharedResource>,
     importing: bool,
-    error: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -44,7 +43,6 @@ impl SharedLibrary {
             resources: Vec::new(),
             selected: None,
             importing: false,
-            error: None,
             _subscriptions: subscriptions,
         };
         this.load(cx);
@@ -80,7 +78,6 @@ impl SharedLibrary {
             return;
         };
         self.importing = true;
-        self.error = None;
         let runtime = self.runtime.clone();
         let kind = self.kind;
         cx.spawn(async move |this, cx| {
@@ -93,7 +90,7 @@ impl SharedLibrary {
                 this.importing = false;
                 match result {
                     Ok(()) => this.selected = None,
-                    Err(error) => this.error = Some(error.to_string().into()),
+                    Err(error) => crate::application::toasts::error(error.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -367,7 +364,6 @@ impl Render for SharedLibrary {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selected = Some(pick.clone());
-                    this.error = None;
                     cx.notify();
                 }))
                 .child(icon(glyph, 16., colors.muted_foreground))
@@ -416,14 +412,6 @@ impl Render for SharedLibrary {
                                     cx,
                                 )),
                         )
-                        .when_some(self.error.clone(), |view, error| {
-                            view.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.destructive)
-                                    .child(error),
-                            )
-                        })
                         .child(
                             div()
                                 .flex()

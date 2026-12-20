@@ -198,7 +198,7 @@ impl ImportsView {
                         row.warnings = warnings;
                         row.error = None;
                     }
-                    Err(error) => row.error = Some(error.to_string()),
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
                 this.load_history(cx);
                 cx.notify();
@@ -248,18 +248,13 @@ impl ImportsView {
                     .await
                 }
                 Err(ServiceError::Cancelled) => Err(ServiceError::Cancelled),
-                Err(error) => {
-                    let message = cx.update(|cx| {
-                        let message = integrations::setup_error_message(&error, cx);
-                        if integrations::is_pro_required(&error) {
-                            account::notify_plan_required(cx);
-                        } else {
-                            toasts::error(message.clone(), cx);
-                        }
-                        message
-                    });
-                    Err(integrations::failure(message))
+                Err(error) if integrations::is_pro_required(&error) => {
+                    cx.update(account::notify_plan_required);
+                    Err(ServiceError::Cancelled)
                 }
+                Err(error) => Err(integrations::failure(
+                    cx.update(|cx| integrations::setup_error_message(&error, cx)),
+                )),
             };
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -275,10 +270,7 @@ impl ImportsView {
                         this.sync(provider, cx);
                     }
                     Err(ServiceError::Cancelled) => {}
-                    Err(error) => {
-                        row.open = true;
-                        row.error = Some(error.to_string());
-                    }
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -373,7 +365,7 @@ impl ImportsView {
                         row.result = Some(result);
                         row.warnings.clear();
                     }
-                    Err(error) => row.error = Some(error.to_string()),
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
                 this.load_history(cx);
                 cx.notify();

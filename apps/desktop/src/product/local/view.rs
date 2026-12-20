@@ -299,7 +299,7 @@ impl LocalSettingsView {
         let request = match self.gate.begin_mutation(self.scope.clone()) {
             Ok(request) => request,
             Err(error) => {
-                self.error = error.to_string();
+                cx.emit(ProductEvent::Failed(error));
                 return;
             }
         };
@@ -341,10 +341,7 @@ impl LocalSettingsView {
                         }
                         this.reload(cx)
                     }
-                    Err(error) => {
-                        this.error = error.to_string();
-                        cx.emit(ProductEvent::Failed(error));
-                    }
+                    Err(error) => cx.emit(ProductEvent::Failed(error)),
                 }
                 cx.notify();
             });
