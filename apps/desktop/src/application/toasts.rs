@@ -319,9 +319,7 @@ pub fn window_stack(window: AnyWindowHandle, cx: &mut App) -> Entity<Toasts> {
     toasts
 }
 
-pub fn error_in(window: AnyWindowHandle, message: impl Into<SharedString>, cx: &mut App) {
-    let message = message.into();
-    let toast = Toast::error(message.clone()).id(message);
+pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
     let stack = cx.try_global::<WindowStacks>().and_then(|stacks| {
         stacks
             .0
@@ -1318,8 +1316,9 @@ mod tests {
         let other_window = cx.add_window_view(|_, _| store()).1.window_handle();
         let note_stack = cx.update(|cx| window_stack(note_window, cx));
 
-        cx.update(|cx| error_in(note_window, "Could not update this setting.", cx));
-        cx.update(|cx| error_in(other_window, "Could not start sign-in.", cx));
+        let error = |message: &'static str| Toast::error(message).id(message);
+        cx.update(|cx| show_for(note_window, error("Could not update this setting."), cx));
+        cx.update(|cx| show_for(other_window, error("Could not start sign-in."), cx));
 
         cx.update(|cx| {
             assert!(

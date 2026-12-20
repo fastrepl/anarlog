@@ -705,7 +705,14 @@ impl SharePopover {
     }
 
     fn fail(&self, message: &'static str, cx: &mut Context<Self>) {
-        crate::application::toasts::error_in(self.window, i18n::t(message, cx), cx);
+        let message = i18n::t_resolved(message, cx);
+        crate::application::toasts::show_for(
+            self.window,
+            crate::application::toasts::Toast::error(message.text)
+                .id(message.text)
+                .locale(message.locale),
+            cx,
+        );
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
