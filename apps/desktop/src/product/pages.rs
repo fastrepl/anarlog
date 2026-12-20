@@ -2176,43 +2176,66 @@ impl PreferencesView {
     pub(super) fn dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
+        let dictation = [
+            self.grouped_gated_switch_row(
+                "dictation_enabled",
+                i18n::t_resolved("Enable dictation", cx),
+                None,
+                pro,
+                true,
+                &colors,
+                cx,
+            ),
+            (
+                div()
+                    .w_full()
+                    .child(self.dictation_shortcut_control(true, &colors, cx))
+                    .into_any_element(),
+                None,
+            ),
+            self.grouped_gated_switch_row(
+                "dictation_live_preview",
+                i18n::t_resolved("Live transcript preview", cx),
+                None,
+                pro,
+                true,
+                &colors,
+                cx,
+            ),
+            self.grouped_gated_switch_row(
+                "dictation_hands_free",
+                i18n::t_resolved("Hands-free dictation", cx),
+                None,
+                pro,
+                true,
+                &colors,
+                cx,
+            ),
+        ];
+        let audio = [
+            (
+                self.microphone_row("Also used for meetings.", window, cx),
+                None,
+            ),
+            (self.dictation_model_row(&colors, cx), None),
+        ];
         page(32.)
             .child(plan_gate(
                 pro,
                 div()
                     .flex()
                     .flex_col()
-                    .gap_6()
-                    .child(self.gated_switch_row(
-                        "dictation_enabled",
-                        i18n::t_resolved("Enable dictation", cx),
-                        None,
-                        pro,
-                        true,
+                    .gap_8()
+                    .child(controls::settings_group(
+                        "dictation-settings",
+                        dictation,
                         &colors,
-                        cx,
                     ))
-                    .child(self.dictation_shortcut_control(&colors, cx))
-                    .child(self.microphone_row("Also used for meetings.", window, cx))
-                    .child(self.gated_switch_row(
-                        "dictation_live_preview",
-                        i18n::t_resolved("Live transcript preview", cx),
-                        None,
-                        pro,
-                        true,
+                    .child(controls::settings_group(
+                        "dictation-audio-settings",
+                        audio,
                         &colors,
-                        cx,
                     ))
-                    .child(self.gated_switch_row(
-                        "dictation_hands_free",
-                        i18n::t_resolved("Hands-free dictation", cx),
-                        None,
-                        pro,
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.dictation_model_row(&colors, cx))
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))
                     })
@@ -2235,7 +2258,7 @@ impl PreferencesView {
                                     .min_h(px(64.))
                                     .px_3()
                                     .py_2()
-                                    .rounded(radius::MD)
+                                    .rounded(radius::WRAPPING_FIELD)
                                     .border_1()
                                     .border_color(colors.input)
                                     .shadow_xs()
@@ -2301,7 +2324,12 @@ impl PreferencesView {
         .into_any_element()
     }
 
-    fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn dictation_shortcut_control(
+        &self,
+        wrap: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
             .and_then(|status| status.read(cx).assigned_shortcut.clone());
         let keys = match assigned_shortcut.as_deref() {
@@ -2323,6 +2351,7 @@ impl PreferencesView {
                     .items_center()
                     .justify_between()
                     .gap_4()
+                    .when(wrap, |row| row.flex_wrap().gap_y_3())
                     .child(
                         div()
                             .text_sm()
@@ -2433,7 +2462,7 @@ impl PreferencesView {
                             .gap_6()
                             .child(plan_gate(
                                 pro,
-                                self.dictation_shortcut_control(&colors, cx),
+                                self.dictation_shortcut_control(false, &colors, cx),
                                 cx,
                             ))
                             .child(self.recording_shortcut_row(window, cx)),
@@ -2514,7 +2543,7 @@ impl PreferencesView {
             .id("dictation-status")
             .a11y_status_language(label.text, false, label.locale)
             .p_4()
-            .rounded(radius::LG)
+            .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.border)
             .text_sm()
@@ -2627,7 +2656,7 @@ impl PreferencesView {
                 .child(
                     div()
                         .p_4()
-                        .rounded(radius::LG)
+                        .rounded(radius::GROUP)
                         .border_1()
                         .border_color(colors.border)
                         .text_sm()
