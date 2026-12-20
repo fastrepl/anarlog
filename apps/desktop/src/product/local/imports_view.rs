@@ -193,6 +193,9 @@ impl ImportsView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = sync(&runtime, service.as_ref(), provider, connection).await;
+            if manual && let Err(error) = &result {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.syncing = false;
@@ -202,10 +205,7 @@ impl ImportsView {
                         row.warnings = warnings;
                         row.error = None;
                     }
-                    Err(error) if manual => {
-                        row.error = None;
-                        toasts::error(error.to_string(), cx);
-                    }
+                    Err(_) if manual => row.error = None,
                     Err(error) => row.error = Some(error.to_string()),
                 }
                 this.load_history(cx);
