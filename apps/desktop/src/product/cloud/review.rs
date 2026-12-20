@@ -10,7 +10,7 @@ use super::{
     auth::AuthLease,
     host,
     panels::operation,
-    sharing::{ConflictSource, EditorFlush, MutationSession},
+    sharing::{ConflictSource, EditorFlush, MutationSession, PublicationChange, PublicationState},
     transport::{Response, Transport, failure, first, text},
 };
 use crate::product::services::{Action, Mutation, Outcome, Request, Scope, Surface};
@@ -101,7 +101,7 @@ impl CloudServices {
                     else {
                         return Ok(None);
                     };
-                    let Some(remote) = state.conflict else {
+                    let PublicationState::Conflict { remote, .. } = state.state() else {
                         return Ok(None);
                     };
                     let mut flush = EditorFlush::run(this.core.host.as_ref(), session).await;
@@ -129,7 +129,7 @@ impl CloudServices {
                             .as_u64()
                             .ok_or_else(|| failure("Invalid remote revision"))?,
                         local_title,
-                        remote_title: text(&remote, "title")?.into(),
+                        remote_title: text(remote, "title")?.into(),
                         local_preview,
                         remote_preview: preview(&remote["body"])?,
                     }))
@@ -240,11 +240,10 @@ impl Core {
             .share_state(services, lease, session)
             .await?
             .ok_or(ServiceError::Conflict)?;
-        let remote = state
-            .conflict
-            .as_ref()
-            .cloned()
-            .ok_or(ServiceError::Conflict)?;
+        let PublicationState::Conflict { remote, .. } = state.state() else {
+            return Err(ServiceError::Conflict);
+        };
+        let remote = remote.clone();
         if remote["contentRevision"].as_u64() != Some(reviewed_revision) {
             return Err(ServiceError::Conflict);
         }
@@ -325,10 +324,7 @@ impl Core {
                 let remote_body = remote["body"].clone();
                 state.revision = reviewed_revision;
                 state.attachments = attachments;
-                state.pending = None;
-                state.pending_local_baseline = None;
-                state.pending_summary_id = None;
-                state.conflict = None;
+                state.apply(PublicationChange::KeepRemote);
                 let baseline_hash = match captured_local {
                     Some((source, projected_body, baseline_hash)) => {
                         let draft =
@@ -422,7 +418,7 @@ impl Core {
         {
             tracing::warn!(%error, share_id = %state.share_id, "failed to update shared cache during conflict refresh");
         }
-        state.conflict = Some(snapshot);
+        state.apply(PublicationChange::Conflict(snapshot));
         if let Err(error) = self.save_share_state(services, lease, session, state).await {
             tracing::warn!(%error, share_id = %state.share_id, "failed to save refreshed share conflict snapshot");
         }

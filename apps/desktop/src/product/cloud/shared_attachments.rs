@@ -20,7 +20,7 @@ use chrono::{SecondsFormat, Utc};
 use desktop_runtime::{CancellationToken, Result, ServiceError, Services, SessionId};
 use futures_util::StreamExt;
 use gpui::Global;
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
@@ -37,10 +37,10 @@ use super::{
         SharedNoteAttachment, SharedSnapshot, parse_attachments, validate_shared_attachment,
     },
     sharing::{
-        EditorFlush, KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
-        validate_document,
+        EditorFlush, LocalSourceBaseline, Publication, PublicationChange, PublicationState,
+        ShareSource, fingerprint, validate_document,
     },
-    transport::{Transport, failure, first, text, uuid},
+    transport::{failure, first, text, uuid},
 };
 use crate::product::{
     services::Scope,
@@ -1507,104 +1507,10 @@ impl super::Core {
         session: &SessionId,
         publication: &mut Publication,
     ) -> Result<Vec<SharedNoteAttachment>> {
-        super::sharing::refuse_device_home(services.db.pool(), session).await?;
-        let url = self
-            .auth
-            .transport
-            .config
-            .api
-            .join(&format!("/sync/shares/{}/snapshot", publication.share_id))
-            .map_err(|_| failure("Invalid share route"))?;
-        let response = self
-            .auth
-            .transport
-            .send(
-                Method::PUT,
-                url,
-                Some(lease.access_token()?),
-                publication.pending.as_ref(),
-                &[],
-            )
+        let (mut next_publication, snapshot, baseline_hash) = self
+            .send_pending_snapshot(services, lease, session, publication)
             .await?;
-        lease.check()?;
-        if response.status == StatusCode::CONFLICT {
-            if response.body["code"] != "snapshot_conflict" {
-                return Err(failure("Share conflict response is malformed"));
-            }
-            validate_published_snapshot(&response.body["snapshot"], &publication.share_id)?;
-            publication.conflict = Some(response.body["snapshot"].clone());
-            self.save_share_state(services, lease, session, publication)
-                .await?;
-            return Err(ServiceError::Conflict);
-        }
-        let snapshot = Transport::checked(response)?;
-        validate_published_snapshot(&snapshot, &publication.share_id)?;
         let published_attachments = parse_attachments(&snapshot["attachments"])?;
-
-        let mut next_publication = publication.clone();
-        let pending = next_publication.pending.take();
-        let pending_local_baseline = next_publication.pending_local_baseline.take();
-        let pending_summary_id = next_publication.pending_summary_id.take();
-        next_publication.conflict = None;
-        next_publication.revision = snapshot["contentRevision"]
-            .as_u64()
-            .ok_or_else(|| failure("Invalid published revision"))?;
-        next_publication.attachments = snapshot["attachments"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| failure("Invalid attachment list"))?;
-        if let Some(summary_id) = pending_summary_id {
-            next_publication.summary_id = Some(summary_id);
-        }
-        next_publication.source = published_source_fingerprint(
-            services.db.pool(),
-            session.0.as_ref(),
-            pending.as_ref(),
-            pending_local_baseline.as_ref(),
-            &next_publication.attachments,
-        )
-        .await?;
-        next_publication.kept_web_snapshot = if pending_local_baseline.is_some() {
-            Some(KeptWebSnapshot {
-                revision: next_publication.revision,
-                title: snapshot["title"].as_str().unwrap_or_default().to_owned(),
-                body: snapshot["body"].clone(),
-            })
-        } else {
-            None
-        };
-        let baseline_hash = match pending_local_baseline.as_ref() {
-            Some(baseline) => {
-                self.projected_local_hash(
-                    services,
-                    session,
-                    &baseline.title,
-                    &baseline.body,
-                    &next_publication.attachments,
-                )
-                .await?
-            }
-            None => {
-                let (baseline_title, baseline_body) = match pending.as_ref() {
-                    Some(pending) => (
-                        pending["title"].as_str().unwrap_or_default(),
-                        &pending["body"],
-                    ),
-                    None => (
-                        snapshot["title"].as_str().unwrap_or_default(),
-                        &snapshot["body"],
-                    ),
-                };
-                self.projected_local_hash(
-                    services,
-                    session,
-                    baseline_title,
-                    baseline_body,
-                    &next_publication.attachments,
-                )
-                .await?
-            }
-        };
         self.commit_publication_receipt(
             services,
             lease,
@@ -1656,7 +1562,7 @@ impl super::Core {
             {
                 tracing::warn!(%error, share_id, "failed to cache conflicting shared snapshot during attachment toggle");
             }
-            publication.conflict = Some(snapshot);
+            publication.apply(PublicationChange::Conflict(snapshot));
             self.save_share_state(services, lease, session, publication)
                 .await?;
             return Err(ServiceError::Conflict);
@@ -1729,16 +1635,7 @@ impl super::Core {
                         let mut state = Publication {
                             share_id,
                             workspace_id: source.workspace,
-                            revision: 0,
-                            pending: None,
-                            pending_local_baseline: None,
-                            conflict: None,
-                            attachments: Vec::new(),
-                            source: None,
-                            summary_id: None,
-                            pending_summary_id: None,
-                            kept_web_snapshot: None,
-                            journal_version: 0,
+                            ..Default::default()
                         };
                         self.save_share_state(services, lease, session, &mut state)
                             .await?;
@@ -1749,15 +1646,17 @@ impl super::Core {
             }
         };
 
-        if publication.conflict.is_some() {
-            return Err(failure(
-                "The web copy changed. Resolve the conflict before updating shared attachments.",
-            ));
-        }
-
-        if publication.pending.is_some() {
-            self.send_pending_shared_snapshot(services, lease, session, &mut publication)
-                .await?;
+        match publication.state() {
+            PublicationState::Conflict { .. } => {
+                return Err(failure(
+                    "The web copy changed. Resolve the conflict before updating shared attachments.",
+                ));
+            }
+            PublicationState::Pending => {
+                self.send_pending_shared_snapshot(services, lease, session, &mut publication)
+                    .await?;
+            }
+            PublicationState::Published => {}
         }
 
         let source = self
@@ -1917,9 +1816,11 @@ impl super::Core {
             "participants": source.participants,
             "meetingAt": source.meeting_at,
         });
-        publication.pending = Some(pending);
-        publication.pending_local_baseline = preserved_local_source.map(LocalSourceBaseline::from);
-        publication.pending_summary_id = Some(source.summary_id.clone());
+        publication.apply(PublicationChange::Stage(
+            pending,
+            preserved_local_source.map(LocalSourceBaseline::from),
+            source.summary_id.clone(),
+        ));
         self.save_share_state(services, lease, session, &mut publication)
             .await?;
 
@@ -2023,26 +1924,6 @@ fn strip_unshared_attachment_ids(
         }
         other => other.clone(),
     }
-}
-
-fn validate_published_snapshot(value: &Value, share: &str) -> Result<()> {
-    if value["shareId"] != share
-        || value["schemaVersion"] != 1
-        || value["contentRevision"]
-            .as_u64()
-            .is_none_or(|revision| revision == 0)
-        || value["accessVersion"]
-            .as_u64()
-            .is_none_or(|version| version == 0)
-        || value["publishedAt"].as_str().is_none()
-        || value["attachments"]
-            .as_array()
-            .is_none_or(|rows| rows.len() > 64)
-        || value["webEditable"].as_bool().is_none()
-    {
-        return Err(failure("Invalid published snapshot"));
-    }
-    validate_document(&value["body"])
 }
 
 async fn recover_interrupted_shared_jobs(
