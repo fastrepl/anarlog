@@ -31,7 +31,7 @@
     <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo with made-up data: Home with upcoming meetings, a live meeting transcript, a note's summary and transcript, then the AI settings with Whisper transcription and an Ollama model, both on this device." />
+<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog demo: a sample meeting agenda, live transcript, and summary. The team will launch the beta Friday. Mina will send invites by noon." />
 
 </div>
 
