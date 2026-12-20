@@ -1611,102 +1611,143 @@ mod tests {
 
     #[test]
     fn portal_retry_phase_table_keeps_declines_sticky_and_bounds_backoff() {
-        use RetryPhase::*;
-        let schedule = |secs| PortalRetryAction::ScheduleRetry {
+        enum Step {
+            Outcome(PortalBindingOutcome, bool, PortalRetryAction),
+            Event(RetryEvent),
+            Due(bool, bool),
+        }
+        let record_id = "record-trigger-CTRL-ALT-R";
+        let none = || PortalRetryAction::None;
+        let retry_in = |secs| PortalRetryAction::ScheduleRetry {
             delay: Duration::from_secs(secs),
         };
-        let fail = || RetryEvent::Fail("portal unavailable".into());
+        let failed = || PortalBindingOutcome::Failed {
+            request_id: 1,
+            message: "portal unavailable".into(),
+            session_closed: false,
+        };
+        let declined = || PortalBindingOutcome::Declined {
+            request_id: 1,
+            message: "user declined".into(),
+            session_closed: false,
+        };
+        let bound = || PortalBindingOutcome::Bound {
+            request_id: 1,
+            shortcuts: vec![BoundShortcut {
+                id: record_id.into(),
+                trigger_description: "Ctrl+Alt+R".into(),
+            }],
+        };
+        let exhausted = || PortalRetryAction::Exhausted {
+            message: "portal unavailable".into(),
+        };
         let rows = [
             (
-                Idle { attempts: 0 },
-                fail(),
-                Scheduled { attempts: 1 },
-                schedule(1),
+                "backoff doubles then stops at the attempt limit",
+                vec![
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Due(false, true),
+                    Step::Outcome(failed(), false, retry_in(2)),
+                    Step::Due(false, true),
+                    Step::Outcome(failed(), false, exhausted()),
+                    Step::Outcome(failed(), false, exhausted()),
+                ],
             ),
             (
-                Idle { attempts: 1 },
-                fail(),
-                Scheduled { attempts: 2 },
-                schedule(2),
+                "a pending retry is not scheduled twice",
+                vec![
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Outcome(PortalBindingOutcome::SessionClosed, false, none()),
+                    Step::Due(false, true),
+                    Step::Outcome(failed(), false, retry_in(2)),
+                ],
             ),
             (
-                Idle { attempts: 2 },
-                fail(),
-                Idle { attempts: 2 },
-                PortalRetryAction::Exhausted {
-                    message: "portal unavailable".into(),
-                },
+                "confirmation cancels the due retry and restarts backoff",
+                vec![
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Due(false, true),
+                    Step::Outcome(failed(), false, retry_in(2)),
+                    Step::Outcome(bound(), false, none()),
+                    Step::Due(false, false),
+                    Step::Outcome(PortalBindingOutcome::SessionClosed, false, retry_in(1)),
+                ],
             ),
             (
-                Scheduled { attempts: 1 },
-                fail(),
-                Scheduled { attempts: 1 },
-                PortalRetryAction::None,
+                "losing the trigger after confirmation retries from the first delay",
+                vec![
+                    Step::Outcome(bound(), false, none()),
+                    Step::Outcome(
+                        PortalBindingOutcome::Changed { shortcuts: vec![] },
+                        false,
+                        none(),
+                    ),
+                    Step::Due(false, true),
+                    Step::Outcome(failed(), false, retry_in(1)),
+                ],
             ),
             (
-                Scheduled { attempts: 1 },
-                RetryEvent::RetryFired,
-                Idle { attempts: 1 },
-                PortalRetryAction::None,
-            ),
-            (Confirmed, fail(), Scheduled { attempts: 1 }, schedule(1)),
-            (
-                Confirmed,
-                RetryEvent::Unconfirm,
-                Idle { attempts: 0 },
-                PortalRetryAction::None,
-            ),
-            (
-                Scheduled { attempts: 2 },
-                RetryEvent::Unconfirm,
-                Scheduled { attempts: 2 },
-                PortalRetryAction::None,
+                "a decline survives failures, the timer and a ready configure",
+                vec![
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Outcome(declined(), false, none()),
+                    Step::Due(false, false),
+                    Step::Outcome(failed(), false, none()),
+                    Step::Outcome(PortalBindingOutcome::SessionClosed, false, none()),
+                    Step::Event(RetryEvent::Ready),
+                    Step::Outcome(failed(), false, none()),
+                ],
             ),
             (
-                Scheduled { attempts: 2 },
-                RetryEvent::Decline,
-                Declined,
-                PortalRetryAction::None,
-            ),
-            (Declined, fail(), Declined, PortalRetryAction::None),
-            (
-                Declined,
-                RetryEvent::RetryFired,
-                Declined,
-                PortalRetryAction::None,
+                "a portal confirmation or reset lifts a decline",
+                vec![
+                    Step::Outcome(declined(), false, none()),
+                    Step::Outcome(bound(), false, none()),
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Outcome(declined(), false, none()),
+                    Step::Event(RetryEvent::Reset),
+                    Step::Outcome(failed(), false, retry_in(1)),
+                ],
             ),
             (
-                Declined,
-                RetryEvent::Ready,
-                Declined,
-                PortalRetryAction::None,
+                "a ready configure confirms and restarts backoff",
+                vec![
+                    Step::Outcome(failed(), false, retry_in(1)),
+                    Step::Due(false, true),
+                    Step::Event(RetryEvent::Ready),
+                    Step::Due(false, false),
+                    Step::Outcome(failed(), false, retry_in(1)),
+                ],
             ),
             (
-                Declined,
-                RetryEvent::Confirm,
-                Confirmed,
-                PortalRetryAction::None,
-            ),
-            (
-                Idle { attempts: 2 },
-                RetryEvent::Ready,
-                Confirmed,
-                PortalRetryAction::None,
-            ),
-            (
-                Declined,
-                RetryEvent::Reset,
-                Idle { attempts: 0 },
-                PortalRetryAction::None,
+                "dictation-owned portal failures never schedule a retry",
+                vec![
+                    Step::Outcome(bound(), false, none()),
+                    Step::Outcome(failed(), true, none()),
+                    Step::Outcome(declined(), true, none()),
+                    Step::Outcome(PortalBindingOutcome::SessionClosed, true, none()),
+                    Step::Due(true, false),
+                    Step::Outcome(failed(), false, retry_in(1)),
+                ],
             ),
         ];
-        for (from, event, to, action) in rows {
-            let mut retry = PortalRetry {
-                phase: from,
-                ..PortalRetry::new(2, Duration::from_secs(1))
-            };
-            assert_eq!(retry.transition(event), action, "from {from:?}");
-            assert_eq!(retry.phase, to, "from {from:?}");
+        for (name, steps) in rows {
+            let mut retry = PortalRetry::new(2, Duration::from_secs(1));
+            for (index, step) in steps.into_iter().enumerate() {
+                match step {
+                    Step::Outcome(outcome, dictation, action) => assert_eq!(
+                        retry.on_outcome(&outcome, dictation, Some(record_id)),
+                        action,
+                        "{name}: step {index}"
+                    ),
+                    Step::Event(event) => {
+                        retry.transition(event);
+                    }
+                    Step::Due(dictation, due) => {
+                        assert_eq!(retry.take_retry_due(dictation), due, "{name}: step {index}")
+                    }
+                }
+            }
         }
     }
 
