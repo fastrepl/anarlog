@@ -109,7 +109,6 @@ pub struct PreferencesView {
     camera_state: Option<CameraWatermarkState>,
     camera_load: u64,
     camera_adding: bool,
-    camera_error: Option<String>,
     advanced: BTreeSet<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
@@ -224,7 +223,6 @@ impl PreferencesView {
             camera_state: None,
             camera_load: 0,
             camera_adding: false,
-            camera_error: None,
             _subscriptions: subscriptions,
         };
         this.watch(cx);
@@ -381,7 +379,7 @@ impl PreferencesView {
 
     pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         if let Some(reason) = settings::write_gate(key) {
-            self.fail(ServiceError::Unsupported(reason.into()), cx);
+            cx.emit(ServiceError::Unsupported(reason.into()));
             return;
         }
         self.desired.insert(key.to_owned(), value);
@@ -423,7 +421,7 @@ impl PreferencesView {
                             && let Err(error) =
                                 crate::platform::system_settings::apply(&key, &setting.value, cx)
                         {
-                            this.fail(error, cx);
+                            cx.emit(error);
                         }
                         if key == "personalization_dictionary_terms" {
                             let before = super::pages::stored_terms(
@@ -508,7 +506,7 @@ impl PreferencesView {
                         if key == "ai_language" {
                             crate::i18n::set_locale(&this.text("ai_language"), cx);
                         }
-                        this.fail(error, cx);
+                        cx.emit(error);
                     }
                 }
                 cx.notify();
@@ -584,7 +582,7 @@ impl PreferencesView {
             settings::is_dark(cx),
         );
         if let Err(error) = crate::platform::system_settings::apply_effect(effect, cx) {
-            self.fail(error, cx);
+            cx.emit(error);
         }
     }
 
@@ -638,10 +636,9 @@ impl PreferencesView {
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             return;
         };
-        self.camera_error = None;
         match camera.watermark().set_enabled(enabled) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => self.camera_error = Some(error.to_string()),
+            Err(error) => crate::application::toasts::error(error.to_string(), cx),
         }
         cx.notify();
     }
@@ -650,10 +647,9 @@ impl PreferencesView {
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             return;
         };
-        self.camera_error = None;
         match camera.watermark().set_auto_switch(auto_switch) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => self.camera_error = Some(error.to_string()),
+            Err(error) => crate::application::toasts::error(error.to_string(), cx),
         }
         cx.notify();
     }
@@ -662,13 +658,12 @@ impl PreferencesView {
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             return;
         };
-        self.camera_error = None;
         match camera
             .watermark()
             .set_background(camera_background_from_value(&value))
         {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => self.camera_error = Some(error.to_string()),
+            Err(error) => crate::application::toasts::error(error.to_string(), cx),
         }
         cx.notify();
     }
@@ -681,7 +676,6 @@ impl PreferencesView {
             return;
         };
         self.camera_adding = true;
-        self.camera_error = None;
         let watermark = camera.watermark().clone();
         match self
             .runtime
@@ -694,7 +688,7 @@ impl PreferencesView {
                         this.camera_adding = false;
                         match result {
                             Ok(state) => this.camera_state = Some(state),
-                            Err(error) => this.camera_error = Some(error.to_string()),
+                            Err(error) => crate::application::toasts::error(error.to_string(), cx),
                         }
                         cx.notify();
                     });
@@ -703,7 +697,7 @@ impl PreferencesView {
             }
             Err(error) => {
                 self.camera_adding = false;
-                self.camera_error = Some(error.to_string());
+                crate::application::toasts::error(error.to_string(), cx);
             }
         }
         cx.notify();
@@ -713,7 +707,6 @@ impl PreferencesView {
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             return;
         };
-        self.camera_error = None;
         self.camera_state = Some(camera.watermark().allow_camera());
         cx.notify();
     }
@@ -722,10 +715,8 @@ impl PreferencesView {
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             return;
         };
-        self.camera_error = None;
         if let Err(error) = camera.watermark().open_extension_settings() {
-            self.camera_error = Some(error.to_string());
-            cx.notify();
+            crate::application::toasts::error(error.to_string(), cx);
         }
     }
 
@@ -968,15 +959,6 @@ impl PreferencesView {
                         .mb_4(),
                 )
                 .child(controls::settings_group("camera-settings", rows, &colors))
-                .when_some(self.camera_error.clone(), |view, error| {
-                    view.child(
-                        div()
-                            .mt_2()
-                            .text_xs()
-                            .text_color(colors.destructive)
-                            .child(error),
-                    )
-                })
                 .into_any_element(),
         )
     }
@@ -1501,6 +1483,20 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+
+        let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscription = cx.update(|cx| {
+            let reported = reported.clone();
+            cx.subscribe(&view, move |_, error: &ServiceError, _| {
+                reported.borrow_mut().push(error.to_string())
+            })
+        });
+        view.update(cx, |view, cx| {
+            view.set("cloud_sync_enabled", Value::Bool(true), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(reported.borrow().len(), 1);
+        view.read_with(cx, |view, _| assert_eq!(view.status, None));
         #[cfg(target_os = "macos")]
         verify_shared_screen_toggle(&view, cx);
         drop(view);
