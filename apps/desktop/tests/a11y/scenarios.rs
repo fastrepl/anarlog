@@ -2341,7 +2341,15 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
             cx,
         )
     });
-    app.open(Route::Settings("dictation".into()));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(500.), gpui::px(900.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
     let shortcut = || {
         app.tree()
             .all()
@@ -2358,21 +2366,31 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
             .is_some()
     };
 
-    let button = shortcut();
-    app.click(gpui::point(
-        gpui::px(button.x1 as f32 + 8.),
-        center(button).y,
-    ));
-    app.settle();
-    assert!(!capturing(), "a click beside the button must not record");
+    for page in ["dictation", "shortcuts"] {
+        app.open(Route::Settings(page.into()));
+        let button = shortcut();
+        assert!(
+            button.x1 <= 500.,
+            "{page}: the button must fit a 500px window"
+        );
+        app.click(gpui::point(
+            gpui::px(button.x1 as f32 + 8.),
+            center(button).y,
+        ));
+        app.settle();
+        assert!(
+            !capturing(),
+            "{page}: a click beside the button must not record"
+        );
 
-    app.click(center(button));
-    app.settle();
-    assert!(capturing());
+        app.click(center(button));
+        app.settle();
+        assert!(capturing(), "{page}");
 
-    app.keys(&["escape"]);
-    assert!(!capturing(), "Escape cancels recording");
-    shortcut();
+        app.keys(&["escape"]);
+        assert!(!capturing(), "{page}: Escape cancels recording");
+        shortcut();
+    }
 }
 
 #[test]
