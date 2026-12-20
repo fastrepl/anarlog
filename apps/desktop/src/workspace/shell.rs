@@ -69,6 +69,23 @@ pub(super) enum Navigate {
     History(bool),
 }
 
+#[derive(Clone, Copy)]
+enum Leave<'a> {
+    Navigate,
+    Close,
+    Flush(Option<&'a SessionId>),
+    Quit(Option<&'a SessionId>),
+}
+
+enum LeaveBlocker {
+    Recording,
+    Creating,
+    NoteBusy,
+    TitleDraft,
+    SummaryDraft,
+    MemoDraft,
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
@@ -572,7 +589,7 @@ impl WorkspaceView {
             |this, _, event: &CalendarSidebarEvent, cx| match event {
                 CalendarSidebarEvent::Back => this.leave_overlay(cx),
                 CalendarSidebarEvent::Connect => {
-                    if this.can_navigate(cx) {
+                    if this.may_leave(Leave::Navigate, cx) {
                         cx.emit(WorkspaceEvent::Product(ProductRoute::Calendar));
                     }
                 }
@@ -728,7 +745,7 @@ impl WorkspaceView {
                 cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
             }
             OpenNote::Event(event) => {
-                if !self.can_navigate(cx) || self.library.read(cx).opening() {
+                if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening() {
                     return;
                 }
                 let reply =
@@ -756,7 +773,7 @@ impl WorkspaceView {
                 .detach();
             }
             OpenNote::Window(id) => {
-                if self.can_navigate(cx) {
+                if self.may_leave(Leave::Navigate, cx) {
                     cx.emit(WorkspaceAction::OpenNoteWindow(id.clone()));
                 }
             }
@@ -821,7 +838,7 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
@@ -1047,20 +1064,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub fn invalidate(&mut self, route: &Route, cx: &mut Context<Self>) {
-        if let Route::Session(id) = route
-            && (self.dirty.contains(id)
-                || self.note.read(cx).has_unsaved_title(cx)
-                || (self.note.read(cx).session_id() == Some(id)
-                    && self.note.read(cx).is_versions_busy()))
-        {
-            self.set_status("The note was removed remotely. Unsaved local work is retained; resolve it before leaving.".into(), cx);
-            return;
-        }
-        self.navigation.invalidate(route);
-        self.sync_route(cx);
-    }
-
     fn any_session_versions_busy(&self, ids: &[SessionId], cx: &App) -> bool {
         let note = self.note.read(cx);
         if note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id)) {
@@ -1083,14 +1086,7 @@ impl WorkspaceView {
     }
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.recording.is_empty() {
-            self.set_status(
-                "Stop recording and finish saving before closing the window.".into(),
-                cx,
-            );
-            return false;
-        }
-        self.can_navigate(cx)
+        self.may_leave(Leave::Close, cx)
     }
 
     pub fn can_flush_to_close(
@@ -1098,14 +1094,7 @@ impl WorkspaceView {
         mounted_editor: Option<&SessionId>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.recording.is_empty() {
-            self.set_status(
-                "Stop recording and finish saving before closing the window.".into(),
-                cx,
-            );
-            return false;
-        }
-        self.can_flush_drafts_to_close(mounted_editor, cx)
+        self.may_leave(Leave::Quit(mounted_editor), cx)
     }
 
     pub fn can_flush_drafts_to_close(
@@ -1113,38 +1102,46 @@ impl WorkspaceView {
         mounted_editor: Option<&SessionId>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.may_leave(Leave::Flush(mounted_editor), cx)
+    }
+
+    fn leave_blocker(&self, leave: Leave, cx: &App) -> Option<LeaveBlocker> {
         let note = self.note.read(cx);
-        if self.creating
-            || note.is_busy()
-            || note.has_unsaved_title(cx)
-            || self.dirty.iter().any(|id| mounted_editor != Some(id))
+        let flushed = match leave {
+            Leave::Navigate | Leave::Close => None,
+            Leave::Flush(mounted) | Leave::Quit(mounted) => Some(mounted),
+        };
+        if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
+            Some(LeaveBlocker::Recording)
+        } else if self.creating {
+            Some(LeaveBlocker::Creating)
+        } else if note.is_busy() {
+            Some(LeaveBlocker::NoteBusy)
+        } else if note.has_unsaved_title(cx) {
+            Some(LeaveBlocker::TitleDraft)
+        } else if flushed.is_none() && note.has_unsaved_summary(cx) {
+            Some(LeaveBlocker::SummaryDraft)
+        } else if self
+            .dirty
+            .iter()
+            .any(|id| flushed.is_none_or(|mounted| mounted != Some(id)))
         {
-            self.set_status(
-                "Save or restore unsaved edits before closing or changing tabs.".into(),
-                cx,
-            );
-            false
+            Some(LeaveBlocker::MemoDraft)
         } else {
-            true
+            None
         }
     }
 
-    fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
-        let note = self.note.read(cx);
-        if self.creating
-            || note.is_busy()
-            || note.has_unsaved_title(cx)
-            || note.has_unsaved_summary(cx)
-            || !self.dirty.is_empty()
-        {
-            self.set_status(
-                "Save or restore unsaved edits before closing or changing tabs.".into(),
-                cx,
-            );
-            false
-        } else {
-            true
-        }
+    fn may_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
+        let status = match self.leave_blocker(leave, cx) {
+            None => return true,
+            Some(LeaveBlocker::Recording) => {
+                "Stop recording and finish saving before closing the window."
+            }
+            Some(_) => "Save or restore unsaved edits before closing or changing tabs.",
+        };
+        self.set_status(status.into(), cx);
+        false
     }
 
     fn destination(&self, intent: &Navigate) -> Option<Route> {
@@ -1164,7 +1161,7 @@ impl WorkspaceView {
         let Some(slot) = self.navigation.active else {
             return;
         };
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         self.navigation.close(slot);
@@ -1199,7 +1196,7 @@ impl WorkspaceView {
             self.note.update(cx, |note, cx| note.rename(cx));
             return;
         }
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         let Some(route) = self.destination(&intent) else {
@@ -1678,7 +1675,7 @@ impl WorkspaceView {
             .detach();
             return;
         }
-        if !self.can_navigate(cx) {
+        if !self.may_leave(Leave::Navigate, cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
@@ -1702,7 +1699,7 @@ impl WorkspaceView {
                             "note_created",
                             &[("has_event_id", serde_json::json!(false))],
                         );
-                        if this.can_navigate(cx) {
+                        if this.may_leave(Leave::Navigate, cx) {
                             let id = session.summary.id.clone();
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
@@ -2180,5 +2177,229 @@ mod tests {
         press(cx);
         assert!(picker_open(cx));
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn each_leave_refuses_on_the_blockers_of_its_scope(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        const RECORDING: &str = "Stop recording and finish saving before closing the window.";
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
+        let open = block_on(runtime.create_note("Guard".into()).unwrap().receive()).unwrap();
+        let id = open.summary.id.clone();
+        let other = SessionId("other".into());
+        let session = id.0.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                             VALUES ('guard-summary', ?, 'summary', '', 'prosemirror_json', ?, 0)"
+                                .into(),
+                            vec![
+                                serde_json::json!(session),
+                                serde_json::json!(r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Details"}]}]}"#),
+                            ],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        workspace.update(cx, |workspace, cx| workspace.open_session(id.clone(), cx));
+        let summary = |cx: &mut gpui::VisualTestContext| {
+            workspace.update_in(cx, |workspace, window, cx| {
+                workspace.note.update(cx, |note, cx| {
+                    note.open_summary_editor_for_test("guard-summary", window, cx)
+                })
+            })
+        };
+        settle(cx, |cx| summary(cx).is_some());
+        let summary = summary(cx).unwrap();
+        settle(cx, |cx| {
+            summary.read_with(cx, |editor, _| editor.document_body().is_some())
+        });
+        let hold = || {
+            let (release, held) = oneshot::channel::<()>();
+            let reply = runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            move || {
+                release.send(()).unwrap();
+                block_on(reply.receive()).unwrap();
+            }
+        };
+        let windows = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _windows = cx.update(|_, cx| {
+            let windows = windows.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceAction, _| {
+                if matches!(event, WorkspaceAction::OpenNoteWindow(_)) {
+                    windows.set(windows.get() + 1);
+                }
+            })
+        });
+        let check = |row: &str,
+                     mounted: Option<&SessionId>,
+                     expected: [Option<&str>; 4],
+                     cx: &mut gpui::VisualTestContext| {
+            let outcomes = [0, 1, 2, 3].map(|scope| {
+                let opened = windows.get();
+                let allowed = workspace.update(cx, |workspace, cx| match scope {
+                    0 => {
+                        workspace.handle_unlocked_note(&OpenNote::Window(id.clone()), cx);
+                        true
+                    }
+                    1 => workspace.can_close(cx),
+                    2 => workspace.can_flush_drafts_to_close(mounted, cx),
+                    _ => workspace.can_flush_to_close(mounted, cx),
+                });
+                cx.run_until_parked();
+                let allowed = allowed && (scope != 0 || windows.get() > opened);
+                let shown = [RECORDING, UNSAVED]
+                    .into_iter()
+                    .find(|message| toasts.read_with(cx, |toasts, _| toasts.showing(message)));
+                cx.update(|_, cx| {
+                    crate::application::toasts::dismiss(RECORDING, cx);
+                    crate::application::toasts::dismiss(UNSAVED, cx);
+                });
+                assert_eq!(allowed, shown.is_none(), "{row}: scope {scope}");
+                shown
+            });
+            assert_eq!(
+                outcomes, expected,
+                "{row}: navigate, close, flush drafts, quit"
+            );
+        };
+
+        check("nothing unsaved", Some(&id), [None; 4], cx);
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_recording(id.clone(), true, cx)
+        });
+        check(
+            "recording",
+            Some(&id),
+            [None, Some(RECORDING), None, Some(RECORDING)],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), true, cx)
+        });
+        check(
+            "recording before a memo draft",
+            None,
+            [
+                Some(UNSAVED),
+                Some(RECORDING),
+                Some(UNSAVED),
+                Some(RECORDING),
+            ],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), false, cx);
+            workspace.set_recording(id.clone(), false, cx);
+        });
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Guard draft".into(), cx)
+            })
+        });
+        check("title draft", Some(&id), [Some(UNSAVED); 4], cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace
+                .note
+                .update(cx, |note, cx| note.edit_title_draft("Guard".into(), cx))
+        });
+        check("title draft undone", Some(&id), [None; 4], cx);
+
+        let release = hold();
+        summary.update(cx, |editor, cx| {
+            editor.replace_content(
+                r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Edited"}]}]}"#,
+                cx,
+            )
+        });
+        assert!(summary.read_with(cx, |editor, _| editor.is_dirty()));
+        check(
+            "summary draft",
+            Some(&id),
+            [Some(UNSAVED), Some(UNSAVED), None, None],
+            cx,
+        );
+        release();
+        settle(cx, |cx| {
+            !summary.read_with(cx, |editor, _| editor.is_dirty())
+                && workspace.read_with(cx, |workspace, cx| {
+                    let note = workspace.note.read(cx);
+                    !note.is_busy() && !note.has_unsaved_title(cx)
+                })
+        });
+        check("summary saved", Some(&id), [None; 4], cx);
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), true, cx)
+        });
+        check(
+            "memo draft in the mounted editor",
+            Some(&id),
+            [Some(UNSAVED), Some(UNSAVED), None, None],
+            cx,
+        );
+        check(
+            "memo draft in another editor",
+            Some(&other),
+            [Some(UNSAVED); 4],
+            cx,
+        );
+        check(
+            "memo draft with nothing mounted",
+            None,
+            [Some(UNSAVED); 4],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), false, cx)
+        });
+
+        let release = hold();
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Guard renamed".into(), cx);
+                note.rename(cx);
+            })
+        });
+        assert!(workspace.read_with(cx, |workspace, cx| workspace.note.read(cx).is_busy()));
+        check("title save in flight", Some(&id), [Some(UNSAVED); 4], cx);
+        release();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                let note = workspace.note.read(cx);
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        check("title saved", Some(&id), [None; 4], cx);
+
+        let release = hold();
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        check("creating a note", Some(&id), [Some(UNSAVED); 4], cx);
+        release();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| {
+                matches!(workspace.current_route(), Route::Session(created) if created != id)
+            })
+        });
+        block_on(runtime.shutdown()).unwrap();
     }
 }
