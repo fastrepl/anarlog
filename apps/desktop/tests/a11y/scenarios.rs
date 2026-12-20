@@ -2324,6 +2324,31 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
     use desktop_gpui::product::account::{self, Account, Claims, User};
 
     let app = Harness::start();
+    let button = |prefix: &str| {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| node.role() == Role::Button && node.label().starts_with(prefix))
+            .map(|node| node.id)
+            .unwrap_or_else(|| panic!("{prefix}"))
+    };
+    let focused = || app.tree().focused().label().to_owned();
+    let capturing = || {
+        app.tree()
+            .try_find(Role::Button, "Press shortcut…")
+            .is_some()
+    };
+    app.open(Route::Settings("shortcuts".into()));
+    app.focus(button("Dictation shortcut, "));
+    app.key_press("enter");
+    assert!(!capturing(), "a plan-gated button ignores Enter");
+    app.focus(button("Recording shortcut, "));
+    app.key_press("shift-tab");
+    assert!(
+        !focused().starts_with("Dictation shortcut, "),
+        "Tab skips a plan-gated button"
+    );
+
     app.app.update(|cx| {
         account::set(
             Account {
@@ -2360,11 +2385,6 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
             .and_then(|node| node.raw().bounds())
             .expect("the dictation shortcut button")
     };
-    let capturing = || {
-        app.tree()
-            .try_find(Role::Button, "Press shortcut…")
-            .is_some()
-    };
 
     for page in ["dictation", "shortcuts"] {
         app.open(Route::Settings(page.into()));
@@ -2390,7 +2410,32 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
         app.keys(&["escape"]);
         assert!(!capturing(), "{page}: Escape cancels recording");
         shortcut();
+
+        app.key_press("tab");
+        app.key_press("shift-tab");
+        assert!(
+            focused().starts_with("Dictation shortcut, "),
+            "{page}: Tab reaches the button"
+        );
+        app.key_press("enter");
+        assert!(capturing(), "{page}: Enter starts recording");
+        app.key_press("enter");
+        assert!(
+            !capturing(),
+            "{page}: the Enter that ends recording doesn't start it again"
+        );
+        app.key_press("space");
+        assert!(capturing(), "{page}: Space starts recording");
+        app.keys(&["escape"]);
+        assert!(!capturing(), "{page}: Escape cancels recording");
     }
+
+    app.key_press("tab");
+    assert!(focused().starts_with("Recording shortcut, "));
+    app.key_press("space");
+    assert!(capturing(), "Space starts recording the meeting shortcut");
+    app.keys(&["escape"]);
+    assert!(!capturing());
 }
 
 #[test]
