@@ -77,6 +77,15 @@ enum Leave<'a> {
     Quit(Option<&'a SessionId>),
 }
 
+enum LeaveBlocker {
+    Recording,
+    Creating,
+    NoteBusy,
+    TitleDraft,
+    SummaryDraft,
+    MemoDraft,
+}
+
 pub struct WorkspaceView {
     pub(super) runtime: RuntimeHandle,
     pub(super) focus: FocusHandle,
@@ -1096,27 +1105,40 @@ impl WorkspaceView {
         self.may_leave(Leave::Flush(mounted_editor), cx)
     }
 
-    fn may_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
+    fn leave_blocker(&self, leave: Leave, cx: &App) -> Option<LeaveBlocker> {
         let note = self.note.read(cx);
         let flushed = match leave {
             Leave::Navigate | Leave::Close => None,
             Leave::Flush(mounted) | Leave::Quit(mounted) => Some(mounted),
         };
-        let status = if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty()
+        if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
+            Some(LeaveBlocker::Recording)
+        } else if self.creating {
+            Some(LeaveBlocker::Creating)
+        } else if note.is_busy() {
+            Some(LeaveBlocker::NoteBusy)
+        } else if note.has_unsaved_title(cx) {
+            Some(LeaveBlocker::TitleDraft)
+        } else if flushed.is_none() && note.has_unsaved_summary(cx) {
+            Some(LeaveBlocker::SummaryDraft)
+        } else if self
+            .dirty
+            .iter()
+            .any(|id| flushed.is_none_or(|mounted| mounted != Some(id)))
         {
-            "Stop recording and finish saving before closing the window."
-        } else if self.creating
-            || note.is_busy()
-            || note.has_unsaved_title(cx)
-            || (flushed.is_none() && note.has_unsaved_summary(cx))
-            || self
-                .dirty
-                .iter()
-                .any(|id| flushed.is_none_or(|mounted| mounted != Some(id)))
-        {
-            "Save or restore unsaved edits before closing or changing tabs."
+            Some(LeaveBlocker::MemoDraft)
         } else {
-            return true;
+            None
+        }
+    }
+
+    fn may_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
+        let status = match self.leave_blocker(leave, cx) {
+            None => return true,
+            Some(LeaveBlocker::Recording) => {
+                "Stop recording and finish saving before closing the window."
+            }
+            Some(_) => "Save or restore unsaved edits before closing or changing tabs.",
         };
         self.set_status(status.into(), cx);
         false
@@ -2155,5 +2177,223 @@ mod tests {
         press(cx);
         assert!(picker_open(cx));
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn each_leave_refuses_on_the_blockers_of_its_scope(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        const RECORDING: &str = "Stop recording and finish saving before closing the window.";
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
+        let open = block_on(runtime.create_note("Guard".into()).unwrap().receive()).unwrap();
+        let id = open.summary.id.clone();
+        let other = SessionId("other".into());
+        let session = id.0.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                             VALUES ('guard-summary', ?, 'summary', '', 'prosemirror_json', ?, 0)"
+                                .into(),
+                            vec![
+                                serde_json::json!(session),
+                                serde_json::json!(r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Details"}]}]}"#),
+                            ],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        workspace.update(cx, |workspace, cx| workspace.open_session(id.clone(), cx));
+        let summary = |cx: &mut gpui::VisualTestContext| {
+            workspace.update_in(cx, |workspace, window, cx| {
+                workspace.note.update(cx, |note, cx| {
+                    note.open_summary_editor_for_test("guard-summary", window, cx)
+                })
+            })
+        };
+        settle(cx, |cx| summary(cx).is_some());
+        let summary = summary(cx).unwrap();
+        settle(cx, |cx| {
+            summary.read_with(cx, |editor, _| editor.document_body().is_some())
+        });
+        let hold = || {
+            let (release, held) = oneshot::channel::<()>();
+            let reply = runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            move || {
+                release.send(()).unwrap();
+                block_on(reply.receive()).unwrap();
+            }
+        };
+        let windows = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _windows = cx.update(|_, cx| {
+            let windows = windows.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceAction, _| {
+                if matches!(event, WorkspaceAction::OpenNoteWindow(_)) {
+                    windows.set(windows.get() + 1);
+                }
+            })
+        });
+        let check = |row: &str,
+                     mounted: Option<&SessionId>,
+                     expected: [Option<&str>; 4],
+                     cx: &mut gpui::VisualTestContext| {
+            let outcomes = [0, 1, 2, 3].map(|scope| {
+                let opened = windows.get();
+                let allowed = workspace.update(cx, |workspace, cx| match scope {
+                    0 => {
+                        workspace.handle_unlocked_note(&OpenNote::Window(id.clone()), cx);
+                        true
+                    }
+                    1 => workspace.can_close(cx),
+                    2 => workspace.can_flush_drafts_to_close(mounted, cx),
+                    _ => workspace.can_flush_to_close(mounted, cx),
+                });
+                cx.run_until_parked();
+                let allowed = allowed && (scope != 0 || windows.get() > opened);
+                let shown = [RECORDING, UNSAVED]
+                    .into_iter()
+                    .find(|message| toasts.read_with(cx, |toasts, _| toasts.showing(message)));
+                cx.update(|_, cx| {
+                    crate::application::toasts::dismiss(RECORDING, cx);
+                    crate::application::toasts::dismiss(UNSAVED, cx);
+                });
+                assert_eq!(allowed, shown.is_none(), "{row}: scope {scope}");
+                shown
+            });
+            assert_eq!(
+                outcomes, expected,
+                "{row}: navigate, close, flush drafts, quit"
+            );
+        };
+
+        check("nothing unsaved", Some(&id), [None; 4], cx);
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_recording(id.clone(), true, cx)
+        });
+        check(
+            "recording",
+            Some(&id),
+            [None, Some(RECORDING), None, Some(RECORDING)],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), true, cx)
+        });
+        check(
+            "recording before a memo draft",
+            None,
+            [
+                Some(UNSAVED),
+                Some(RECORDING),
+                Some(UNSAVED),
+                Some(RECORDING),
+            ],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), false, cx);
+            workspace.set_recording(id.clone(), false, cx);
+        });
+
+        workspace.update(cx, |workspace, _| workspace.creating = true);
+        check("creating", Some(&id), [Some(UNSAVED); 4], cx);
+        workspace.update(cx, |workspace, _| workspace.creating = false);
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Guard draft".into(), cx)
+            })
+        });
+        check("title draft", Some(&id), [Some(UNSAVED); 4], cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace
+                .note
+                .update(cx, |note, cx| note.edit_title_draft("Guard".into(), cx))
+        });
+        check("title draft undone", Some(&id), [None; 4], cx);
+
+        let release = hold();
+        summary.update(cx, |editor, cx| {
+            editor.replace_content(
+                r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Edited"}]}]}"#,
+                cx,
+            )
+        });
+        assert!(summary.read_with(cx, |editor, _| editor.is_dirty()));
+        check(
+            "summary draft",
+            Some(&id),
+            [Some(UNSAVED), Some(UNSAVED), None, None],
+            cx,
+        );
+        release();
+        settle(cx, |cx| {
+            !summary.read_with(cx, |editor, _| editor.is_dirty())
+                && workspace.read_with(cx, |workspace, cx| {
+                    let note = workspace.note.read(cx);
+                    !note.is_busy() && !note.has_unsaved_title(cx)
+                })
+        });
+        check("summary saved", Some(&id), [None; 4], cx);
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), true, cx)
+        });
+        check(
+            "memo draft in the mounted editor",
+            Some(&id),
+            [Some(UNSAVED), Some(UNSAVED), None, None],
+            cx,
+        );
+        check(
+            "memo draft in another editor",
+            Some(&other),
+            [Some(UNSAVED); 4],
+            cx,
+        );
+        check(
+            "memo draft with nothing mounted",
+            None,
+            [Some(UNSAVED); 4],
+            cx,
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(id.clone(), false, cx)
+        });
+
+        let release = hold();
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Guard renamed".into(), cx);
+                note.rename(cx);
+            })
+        });
+        assert!(workspace.read_with(cx, |workspace, cx| workspace.note.read(cx).is_busy()));
+        check("title save in flight", Some(&id), [Some(UNSAVED); 4], cx);
+        release();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                let note = workspace.note.read(cx);
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        check("title saved", Some(&id), [None; 4], cx);
+        block_on(runtime.shutdown()).unwrap();
     }
 }
