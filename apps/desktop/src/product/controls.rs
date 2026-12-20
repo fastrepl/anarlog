@@ -86,6 +86,7 @@ pub fn locked_setting_row(
             div()
                 .flex_1()
                 .min_w_0()
+                .when(fixed, |view| view.min_w(px(CONTROL_WIDTH / 2.)))
                 .child(
                     div()
                         .when(has_detail || lock.is_some(), |view| view.mb_1())

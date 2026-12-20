@@ -103,211 +103,247 @@ impl PreferencesView {
             "dark" => "dark",
             _ => "system",
         };
+        let mut system = vec![
+            self.grouped_switch_row(
+                "autostart",
+                i18n::t_resolved("Start Anarlog at login", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "automatic_updates",
+                i18n::t_resolved("Download updates automatically", cx),
+                crate::platform::updater::installs_automatically().then(|| {
+                    i18n::t(
+                        "Downloaded updates install the next time you open Anarlog.",
+                        cx,
+                    )
+                }),
+                true,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
+                "restart_for_updates",
+                i18n::t_resolved("Restart automatically to install updates", cx),
+                Some(i18n::t(
+                    "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+        ];
+        system.extend(
+            self.ready_update(&colors, cx)
+                .map(|row| (row.into_any_element(), None)),
+        );
+        if macos {
+            system.push(self.grouped_switch_row(
+                "show_app_in_dock",
+                i18n::t_resolved("Show in Dock", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ));
+        }
+        system.push(self.grouped_switch_row(
+            "show_tray_icon",
+            i18n::t_resolved(
+                if macos {
+                    "Show in menu bar"
+                } else {
+                    "Show in system tray"
+                },
+                cx,
+            ),
+            None,
+            true,
+            &colors,
+            cx,
+        ));
+        let region = vec![
+            (
+                setting_row(
+                    i18n::t_resolved("Language", cx),
+                    Some(i18n::t("Used for the app, transcripts, and summaries", cx).into()),
+                    true,
+                    self.dropdown_select(
+                        "ai_language",
+                        languages,
+                        &main_value,
+                        i18n::t_resolved("Select language", cx),
+                        self.writable("ai_language"),
+                        true,
+                        controls::CONTROL_WIDTH,
+                        |this, value, cx| {
+                            i18n::set_locale(&value, cx);
+                            this.set("ai_language", json!(value), cx)
+                        },
+                        window,
+                        cx,
+                    ),
+                    &colors,
+                )
+                .into_any_element(),
+                None,
+            ),
+            (
+                self.spoken_languages(&colors, window, cx)
+                    .into_any_element(),
+                None,
+            ),
+            (
+                setting_row(
+                    i18n::t_resolved("Timezone", cx),
+                    None,
+                    true,
+                    self.dropdown_select(
+                        "timezone",
+                        timezones,
+                        &timezone,
+                        i18n::t_resolved("Select timezone", cx),
+                        self.writable("timezone"),
+                        true,
+                        288.,
+                        |this, value, cx| {
+                            let value = if value == locale::system_timezone() {
+                                String::new()
+                            } else {
+                                value
+                            };
+                            this.set("timezone", json!(value), cx)
+                        },
+                        window,
+                        cx,
+                    ),
+                    &colors,
+                )
+                .into_any_element(),
+                None,
+            ),
+            (
+                setting_row(
+                    i18n::t_resolved("Week starts on", cx),
+                    None,
+                    true,
+                    self.dropdown_select(
+                        "week_start",
+                        vec![
+                            SelectOption::localized("sunday", i18n::t_resolved("Sunday", cx)),
+                            SelectOption::localized("monday", i18n::t_resolved("Monday", cx)),
+                        ],
+                        &week_start,
+                        i18n::t_resolved("Select day", cx),
+                        self.writable("week_start"),
+                        false,
+                        controls::CONTROL_WIDTH,
+                        |this, value, cx| {
+                            let value = if value == locale::system_week_start() {
+                                String::new()
+                            } else {
+                                value
+                            };
+                            this.set("week_start", json!(value), cx)
+                        },
+                        window,
+                        cx,
+                    ),
+                    &colors,
+                )
+                .into_any_element(),
+                None,
+            ),
+            self.grouped_switch_row(
+                "use_24_hour_time",
+                i18n::t_resolved("Use 24-hour time", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ),
+        ];
+        let theme_row = setting_row(
+            i18n::t_resolved("Theme", cx),
+            None,
+            true,
+            self.dropdown_select(
+                "theme",
+                [
+                    ("light", i18n::t_resolved("Light", cx)),
+                    ("dark", i18n::t_resolved("Dark", cx)),
+                    ("system", i18n::t_resolved("System", cx)),
+                ]
+                .into_iter()
+                .map(|(value, label)| SelectOption::localized(value, label))
+                .collect(),
+                theme_choice,
+                i18n::t_resolved("Theme", cx),
+                self.writable("theme"),
+                false,
+                controls::CONTROL_WIDTH,
+                |this, value, cx| {
+                    super::settings::apply_theme(&value, cx);
+                    this.set("theme", json!(value), cx)
+                },
+                window,
+                cx,
+            ),
+            &colors,
+        );
+        let whats_new = i18n::t_resolved("What's new", cx);
+        let mut about = vec![(
+            controls::setting_row(
+                format!("Anarlog {}", crate::platform::package::VERSION),
+                None,
+                false,
+                controls::outline_button(
+                    "settings-whats-new",
+                    whats_new.text,
+                    true,
+                    &colors,
+                    Some(Box::new(cx.listener(|_, _, _, cx| {
+                        cx.emit(super::OpenSettingsPage("changelog"))
+                    }))),
+                )
+                .a11y_language(whats_new.locale)
+                .debug_selector(|| "settings-whats-new".into()),
+                &colors,
+            )
+            .into_any_element(),
+            None,
+        )];
+        if cfg!(target_os = "linux") {
+            about.extend(self.menu_items(&colors, cx));
+        }
         page(32.)
             .children(self.lock_banner(&["automatic_updates"], &colors, cx))
+            .child(controls::settings_group(
+                "general-settings",
+                system,
+                &colors,
+            ))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.switch_row(
-                        "autostart",
-                        i18n::t_resolved("Start Anarlog at login", cx),
-                        None,
-                        true,
+                    .child(section_title(i18n::t_resolved("Language & Region", cx)).mb_4())
+                    .child(controls::settings_group(
+                        "language-region-settings",
+                        region,
                         &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "automatic_updates",
-                        i18n::t_resolved("Download updates automatically", cx),
-                        crate::platform::updater::installs_automatically().then(|| {
-                            i18n::t(
-                                "Downloaded updates install the next time you open Anarlog.",
-                                cx,
-                            )
-                        }),
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "restart_for_updates",
-                        i18n::t_resolved("Restart automatically to install updates", cx),
-                        Some(i18n::t(
-                            "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end.",
-                            cx,
-                        )),
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .children(self.ready_update(&colors, cx))
-                    .when(macos, |view| {
-                        view.child(self.switch_row(
-                            "show_app_in_dock",
-                            i18n::t_resolved("Show in Dock", cx),
-                            None,
-                            true,
-                            &colors,
-                            cx,
-                        ))
-                    })
-                    .child(self.switch_row(
-                        "show_tray_icon",
-                        i18n::t_resolved(
-                            if macos {
-                                "Show in menu bar"
-                            } else {
-                                "Show in system tray"
-                            },
-                            cx,
-                        ),
-                        None,
-                        true,
-                        &colors,
-                        cx,
                     )),
             )
             .child(
                 div()
-                    .child(section_title(i18n::t_resolved("Language & Region", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(setting_row(
-                                i18n::t_resolved("Language", cx),
-                                Some(
-                                    i18n::t("Used for the app, transcripts, and summaries", cx)
-                                        .into(),
-                                ),
-                                true,
-                                self.dropdown_select(
-                                    "ai_language",
-                                    languages,
-                                    &main_value,
-                                    i18n::t_resolved("Select language", cx),
-                                    self.writable("ai_language"),
-                                    true,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        i18n::set_locale(&value, cx);
-                                        this.set("ai_language", json!(value), cx)
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            ))
-                            .child(
-                                controls::nested(&colors)
-                                    .pt_2()
-                                    .child(self.spoken_languages(&colors, window, cx)),
-                            )
-                            .child(setting_row(
-                                i18n::t_resolved("Timezone", cx),
-                                None,
-                                true,
-                                self.dropdown_select(
-                                    "timezone",
-                                    timezones,
-                                    &timezone,
-                                    i18n::t_resolved("Select timezone", cx),
-                                    self.writable("timezone"),
-                                    true,
-                                    288.,
-                                    |this, value, cx| {
-                                        let value = if value == locale::system_timezone() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("timezone", json!(value), cx)
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            ))
-                            .child(setting_row(
-                                i18n::t_resolved("Week starts on", cx),
-                                None,
-                                true,
-                                self.dropdown_select(
-                                    "week_start",
-                                    vec![
-                                        SelectOption::localized(
-                                            "sunday",
-                                            i18n::t_resolved("Sunday", cx),
-                                        ),
-                                        SelectOption::localized(
-                                            "monday",
-                                            i18n::t_resolved("Monday", cx),
-                                        ),
-                                    ],
-                                    &week_start,
-                                    i18n::t_resolved("Select day", cx),
-                                    self.writable("week_start"),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        let value = if value == locale::system_week_start() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("week_start", json!(value), cx)
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            ))
-                            .child(self.switch_row(
-                                "use_24_hour_time",
-                                i18n::t_resolved("Use 24-hour time", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
-                            )),
-                    ),
-            )
-            .child(
-                div()
                     .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
-                    .child(
-                        div().flex().flex_col().gap_4().child(setting_row(
-                            i18n::t_resolved("Theme", cx),
-                            None,
-                            true,
-                            self.dropdown_select(
-                                "theme",
-                                [
-                                    ("light", i18n::t_resolved("Light", cx)),
-                                    ("dark", i18n::t_resolved("Dark", cx)),
-                                    ("system", i18n::t_resolved("System", cx)),
-                                ]
-                                .into_iter()
-                                .map(|(value, label)| SelectOption::localized(value, label))
-                                .collect(),
-                                theme_choice,
-                                i18n::t_resolved("Theme", cx),
-                                self.writable("theme"),
-                                false,
-                                controls::CONTROL_WIDTH,
-                                |this, value, cx| {
-                                    super::settings::apply_theme(&value, cx);
-                                    this.set("theme", json!(value), cx)
-                                },
-                                window,
-                                cx,
-                            ),
-                            &colors,
-                        )),
-                    )
+                    .child(controls::settings_group(
+                        "appearance-settings",
+                        [(theme_row.into_any_element(), None)],
+                        &colors,
+                    ))
                     .child(controls::disclosure_section(
                         self.advanced_toggle(&colors, cx),
                         self.advanced_open().then(|| {
@@ -316,21 +352,27 @@ impl PreferencesView {
                                 .flex_col()
                                 .gap_4()
                                 .child(section_title(i18n::t_resolved("Notes list", cx)))
-                                .child(self.switch_row(
-                                    "sidebar_show_folder",
-                                    i18n::t_resolved("Folder", cx),
-                                    None,
-                                    true,
+                                .child(controls::settings_group(
+                                    "notes-list-settings",
+                                    [
+                                        self.grouped_switch_row(
+                                            "sidebar_show_folder",
+                                            i18n::t_resolved("Folder", cx),
+                                            None,
+                                            true,
+                                            &colors,
+                                            cx,
+                                        ),
+                                        self.grouped_switch_row(
+                                            "sidebar_show_tags",
+                                            i18n::t_resolved("Tags", cx),
+                                            None,
+                                            true,
+                                            &colors,
+                                            cx,
+                                        ),
+                                    ],
                                     &colors,
-                                    cx,
-                                ))
-                                .child(self.switch_row(
-                                    "sidebar_show_tags",
-                                    i18n::t_resolved("Tags", cx),
-                                    None,
-                                    true,
-                                    &colors,
-                                    cx,
                                 ))
                                 .when(macos, |view| {
                                     view.child(self.app_icons(&colors, window, cx))
@@ -338,81 +380,61 @@ impl PreferencesView {
                         }),
                     )),
             )
-            .child({
-                let whats_new = i18n::t_resolved("What's new", cx);
+            .child(
                 div()
                     .child(section_title(i18n::t_resolved("About", cx)).mb_4())
-                    .child(controls::setting_row(
-                        format!("Anarlog {}", crate::platform::package::VERSION),
-                        None,
-                        false,
-                        controls::outline_button(
-                            "settings-whats-new",
-                            whats_new.text,
-                            true,
-                            &colors,
-                            Some(Box::new(cx.listener(|_, _, _, cx| {
-                                cx.emit(super::OpenSettingsPage("changelog"))
-                            }))),
-                        )
-                        .a11y_language(whats_new.locale)
-                        .debug_selector(|| "settings-whats-new".into()),
-                        &colors,
-                    ))
-                    .when(cfg!(target_os = "linux"), |about| {
-                        about.child(self.menu_items(&colors, cx))
-                    })
-            })
+                    .child(controls::settings_group("about-settings", about, &colors)),
+            )
             .into_any_element()
     }
 
-    fn menu_items(&self, colors: &Theme, cx: &Context<Self>) -> Div {
+    fn menu_items(
+        &self,
+        colors: &Theme,
+        cx: &Context<Self>,
+    ) -> Vec<(AnyElement, Option<controls::Handler>)> {
         let open = i18n::t_resolved("Open", cx);
         let quit = i18n::t_resolved("Quit", cx);
-        div()
-            .mt_4()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .children(
-                [
-                    ("Documentation", "https://docs.anarlog.so"),
-                    ("Report a Bug", "https://anarlog.so/discord"),
-                    ("Suggest a Feature", "https://anarlog.so/discord"),
-                ]
-                .map(|(label, url)| {
-                    setting_row(
-                        i18n::t_resolved(label, cx),
-                        None,
-                        false,
-                        controls::text_button(
-                            SharedString::from(format!("settings-help:{label}")),
-                            open.text,
-                            true,
-                            colors,
-                            Some(Box::new(move |_, _, cx| cx.open_url(url))),
-                        )
-                        .a11y_language(open.locale),
-                        colors,
-                    )
-                }),
-            )
-            .child(setting_row(
-                i18n::t_resolved("Quit Anarlog", cx),
+        [
+            ("Documentation", "https://docs.anarlog.so"),
+            ("Report a Bug", "https://anarlog.so/discord"),
+            ("Suggest a Feature", "https://anarlog.so/discord"),
+        ]
+        .map(|(label, url)| {
+            setting_row(
+                i18n::t_resolved(label, cx),
                 None,
                 false,
-                controls::outline_button(
-                    "settings-quit",
-                    quit.text,
+                controls::text_button(
+                    SharedString::from(format!("settings-help:{label}")),
+                    open.text,
                     true,
                     colors,
-                    Some(Box::new(|_, window, cx| {
-                        window.dispatch_action(Box::new(crate::native_events::Quit), cx)
-                    })),
+                    Some(Box::new(move |_, _, cx| cx.open_url(url))),
                 )
-                .a11y_language(quit.locale),
+                .a11y_language(open.locale),
                 colors,
-            ))
+            )
+        })
+        .into_iter()
+        .chain([setting_row(
+            i18n::t_resolved("Quit Anarlog", cx),
+            None,
+            false,
+            controls::outline_button(
+                "settings-quit",
+                quit.text,
+                true,
+                colors,
+                Some(Box::new(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::native_events::Quit), cx)
+                })),
+            )
+            .a11y_language(quit.locale),
+            colors,
+        )])
+        .map(|row| (row.into_any_element(), None))
+        .collect()
     }
 
     fn spoken_languages(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -583,6 +605,7 @@ impl PreferencesView {
         });
         let additional_spoken = i18n::t_resolved("Other languages in your meetings", cx);
         div()
+            .w_full()
             .child(
                 div()
                     .id("additional-spoken-heading")
@@ -591,7 +614,7 @@ impl PreferencesView {
                     .mb_3()
                     .text_sm()
                     .line_height(px(20.))
-                    .font(crate::ui::theme::heading_font())
+                    .font_weight(crate::ui::theme::MEDIUM)
                     .child(additional_spoken.text),
             )
             .child(div().relative().child(field).children(options))
@@ -757,7 +780,7 @@ impl PreferencesView {
         rows
     }
 
-    fn ready_update(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+    fn ready_update(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let version = cx
             .try_global::<crate::contracts::ReadyUpdate>()?
             .0
@@ -772,28 +795,26 @@ impl PreferencesView {
         .then(|| i18n::t_shared("It installs the next time you open Anarlog.", cx));
         let restart = i18n::t_resolved("Restart to Apply Update", cx);
         Some(
-            controls::nested(colors).child(
-                controls::setting_row(
-                    title,
-                    detail,
-                    false,
-                    i18n::locale_scope(
-                        "locale:restart-to-update",
-                        restart.locale,
-                        controls::outline_button(
-                            "restart-to-update",
-                            restart.text,
-                            true,
-                            colors,
-                            Some(Box::new(
-                                cx.listener(|_, _, _, cx| cx.emit(super::RestartToUpdate)),
-                            )),
-                        ),
+            controls::setting_row(
+                title,
+                detail,
+                false,
+                i18n::locale_scope(
+                    "locale:restart-to-update",
+                    restart.locale,
+                    controls::outline_button(
+                        "restart-to-update",
+                        restart.text,
+                        true,
+                        colors,
+                        Some(Box::new(
+                            cx.listener(|_, _, _, cx| cx.emit(super::RestartToUpdate)),
+                        )),
                     ),
-                    colors,
-                )
-                .a11y_language(title_locale),
-            ),
+                ),
+                colors,
+            )
+            .a11y_language(title_locale),
         )
     }
 
@@ -1111,6 +1132,7 @@ impl PreferencesView {
             self.grouped_switch_row(
                 "notification_summary_complete",
                 i18n::t_resolved("Summary ready", cx),
+                None,
                 enabled,
                 &colors,
                 cx,
@@ -1118,6 +1140,7 @@ impl PreferencesView {
             self.grouped_switch_row(
                 "notification_event",
                 i18n::t_resolved("Upcoming meetings", cx),
+                None,
                 enabled,
                 &colors,
                 cx,
@@ -1125,6 +1148,7 @@ impl PreferencesView {
             self.grouped_switch_row(
                 "notification_recording",
                 i18n::t_resolved("Recording reminders", cx),
+                None,
                 enabled,
                 &colors,
                 cx,
@@ -1132,6 +1156,7 @@ impl PreferencesView {
             self.grouped_switch_row(
                 "notification_completion_sound",
                 i18n::t_resolved("Play a sound when a summary or sync finishes", cx),
+                None,
                 enabled,
                 &colors,
                 cx,

@@ -1079,6 +1079,7 @@ impl PreferencesView {
         &self,
         key: &'static str,
         title: crate::i18n::LocalizedText,
+        detail: Option<&'static str>,
         enabled: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
@@ -1089,7 +1090,7 @@ impl PreferencesView {
                 as controls::Handler
         });
         (
-            self.switch_row(key, title, None, enabled, colors, cx),
+            self.switch_row(key, title, detail, enabled, colors, cx),
             toggle,
         )
     }
