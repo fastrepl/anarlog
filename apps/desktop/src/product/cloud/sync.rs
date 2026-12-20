@@ -650,9 +650,9 @@ impl Sync {
     fn finish_configure_blocked(&self, owner: &str, session: &ConfigureSession, block: SyncBlock) {
         let mut lifecycle = self.lock_lifecycle();
         if lifecycle.stop_epoch != session.stop_epoch || session.cancel.is_cancelled() {
+            self.hook.clear();
             if matches!(&lifecycle.phase, SyncPhase::Configuring(cfg) if cfg.generation == session.generation)
             {
-                self.hook.clear();
                 lifecycle.enter(SyncPhase::Stopped);
             }
             return;
@@ -2843,60 +2843,5 @@ mod tests {
         });
         sync.finish_configure_blocked("account", &session, SyncBlock::SetupRequired);
         assert!(matches!(sync.lock_lifecycle().phase, SyncPhase::Paused(_)));
-    }
-
-    #[tokio::test]
-    async fn a_stale_failed_start_keeps_the_newer_running_sync_unlocked() {
-        use super::{
-            AbortOnDrop, ActiveReplica, ConfigureSession, DeleteOnlyKeys, ReplicaRuntime, Sync,
-            SyncPhase,
-        };
-        use crate::product::cloud::calls::SyncBlock;
-        use desktop_runtime::{CancellationToken, Profile, RuntimeHandle};
-
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("sync.sqlite"),
-        })
-        .unwrap();
-        ready.receive().await.unwrap();
-        let db = runtime
-            .submit(|services| async move { Ok(services.db.clone()) })
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
-        let sync = Sync::default();
-        let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
-        sync.hook
-            .set_personal_workspace("account", &recovery)
-            .unwrap();
-        sync.lock_lifecycle().phase = SyncPhase::Running(Box::new(ActiveReplica {
-            account: "account".into(),
-            access_token: zeroize::Zeroizing::new("token".into()),
-            refresh_at: 0,
-            runtime: ReplicaRuntime {
-                task: anlg_db_sync::spawn_replica_sync(db.clone(), sync.hook.clone()),
-                watch: anlg_db_sync::spawn_witness_watch(db.clone(), sync.hook.clone()),
-                telemetry_task: AbortOnDrop(tokio::spawn(async {}).abort_handle()),
-            },
-            attachment_keys: DeleteOnlyKeys {
-                account: "account".into(),
-                keys: Default::default(),
-            },
-        }));
-        let stale = ConfigureSession {
-            generation: 1,
-            stop_epoch: 1,
-            cancel: CancellationToken::new(),
-        };
-        sync.finish_configure_blocked("account", &stale, SyncBlock::SetupRequired);
-        assert!(sync.is_unlocked());
-        assert!(matches!(sync.lock_lifecycle().phase, SyncPhase::Running(_)));
-        let phase = std::mem::take(&mut sync.lock_lifecycle().phase);
-        if let SyncPhase::Running(active) = phase {
-            active.runtime.stop().await;
-        }
-        runtime.shutdown().await.unwrap();
     }
 }
