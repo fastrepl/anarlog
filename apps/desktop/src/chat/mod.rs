@@ -2351,7 +2351,22 @@ mod tests {
     struct Mic(
         Arc<Mutex<Vec<futures::channel::oneshot::Sender<Result<()>>>>>,
         Voice,
+        Arc<std::sync::atomic::AtomicUsize>,
     );
+
+    struct MicRecording(Voice, Arc<std::sync::atomic::AtomicUsize>);
+
+    impl voice::VoiceRecording for MicRecording {
+        fn stop(self: Box<Self>) -> BoxFuture<'static, Result<String>> {
+            Box::new(self.0.clone()).stop()
+        }
+    }
+
+    impl Drop for MicRecording {
+        fn drop(&mut self) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 
     impl voice::VoiceInput for Mic {
         fn start(
@@ -2363,7 +2378,8 @@ mod tests {
             let (sender, opened) = futures::channel::oneshot::channel();
             self.0.lock().unwrap().push(sender);
             let opened = async { opened.await.unwrap_or(Err(ServiceError::Cancelled)) };
-            (Box::new(self.1.clone()), Box::pin(opened))
+            let recording = MicRecording(self.1.clone(), self.2.clone());
+            (Box::new(recording), Box::pin(opened))
         }
     }
 
@@ -2491,6 +2507,10 @@ mod tests {
         assert!(app.read_with(cx, |stack, _| stack.showing(ERROR)));
         chat.update(cx, |chat, cx| chat.start_voice(cx));
         assert_eq!(voice_phase(&chat, cx), "starting");
+        let opening = mic.0.lock().unwrap().pop().unwrap();
+        assert!(opening.send(Ok(())).is_ok());
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -2499,6 +2519,9 @@ mod tests {
         let (_directory, runtime, chat) = voice_chat(Voice::default(), cx);
         chat.update(cx, |chat, cx| chat.start_voice(cx));
         cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(voice_phase(&chat, cx), "recording");
         chat.update(cx, |chat, _| {
             if let voice::VoicePhase::Recording(_, started, _) = &mut chat.voice {
                 *started -= voice::MAX_RECORDING;
@@ -2548,8 +2571,11 @@ mod tests {
 
     #[gpui::test]
     fn leaving_the_chat_drops_the_dictation_work_of_every_phase(cx: &mut TestAppContext) {
+        const ERROR: &str = "Could not transcribe voice input";
         let mic = Mic::default();
         let (_directory, runtime, chat) = voice_chat(mic.clone(), cx);
+        let app = cx.update(crate::application::toasts::install);
+        let dropped = || mic.2.load(Ordering::SeqCst);
         let open_mic = |cx: &mut TestAppContext| {
             cx.run_until_parked();
             let opening = mic.0.lock().unwrap().pop().unwrap();
@@ -2560,16 +2586,20 @@ mod tests {
         for how in ["new chat", "switch chat", "close"] {
             chat.update(cx, |chat, cx| chat.start_voice(cx));
             assert_eq!(voice_phase(&chat, cx), "starting", "{how}");
+            let before = dropped();
             chat.update(cx, |chat, cx| leave(chat, how, cx));
             assert_eq!(voice_phase(&chat, cx), "idle", "{how} while starting");
+            assert_eq!(dropped(), before + 1, "{how} kept the starting recording");
             assert!(!open_mic(cx), "{how} kept the stale start");
             assert_eq!(voice_phase(&chat, cx), "idle", "{how} while starting");
 
             chat.update(cx, |chat, cx| chat.start_voice(cx));
             assert!(open_mic(cx));
             assert_eq!(voice_phase(&chat, cx), "recording", "{how}");
+            let before = dropped();
             chat.update(cx, |chat, cx| leave(chat, how, cx));
             assert_eq!(voice_phase(&chat, cx), "idle", "{how} while recording");
+            assert_eq!(dropped(), before + 1, "{how} kept the recording");
             cx.executor().advance_clock(voice::MAX_RECORDING * 2);
             cx.run_until_parked();
             assert_eq!(voice_phase(&chat, cx), "idle", "{how} kept the stale tick");
@@ -2578,26 +2608,33 @@ mod tests {
                 "{how} stopped a dropped recording"
             );
 
-            chat.update(cx, |chat, cx| chat.start_voice(cx));
-            assert!(open_mic(cx));
-            chat.update(cx, |chat, cx| {
-                chat.stop_voice(cx);
-                leave(chat, how, cx);
-                chat.start_voice(cx);
-            });
-            cx.run_until_parked();
-            assert_eq!(
-                voice_phase(&chat, cx),
-                "discarding",
-                "{how} while transcribing"
-            );
-            let transcript = mic.1.0.lock().unwrap().take().unwrap();
-            let _ = transcript.send(Ok("hello there".into()));
-            cx.run_until_parked();
-            assert_eq!(voice_phase(&chat, cx), "idle", "{how}");
-            chat.read_with(cx, |chat, cx| {
-                assert!(!chat.composer.read(cx).has_content(), "{how}")
-            });
+            for failed in [false, true] {
+                chat.update(cx, |chat, cx| chat.start_voice(cx));
+                assert!(open_mic(cx));
+                chat.update(cx, |chat, cx| {
+                    chat.stop_voice(cx);
+                    leave(chat, how, cx);
+                    chat.start_voice(cx);
+                });
+                cx.run_until_parked();
+                assert_eq!(
+                    voice_phase(&chat, cx),
+                    "discarding",
+                    "{how} while transcribing"
+                );
+                let transcript = mic.1.0.lock().unwrap().take().unwrap();
+                let result = match failed {
+                    true => Err(ServiceError::Cancelled),
+                    false => Ok("hello there".into()),
+                };
+                let _ = transcript.send(result);
+                cx.run_until_parked();
+                assert_eq!(voice_phase(&chat, cx), "idle", "{how}");
+                chat.read_with(cx, |chat, cx| {
+                    assert!(!chat.composer.read(cx).has_content(), "{how}")
+                });
+                assert!(!app.read_with(cx, |stack, _| stack.showing(ERROR)), "{how}");
+            }
         }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
