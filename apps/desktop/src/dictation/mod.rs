@@ -504,14 +504,16 @@ impl Dictation {
         }
         let message = message(error);
         self.update_status(cx, |status| status.error = Some(message.clone()));
-        match self.binding() {
-            Some(BindingState::Confirmed { .. }) | None => cx.emit(DictationFailed(message)),
-            Some(_) => crate::shortcut_failures::failed(
-                crate::shortcut_failures::Source::Dictation,
-                message,
-                cx,
-            ),
+        cx.emit(DictationFailed(message));
+    }
+
+    fn fail_registration(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if matches!(error, ServiceError::Cancelled) {
+            return;
         }
+        let message = message(error);
+        self.update_status(cx, |status| status.error = Some(message.clone()));
+        crate::shortcut_failures::failed(crate::shortcut_failures::Source::Dictation, message, cx);
     }
 
     fn binding(&self) -> Option<&BindingState> {
@@ -679,7 +681,7 @@ impl Dictation {
                     status.assigned_shortcut = None;
                     status.cancel_shortcut_unavailable = false;
                 });
-                self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+                self.fail_registration(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
             }
             Ok(ConfigureOutcome::Declined { message }) => {
                 self.set_binding(BindingState::Failed);
@@ -688,7 +690,7 @@ impl Dictation {
                     status.assigned_shortcut = None;
                     status.cancel_shortcut_unavailable = false;
                 });
-                self.fail(&failed(message), cx);
+                self.fail_registration(&failed(message), cx);
             }
             Err(error) => {
                 self.set_binding(BindingState::Failed);
@@ -697,7 +699,7 @@ impl Dictation {
                     status.assigned_shortcut = None;
                     status.cancel_shortcut_unavailable = false;
                 });
-                self.fail(&error, cx);
+                self.fail_registration(&error, cx);
             }
         }
     }
@@ -749,7 +751,7 @@ impl Dictation {
                 Err(error) => {
                     self.set_binding(BindingState::Failed);
                     self.update_status(cx, |status| status.ready = false);
-                    self.fail(&error, cx);
+                    self.fail_registration(&error, cx);
                 }
             }
         }
@@ -902,7 +904,7 @@ impl Dictation {
         });
         let effect = self.controller.release(false);
         self.after(effect, cx);
-        self.fail(error, cx);
+        self.fail_registration(error, cx);
     }
 
     fn disarm(&mut self, cx: &mut Context<Self>) {

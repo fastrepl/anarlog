@@ -1,4 +1,4 @@
-use gpui::{App, SharedString};
+use gpui::{App, Global, SharedString};
 
 use crate::application::toasts::{self, Toast};
 use crate::dictation::DictationStatus;
@@ -54,26 +54,32 @@ impl Source {
     }
 }
 
+#[derive(Default)]
+struct SharedFailure(Option<SharedString>);
+
+impl Global for SharedFailure {}
+
 pub fn failed(source: Source, message: SharedString, cx: &mut App) {
     let other = source.other();
-    let other_error = other.error(cx);
-    let (id, sources) = if other_error.as_ref() == Some(&message) {
+    let shared = cx.default_global::<SharedFailure>().0.as_ref() == Some(&message);
+    let (id, sources) = if shared || other.error(cx).as_ref() == Some(&message) {
         toasts::dismiss(source.id(), cx);
         toasts::dismiss(other.id(), cx);
+        cx.default_global::<SharedFailure>().0 = Some(message.clone());
         (SHARED, vec![source, other])
     } else {
-        if other_error.is_none() {
-            toasts::dismiss(SHARED, cx);
-        }
         (source.id(), vec![source])
     };
+    expire_shared(cx);
     let retry = crate::i18n::t_resolved("Retry setup", cx);
+    let condition = message.clone();
     toasts::show(
         Toast::error(message)
             .id(id)
+            .keep_on_action()
             .localized_action(retry, move |_, cx| {
                 for source in &sources {
-                    if source.error(cx).is_some() {
+                    if source.error(cx).as_ref() == Some(&condition) {
                         source.retry(cx);
                     }
                 }
@@ -84,7 +90,18 @@ pub fn failed(source: Source, message: SharedString, cx: &mut App) {
 
 pub fn recovered(source: Source, cx: &mut App) {
     toasts::dismiss(source.id(), cx);
-    if source.other().error(cx).is_none() {
+    expire_shared(cx);
+}
+
+fn expire_shared(cx: &mut App) {
+    let Some(message) = cx.default_global::<SharedFailure>().0.clone() else {
+        return;
+    };
+    let held = [Source::Dictation, Source::Recording]
+        .into_iter()
+        .any(|source| source.error(cx).as_ref() == Some(&message));
+    if !held {
+        cx.default_global::<SharedFailure>().0 = None;
         toasts::dismiss(SHARED, cx);
     }
 }
@@ -178,9 +195,9 @@ mod tests {
             retries.borrow_mut().clear();
             assert!(cx.update(|window, cx| toasts::trigger_action(SHARED, window, cx)));
             assert_eq!(*retries.borrow(), vec![second, first]);
-            assert!(showing(cx).is_empty());
+            assert_eq!(showing(cx), vec![SHARED], "it stays open while retrying");
             fail(second, UNAVAILABLE, cx);
-            assert_eq!(showing(cx), vec![SHARED], "a failed retry shows it again");
+            assert_eq!(showing(cx), vec![SHARED], "a failed retry keeps one toast");
 
             recover(first, cx);
             assert_eq!(showing(cx), vec![SHARED], "the other source still fails");
@@ -192,7 +209,7 @@ mod tests {
                 "only the failing source retries"
             );
             fail(second, UNAVAILABLE, cx);
-            assert_eq!(showing(cx), vec![second.id()]);
+            assert_eq!(showing(cx), vec![SHARED]);
             recover(second, cx);
             assert!(showing(cx).is_empty());
         }
@@ -213,5 +230,85 @@ mod tests {
             vec![Source::Dictation.id(), Source::Recording.id()],
             "different failures keep their own toasts"
         );
+    }
+
+    #[gpui::test]
+    fn a_shared_retry_stays_bound_to_its_message_when_one_source_changes(cx: &mut TestAppContext) {
+        let retries = Rc::new(RefCell::new(Vec::new()));
+        let (dictation, recording) = cx.update(|cx| {
+            toasts::install(cx);
+            (
+                DictationStatus::install(cx),
+                RecordingShortcutStatus::install(cx),
+            )
+        });
+        let log = retries.clone();
+        let _dictation = cx.update(|cx| {
+            cx.subscribe(&dictation, move |_, request, _| {
+                if matches!(request, crate::dictation::StatusRequest::Retry) {
+                    log.borrow_mut().push(Source::Dictation)
+                }
+            })
+        });
+        let log = retries.clone();
+        let _recording = cx.update(|cx| {
+            cx.subscribe(&recording, move |_, request, _| {
+                let crate::recording_shortcut::RecordingStatusRequest::Retry = request;
+                log.borrow_mut().push(Source::Recording)
+            })
+        });
+        let cx = cx.add_empty_window();
+        let other = "Shortcut approval was declined.";
+
+        for (held, changed) in [
+            (Source::Dictation, Source::Recording),
+            (Source::Recording, Source::Dictation),
+        ] {
+            fail(held, UNAVAILABLE, cx);
+            fail(changed, UNAVAILABLE, cx);
+            fail(changed, other, cx);
+            assert_eq!(showing(cx), vec![changed.id(), SHARED]);
+            retries.borrow_mut().clear();
+            assert!(cx.update(|window, cx| toasts::trigger_action(SHARED, window, cx)));
+            assert_eq!(
+                *retries.borrow(),
+                vec![held],
+                "{changed:?} no longer has this error"
+            );
+            recover(held, cx);
+            recover(changed, cx);
+            assert!(showing(cx).is_empty());
+
+            fail(held, UNAVAILABLE, cx);
+            fail(changed, UNAVAILABLE, cx);
+            recover(changed, cx);
+            assert_eq!(showing(cx), vec![SHARED], "{held:?} still has this error");
+            fail(changed, other, cx);
+            assert_eq!(showing(cx), vec![changed.id(), SHARED]);
+            recover(held, cx);
+            assert_eq!(
+                showing(cx),
+                vec![changed.id()],
+                "no source has the shared error any more"
+            );
+            retries.borrow_mut().clear();
+            assert!(cx.update(|window, cx| toasts::trigger_action(changed.id(), window, cx)));
+            assert_eq!(*retries.borrow(), vec![changed]);
+            recover(changed, cx);
+
+            fail(held, UNAVAILABLE, cx);
+            fail(changed, UNAVAILABLE, cx);
+            cx.update(|_, cx| toasts::dismiss(SHARED, cx));
+            fail(changed, other, cx);
+            assert_eq!(
+                showing(cx),
+                vec![changed.id()],
+                "a dismissed toast stays closed"
+            );
+            recover(held, cx);
+            assert_eq!(showing(cx), vec![changed.id()]);
+            recover(changed, cx);
+            assert!(showing(cx).is_empty());
+        }
     }
 }
