@@ -89,108 +89,92 @@ pub async fn start_trial(
     {
         return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
     }
-    let reservation = reservations.pop().expect("reservation count was checked");
+    let reservation_id = reservations
+        .pop()
+        .expect("reservation count was checked")
+        .reservation_id;
 
-    let customer_id =
-        match get_or_create_customer(&state.supabase, &state.stripe, &auth.token, user_id).await {
-            Ok(Some(id)) => id,
-            Ok(None) => {
-                release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-                return emit_and_respond(
-                    analytics,
-                    user_id,
-                    source,
-                    TrialOutcome::CustomerError("customer not found".to_string()),
-                )
-                .await;
+    let mut saga = TrialSaga::Reserved;
+    let outcome = loop {
+        saga = match saga {
+            TrialSaga::Reserved => {
+                match get_or_create_customer(&state.supabase, &state.stripe, &auth.token, user_id)
+                    .await
+                {
+                    Ok(Some(id)) => TrialSaga::Customer(id),
+                    Ok(None) => TrialSaga::Release(TrialOutcome::CustomerError(
+                        "customer not found".to_string(),
+                    )),
+                    Err(e) => TrialSaga::Release(TrialOutcome::CustomerError(e.to_string())),
+                }
             }
-            Err(e) => {
-                release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-                return emit_and_respond(
-                    analytics,
-                    user_id,
-                    source,
-                    TrialOutcome::CustomerError(e.to_string()),
-                )
-                .await;
+            TrialSaga::Customer(customer_id) => {
+                match customer_has_subscription_history(&state.stripe, &customer_id).await {
+                    Ok(false) => TrialSaga::Eligible(customer_id),
+                    Ok(true) => TrialSaga::Release(TrialOutcome::NotEligible),
+                    Err(e) => TrialSaga::Release(TrialOutcome::StripeError(e.to_string())),
+                }
+            }
+            TrialSaga::Eligible(customer_id) => match state
+                .supabase
+                .rpc::<Option<TrialOffer>>("get_pro_trial_offer", &auth.token, None)
+                .await
+            {
+                Ok(offer) => {
+                    TrialSaga::Offered(customer_id, offer.unwrap_or(TrialOffer::PersonalEmail))
+                }
+                Err(e) => TrialSaga::Release(TrialOutcome::RpcError(e.to_string())),
+            },
+            TrialSaga::Offered(customer_id, offer) => {
+                let price_id = match query.interval {
+                    Interval::Monthly => &state.config.stripe.stripe_monthly_price_id,
+                    Interval::Yearly => &state.config.stripe.stripe_yearly_price_id,
+                };
+                match trial_subscription_idempotency_key(&reservation_id) {
+                    Err(e) => TrialSaga::Release(TrialOutcome::StripeError(e.to_string())),
+                    Ok(key) => match create_trial_subscription(
+                        &state.stripe,
+                        &customer_id,
+                        price_id,
+                        offer.days(),
+                        key,
+                    )
+                    .await
+                    {
+                        Ok(trial_end) => TrialSaga::Retain(TrialOutcome::Started(
+                            query.interval,
+                            trial_end,
+                            offer,
+                        )),
+                        Err(e) => {
+                            tracing::warn!(
+                                error = %e,
+                                reservation_id = %reservation_id,
+                                "trial_subscription_create_failed_reservation_retained"
+                            );
+                            TrialSaga::Retain(TrialOutcome::StripeError(e.to_string()))
+                        }
+                    },
+                }
+            }
+            TrialSaga::Retain(outcome) => break outcome,
+            TrialSaga::Release(outcome) => {
+                release_trial_reservation(&state, user_id, &reservation_id).await;
+                break outcome;
             }
         };
-
-    match customer_has_subscription_history(&state.stripe, &customer_id).await {
-        Ok(true) => {
-            release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
-        }
-        Err(e) => {
-            release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(
-                analytics,
-                user_id,
-                source,
-                TrialOutcome::StripeError(e.to_string()),
-            )
-            .await;
-        }
-        Ok(false) => {}
-    }
-
-    let offer = match state
-        .supabase
-        .rpc::<Option<TrialOffer>>("get_pro_trial_offer", &auth.token, None)
-        .await
-    {
-        Ok(offer) => offer.unwrap_or(TrialOffer::PersonalEmail),
-        Err(e) => {
-            release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(
-                analytics,
-                user_id,
-                source,
-                TrialOutcome::RpcError(e.to_string()),
-            )
-            .await;
-        }
-    };
-
-    let price_id = match query.interval {
-        Interval::Monthly => &state.config.stripe.stripe_monthly_price_id,
-        Interval::Yearly => &state.config.stripe.stripe_yearly_price_id,
-    };
-    let idempotency_key = match trial_subscription_idempotency_key(&reservation.reservation_id) {
-        Ok(key) => key,
-        Err(e) => {
-            release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(
-                analytics,
-                user_id,
-                source,
-                TrialOutcome::StripeError(e.to_string()),
-            )
-            .await;
-        }
-    };
-
-    let outcome = match create_trial_subscription(
-        &state.stripe,
-        &customer_id,
-        price_id,
-        offer.days(),
-        idempotency_key,
-    )
-    .await
-    {
-        Ok(trial_end) => TrialOutcome::Started(query.interval, trial_end, offer),
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                reservation_id = %reservation.reservation_id,
-                "trial_subscription_create_failed_reservation_retained"
-            );
-            TrialOutcome::StripeError(e.to_string())
-        }
     };
 
     emit_and_respond(analytics, user_id, source, outcome).await
+}
+
+enum TrialSaga {
+    Reserved,
+    Customer(String),
+    Eligible(String),
+    Offered(String, TrialOffer),
+    Retain(TrialOutcome),
+    Release(TrialOutcome),
 }
 
 async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_id: &str) {
@@ -336,5 +320,80 @@ mod tests {
     #[tokio::test]
     async fn trial_starts_with_usage_data_off_send_no_analytics() {
         assert!(start_trial_events(true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn customer_lookup_failure_releases_the_trial_reservation() {
+        const RESERVATION_ID: &str = "00000000-0000-4000-8000-000000000502";
+        let supabase = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/reserve_pro_trial"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "reservation_id": RESERVATION_ID,
+                "reserved_until": "2026-12-21T00:00:00Z",
+            }])))
+            .mount(&supabase)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/auth/v1/user"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&supabase)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/release_pro_trial_reservation"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(null)))
+            .expect(1)
+            .mount(&supabase)
+            .await;
+        let config = SubscriptionConfig::new(
+            &SupabaseEnv {
+                supabase_url: supabase.uri(),
+                supabase_anon_key: "anon-key".to_string(),
+                supabase_service_role_key: "service-role-key".to_string(),
+            },
+            &StripeEnv {
+                stripe_secret_key: "sk_test_fake".to_string(),
+                stripe_monthly_price_id: "price_monthly".to_string(),
+                stripe_yearly_price_id: "price_yearly".to_string(),
+            },
+            &LoopsEnv {
+                loops_key: "loops-key".to_string(),
+            },
+        );
+        let response = billing_router(config)
+            .layer(Extension(AuthContext {
+                token: "user-token".to_string(),
+                claims: Claims {
+                    sub: USER_ID.to_string(),
+                    email: None,
+                    entitlements: Vec::new(),
+                    subscription_status: None,
+                    trial_end: None,
+                    has_payment_method: None,
+                    referral_extension: None,
+                },
+            }))
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/start-trial")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let released = supabase
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|request| request.url.path() == "/rest/v1/rpc/release_pro_trial_reservation")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&released.body).unwrap(),
+            json!({ "p_user_id": USER_ID, "p_reservation_id": RESERVATION_ID })
+        );
     }
 }
