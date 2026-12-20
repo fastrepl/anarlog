@@ -499,13 +499,16 @@ impl CrmView {
                     cx.update(|cx| integrations::setup_error_message(&error, cx)),
                 )),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.rows.entry(provider.id).or_default();
                 row.connecting = None;
-                match result {
-                    Ok(_) => this.load(cx),
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => toasts::error(error.to_string(), cx),
+                if result.is_ok() {
+                    this.load(cx);
                 }
                 cx.notify();
             });

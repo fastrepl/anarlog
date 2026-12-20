@@ -264,21 +264,22 @@ impl ImportsView {
                     cx.update(|cx| integrations::setup_error_message(&error, cx)),
                 )),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.connecting = None;
-                match result {
-                    Ok(connection) => {
-                        if let Some(Ok(connections)) = &mut this.connections {
-                            connections.retain(|c| c.connection_id != connection.connection_id);
-                            connections.insert(0, connection);
-                        } else {
-                            this.connections = Some(Ok(vec![connection]));
-                        }
-                        this.sync(provider, cx);
+                if let Ok(connection) = result {
+                    if let Some(Ok(connections)) = &mut this.connections {
+                        connections.retain(|c| c.connection_id != connection.connection_id);
+                        connections.insert(0, connection);
+                    } else {
+                        this.connections = Some(Ok(vec![connection]));
                     }
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => toasts::error(error.to_string(), cx),
+                    this.sync(provider, cx);
                 }
                 cx.notify();
             });
