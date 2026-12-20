@@ -564,6 +564,15 @@ enum Operation {
     Saving,
 }
 
+#[derive(Clone, Copy)]
+enum Step {
+    Load(ReloadRestore),
+    Save,
+    Saving,
+    Unqueue,
+    Done(Option<ReloadRestore>),
+}
+
 pub(super) fn provider_logo(info: &ProviderInfo, size: f32, colors: &Theme) -> gpui::AnyElement {
     let tinted = |path: SharedString| {
         gpui::svg()
@@ -639,11 +648,11 @@ fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
     kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech" | "local_file")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ReloadRestore {
     None,
-    All,
     PreserveDirtyCard,
+    All,
 }
 
 #[derive(Clone, Copy)]
@@ -1136,28 +1145,30 @@ impl ProviderView {
         *entry = entry.wrapping_add(1);
     }
 
-    fn merge_reload_restore(a: ReloadRestore, b: ReloadRestore) -> ReloadRestore {
-        match (a, b) {
-            (ReloadRestore::All, _) | (_, ReloadRestore::All) => ReloadRestore::All,
-            (ReloadRestore::PreserveDirtyCard, _) | (_, ReloadRestore::PreserveDirtyCard) => {
-                ReloadRestore::PreserveDirtyCard
+    fn advance(&mut self, step: Step, cx: &mut Context<Self>) -> bool {
+        let idle = self.operation.is_none();
+        match step {
+            Step::Load(restore) if !idle => {
+                self.pending_reload = self.pending_reload.max(Some(restore));
             }
-            (ReloadRestore::None, ReloadRestore::None) => ReloadRestore::None,
-        }
-    }
-
-    fn drain_pending_work(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_some() {
-            return;
-        }
-        if let Some(mut restore) = self.pending_reload.take() {
-            if restore == ReloadRestore::All && self.has_unsaved(cx) {
-                restore = ReloadRestore::PreserveDirtyCard;
+            Step::Load(_) => self.operation = Some(Operation::Loading),
+            Step::Save if !idle => self.queued = true,
+            Step::Save => {}
+            Step::Saving => self.operation = Some(Operation::Saving),
+            Step::Unqueue => self.queued = false,
+            Step::Done(next) => {
+                self.operation = None;
+                match self.pending_reload.take().max(next) {
+                    Some(ReloadRestore::All) if next.is_none() && self.has_unsaved(cx) => {
+                        self.reload(ReloadRestore::PreserveDirtyCard, cx);
+                    }
+                    Some(restore) => self.reload(restore, cx),
+                    None if std::mem::take(&mut self.queued) => self.save_choice(cx),
+                    None => {}
+                }
             }
-            self.reload(restore, cx);
-            return;
         }
-        self.save_queued(cx);
+        idle
     }
 
     fn has_unsaved_card_edits(&self, cx: &gpui::App) -> bool {
@@ -1232,15 +1243,9 @@ impl ProviderView {
     }
 
     fn reload(&mut self, restore: ReloadRestore, cx: &mut Context<Self>) {
-        let restore = match self.pending_reload.take() {
-            Some(pending) => Self::merge_reload_restore(pending, restore),
-            None => restore,
-        };
-        if self.operation.is_some() {
-            self.pending_reload = Some(restore);
+        if !self.advance(Step::Load(restore), cx) {
             return;
         }
-        self.operation = Some(Operation::Loading);
         self.on_device_loading = true;
         let generation = self.generation;
         let reload_sub_epochs = self.subscription_state_epochs.clone();
@@ -1391,7 +1396,6 @@ impl ProviderView {
             };
             let (result, status) = futures::future::join(snapshot, on_device).await;
             let _ = this.update(cx, |this, cx| {
-                this.operation = None;
                 this.on_device = Some(status);
                 this.on_device_loading = false;
                 match result {
@@ -1450,7 +1454,7 @@ impl ProviderView {
                     Err(ServiceError::Cancelled) => {}
                     Err(error) => this.status = error.to_string(),
                 }
-                this.drain_pending_work(cx);
+                this.advance(Step::Done(None), cx);
                 cx.notify();
             });
         })
@@ -1930,27 +1934,26 @@ impl ProviderView {
                 .receive()
                 .await
         });
-        self.operation = Some(Operation::Saving);
+        self.advance(Step::Saving, cx);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| {
-                this.operation = None;
                 match result {
                     Ok(()) => {
                         this.draft = None;
                         this.dirty_choice = false;
                         this.status = "Model file saved. Meetings are transcribed on this device after recording.".into();
-                        this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
                     }
                     Err(error) => {
                         this.status = format!(
                             "{}: {error}",
                             crate::i18n::t("Could not use the selected model", cx)
                         );
-                        this.drain_pending_work(cx);
+                        this.advance(Step::Done(None), cx);
                     }
                 }
                 cx.notify();
@@ -2376,8 +2379,7 @@ impl ProviderView {
     }
 
     fn save_choice(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_some() {
-            self.queued = true;
+        if !self.advance(Step::Save, cx) {
             return;
         }
         let Some(snapshot) = self.snapshot.clone().filter(|_| !self.busy(cx)) else {
@@ -2450,12 +2452,6 @@ impl ProviderView {
             "Provider choice saved. Credentials are checked when the provider is used.",
             cx,
         );
-    }
-
-    fn save_queued(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.queued) {
-            self.save_choice(cx);
-        }
     }
 
     fn save_provider(&mut self, cx: &mut Context<Self>) {
@@ -2741,7 +2737,7 @@ impl ProviderView {
         saved: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.operation = Some(Operation::Saving);
+        self.advance(Step::Saving, cx);
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -2749,7 +2745,6 @@ impl ProviderView {
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| {
-                this.operation = None;
                 match result {
                     Ok(()) => {
                         this.status = saved.into();
@@ -2799,7 +2794,7 @@ impl ProviderView {
                             set.insert("has_configured_ai".into(), serde_json::json!(true));
                             crate::telemetry::set_properties(set, serde_json::Map::new());
                         }
-                        this.reload(ReloadRestore::None, cx);
+                        this.advance(Step::Done(Some(ReloadRestore::None)), cx);
                     }
                     Err(error) => {
                         let gateway_key = this.kind == ProviderKind::Llm
@@ -2833,9 +2828,9 @@ impl ProviderView {
                                 .entry((this.kind, provider.to_owned()))
                                 .or_insert(0);
                             *rev = rev.wrapping_add(1);
-                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                            this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
                         } else {
-                            this.drain_pending_work(cx);
+                            this.advance(Step::Done(None), cx);
                         }
                     }
                 }
@@ -3782,7 +3777,7 @@ impl ProviderView {
                 )
             })
         });
-        self.operation = Some(Operation::Saving);
+        self.advance(Step::Saving, cx);
         cx.spawn(async move |this, cx| {
             let (result, revoked) = match reply {
                 Ok(reply) => match reply.receive().await {
@@ -3804,7 +3799,6 @@ impl ProviderView {
                 ),
             };
             let _ = this.update(cx, |this, cx| {
-                this.operation = None;
                 match result {
                     Ok(()) => {
                         this.subscription_states
@@ -3813,13 +3807,13 @@ impl ProviderView {
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                         if this.draft == Some(provider_id) {
-                            this.queued = false;
+                            this.advance(Step::Unqueue, cx);
                             this.restore_choice(cx);
                         } else if is_active
                             && this.draft.is_none()
                             && this.model.read(cx).buffer.marked.is_none()
                         {
-                            this.queued = false;
+                            this.advance(Step::Unqueue, cx);
                             this.dirty_choice = false;
                         }
                         let name = subscription::provider_display_name(provider_id);
@@ -3830,7 +3824,7 @@ impl ProviderView {
                                 "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
                             )
                         };
-                        this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
                     }
                     Err(subscription::DisconnectCredentialError {
                         error,
@@ -3844,18 +3838,18 @@ impl ProviderView {
                             this.fetched_models
                                 .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                             if this.draft == Some(provider_id) {
-                                this.queued = false;
+                                this.advance(Step::Unqueue, cx);
                                 this.restore_choice(cx);
                             } else if is_active
                                 && this.draft.is_none()
                                 && this.model.read(cx).buffer.marked.is_none()
                             {
-                                this.queued = false;
+                                this.advance(Step::Unqueue, cx);
                                 this.dirty_choice = false;
                             }
-                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                            this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
                         } else {
-                            this.drain_pending_work(cx);
+                            this.advance(Step::Done(None), cx);
                         }
                     }
                 }
@@ -8126,6 +8120,36 @@ mod tests {
             fixture.setting("current_stt_provider").unwrap(),
             "assemblyai"
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn picks_and_reloads_made_while_providers_load_or_save_run_after_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.reload(ReloadRestore::All, cx);
+            assert_eq!(view.operation, Some(Operation::Loading));
+            view.pick_provider("deepgram", cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
+
+        fixture.view.update(cx, |view, cx| {
+            view.pick_provider("assemblyai", cx);
+            assert_eq!(view.operation, Some(Operation::Saving));
+            view.reload(ReloadRestore::All, cx);
+            view.reload(ReloadRestore::None, cx);
+            assert_eq!(view.pending_reload, Some(ReloadRestore::All));
+            view.pick_provider("deepgram", cx);
+            view.pick_provider("openai", cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "openai");
+        fixture.view.read_with(cx, |view, cx| {
+            assert_eq!(view.current("provider"), "openai");
+            assert_eq!(view.model.read(cx).buffer.text, view.current("model"));
+            assert!(!view.has_unsaved(cx));
+        });
         fixture.shutdown();
     }
 
