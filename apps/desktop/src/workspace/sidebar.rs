@@ -100,13 +100,12 @@ impl WorkspaceView {
     ) {
         self.sidebar_folders.reading = Some(id.clone());
         self.open_session(id.clone(), cx);
-        if !matches!(
+        self.sidebar_folders.reading = matches!(
             &self.transit,
             Transit::Title(held) | Transit::Memo { intent: held, .. } | Transit::Open(held, _)
                 if matches!(held, Navigate::Open(Route::Session(target), _) if *target == id)
-        ) {
-            self.sidebar_folders.reading = None;
-        }
+        )
+        .then_some(id);
     }
 
     pub(super) fn keep_sidebar_for_folder_note(&mut self, route: &Route) {

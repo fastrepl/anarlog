@@ -1194,6 +1194,7 @@ impl WorkspaceView {
         _ = matches!(self.transit, Transit::NewNote { .. } | Transit::Memo { .. })
             .then(|| self.transit(Transit::Idle));
         if self.note.read(cx).is_versions_busy() {
+            self.sidebar_folders.reading = None;
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
                 cx,
@@ -2754,6 +2755,80 @@ mod tests {
         assert!(
             !expanded,
             "a folder note move that failed must not expand the sidebar on a later open"
+        );
+    }
+
+    #[gpui::test]
+    fn a_folder_note_move_dropped_by_a_refused_move_leaves_the_sidebar_alone_later(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let (requested, _requests) = editor_requests(&workspace, cx);
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let titled = open(cx).unwrap();
+        let (memo, _forwarding) = mount_memo(&runtime, &workspace, &requested, cx);
+        let kept = block_on(runtime.create_note("Folder note".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        workspace.update(cx, |workspace, cx| {
+            if workspace.sidebar_expanded() {
+                workspace.toggle_sidebar(cx)
+            }
+        });
+        run_sql(
+            &runtime,
+            format!(
+                "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                 VALUES ('generated-title', 'sessions', '{}', 'title', '\"Remote title\"')",
+                titled.0
+            ),
+        );
+        let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        let release = hold(&runtime);
+        type_in(&memo, " kept", cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_folder_note(kept.clone(), cx)
+        });
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
+        assert!(note.read_with(cx, |note, _| note.is_versions_busy()));
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        release();
+        settle(cx, |cx| {
+            !memo.read_with(cx, |memo, _| memo.is_dirty())
+                && workspace.read_with(cx, |workspace, cx| {
+                    matches!(workspace.transit, Transit::Idle)
+                        && !workspace.note.read(cx).is_busy()
+                        && workspace.dirty.is_empty()
+                })
+        });
+        workspace.update(cx, |workspace, cx| workspace.open_session(kept.clone(), cx));
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx))
+                == Some(kept.clone())
+        });
+        let expanded = workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded());
+        block_on(runtime.shutdown()).unwrap();
+        assert!(
+            !expanded,
+            "a folder note move dropped by a refused move must not expand the sidebar later"
         );
     }
 
