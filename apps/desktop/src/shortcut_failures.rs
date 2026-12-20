@@ -62,9 +62,12 @@ impl Global for SharedFailure {}
 pub fn failed(source: Source, message: SharedString, cx: &mut App) {
     let other = source.other();
     let shared = cx.default_global::<SharedFailure>().0.as_ref() == Some(&message);
-    let (id, sources) = if shared || other.error(cx).as_ref() == Some(&message) {
+    let same = other.error(cx).as_ref() == Some(&message);
+    let (id, sources) = if shared || same {
         toasts::dismiss(source.id(), cx);
-        toasts::dismiss(other.id(), cx);
+        if same {
+            toasts::dismiss(other.id(), cx);
+        }
         cx.default_global::<SharedFailure>().0 = Some(message.clone());
         (SHARED, vec![source, other])
     } else {
@@ -268,6 +271,12 @@ mod tests {
             fail(changed, UNAVAILABLE, cx);
             fail(changed, other, cx);
             assert_eq!(showing(cx), vec![changed.id(), SHARED]);
+            fail(held, UNAVAILABLE, cx);
+            assert_eq!(
+                showing(cx),
+                vec![changed.id(), SHARED],
+                "a repeat of the shared error keeps the other error's toast"
+            );
             retries.borrow_mut().clear();
             assert!(cx.update(|window, cx| toasts::trigger_action(SHARED, window, cx)));
             assert_eq!(
