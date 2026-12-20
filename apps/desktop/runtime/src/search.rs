@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -52,6 +52,13 @@ enum DrainOutcome {
     Deferred,
 }
 
+#[derive(Clone, Copy)]
+enum IndexPhase {
+    Uninitialized,
+    NeedsRebuild,
+    Ready,
+}
+
 #[cfg(test)]
 #[derive(Default)]
 struct TestSearchHooks {
@@ -69,8 +76,7 @@ pub(crate) struct SearchService {
     vault: Arc<PathBuf>,
     drain_lock: tokio::sync::Mutex<()>,
     search_permits: Arc<Semaphore>,
-    initialized: AtomicBool,
-    needs_rebuild: AtomicBool,
+    phase: AtomicU8,
     #[cfg(test)]
     test_hooks: std::sync::Mutex<TestSearchHooks>,
 }
@@ -82,11 +88,18 @@ impl SearchService {
             vault,
             drain_lock: tokio::sync::Mutex::new(()),
             search_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
-            initialized: AtomicBool::new(false),
-            needs_rebuild: AtomicBool::new(false),
+            phase: AtomicU8::new(IndexPhase::Uninitialized as u8),
             #[cfg(test)]
             test_hooks: std::sync::Mutex::new(TestSearchHooks::default()),
         }
+    }
+
+    fn transition(&self, to: IndexPhase, force: bool) {
+        let _ = self
+            .phase
+            .fetch_update(Ordering::Release, Ordering::Relaxed, |phase| {
+                (force || phase == IndexPhase::Uninitialized as u8).then_some(to as u8)
+            });
     }
 
     #[cfg(test)]
@@ -163,7 +176,7 @@ impl SearchService {
                 })
                 .await
                 .map_err(failure)?;
-                self.needs_rebuild.store(true, Ordering::Release);
+                self.transition(IndexPhase::NeedsRebuild, true);
                 Ok(())
             }
             Err(error) => Err(failure(error)),
@@ -440,9 +453,7 @@ pub(crate) async fn sync_now(services: &Services) -> Result<()> {
     if !services.search.is_registered().await {
         services.search.try_register().await?;
     }
-    if !services.search.initialized.load(Ordering::Acquire)
-        || services.search.needs_rebuild.load(Ordering::Acquire)
-    {
+    if services.search.phase.load(Ordering::Acquire) != IndexPhase::Ready as u8 {
         while initialize_locked(services).await? == DrainOutcome::Deferred {
             if sleep_or_shutdown(&services.shutdown_requested, Duration::from_millis(25)).await {
                 return Err(ServiceError::Closed);
@@ -538,20 +549,9 @@ async fn initialize_locked(services: &Services) -> Result<DrainOutcome> {
         return Ok(DrainOutcome::Deferred);
     };
 
-    if services.search.needs_rebuild.load(Ordering::Acquire)
-        || projection_version != PROJECTION_VERSION
-    {
-        return match rebuild_locked(services).await? {
-            DrainOutcome::Complete => {
-                services
-                    .search
-                    .needs_rebuild
-                    .store(false, Ordering::Release);
-                services.search.initialized.store(true, Ordering::Release);
-                Ok(DrainOutcome::Complete)
-            }
-            DrainOutcome::Deferred => Ok(DrainOutcome::Deferred),
-        };
+    let phase = services.search.phase.load(Ordering::Acquire);
+    if phase == IndexPhase::NeedsRebuild as u8 || projection_version != PROJECTION_VERSION {
+        return rebuild_locked(services, true).await;
     }
 
     if drain_queue_locked(services).await? == DrainOutcome::Deferred {
@@ -583,16 +583,14 @@ async fn initialize_locked(services: &Services) -> Result<DrainOutcome> {
             index_count,
             "search index count does not match SQLite; rebuilding projection"
         );
-        if rebuild_locked(services).await? == DrainOutcome::Deferred {
-            return Ok(DrainOutcome::Deferred);
-        }
+        return rebuild_locked(services, false).await;
     }
 
-    services.search.initialized.store(true, Ordering::Release);
+    services.search.transition(IndexPhase::Ready, false);
     Ok(DrainOutcome::Complete)
 }
 
-async fn rebuild_locked(services: &Services) -> Result<DrainOutcome> {
+async fn rebuild_locked(services: &Services, force: bool) -> Result<DrainOutcome> {
     if db_step(services, |services| async move {
         sqlx::query(
             "INSERT INTO search_index_state (id, projection_version, updated_at)
@@ -652,6 +650,7 @@ async fn rebuild_locked(services: &Services) -> Result<DrainOutcome> {
     }
 
     tracing::info!("rebuilt search index projection");
+    services.search.transition(IndexPhase::Ready, force);
     Ok(DrainOutcome::Complete)
 }
 
@@ -1860,5 +1859,29 @@ mod tests {
         assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES + 1);
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verification_does_not_clear_rebuild_pending_after_corrupt_index_recreation() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(dir.path().join("vault"));
+        let phase = |search: &SearchService| search.phase.load(Ordering::Acquire);
+
+        let search = SearchService::new(vault.clone());
+        search.try_register().await.unwrap();
+        assert_eq!(phase(&search), IndexPhase::Uninitialized as u8);
+        search.transition(IndexPhase::Ready, false);
+        assert_eq!(phase(&search), IndexPhase::Ready as u8);
+        search.close().await;
+
+        let meta = vault.join(DEFAULT_INDEX_PATH).join("meta.json");
+        std::fs::write(meta, b"{corrupt tantivy metadata").unwrap();
+        let reopened = SearchService::new(vault);
+        reopened.try_register().await.unwrap();
+        assert_eq!(phase(&reopened), IndexPhase::NeedsRebuild as u8);
+        reopened.transition(IndexPhase::Ready, false);
+        assert_eq!(phase(&reopened), IndexPhase::NeedsRebuild as u8);
+        reopened.transition(IndexPhase::Ready, true);
+        assert_eq!(phase(&reopened), IndexPhase::Ready as u8);
     }
 }
