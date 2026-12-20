@@ -1885,7 +1885,7 @@ impl PreferencesView {
             .id("recording-shortcut")
             .a11y_button(pill_a11y_label)
             .a11y_disabled_language(!writable, pill_a11y_locale)
-            .track_focus(&self.recording_shortcut_focus)
+            .track_focus(&self.recording_shortcut_focus.clone().tab_stop(writable))
             .h(px(36.))
             .px_4()
             .flex()
@@ -1906,10 +1906,11 @@ impl PreferencesView {
             .when(writable, |view| {
                 view.cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
+                    .focus_visible(|style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_shortcut_capture(ShortcutCapture::Recording, window, cx)
                     }))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         this.record_shortcut(ShortcutCapture::Recording, event, cx)
                     }))
             })
@@ -2337,6 +2338,7 @@ impl PreferencesView {
             _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
         };
         let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
+        let enabled = super::account::is_pro(cx) && self.writable("dictation_shortcut");
         let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
         div()
@@ -2370,7 +2372,7 @@ impl PreferencesView {
                             } else {
                                 shortcut_label.locale
                             })
-                            .track_focus(&self.dictation_shortcut_focus)
+                            .track_focus(&self.dictation_shortcut_focus.clone().tab_stop(enabled))
                             .h(px(36.))
                             .px_4()
                             .flex()
@@ -2385,10 +2387,19 @@ impl PreferencesView {
                             .shadow_xs()
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_shortcut_capture(ShortcutCapture::Dictation, window, cx)
-                            }))
-                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            .focus_visible(|style| style.bg(colors.accent))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    if enabled || !event.is_keyboard() {
+                                        this.toggle_shortcut_capture(
+                                            ShortcutCapture::Dictation,
+                                            window,
+                                            cx,
+                                        )
+                                    }
+                                },
+                            ))
+                            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                                 this.record_shortcut(ShortcutCapture::Dictation, event, cx)
                             }))
                             .when(capturing, |view| view.child(press_shortcut.text))
