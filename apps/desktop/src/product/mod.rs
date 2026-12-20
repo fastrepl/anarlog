@@ -97,7 +97,7 @@ pub struct ProductPane {
     referral_copied: bool,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
-    _shortcut_search_subscription: Subscription,
+    _shortcut_search_subscriptions: [Subscription; 2],
     _download_subscriptions: Vec<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
@@ -152,10 +152,16 @@ impl ProductPane {
                 .inline()
                 .label("Search shortcuts")
         });
-        let shortcut_search_subscription = cx.subscribe(&shortcut_search, |this, input, _, cx| {
-            let query = input.read(cx).buffer.text.clone();
-            this.filter_shortcuts(query, cx);
-        });
+        let shortcut_search_subscriptions = [
+            cx.subscribe(&shortcut_search, |this, input, _, cx| {
+                this.cancel_shortcut_capture(cx);
+                let query = input.read(cx).buffer.text.clone();
+                this.filter_shortcuts(query, cx);
+            }),
+            cx.on_focus_in(&shortcut_search.focus_handle(cx), window, |this, _, cx| {
+                this.cancel_shortcut_capture(cx)
+            }),
+        ];
         let account_subscriptions = [
             cx.observe_global::<account::Account>(|_, cx| cx.notify()),
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
@@ -217,7 +223,7 @@ impl ProductPane {
             referral_copied: false,
             last_pro_notice: None,
             _search_subscription: subscription,
-            _shortcut_search_subscription: shortcut_search_subscription,
+            _shortcut_search_subscriptions: shortcut_search_subscriptions,
             _download_subscriptions: download_subscriptions,
             service_subscription: None,
             settings_subscription: None,
@@ -1139,6 +1145,7 @@ impl ProductPane {
             .text_sm()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
+                    this.cancel_shortcut_capture(cx);
                     this.clear_shortcut_search(cx);
                     this.shortcut_search_button.focus(window, cx);
                     cx.stop_propagation();
