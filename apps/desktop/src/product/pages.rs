@@ -1829,29 +1829,42 @@ impl PreferencesView {
             .into_any_element()
     }
 
+    fn recording_keys(&self, cx: &gpui::App) -> Vec<String> {
+        let stored = self.text("recording_shortcut");
+        if stored.trim().is_empty() {
+            return Vec::new();
+        }
+        let assigned = crate::recording_shortcut::RecordingShortcutStatus::global(cx)
+            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        match assigned.as_deref() {
+            Some(assigned) if !assigned.is_empty() => {
+                super::dictation_shortcut::portal_labels(assigned)
+            }
+            _ => super::dictation_shortcut::labels(&stored),
+        }
+    }
+
+    fn dictation_keys(&self, cx: &gpui::App) -> Vec<String> {
+        let assigned = crate::dictation::DictationStatus::global(cx)
+            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        match assigned.as_deref() {
+            Some(assigned) if !assigned.is_empty() => {
+                super::dictation_shortcut::portal_labels(assigned)
+            }
+            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
+        }
+    }
+
     fn recording_shortcut_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let writable = self.writable("recording_shortcut");
         let stored = self.text("recording_shortcut");
         let capturing = self.shortcut_capture == Some(ShortcutCapture::Recording);
         let status = crate::recording_shortcut::RecordingShortcutStatus::global(cx);
-        let (assigned_shortcut, status_error) = status
+        let status_error = status
             .as_ref()
-            .map(|status| {
-                let current = status.read(cx);
-                (current.assigned_shortcut.clone(), current.error.clone())
-            })
-            .unwrap_or((None, None));
-        let keys = if stored.trim().is_empty() {
-            Vec::new()
-        } else {
-            match assigned_shortcut.as_deref() {
-                Some(assigned) if !assigned.is_empty() => {
-                    super::dictation_shortcut::portal_labels(assigned)
-                }
-                _ => super::dictation_shortcut::labels(&stored),
-            }
-        };
+            .and_then(|status| status.read(cx).error.clone());
+        let keys = self.recording_keys(cx);
         let shortcut_label = i18n::t_resolved("Recording shortcut", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
         let none_label = i18n::t_resolved("None", cx);
@@ -2243,25 +2256,14 @@ impl PreferencesView {
 
     fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let status = crate::dictation::DictationStatus::global(cx);
-        let (assigned_shortcut, unavailable) = status
-            .as_ref()
-            .map(|status| {
-                let current = status.read(cx);
-                (
-                    current.assigned_shortcut.clone(),
-                    current
-                        .error
-                        .clone()
-                        .filter(|_| !current.ready && current.phase == Phase::Idle),
-                )
-            })
-            .unwrap_or((None, None));
-        let keys = match assigned_shortcut.as_deref() {
-            Some(assigned) if !assigned.is_empty() => {
-                super::dictation_shortcut::portal_labels(assigned)
-            }
-            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
-        };
+        let unavailable = status.as_ref().and_then(|status| {
+            let current = status.read(cx);
+            current
+                .error
+                .clone()
+                .filter(|_| !current.ready && current.phase == Phase::Idle)
+        });
+        let keys = self.dictation_keys(cx);
         let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
         let enabled = super::account::is_pro(cx) && self.writable("dictation_shortcut");
         let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
@@ -2414,47 +2416,83 @@ impl PreferencesView {
                 )
                 .child(group)
         };
-        let global = [
-            (
+        let query = self.shortcut_query.trim().to_lowercase();
+        let capture = self.shortcut_capture;
+        let dictation = capture == Some(ShortcutCapture::Dictation)
+            || shortcut_matches(&query, "Dictation shortcut", &self.dictation_keys(cx), cx);
+        let recording = capture == Some(ShortcutCapture::Recording)
+            || shortcut_matches(&query, "Recording shortcut", &self.recording_keys(cx), cx);
+        let mut global = Vec::new();
+        if dictation {
+            global.push((
                 plan_gate(pro, self.dictation_shortcut_control(&colors, cx), cx)
                     .w_full()
                     .into_any_element(),
                 None,
-            ),
-            (self.recording_shortcut_row(window, cx), None),
-        ];
+            ));
+        }
+        if recording {
+            global.push((self.recording_shortcut_row(window, cx), None));
+        }
+        let fixed = FIXED_SHORTCUTS
+            .iter()
+            .filter_map(|(title, rows)| {
+                let rows = rows
+                    .iter()
+                    .filter_map(|(label, modifiers, key)| {
+                        let keys = fixed_keys(*modifiers, key);
+                        if !shortcut_matches(&query, label, &keys, cx) {
+                            return None;
+                        }
+                        let row = setting_row(
+                            i18n::t_resolved(label, cx),
+                            None,
+                            false,
+                            div()
+                                .id(SharedString::from(format!("shortcut-keys:{label}")))
+                                .debug_selector(|| format!("shortcut-keys:{label}"))
+                                .a11y_text(keys.join(" "))
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .child(keycap(shortcut_label(&keys), &colors)),
+                            &colors,
+                        );
+                        Some((row.into_any_element(), None))
+                    })
+                    .collect::<Vec<_>>();
+                (!rows.is_empty()).then(|| {
+                    section(
+                        i18n::t_resolved(title, cx),
+                        controls::settings_group(
+                            SharedString::from(format!("shortcut-settings:{title}")),
+                            rows,
+                            &colors,
+                        ),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        let no_results = (global.is_empty() && fixed.is_empty()).then(|| {
+            let text = i18n::t_resolved("No shortcuts match your search.", cx);
+            div()
+                .id("shortcut-search-empty")
+                .debug_selector(|| "shortcut-search-empty".into())
+                .a11y_status_language(text.text, false, text.locale)
+                .py_6()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(text.text)
+        });
         page(32.)
-            .child(section(
-                i18n::t_resolved("In any app", cx),
-                controls::settings_group("global-shortcut-settings", global, &colors),
-            ))
-            .children(FIXED_SHORTCUTS.iter().map(|(title, rows)| {
-                let rows = rows.iter().map(|(label, modifiers, key)| {
-                    let keys = fixed_keys(*modifiers, key);
-                    let row = setting_row(
-                        i18n::t_resolved(label, cx),
-                        None,
-                        false,
-                        div()
-                            .id(SharedString::from(format!("shortcut-keys:{label}")))
-                            .a11y_text(keys.join(" "))
-                            .h(px(32.))
-                            .flex()
-                            .items_center()
-                            .child(keycap(shortcut_label(&keys), &colors)),
-                        &colors,
-                    );
-                    (row.into_any_element(), None)
-                });
-                section(
-                    i18n::t_resolved(title, cx),
-                    controls::settings_group(
-                        SharedString::from(format!("shortcut-settings:{title}")),
-                        rows,
-                        &colors,
-                    ),
-                )
-            }))
+            .children(no_results)
+            .when(!global.is_empty(), |page| {
+                page.child(section(
+                    i18n::t_resolved("In any app", cx),
+                    controls::settings_group("global-shortcut-settings", global, &colors),
+                ))
+            })
+            .children(fixed)
             .into_any_element()
     }
 
@@ -3090,6 +3128,19 @@ fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
         })
         .chain([key.to_owned()])
         .collect()
+}
+
+fn shortcut_matches(query: &str, label: &'static str, keys: &[String], cx: &gpui::App) -> bool {
+    query.is_empty()
+        || [
+            label,
+            i18n::t_resolved(label, cx).text,
+            &shortcut_label(keys),
+            &keys.join(" "),
+        ]
+        .join(" ")
+        .to_lowercase()
+        .contains(query)
 }
 
 fn shortcut_label(keys: &[String]) -> String {

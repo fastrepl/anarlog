@@ -71,6 +71,8 @@ pub struct ProductPane {
     cloud: Option<cloud::CloudServices>,
     scope: Scope,
     search: Entity<TextInput>,
+    shortcut_search: Entity<TextInput>,
+    shortcut_search_button: gpui::FocusHandle,
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Vec<Entity<providers::ProviderView>>,
@@ -95,6 +97,7 @@ pub struct ProductPane {
     referral_copied: bool,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
+    _shortcut_search_subscription: Subscription,
     _download_subscriptions: Vec<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
@@ -144,11 +147,23 @@ impl ProductPane {
                 cx.notify();
             }
         });
+        let shortcut_search = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Search shortcuts", cx), cx)
+                .inline()
+                .label("Search shortcuts")
+        });
+        let shortcut_search_subscription = cx.subscribe(&shortcut_search, |this, input, _, cx| {
+            let query = input.read(cx).buffer.text.clone();
+            this.filter_shortcuts(query, cx);
+        });
         let account_subscriptions = [
             cx.observe_global::<account::Account>(|_, cx| cx.notify()),
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Search settings...", cx);
                 this.search
+                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                let placeholder = crate::i18n::t("Search shortcuts", cx);
+                this.shortcut_search
                     .update(cx, |input, _| input.set_placeholder(placeholder));
                 cx.notify();
             }),
@@ -180,6 +195,8 @@ impl ProductPane {
             cloud,
             scope,
             search,
+            shortcut_search,
+            shortcut_search_button: cx.focus_handle(),
             preferences: None,
             preferences_root: None,
             providers,
@@ -200,6 +217,7 @@ impl ProductPane {
             referral_copied: false,
             last_pro_notice: None,
             _search_subscription: subscription,
+            _shortcut_search_subscription: shortcut_search_subscription,
             _download_subscriptions: download_subscriptions,
             service_subscription: None,
             settings_subscription: None,
@@ -623,6 +641,9 @@ impl ProductPane {
                 &[("surface", serde_json::json!("desktop"))],
             );
         }
+        if page != self.active {
+            self.clear_shortcut_search(cx);
+        }
         self.active = page;
         self.show_surface(surface, cx);
         self.open_search_match(cx);
@@ -986,7 +1007,7 @@ impl ProductPane {
         }
     }
 
-    fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn header(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
         let add = crate::i18n::t_resolved("Add model", cx);
         let action = if navigation::AiPage::of(self.active).is_some() && self.service.is_none() {
@@ -1007,8 +1028,14 @@ impl ProductPane {
             (self.active.id == "imports" && self.service.is_none())
                 .then(|| local::imports_view::documentation_button(colors, cx).into_any_element())
         };
+        let (action, stacked) = if self.service.is_none() && self.active.id == "shortcuts" {
+            let (action, stacked) = self.shortcut_search(colors, window, cx);
+            (Some(action), stacked)
+        } else {
+            (action, None)
+        };
         let inset = crate::zoom::window_controls_top(cx);
-        div()
+        let header = div()
             .h(px(48.))
             .flex_shrink_0()
             .flex()
@@ -1028,7 +1055,154 @@ impl ProductPane {
                         ),
                     ),
             )
-            .children(action.map(|action| div().pt(inset).pr_6().child(action)))
+            .children(action.map(|action| div().pt(inset).pr_6().child(action)));
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(stacked.map(|row| div().px_6().pb_2().child(row)))
+    }
+
+    fn clear_shortcut_search(&mut self, cx: &mut Context<Self>) {
+        self.shortcut_search
+            .update(cx, |search, cx| search.set_text(String::new(), cx));
+        self.filter_shortcuts(String::new(), cx);
+    }
+
+    fn filter_shortcuts(&mut self, query: String, cx: &mut Context<Self>) {
+        if let Some(preferences) = &self.preferences {
+            preferences.update(cx, |view, cx| {
+                view.shortcut_query = query;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    fn shortcut_search(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
+        let label = crate::i18n::t_resolved("Search shortcuts", cx);
+        let clear = crate::i18n::t_resolved("Clear search", cx);
+        let searching = !self.shortcut_search.read(cx).buffer.text.is_empty();
+        let focused = self.shortcut_search.focus_handle(cx).is_focused(window);
+        let expanded = focused || searching;
+        let stacked = expanded && window.viewport_size().width < px(716.);
+        let muted = colors.muted_foreground;
+        let hover = colors.accent;
+        let button = div()
+            .id("shortcut-search-button")
+            .debug_selector(|| "shortcut-search-button".into())
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .track_focus(&self.shortcut_search_button.clone().tab_stop(!expanded))
+            .size(px(28.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(radius::FULL)
+            .cursor_pointer()
+            .when(!expanded, |button| {
+                button
+                    .hover(move |style| style.bg(hover))
+                    .focus_visible(move |style| style.bg(hover))
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.cancel_shortcut_capture(cx);
+                this.shortcut_search
+                    .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+                cx.notify();
+            }))
+            .child(controls::icon(
+                "Search01Icon.svg",
+                16.,
+                if expanded { muted } else { colors.foreground },
+            ));
+        if !expanded {
+            return (button.into_any_element(), None);
+        }
+        let field = div()
+            .id("shortcut-search")
+            .h(px(32.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.cancel_shortcut_capture(cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.clear_shortcut_search(cx);
+                    this.shortcut_search_button.focus(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(20.))
+                    .line_height(px(20.))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(self.shortcut_search.clone()),
+            )
+            .when(searching, |field| {
+                field.child(
+                    div()
+                        .id("clear-shortcut-search")
+                        .a11y_button(clear.text)
+                        .a11y_language(clear.locale)
+                        .group("clear-shortcut-search")
+                        .size(px(20.))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::FULL)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_shortcut_search(cx);
+                            this.shortcut_search
+                                .update(cx, |search, cx| search.focus_handle(cx).focus(window, cx));
+                        }))
+                        .child(
+                            controls::icon("product/XIcon.svg", 13., muted)
+                                .group_hover("clear-shortcut-search", |style| {
+                                    style.text_color(colors.foreground)
+                                }),
+                        ),
+                )
+            });
+        if stacked {
+            let field = field
+                .w_full()
+                .pl_3()
+                .pr_1()
+                .rounded(radius::FULL)
+                .when(focused, |field| field.bg(colors.muted));
+            return (button.into_any_element(), Some(field.into_any_element()));
+        }
+        let field = div()
+            .w(px(192.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .rounded(radius::FULL)
+            .border_1()
+            .border_color(if focused { colors.ring } else { colors.input })
+            .child(button)
+            .child(field.flex_1().pr_1());
+        (field.into_any_element(), None)
     }
 
     fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
@@ -1246,7 +1420,7 @@ impl Render for ProductPane {
         let account = account::current(cx);
         self.profile(&account, cx);
         let sidebar = self.sidebar(&colors, window, cx);
-        let header = self.header(&colors, cx);
+        let header = self.header(&colors, window, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
         let add_model = self.add_model_dialog(&colors, window, cx);
@@ -1547,6 +1721,72 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("integrations-advanced").is_some());
+
+        pane.update(cx, |pane, cx| {
+            pane.search
+                .update(cx, |search, cx| search.set_text("short".into(), cx));
+            pane.select_page(navigation::page("shortcuts"), cx);
+            pane.start_recording_shortcut_capture(cx);
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        let shown = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+            cx.debug_bounds(selector).is_some()
+        };
+        draw(cx);
+        assert!(shown(cx, "shortcut-keys:Bold"));
+
+        let button = cx.debug_bounds("shortcut-search-button").unwrap();
+        cx.simulate_click(button.center(), Modifiers::none());
+        assert!(!pane.read_with(cx, |pane, cx| pane.is_capturing_shortcut(cx)));
+        cx.simulate_input("code block");
+        draw(cx);
+        assert!(shown(cx, "shortcut-keys:Code block"));
+        assert!(!shown(cx, "shortcut-keys:Bold"));
+
+        let search = if cfg!(target_os = "macos") {
+            "⌘k"
+        } else {
+            "ctrl+k"
+        };
+        pane.update(cx, |pane, cx| pane.clear_shortcut_search(cx));
+        cx.simulate_input(search);
+        draw(cx);
+        assert!(shown(cx, "shortcut-keys:Search"));
+        assert!(!shown(cx, "shortcut-keys:Find"));
+
+        pane.update(cx, |pane, cx| pane.clear_shortcut_search(cx));
+        cx.simulate_input("no such shortcut");
+        draw(cx);
+        assert!(cx.debug_bounds("shortcut-search-empty").is_some());
+        assert!(!shown(cx, "shortcut-keys:Search"));
+
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(shown(cx, "shortcut-keys:Bold"));
+        assert!(cx.debug_bounds("shortcut-search-empty").is_none());
+        cx.update(|window, cx| {
+            let pane = pane.read(cx);
+            assert!(pane.shortcut_search_button.is_focused(window));
+            assert_eq!(pane.search.read(cx).buffer.text, "short");
+        });
+
+        let button = cx.debug_bounds("shortcut-search-button").unwrap();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.simulate_input("bold");
+        draw(cx);
+        assert!(!shown(cx, "shortcut-keys:Italic"));
+        pane.update(cx, |pane, cx| {
+            pane.select_page(navigation::page("app"), cx);
+            pane.select_page(navigation::page("shortcuts"), cx);
+        });
+        draw(cx);
+        assert!(
+            shown(cx, "shortcut-keys:Italic"),
+            "the search resets when the page changes"
+        );
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
