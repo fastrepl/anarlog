@@ -59,14 +59,14 @@ enum Transition {
 }
 
 impl Attempt {
-    fn apply(&mut self, transition: Transition) -> Option<Duration> {
+    fn apply(&mut self, transition: Transition) -> Option<Option<Duration>> {
         match transition {
             Transition::Select(device) => self.device = device,
             Transition::Failed(lost) => {
                 self.excluded.extend(lost);
                 let delay = RETRY_DELAYS.get(self.failures).copied();
                 self.failures += 1;
-                return delay.or(Some(Duration::MAX));
+                return Some(delay);
             }
         }
         self.failures = 0;
@@ -186,7 +186,7 @@ pub(super) async fn run_channel(
         if let Some(delay) = attempt.apply(transition) {
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(delay) => {}
+                _ = tokio::time::sleep(delay.unwrap_or_default()), if delay.is_some() => {}
                 request = retry_rx.recv() => {
                     let Some((request, _)) = request else { return; };
                     attempt.apply(Transition::Select(request));
@@ -492,6 +492,61 @@ mod tests {
                 (Some("usb mic".to_string()), vec![]),
             ]
         );
+        cancel.cancel();
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[serial_test::serial]
+    async fn exhausted_retries_wait_for_a_retry_request_however_far_time_advances() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let open: OpenChannel = Arc::new(move |_, _| {
+            if counter.fetch_add(1, Ordering::Relaxed) <= RETRY_DELAYS.len() {
+                return Err(Error::MicOpenFailed);
+            }
+            Ok(OpenedChannel {
+                stream: Box::pin(stream::iter([Ok(vec![0.5; 32])]).chain(stream::pending())),
+                device: None,
+            })
+        });
+        let (retry, retry_rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(32);
+        let cancel = CancellationToken::new();
+        let task = tokio::spawn(run_channel(
+            CaptureChannel::Mic,
+            open,
+            None,
+            retry_rx,
+            tx,
+            cancel.clone(),
+        ));
+        async fn next_item(rx: &mut mpsc::Receiver<ChannelItem>) -> ChannelItem {
+            loop {
+                match rx.try_recv() {
+                    Ok(item) => return item,
+                    Err(_) => tokio::task::yield_now().await,
+                }
+            }
+        }
+        for delay in RETRY_DELAYS.iter().map(Some).chain([None]) {
+            assert!(matches!(
+                next_item(&mut rx).await,
+                ChannelItem::Failed(CaptureChannel::Mic, _)
+            ));
+            if let Some(delay) = delay {
+                tokio::time::advance(*delay).await;
+            }
+        }
+        assert_eq!(attempts.load(Ordering::Relaxed), RETRY_DELAYS.len() + 1);
+        let forever = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+        assert!(tokio::time::timeout(forever, rx.recv()).await.is_err());
+        assert_eq!(attempts.load(Ordering::Relaxed), RETRY_DELAYS.len() + 1);
+        retry.send((None, false)).unwrap();
+        assert!(matches!(
+            next_item(&mut rx).await,
+            ChannelItem::Ready(CaptureChannel::Mic, _)
+        ));
         cancel.cancel();
         task.await.unwrap();
     }
