@@ -2242,6 +2242,60 @@ fn assert_named(tree: &crate::tree::Tree, place: &str) {
 }
 
 #[test]
+fn scheduled_recording_row_toggles_only_for_plans_that_include_it() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    let set_pro = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-pro".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: if pro {
+                            vec!["hyprnote_pro".into()]
+                        } else {
+                            vec![]
+                        },
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let label = "Record scheduled meetings automatically";
+    let row = || {
+        let tree = app.tree();
+        let bounds = tree.find(Role::Group, label).raw().bounds().unwrap();
+        let toggled = tree.find(Role::Switch, label).toggled();
+        (
+            gpui::point(gpui::px(bounds.x0 as f32 - 8.), center(bounds).y),
+            toggled,
+        )
+    };
+    app.open(Route::Settings("meetings".into()));
+    set_pro(true);
+    let (_, saved) = row();
+
+    set_pro(false);
+    app.click(row().0);
+    app.settle();
+    set_pro(true);
+    assert_eq!(row().1, saved, "a free account can't toggle from the row");
+
+    app.click(row().0);
+    app.settle();
+    assert_ne!(row().1, saved, "a Pro row click flips its switch");
+}
+
+#[test]
 fn every_page_names_its_controls() {
     let app = Harness::start();
     assert_named(&app.tree(), "main");

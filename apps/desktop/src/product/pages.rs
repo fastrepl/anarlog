@@ -1267,66 +1267,69 @@ impl PreferencesView {
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let threshold = self
             .value("mic_active_threshold")
             .as_f64()
             .map(|value| (value as i64).to_string())
             .unwrap_or_default();
-        div()
+        let delay = setting_row(
+            i18n::t_resolved("Ask after the microphone is in use for", cx),
+            None,
+            true,
+            self.dropdown_select(
+                "mic_active_threshold",
+                [
+                    ("5", i18n::t_resolved("5 sec", cx)),
+                    ("10", i18n::t_resolved("10 sec", cx)),
+                    ("15", i18n::t_resolved("15 sec", cx)),
+                    ("30", i18n::t_resolved("30 sec", cx)),
+                    ("60", i18n::t_resolved("1 min", cx)),
+                    ("120", i18n::t_resolved("2 min", cx)),
+                ]
+                .into_iter()
+                .map(|(value, label)| SelectOption::localized(value, label))
+                .collect(),
+                &threshold,
+                i18n::LocalizedText::english(""),
+                enabled && self.writable("mic_active_threshold"),
+                false,
+                controls::CONTROL_WIDTH,
+                |this, value, cx| {
+                    if let Ok(seconds) = value.parse::<u64>() {
+                        this.set("mic_active_threshold", json!(seconds), cx)
+                    }
+                },
+                window,
+                cx,
+            ),
+            colors,
+        );
+        let ignored = div()
+            .w_full()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(setting_row(
-                i18n::t_resolved("Ask after the microphone is in use for", cx),
-                None,
-                true,
-                self.dropdown_select(
-                    "mic_active_threshold",
-                    [
-                        ("5", i18n::t_resolved("5 sec", cx)),
-                        ("10", i18n::t_resolved("10 sec", cx)),
-                        ("15", i18n::t_resolved("15 sec", cx)),
-                        ("30", i18n::t_resolved("30 sec", cx)),
-                        ("60", i18n::t_resolved("1 min", cx)),
-                        ("120", i18n::t_resolved("2 min", cx)),
-                    ]
-                    .into_iter()
-                    .map(|(value, label)| SelectOption::localized(value, label))
-                    .collect(),
-                    &threshold,
-                    i18n::LocalizedText::english(""),
-                    enabled && self.writable("mic_active_threshold"),
-                    false,
-                    controls::CONTROL_WIDTH,
-                    |this, value, cx| {
-                        if let Ok(seconds) = value.parse::<u64>() {
-                            this.set("mic_active_threshold", json!(seconds), cx)
-                        }
-                    },
-                    window,
-                    cx,
-                ),
-                colors,
-            ))
-            .child(
+            .gap_3()
+            .when(!enabled, |view| view.opacity(0.5))
+            .child({
+                let exclude_label = i18n::t_resolved("Apps to ignore", cx);
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .when(!enabled, |view| view.opacity(0.5))
-                    .child({
-                        let exclude_label = i18n::t_resolved("Apps to ignore", cx);
-                        div()
-                            .id("exclude-apps-label")
-                            .a11y_text(exclude_label.text)
-                            .a11y_language(exclude_label.locale)
-                            .text_sm()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(exclude_label.text)
-                    })
-                    .child(self.excluded_apps(enabled, colors, window, cx)),
-            )
+                    .id("exclude-apps-label")
+                    .a11y_text(exclude_label.text)
+                    .a11y_language(exclude_label.locale)
+                    .text_sm()
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .child(exclude_label.text)
+            })
+            .child(self.excluded_apps(enabled, colors, window, cx));
+        controls::settings_group(
+            "detection-settings",
+            [
+                (delay.into_any_element(), None),
+                (ignored.into_any_element(), None),
+            ],
+            colors,
+        )
     }
 
     fn excluded_apps(
@@ -1585,7 +1588,7 @@ impl PreferencesView {
                 cx,
             )
         };
-        let section = |title| div().flex().flex_col().gap_4().child(section_title(title));
+        let section = |title, group| div().child(section_title(title).mb_4()).child(group);
         let access = self.dropdown_select(
             "default_meeting_share_access",
             vec![
@@ -1608,174 +1611,209 @@ impl PreferencesView {
             window,
             cx,
         );
+        let narrow = window.viewport_size().width < px(640.);
+        let mut privacy = vec![(
+            setting_row(
+                i18n::t_resolved("Who can open new meeting notes", cx),
+                None,
+                false,
+                div()
+                    .when(narrow, |view| view.w_full())
+                    .child(div().w(px(ACCESS_WIDTH)).max_w_full().child(access)),
+                &colors,
+            )
+            .when(narrow, |row| {
+                row.flex_col().flex_nowrap().items_stretch().gap_2()
+            })
+            .into_any_element(),
+            None,
+        )];
+        if !windows {
+            privacy.push(self.grouped_switch_row(
+                "consent_auto_send_chat",
+                i18n::t_resolved("Post a recording notice in the meeting chat", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ));
+        }
+        let gated = |(row, toggle): (AnyElement, Option<controls::Handler>),
+                     cx: &mut Context<Self>| {
+            (
+                plan_gate(pro, div().w_full().child(row), cx)
+                    .w_full()
+                    .into_any_element(),
+                toggle,
+            )
+        };
+        let upcoming = vec![
+            self.grouped_switch_row(
+                "auto_pre_meeting_brief",
+                i18n::t_resolved("Prepare a brief before meetings", cx),
+                Some(i18n::t(
+                    "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+            gated(
+                self.grouped_gated_switch_row(
+                    "auto_start_scheduled_meetings",
+                    i18n::t_resolved("Record scheduled meetings automatically", cx),
+                    None,
+                    pro,
+                    true,
+                    &colors,
+                    cx,
+                ),
+                cx,
+            ),
+            gated(
+                self.grouped_gated_switch_row(
+                    "auto_join_scheduled_meetings",
+                    i18n::t_resolved("Open the meeting link when recording starts", cx),
+                    None,
+                    pro,
+                    automatic,
+                    &colors,
+                    cx,
+                ),
+                cx,
+            ),
+        ];
+        let mut recording = Vec::new();
+        if !windows {
+            recording.push(self.grouped_switch_row(
+                "notification_detect",
+                i18n::t_resolved("Ask to record when a call starts", cx),
+                (!notify).then(|| {
+                    i18n::t(
+                        "Turn on notifications in Notifications to get this prompt.",
+                        cx,
+                    )
+                }),
+                notify,
+                &colors,
+                cx,
+            ));
+        }
+        recording.push(self.grouped_switch_row(
+            "auto_start_open_note",
+            i18n::t_resolved("Record calls automatically in new notes", cx),
+            Some(countdown_detail),
+            self.flag("auto_start_open_note") || (reminders && automatic),
+            &colors,
+            cx,
+        ));
+        if !windows {
+            recording.push(self.grouped_switch_row(
+                "auto_stop_meetings",
+                i18n::t_resolved("Stop recording when the meeting ends", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ));
+        }
+        recording.push(self.grouped_switch_row(
+            "floating_bar_enabled",
+            i18n::t_resolved("Show the floating recording bar", cx),
+            None,
+            true,
+            &colors,
+            cx,
+        ));
+        let mut memos = Vec::new();
+        if !windows {
+            memos.push(self.grouped_switch_row(
+                "capture_meeting_chat",
+                i18n::t_resolved("Save the meeting chat to Memos", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ));
+        }
+        if macos || windows {
+            memos.push(self.grouped_switch_row(
+                "capture_shared_screens",
+                i18n::t_resolved("Save shared screens to Memos", cx),
+                None,
+                true,
+                &colors,
+                cx,
+            ));
+        }
+        let summary = self.grouped_switch_row(
+            "auto_summarize_meetings",
+            i18n::t_resolved("Summarize meetings automatically", cx),
+            Some(i18n::t(
+                "Applies to recordings and imported audio or transcripts. You can still generate summaries manually.",
+                cx,
+            )),
+            true,
+            &colors,
+            cx,
+        );
         page(32.)
             .children(self.lock_banner(
                 &["auto_start_scheduled_meetings", "auto_pre_meeting_brief"],
                 &colors,
                 cx,
             ))
+            .child(section(
+                i18n::t_resolved("Privacy", cx),
+                controls::settings_group("meeting-privacy-settings", privacy, &colors),
+            ))
+            .child(section(
+                i18n::t_resolved("Upcoming meetings", cx),
+                controls::settings_group("upcoming-meetings-settings", upcoming, &colors),
+            ))
+            .child(section(
+                i18n::t_resolved("Recording", cx),
+                controls::settings_group("recording-settings", recording, &colors),
+            ))
+            .child(section(
+                i18n::t_resolved("Memos", cx),
+                controls::settings_group("memos-settings", memos, &colors),
+            ))
+            .child(section(
+                i18n::t_resolved("Summary", cx),
+                controls::settings_group("summary-settings", [summary], &colors),
+            ))
             .child(
-                section(i18n::t_resolved("Privacy", cx))
-                    .child(
-                        setting_row(
-                            i18n::t_resolved("Who can open new meeting notes", cx),
+                section(
+                    i18n::t_resolved("Audio", cx),
+                    controls::settings_group(
+                        "audio-settings",
+                        [(
+                            self.microphone_row("Also used for dictation.", window, cx),
                             None,
-                            false,
-                            div().w(px(ACCESS_WIDTH)).child(access),
-                            &colors,
-                        )
-                        .when(window.viewport_size().width < px(640.), |row| {
-                            row.flex_col().items_start().gap_2()
-                        }),
-                    )
-                    .when(!windows, |view| {
-                        view.child(self.switch_row(
-                            "consent_auto_send_chat",
-                            i18n::t_resolved("Post a recording notice in the meeting chat", cx),
-                            None,
-                            true,
-                            &colors,
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                section(i18n::t_resolved("Upcoming meetings", cx))
-                    .child(self.switch_row(
-                        "auto_pre_meeting_brief",
-                        i18n::t_resolved("Prepare a brief before meetings", cx),
-                        Some(i18n::t(
-                            "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
-                            cx,
-                        )),
-                        true,
+                        )],
                         &colors,
-                        cx,
-                    ))
-                    .child(plan_gate(
-                        pro,
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(self.gated_switch_row(
-                                "auto_start_scheduled_meetings",
-                                i18n::t_resolved("Record scheduled meetings automatically", cx),
-                                None,
-                                pro,
-                                true,
-                                &colors,
-                                cx,
-                            ))
-                            .child(self.gated_switch_row(
-                                "auto_join_scheduled_meetings",
-                                i18n::t_resolved("Open the meeting link when recording starts", cx),
-                                None,
-                                pro,
-                                self.flag("auto_start_scheduled_meetings"),
-                                &colors,
-                                cx,
-                            )),
-                        cx,
-                    )),
-            )
-            .child(
-                section(i18n::t_resolved("Recording", cx))
-                    .when(!windows, |view| {
-                        view.child(self.switch_row(
-                            "notification_detect",
-                            i18n::t_resolved("Ask to record when a call starts", cx),
-                            (!notify).then(|| {
-                                i18n::t(
-                                    "Turn on notifications in Notifications to get this prompt.",
+                    ),
+                )
+                .when(!windows, |view| {
+                    view.child(controls::disclosure_section(
+                        self.advanced_toggle(&colors, cx),
+                        self.advanced_open().then(|| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_8()
+                                .child(self.detection_settings(
+                                    detect && notify,
+                                    &colors,
+                                    window,
                                     cx,
-                                )
-                            }),
-                            notify,
-                            &colors,
-                            cx,
-                        ))
-                    })
-                    .child(self.switch_row(
-                        "auto_start_open_note",
-                        i18n::t_resolved("Record calls automatically in new notes", cx),
-                        Some(countdown_detail),
-                        self.flag("auto_start_open_note") || (reminders && automatic),
-                        &colors,
-                        cx,
+                                ))
+                                .children(self.camera_section(window, cx))
+                        }),
                     ))
-                    .when(!windows, |view| {
-                        view.child(self.switch_row(
-                            "auto_stop_meetings",
-                            i18n::t_resolved("Stop recording when the meeting ends", cx),
-                            None,
-                            true,
-                            &colors,
-                            cx,
-                        ))
-                    })
-                    .child(self.switch_row(
-                        "floating_bar_enabled",
-                        i18n::t_resolved("Show the floating recording bar", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    )),
-            )
-            .child(
-                section(i18n::t_resolved("Memos", cx))
-                    .when(!windows, |view| {
-                        view.child(self.switch_row(
-                            "capture_meeting_chat",
-                            i18n::t_resolved("Save the meeting chat to Memos", cx),
-                            None,
-                            true,
-                            &colors,
-                            cx,
-                        ))
-                    })
-                    .when(macos || windows, |view| {
-                        view.child(self.switch_row(
-                            "capture_shared_screens",
-                            i18n::t_resolved("Save shared screens to Memos", cx),
-                            None,
-                            true,
-                            &colors,
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                section(i18n::t_resolved("Summary", cx)).child(self.switch_row(
-                    "auto_summarize_meetings",
-                    i18n::t_resolved("Summarize meetings automatically", cx),
-                    Some(i18n::t(
-                        "Applies to recordings and imported audio or transcripts. You can still generate summaries manually.",
-                        cx,
-                    )),
-                    true,
-                    &colors,
-                    cx,
-                )),
-            )
-            .child(
-                div()
-                    .child(section_title(i18n::t_resolved("Audio", cx)).mb_4())
-                    .child(div().flex().flex_col().gap_4().child(self.microphone_row(
-                        "Also used for dictation.",
-                        window,
-                        cx,
-                    )))
-                    .when(!windows, |view| {
-                        view.child(controls::disclosure_section(
-                            self.advanced_toggle(&colors, cx),
-                            self.advanced_open().then(|| {
-                                self.detection_settings(detect && notify, &colors, window, cx)
-                                    .children(self.camera_section(window, cx))
-                            }),
-                        ))
-                    }),
+                }),
             )
             .into_any_element()
     }
