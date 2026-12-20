@@ -760,7 +760,7 @@ impl PreferencesView {
             .join(", ");
 
         let camera_title = crate::i18n::t_resolved("Anarlog Camera", cx);
-        let mut rows = div().flex().flex_col().gap_4().child(
+        let mut rows: Vec<(AnyElement, Option<controls::Handler>)> = vec![(
             controls::setting_row(
                 camera_title.text,
                 None,
@@ -775,8 +775,12 @@ impl PreferencesView {
                 .aria_label(camera_title.text),
                 &colors,
             )
-            .a11y_language(camera_title.locale),
-        );
+            .a11y_language(camera_title.locale)
+            .into_any_element(),
+            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                this.set_camera_enabled(!enabled, cx)
+            }))),
+        )];
 
         if enabled && state.extension != ExtensionSetup::Active {
             let detail: SharedString = match state.extension {
@@ -840,10 +844,12 @@ impl PreferencesView {
                 .into_any_element()
             };
             let add_title = crate::i18n::t_resolved("Add Anarlog Camera to macOS", cx);
-            rows = rows.child(
+            rows.push((
                 controls::setting_row(add_title.text, Some(detail), false, action, &colors)
-                    .a11y_language(add_title.locale),
-            );
+                    .a11y_language(add_title.locale)
+                    .into_any_element(),
+                None,
+            ));
         }
 
         if enabled && state.camera_access != CameraAccess::Allowed {
@@ -876,10 +882,12 @@ impl PreferencesView {
                 div().into_any_element()
             };
             let access_title = crate::i18n::t_resolved("Camera access", cx);
-            rows = rows.child(
+            rows.push((
                 controls::setting_row(access_title.text, Some(detail), false, control, &colors)
-                    .a11y_language(access_title.locale),
-            );
+                    .a11y_language(access_title.locale)
+                    .into_any_element(),
+                None,
+            ));
         }
 
         if !switch_apps.is_empty() {
@@ -889,7 +897,7 @@ impl PreferencesView {
                 &[("switchApps", &switch_apps)],
                 cx,
             );
-            rows = rows.child(
+            rows.push((
                 controls::setting_row(
                     auto_switch_title.text,
                     Some(auto_switch_detail.into()),
@@ -906,12 +914,18 @@ impl PreferencesView {
                     .aria_label(auto_switch_title.text),
                     &colors,
                 )
-                .a11y_language(auto_switch_title.locale),
-            );
+                .a11y_language(auto_switch_title.locale)
+                .into_any_element(),
+                enabled.then(|| {
+                    Box::new(cx.listener(move |this, _, _, cx| {
+                        this.set_camera_auto_switch(!auto_switch, cx)
+                    })) as controls::Handler
+                }),
+            ));
         }
 
         let background_label = crate::i18n::t_resolved("Background", cx);
-        rows = rows.child(
+        rows.push((
             controls::setting_row(
                 background_label.text,
                 None,
@@ -939,17 +953,10 @@ impl PreferencesView {
                 ),
                 &colors,
             )
-            .a11y_language(background_label.locale),
-        );
-
-        if let Some(error) = &self.camera_error {
-            rows = rows.child(
-                div()
-                    .text_xs()
-                    .text_color(colors.destructive)
-                    .child(error.clone()),
-            );
-        }
+            .a11y_language(background_label.locale)
+            .into_any_element(),
+            None,
+        ));
 
         let section_title = crate::i18n::t_resolved("Camera", cx);
         Some(
@@ -962,7 +969,16 @@ impl PreferencesView {
                         .a11y_language(section_title.locale)
                         .mb_4(),
                 )
-                .child(rows)
+                .child(controls::settings_group("camera-settings", rows, &colors))
+                .when_some(self.camera_error.clone(), |view, error| {
+                    view.child(
+                        div()
+                            .mt_2()
+                            .text_xs()
+                            .text_color(colors.destructive)
+                            .child(error),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -1084,13 +1100,27 @@ impl PreferencesView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<controls::Handler>) {
+        self.grouped_gated_switch_row(key, title, detail, true, enabled, colors, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn grouped_gated_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        detail: Option<&'static str>,
+        allowed: bool,
+        enabled: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<controls::Handler>) {
         let checked = self.flag(key);
-        let toggle = (enabled && self.writable(key)).then(|| {
+        let toggle = (allowed && enabled && self.writable(key)).then(|| {
             Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx)))
                 as controls::Handler
         });
         (
-            self.switch_row(key, title, detail, enabled, colors, cx),
+            self.gated_switch_row(key, title, detail, allowed, enabled, colors, cx),
             toggle,
         )
     }
