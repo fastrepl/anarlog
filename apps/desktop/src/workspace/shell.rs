@@ -2311,10 +2311,6 @@ mod tests {
             workspace.set_recording(id.clone(), false, cx);
         });
 
-        workspace.update(cx, |workspace, _| workspace.creating = true);
-        check("creating", Some(&id), [Some(UNSAVED); 4], cx);
-        workspace.update(cx, |workspace, _| workspace.creating = false);
-
         workspace.update(cx, |workspace, cx| {
             workspace.note.update(cx, |note, cx| {
                 note.edit_title_draft("Guard draft".into(), cx)
@@ -2394,6 +2390,16 @@ mod tests {
             })
         });
         check("title saved", Some(&id), [None; 4], cx);
+
+        let release = hold();
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        check("creating a note", Some(&id), [Some(UNSAVED); 4], cx);
+        release();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| {
+                matches!(workspace.current_route(), Route::Session(created) if created != id)
+            })
+        });
         block_on(runtime.shutdown()).unwrap();
     }
 }
