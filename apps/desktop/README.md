@@ -475,10 +475,10 @@ workspace, and clones `LaneContext` into every other pane.
   rich text, UTF-16 mapping, IME/CJK, history, menus, clipboard, attachment
   insertion, lossless unknown nodes, concurrent sync and autosave belong here.
   The shared single-line input is not the rich-text editor.
-- Meeting receives `MeetingIntent::{Open(SessionId), Start { session_id }, Stop}`.
-  It emits `Recording { session_id, active }`, `OpenSession(SessionId)` and
-  `Failed(ServiceError)`. The intent enum is a request, never proof that capture
-  started. Runtime/audio workers must acknowledge start/stop and durable final
+- Meeting receives `MeetingIntent::{Start { session_id }, Stop}`.
+  It emits `Recording { session_id, active }` and `Failed(ServiceError)`.
+  The intent enum is a request, never proof that capture started.
+  Runtime/audio workers must acknowledge start/stop and durable final
   transcript events. Meeting owns devices/capture, live partial/final words,
   speakers, retention including Never, recovery, playback/waveform, summaries and
   local/hosted AI execution. Keep transcript delivery reliable and partial UI
