@@ -62,7 +62,6 @@ gpui::actions!(
     ]
 );
 
-#[derive(Clone)]
 pub(super) enum Navigate {
     Open(Route, bool),
     Select(SlotId),
@@ -122,6 +121,7 @@ pub struct WorkspaceView {
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
     dock_create: Option<Task<()>>,
+    memo_save: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -684,6 +684,7 @@ impl WorkspaceView {
             pending: None,
             pending_create: None,
             dock_create: None,
+            memo_save: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -1183,45 +1184,44 @@ impl WorkspaceView {
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         self.pending_create = None;
+        self.memo_save = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
                 cx,
             );
-            return;
-        }
-        if self.note.read(cx).has_unsaved_title(cx) {
+        } else if self.note.read(cx).has_unsaved_title(cx) {
             self.pending = Some(intent);
             cx.notify();
             self.note.update(cx, |note, cx| note.rename(cx));
-            return;
-        }
-        if !self.may_leave(Leave::Navigate, cx) {
-            return;
-        }
-        let Some(route) = self.destination(&intent) else {
-            return;
-        };
-        self.note.update(cx, |note, _| note.cancel_open());
-        if matches!(&route, Route::Session(_))
-            && self
-                .navigation
-                .current()
-                .is_some_and(|tab| tab.route == route)
+        } else if let Some(LeaveBlocker::MemoDraft) = self.leave_blocker(Leave::Navigate, cx)
+            && let Some((id, editor)) = self.note.read(cx).dirty_memo(cx)
+            && self.dirty.iter().all(|dirty| *dirty == id)
         {
-            self.pending = None;
-            self.apply_navigation(intent, cx);
-            return;
-        }
-        if let Route::Session(id) = &route {
-            self.pending = Some(intent);
-            if matches!(self.current_route(), Route::Session(_)) {
-                cx.notify();
+            let flush = editor.update(cx, |editor, _| editor.flush());
+            self.memo_save = Some(cx.spawn(async move |this, cx| {
+                let saved = flush.await;
+                let _ = this.update(cx, |this, cx| match saved {
+                    Ok(Ok(())) => this.navigate(intent, cx),
+                    _ => _ = this.may_leave(Leave::Navigate, cx),
+                });
+            }));
+        } else if self.may_leave(Leave::Navigate, cx)
+            && let Some(route) = self.destination(&intent)
+        {
+            self.note.update(cx, |note, _| note.cancel_open());
+            if let Route::Session(id) = &route
+                && self.current_route() != route
+            {
+                self.pending = Some(intent);
+                if matches!(self.current_route(), Route::Session(_)) {
+                    cx.notify();
+                }
+                self.note.update(cx, |note, cx| note.open(id.clone(), cx));
+            } else {
+                self.pending = None;
+                self.apply_navigation(intent, cx);
             }
-            self.note.update(cx, |note, cx| note.open(id.clone(), cx));
-        } else {
-            self.pending = None;
-            self.apply_navigation(intent, cx);
         }
     }
 
@@ -2401,5 +2401,204 @@ mod tests {
             })
         });
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn run_sql(runtime: &RuntimeHandle, sql: impl Into<String>) {
+        let sql = sql.into();
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql, Vec::new())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn hold(runtime: &RuntimeHandle) -> impl FnOnce() {
+        let (release, held) = oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        move || {
+            release.send(()).unwrap();
+            futures::executor::block_on(hold.receive()).unwrap();
+        }
+    }
+
+    fn drain(runtime: &RuntimeHandle) {
+        futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
+            .unwrap();
+    }
+
+    fn stored_title(runtime: &RuntimeHandle, id: &SessionId) -> String {
+        let id = id.0.clone();
+        let rows = futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT title FROM sessions WHERE id = ?".into(),
+                            vec![serde_json::json!(id)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        rows[0]["title"].as_str().unwrap_or_default().to_owned()
+    }
+
+    struct MovedDuringCreate {
+        title: String,
+        route: Route,
+        draft_kept: bool,
+        first: Option<SessionId>,
+        started: Vec<SessionId>,
+        second: Result<Option<SessionId>, oneshot::Canceled>,
+        titled: SessionId,
+    }
+
+    fn move_while_a_meeting_is_created(
+        refuse_rename: bool,
+        cx: &mut gpui::TestAppContext,
+    ) -> MovedDuringCreate {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let titled = open(cx).unwrap();
+        if refuse_rename {
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                 WHEN NEW.title = 'Drafted meanwhile' BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+        }
+        let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _started = cx.update(|_, cx| {
+            let started = started.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }) = event {
+                    started.borrow_mut().push(session_id.clone());
+                }
+            })
+        });
+        let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
+        let release = hold(&runtime);
+        let mut first = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Drafted meanwhile".into(), cx)
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        let mut second = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        release();
+        drain(&runtime);
+        settle(cx, |cx| note.read_with(cx, |note, _| !note.is_busy()));
+        drain(&runtime);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace.current_route() == Route::Calendar
+                    || workspace.visible_session(cx).is_some()
+            })
+        });
+        let title = stored_title(&runtime, &titled);
+        let route = workspace.read_with(cx, |workspace, _| workspace.current_route());
+        let draft_kept = note.read_with(cx, |note, cx| note.has_unsaved_title(cx));
+        let first = first.try_recv().ok().flatten();
+        let started = started.borrow().clone();
+        let second = second.try_recv();
+        let _ = futures::executor::block_on(runtime.shutdown());
+        MovedDuringCreate {
+            title,
+            route,
+            draft_kept,
+            first,
+            started,
+            second,
+            titled,
+        }
+    }
+
+    #[gpui::test]
+    fn a_move_while_a_meeting_is_created_saves_the_title_and_then_moves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let MovedDuringCreate {
+            title,
+            route,
+            draft_kept,
+            first,
+            started,
+            second,
+            ..
+        } = move_while_a_meeting_is_created(false, cx);
+        assert_eq!(title, "Drafted meanwhile", "the move saves the title");
+        assert_eq!(
+            route,
+            Route::Calendar,
+            "the move goes through once the title is saved"
+        );
+        assert!(!draft_kept);
+        assert_eq!(
+            first, None,
+            "the create finishing during the rename is not opened"
+        );
+        assert_eq!(started, Vec::<SessionId>::new(), "no meeting starts");
+        assert_eq!(
+            second,
+            Err(oneshot::Canceled),
+            "a second create during the first is refused"
+        );
+    }
+
+    #[gpui::test]
+    fn a_move_while_a_meeting_is_created_keeps_the_draft_when_the_title_save_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let MovedDuringCreate {
+            title,
+            route,
+            draft_kept,
+            first,
+            started,
+            second,
+            titled,
+        } = move_while_a_meeting_is_created(true, cx);
+        assert_ne!(title, "Drafted meanwhile");
+        assert_eq!(
+            route,
+            Route::Session(titled),
+            "a failed title save keeps the tab"
+        );
+        assert!(draft_kept, "a failed title save keeps the draft");
+        assert_eq!(first, None);
+        assert_eq!(
+            started,
+            Vec::<SessionId>::new(),
+            "no meeting starts on any note"
+        );
+        assert_eq!(second, Err(oneshot::Canceled));
     }
 }
