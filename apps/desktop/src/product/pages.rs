@@ -3420,4 +3420,17 @@ mod tests {
             "/Users/john/anarlog"
         );
     }
+
+    #[test]
+    fn every_fixed_shortcut_is_found_by_settings_search() {
+        let page = super::super::navigation::page("shortcuts");
+        for (_, rows) in FIXED_SHORTCUTS {
+            for (label, _, _) in rows {
+                assert!(
+                    super::super::navigation::matches(page, label, crate::i18n::SOURCE_LOCALE),
+                    "{label}"
+                );
+            }
+        }
+    }
 }

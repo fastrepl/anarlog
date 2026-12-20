@@ -116,6 +116,7 @@ pub const PAGES: &[Page] = &[
             "New note and start recording",
             "Search",
             "Show or hide chat",
+            "Settings",
             "Show or hide the sidebar",
             "Back",
             "Forward",
@@ -134,12 +135,13 @@ pub const PAGES: &[Page] = &[
             "Strikethrough",
             "Highlight",
             "Inline code",
-            "Heading",
+            "Heading 1–6",
             "Body text",
             "Bulleted list",
             "Numbered list",
             "Checklist",
             "Quote",
+            "Code block",
         ],
         false,
     ),
@@ -606,7 +608,14 @@ fn matches_terms<'a>(
         }
     }
     let text = parts.join(" ").to_lowercase();
-    query.split_whitespace().all(|term| text.contains(term))
+    query.split_whitespace().all(|term| {
+        text.match_indices(term).any(|(at, _)| {
+            text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !before.is_alphanumeric())
+        })
+    })
 }
 
 #[cfg(test)]
