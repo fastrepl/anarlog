@@ -55,6 +55,7 @@ struct Attempt {
 
 enum Transition {
     Select(Option<String>),
+    Healthy,
     Failed(Option<String>),
 }
 
@@ -62,6 +63,7 @@ impl Attempt {
     fn apply(&mut self, transition: Transition) -> Option<Option<Duration>> {
         match transition {
             Transition::Select(device) => self.device = device,
+            Transition::Healthy => {}
             Transition::Failed(lost) => {
                 self.excluded.extend(lost);
                 let delay = RETRY_DELAYS.get(self.failures).copied();
@@ -159,7 +161,7 @@ pub(super) async fn run_channel(
                                 }
                             }
                             if healthy_since.is_some_and(|since| since.elapsed() >= HEALTHY_RESET) {
-                                attempt.apply(Transition::Select(attempt.device.clone()));
+                                attempt.apply(Transition::Healthy);
                             }
                             if tx.send(ChannelItem::Chunk(channel, data)).await.is_err() {
                                 return;
@@ -521,17 +523,21 @@ mod tests {
             tx,
             cancel.clone(),
         ));
-        async fn next_item(rx: &mut mpsc::Receiver<ChannelItem>) -> ChannelItem {
-            loop {
+        async fn next_item(rx: &mut mpsc::Receiver<ChannelItem>, expected: &str) -> ChannelItem {
+            for _ in 0..1_000_000 {
                 match rx.try_recv() {
                     Ok(item) => return item,
-                    Err(_) => tokio::task::yield_now().await,
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        panic!("channel closed while waiting for {expected}")
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => tokio::task::yield_now().await,
                 }
             }
+            panic!("no {expected} item arrived")
         }
         for delay in RETRY_DELAYS.iter().map(Some).chain([None]) {
             assert!(matches!(
-                next_item(&mut rx).await,
+                next_item(&mut rx, "Failed").await,
                 ChannelItem::Failed(CaptureChannel::Mic, _)
             ));
             if let Some(delay) = delay {
@@ -544,7 +550,7 @@ mod tests {
         assert_eq!(attempts.load(Ordering::Relaxed), RETRY_DELAYS.len() + 1);
         retry.send((None, false)).unwrap();
         assert!(matches!(
-            next_item(&mut rx).await,
+            next_item(&mut rx, "Ready").await,
             ChannelItem::Ready(CaptureChannel::Mic, _)
         ));
         cancel.cancel();
