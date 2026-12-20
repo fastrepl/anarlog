@@ -366,15 +366,17 @@ impl ImportsView {
                 Ok(files) => imports::run(&runtime, provider.id, files, Mode::Export).await,
                 Err(error) => Err(error),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.importing = false;
-                match result {
-                    Ok(result) => {
-                        row.result = Some(result);
-                        row.warnings.clear();
-                    }
-                    Err(error) => toasts::error(error.to_string(), cx),
+                if let Ok(result) = result {
+                    row.result = Some(result);
+                    row.warnings.clear();
                 }
                 this.load_history(cx);
                 cx.notify();
@@ -1206,6 +1208,7 @@ mod tests {
             Ok(json!({"files": [{"path": "oauth://google-meet/meet-1.json", "name": "meet-1.json", "content": meeting.to_string()}], "warnings": []})),
         ));
         cx.update(|cx| {
+            toasts::install(cx);
             cx.set_global(integrations::Installed(fake.clone()));
             cx.set_global(imports::InstalledAppsOverride(Arc::new(Apps)));
             account::set(
@@ -1258,7 +1261,13 @@ mod tests {
         let known =
             futures::executor::block_on(imports::known_ids(&runtime, "google-meet")).unwrap();
         assert_eq!(known, vec!["meet-1".to_owned()]);
+
+        let released = view.downgrade();
+        view.update(cx, |view, cx| view.import_files(meet, Vec::new(), cx));
         drop(view);
+        cx.run_until_parked();
+        assert!(released.upgrade().is_none());
+        assert!(cx.read(|cx| toasts::is_showing("Select between 1 and 1,000 files", cx)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
