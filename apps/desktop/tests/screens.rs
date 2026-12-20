@@ -237,7 +237,7 @@ fn main() {
     });
     chat_composer(&mut cx, window, &runtime, &out);
     open(&mut cx, window, Route::Session(SessionId("s-sync".into())));
-    click(&mut cx, window, 888., 70.);
+    click(&mut cx, window, 888., 23.);
     capture(&mut cx, window, &out, "note-menu");
     open(
         &mut cx,
@@ -245,9 +245,9 @@ fn main() {
         Route::Session(SessionId("s-critique".into())),
     );
     capture(&mut cx, window, &out, "note-summary");
-    click(&mut cx, window, 781., 70.);
+    click(&mut cx, window, 781., 23.);
     capture(&mut cx, window, &out, "note-memos");
-    click(&mut cx, window, 818., 70.);
+    click(&mut cx, window, 818., 23.);
     capture(&mut cx, window, &out, "note-transcript");
     type_text(&mut cx, window, &["secondary-\\"]);
     capture(&mut cx, window, &out, "note-sidebar-shown");
@@ -595,7 +595,7 @@ fn self_label(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "self-label-transcript");
-    click(cx, window, 44., 115.);
+    click(cx, window, 44., 152.);
     capture(cx, window, out, "self-label-speaker");
     type_text(cx, window, &["escape"]);
     let standup = SessionId("s-standup".into());
@@ -633,8 +633,8 @@ fn meeting_info_self(
         VALUES ('sp-ops-maya', 's-ops-sync', 'h-maya', 'Maya Chen', 'maya@northwind.example', 'auto');"#,
     );
     open(cx, window, Route::Session(SessionId("s-ops-sync".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 113.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info-self");
 }
 
@@ -781,14 +781,14 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 777., 70.);
+    click(cx, window, 777., 23.);
     click(cx, window, 20., 460.);
     click(cx, window, 20., 529.);
     capture(cx, window, out, "transcript-selection-bar");
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 777., 70.);
+    click(cx, window, 777., 23.);
 }
 
 fn settings_pages(
@@ -986,7 +986,7 @@ fn ai_features(
         Route::Session(SessionId("s-ai-followup".into())),
     );
     capture(cx, window, out, "ai-brief-suggestion");
-    click(cx, window, 888., 70.);
+    click(cx, window, 888., 23.);
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
     click(cx, window, ENHANCE_SAM.0, ENHANCE_SAM.1);
@@ -1096,8 +1096,8 @@ fn ai_features(
 }
 
 const BRIEF: (f32, f32) = (150., 150.);
-const MEETING_INFO: (f32, f32) = (790., 112.);
-const ENHANCE_SAM: (f32, f32) = (596., 246.);
+const MEETING_INFO: (f32, f32) = (790., 64.);
+const ENHANCE_SAM: (f32, f32) = (589., 199.);
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -1392,7 +1392,7 @@ fn locks(
     capture(cx, window, out, "lock-context-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 70.);
+    click(cx, window, 888., 23.);
     capture(cx, window, out, "lock-note-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-standup".into())));
@@ -2130,15 +2130,15 @@ fn sharing(
         })
     };
     open(cx, window, Route::Session(critique()));
-    click(cx, window, 860., 70.);
+    click(cx, window, 860., 23.);
     capture(cx, window, out, "share-signed-out");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| account::set(signed_in(Claims::default()), cx));
-    click(cx, window, 860., 70.);
+    click(cx, window, 860., 23.);
     capture(cx, window, out, "share-upgrade");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| account::set(pro(), cx));
-    click(cx, window, 860., 70.);
+    click(cx, window, 860., 23.);
     capture(cx, window, out, "share-draft");
     type_text(cx, window, &["escape"]);
     let entry = |kind, id: &str, email: Option<&str>, capability| AccessEntry {
@@ -2180,7 +2180,7 @@ fn sharing(
             cx,
         )
     });
-    click(cx, window, 860., 70.);
+    click(cx, window, 860., 23.);
     capture(cx, window, out, "share-managed");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| {
@@ -2222,19 +2222,19 @@ fn note_depth(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 703., 70.);
+    click(cx, window, 703., 23.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "summary-generate");
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-vendor");
-    click(cx, window, 777., 70.);
+    click(cx, window, 777., 23.);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 44., 115.);
+    click(cx, window, 44., 152.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 777., 70.);
+    click(cx, window, 777., 23.);
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     capture(cx, window, out, "memo-templates");
 }
@@ -2277,31 +2277,31 @@ fn note_header(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 145.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 113.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 186.);
+    click(cx, window, 560., 138.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
     open(cx, window, Route::Session(SessionId("s-hiring".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 113.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info-event");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 259.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 211.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 703., 70.);
+    right_click(cx, window, 703., 23.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
 }
@@ -2316,8 +2316,8 @@ fn note_menu(
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 145.);
+    click(cx, window, 888., 23.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
@@ -2325,16 +2325,16 @@ fn note_menu(
         ("s-hiring", "note-menu-meeting-info-event"),
     ] {
         open(cx, window, Route::Session(SessionId(session.into())));
-        click(cx, window, 888., 70.);
-        click(cx, window, 800., 113.);
+        click(cx, window, 888., 23.);
+        click(cx, window, 800., 65.);
         capture(cx, window, out, name);
         type_text(cx, window, &["escape"]);
     }
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::OpenRightPanel, window, cx)
     });
-    click(cx, window, 568., 70.);
-    click(cx, window, 480., 113.);
+    click(cx, window, 568., 23.);
+    click(cx, window, 480., 65.);
     capture(cx, window, out, "note-menu-meeting-info-chat-docked");
     type_text(cx, window, &["escape"]);
     chat(cx, window, |chat, window, cx| {
@@ -2347,12 +2347,12 @@ fn note_menu(
         })
         .unwrap();
         settle(cx);
-        click(cx, window, width - 22., 70.);
-        click(cx, window, width - 110., 113.);
+        click(cx, window, width - 22., 23.);
+        click(cx, window, width - 110., 65.);
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
-        click(cx, window, width - 22., 70.);
-        click(cx, window, width - 110., 145.);
+        click(cx, window, width - 22., 23.);
+        click(cx, window, width - 110., 97.);
         capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
@@ -2681,7 +2681,7 @@ fn transcript_files(
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-audio-empty");
-    click(cx, window, 888., 70.);
+    click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-audio");
     type_text(cx, window, &["escape"]);
 
@@ -2721,7 +2721,7 @@ fn transcript_files(
         window,
         Route::Session(SessionId("s-blank-upload".into())),
     );
-    click(cx, window, 888., 70.);
+    click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-upload");
     type_text(cx, window, &["escape"]);
     let position = point(px(600.), px(300.));
@@ -2761,8 +2761,8 @@ type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Trans
 const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 70.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (768., 70.);
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 23.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (845., 23.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -3905,9 +3905,9 @@ fn note_windows(
 ) {
     open(cx, window, Route::Session(SessionId("s-offsite".into())));
     capture(cx, window, out, "note-conflict");
-    click(cx, window, 888., 70.);
+    click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 175.);
+    click(cx, window, 800., 127.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
