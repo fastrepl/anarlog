@@ -487,10 +487,15 @@ impl Dictation {
     }
 
     fn update_status(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut DictationStatus)) {
-        self.status.update(cx, |status, cx| {
+        let recovered = self.status.update(cx, |status, cx| {
+            let failing = status.error.is_some();
             f(status);
             cx.notify();
+            failing && status.error.is_none()
         });
+        if recovered {
+            crate::shortcut_failures::recovered(crate::shortcut_failures::Source::Dictation, cx);
+        }
     }
 
     fn fail(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
@@ -499,7 +504,14 @@ impl Dictation {
         }
         let message = message(error);
         self.update_status(cx, |status| status.error = Some(message.clone()));
-        cx.emit(DictationFailed(message));
+        match self.binding() {
+            Some(BindingState::Confirmed { .. }) | None => cx.emit(DictationFailed(message)),
+            Some(_) => crate::shortcut_failures::failed(
+                crate::shortcut_failures::Source::Dictation,
+                message,
+                cx,
+            ),
+        }
     }
 
     fn binding(&self) -> Option<&BindingState> {
