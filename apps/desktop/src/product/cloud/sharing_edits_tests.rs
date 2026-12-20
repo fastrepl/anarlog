@@ -6752,3 +6752,49 @@ fn publication_changes_write_the_same_flat_journal_fields() {
 fn baseline_json() -> Value {
     json!({"title": "Local", "body": {"type": "doc"}, "participants": [], "meeting_at": "m"})
 }
+
+#[tokio::test]
+async fn share_sync_status_round_trips_the_stored_clean_and_conflict_spellings() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let migration = anlg_db_app::APP_MIGRATION_STEPS
+        .iter()
+        .find(|step| step.id == "20260717191000_session_share_sync_state")
+        .unwrap();
+    sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+
+    for (status, stored) in [
+        (super::ShareSyncStatus::Clean, "clean"),
+        (super::ShareSyncStatus::Conflict, "conflict"),
+    ] {
+        super::upsert_sync_state(
+            &pool,
+            ACCOUNT,
+            SHARE,
+            "session-1",
+            3,
+            &"0".repeat(64),
+            status,
+        )
+        .await
+        .unwrap();
+        let raw: String = sqlx::query_scalar(
+            "SELECT status FROM session_share_sync_state WHERE viewer_user_id = ? AND share_id = ?",
+        )
+        .bind(ACCOUNT)
+        .bind(SHARE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(raw, stored);
+        let row = super::read_sync_state(&pool, ACCOUNT, SHARE)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.status, status);
+        assert_eq!(super::ShareSyncStatus::parse(stored), Some(status));
+    }
+}

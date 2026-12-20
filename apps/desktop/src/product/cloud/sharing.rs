@@ -1653,14 +1653,14 @@ impl Core {
         )
         .await?;
         save_share_state_tx(&mut tx, viewer, session, publication).await?;
-        upsert_sync_state_tx(
-            &mut tx,
+        upsert_sync_state(
+            &mut *tx,
             viewer,
             &publication.share_id,
             session.0.as_ref(),
             publication.revision,
             baseline_hash,
-            "clean",
+            ShareSyncStatus::Clean,
         )
         .await?;
         match auto_publish_action {
@@ -1842,8 +1842,8 @@ async fn save_share_state_tx(
     Ok(())
 }
 
-async fn read_sync_state_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+async fn read_sync_state(
+    executor: impl sqlx::SqliteExecutor<'_>,
     viewer: &str,
     share_id: &str,
 ) -> Result<Option<SyncStateRow>> {
@@ -1854,7 +1854,7 @@ async fn read_sync_state_tx(
     )
     .bind(viewer)
     .bind(share_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(executor)
     .await
     .map_err(|_| failure("Cannot read share sync state"))?;
     Ok(row.map(|row| SyncStateRow {
@@ -1867,18 +1867,20 @@ async fn read_sync_state_tx(
             .unwrap_or_default(),
         status: row
             .try_get::<String, _>("status")
-            .unwrap_or_else(|_| "clean".into()),
+            .ok()
+            .and_then(|status| ShareSyncStatus::parse(&status))
+            .unwrap_or(ShareSyncStatus::Clean),
     }))
 }
 
-async fn upsert_sync_state_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+async fn upsert_sync_state(
+    executor: impl sqlx::SqliteExecutor<'_>,
     viewer: &str,
     share_id: &str,
     session_id: &str,
     acknowledged_content_revision: u64,
     baseline_source_hash: &str,
-    status: &str,
+    status: ShareSyncStatus,
 ) -> Result<()> {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     sqlx::query(
@@ -1897,9 +1899,9 @@ async fn upsert_sync_state_tx(
     .bind(session_id)
     .bind(acknowledged_content_revision as i64)
     .bind(baseline_source_hash)
-    .bind(status)
+    .bind(status.as_str())
     .bind(now)
-    .execute(&mut **tx)
+    .execute(executor)
     .await
     .map_err(|_| failure("Cannot write share sync state"))?;
     Ok(())
@@ -2922,7 +2924,30 @@ async fn update_cached_share_snapshot(
 struct SyncStateRow {
     acknowledged_content_revision: u64,
     baseline_source_hash: String,
-    status: String,
+    status: ShareSyncStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShareSyncStatus {
+    Clean,
+    Conflict,
+}
+
+impl ShareSyncStatus {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "clean" => Some(Self::Clean),
+            "conflict" => Some(Self::Conflict),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Conflict => "conflict",
+        }
+    }
 }
 
 impl CloudServices {
@@ -4663,71 +4688,6 @@ impl Core {
         }))
     }
 
-    async fn read_sync_state(
-        &self,
-        services: &Services,
-        viewer: &str,
-        share_id: &str,
-    ) -> Result<Option<SyncStateRow>> {
-        let row = sqlx::query(
-            "SELECT acknowledged_content_revision, baseline_source_hash, status
-             FROM session_share_sync_state
-             WHERE viewer_user_id = ? AND share_id = ?",
-        )
-        .bind(viewer)
-        .bind(share_id)
-        .fetch_optional(services.db.pool())
-        .await
-        .map_err(|_| failure("Cannot read share sync state"))?;
-        Ok(row.map(|row| SyncStateRow {
-            acknowledged_content_revision: row
-                .try_get::<i64, _>("acknowledged_content_revision")
-                .unwrap_or(1)
-                .max(1) as u64,
-            baseline_source_hash: row
-                .try_get::<String, _>("baseline_source_hash")
-                .unwrap_or_default(),
-            status: row
-                .try_get::<String, _>("status")
-                .unwrap_or_else(|_| "clean".into()),
-        }))
-    }
-
-    pub(super) async fn upsert_sync_state(
-        &self,
-        services: &Services,
-        viewer: &str,
-        share_id: &str,
-        session_id: &str,
-        acknowledged_content_revision: u64,
-        baseline_source_hash: &str,
-        status: &str,
-    ) -> Result<()> {
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        sqlx::query(
-            "INSERT INTO session_share_sync_state
-               (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(viewer_user_id, share_id) DO UPDATE SET
-               session_id = excluded.session_id,
-               acknowledged_content_revision = excluded.acknowledged_content_revision,
-               baseline_source_hash = excluded.baseline_source_hash,
-               status = excluded.status,
-               updated_at = excluded.updated_at",
-        )
-        .bind(viewer)
-        .bind(share_id)
-        .bind(session_id)
-        .bind(acknowledged_content_revision as i64)
-        .bind(baseline_source_hash)
-        .bind(status)
-        .bind(now)
-        .execute(services.db.pool())
-        .await
-        .map_err(|_| failure("Cannot write share sync state"))?;
-        Ok(())
-    }
-
     async fn accept_matching_revision(
         &self,
         services: &Services,
@@ -4743,28 +4703,28 @@ impl Core {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| failure("Cannot start share reconciliation transaction"))?;
-        if let Some(current) = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await? {
+        if let Some(current) = read_sync_state(&mut *tx, viewer, &snapshot.share_id).await? {
             if snapshot.content_revision < current.acknowledged_content_revision {
                 let _ = tx.rollback().await;
                 return Ok((ReconciliationOutcome::UpToDate, false));
             }
             if snapshot.content_revision == current.acknowledged_content_revision {
                 let _ = tx.rollback().await;
-                return Ok(if current.status == "conflict" {
+                return Ok(if current.status == ShareSyncStatus::Conflict {
                     (ReconciliationOutcome::Conflict, false)
                 } else {
                     (ReconciliationOutcome::UpToDate, true)
                 });
             }
         }
-        upsert_sync_state_tx(
-            &mut tx,
+        upsert_sync_state(
+            &mut *tx,
             viewer,
             &snapshot.share_id,
             &snapshot.session_id,
             snapshot.content_revision,
             remote_hash,
-            "clean",
+            ShareSyncStatus::Clean,
         )
         .await?;
         match read_share_state_tx(&mut tx, viewer, session).await? {
@@ -4835,7 +4795,7 @@ impl Core {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| failure("Cannot start share conflict transaction"))?;
-        let current_sync = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await?;
+        let current_sync = read_sync_state(&mut *tx, viewer, &snapshot.share_id).await?;
         let observed_ack = observed_sync_state.map(|s| s.acknowledged_content_revision);
         let current_ack = current_sync
             .as_ref()
@@ -4848,7 +4808,7 @@ impl Core {
             }
             if snapshot.content_revision == current.acknowledged_content_revision {
                 let _ = tx.rollback().await;
-                return Ok(if current.status == "conflict" {
+                return Ok(if current.status == ShareSyncStatus::Conflict {
                     ReconciliationOutcome::Conflict
                 } else {
                     ReconciliationOutcome::UpToDate
@@ -4868,14 +4828,14 @@ impl Core {
             .as_ref()
             .map(|s| s.baseline_source_hash.as_str())
             .unwrap_or(base_hash);
-        upsert_sync_state_tx(
-            &mut tx,
+        upsert_sync_state(
+            &mut *tx,
             viewer,
             &snapshot.share_id,
             &snapshot.session_id,
             ack_rev,
             baseline,
-            "conflict",
+            ShareSyncStatus::Conflict,
         )
         .await?;
 
@@ -5022,16 +4982,14 @@ impl Core {
             return Ok(ReconciliationOutcome::Skipped);
         }
 
-        let sync_state = self
-            .read_sync_state(services, viewer, &snapshot.share_id)
-            .await?;
+        let sync_state = read_sync_state(services.db.pool(), viewer, &snapshot.share_id).await?;
 
         if let Some(state) = &sync_state {
             if snapshot.content_revision < state.acknowledged_content_revision {
                 return Ok(ReconciliationOutcome::UpToDate);
             }
             if snapshot.content_revision == state.acknowledged_content_revision {
-                if state.status == "conflict" {
+                if state.status == ShareSyncStatus::Conflict {
                     return Ok(ReconciliationOutcome::Conflict);
                 }
                 if snapshot.web_edit_base.is_some() {
@@ -5139,7 +5097,7 @@ impl Core {
         let base_hash = hash_share_projection(&base.title, &base.body);
         let local_matches_base = local_hash == base_hash;
         let sync_matches_base = sync_state.as_ref().is_some_and(|state| {
-            state.status == "clean"
+            state.status == ShareSyncStatus::Clean
                 && state.baseline_source_hash == local_hash
                 && state.acknowledged_content_revision == base.content_revision
         });
@@ -5182,14 +5140,14 @@ impl Core {
                 .await
                 .map_err(|_| failure("Cannot start reconciliation transaction"))?;
 
-            if let Some(current) = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await? {
+            if let Some(current) = read_sync_state(&mut *tx, viewer, &snapshot.share_id).await? {
                 if snapshot.content_revision < current.acknowledged_content_revision {
                     let _ = tx.rollback().await;
                     return Ok(ReconciliationOutcome::UpToDate);
                 }
                 if snapshot.content_revision == current.acknowledged_content_revision {
                     let _ = tx.rollback().await;
-                    if current.status == "conflict" {
+                    if current.status == ShareSyncStatus::Conflict {
                         return Ok(ReconciliationOutcome::Conflict);
                     }
                     self.best_effort_acknowledge_web_edits(
@@ -5281,14 +5239,14 @@ impl Core {
                     .await;
             }
 
-            upsert_sync_state_tx(
-                &mut tx,
+            upsert_sync_state(
+                &mut *tx,
                 viewer,
                 &snapshot.share_id,
                 &snapshot.session_id,
                 snapshot.content_revision,
                 &remote_hash,
-                "clean",
+                ShareSyncStatus::Clean,
             )
             .await?;
 
@@ -5422,10 +5380,10 @@ impl Core {
         {
             return Ok(AutoPublishPrecheck::Conflict);
         }
-        let sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+        let sync_state = read_sync_state(services.db.pool(), viewer, &share_id).await?;
         if sync_state
             .as_ref()
-            .is_some_and(|state| state.status == "conflict")
+            .is_some_and(|state| state.status == ShareSyncStatus::Conflict)
         {
             return Ok(AutoPublishPrecheck::Conflict);
         }
@@ -5484,10 +5442,10 @@ impl Core {
             ));
         }
 
-        let mut sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+        let mut sync_state = read_sync_state(services.db.pool(), viewer, &share_id).await?;
         if sync_state
             .as_ref()
-            .is_some_and(|state| state.status == "conflict")
+            .is_some_and(|state| state.status == ShareSyncStatus::Conflict)
         {
             return Ok(InternalAutoPublishOutcome::Completed(
                 AutoPublishOutcome::Conflict,
@@ -5539,13 +5497,13 @@ impl Core {
                             session,
                         )
                         .await?;
-                    sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+                    sync_state = read_sync_state(services.db.pool(), viewer, &share_id).await?;
                     if journal
                         .as_ref()
                         .is_some_and(|existing| existing.conflict.is_some())
                         || sync_state
                             .as_ref()
-                            .is_some_and(|state| state.status == "conflict")
+                            .is_some_and(|state| state.status == ShareSyncStatus::Conflict)
                     {
                         return Ok(InternalAutoPublishOutcome::Completed(
                             AutoPublishOutcome::Conflict,
@@ -5640,7 +5598,7 @@ impl Core {
 
         if publication.pending.is_none()
             && sync_state.as_ref().is_some_and(|state| {
-                state.status == "clean" && state.baseline_source_hash == local_hash
+                state.status == ShareSyncStatus::Clean && state.baseline_source_hash == local_hash
             })
         {
             return Ok(InternalAutoPublishOutcome::Completed(
@@ -5676,14 +5634,14 @@ impl Core {
                         .map(|p| p.revision)
                         .unwrap_or(previous_rev)
                         .max(1);
-                    self.upsert_sync_state(
-                        services,
+                    upsert_sync_state(
+                        services.db.pool(),
                         viewer,
                         &share_id,
                         session.0.as_ref(),
                         updated_rev,
                         &matched_hash,
-                        "clean",
+                        ShareSyncStatus::Clean,
                     )
                     .await?;
                 }
@@ -5701,14 +5659,14 @@ impl Core {
                     .as_ref()
                     .map(|s| s.baseline_source_hash.as_str())
                     .unwrap_or(&local_hash);
-                self.upsert_sync_state(
-                    services,
+                upsert_sync_state(
+                    services.db.pool(),
                     viewer,
                     &share_id,
                     session.0.as_ref(),
                     ack_rev,
                     baseline,
-                    "conflict",
+                    ShareSyncStatus::Conflict,
                 )
                 .await?;
                 Ok(InternalAutoPublishOutcome::Completed(
