@@ -1961,6 +1961,7 @@ impl PreferencesView {
         );
 
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap_2()
@@ -1984,6 +1985,8 @@ impl PreferencesView {
                             div()
                                 .id("recording-shortcut-error")
                                 .a11y_status(error.clone(), true)
+                                .flex_1()
+                                .min_w_0()
                                 .text_sm()
                                 .text_color(colors.destructive)
                                 .child(error),
@@ -2189,7 +2192,7 @@ impl PreferencesView {
             (
                 div()
                     .w_full()
-                    .child(self.dictation_shortcut_control(true, &colors, cx))
+                    .child(self.dictation_shortcut_control(&colors, cx))
                     .into_any_element(),
                 None,
             ),
@@ -2324,12 +2327,7 @@ impl PreferencesView {
         .into_any_element()
     }
 
-    fn dictation_shortcut_control(
-        &self,
-        wrap: bool,
-        colors: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
             .and_then(|status| status.read(cx).assigned_shortcut.clone());
         let keys = match assigned_shortcut.as_deref() {
@@ -2351,7 +2349,8 @@ impl PreferencesView {
                     .items_center()
                     .justify_between()
                     .gap_4()
-                    .when(wrap, |row| row.flex_wrap().gap_y_3())
+                    .flex_wrap()
+                    .gap_y_3()
                     .child(
                         div()
                             .text_sm()
@@ -2451,46 +2450,47 @@ impl PreferencesView {
     pub(super) fn shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
+        let section = |title, group| div().child(section_title(title).mb_4()).child(group);
+        let global = [
+            (
+                plan_gate(pro, self.dictation_shortcut_control(&colors, cx), cx)
+                    .w_full()
+                    .into_any_element(),
+                None,
+            ),
+            (self.recording_shortcut_row(window, cx), None),
+        ];
         page(32.)
-            .child(
-                div()
-                    .child(section_title(i18n::t_resolved("In any app", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_6()
-                            .child(plan_gate(
-                                pro,
-                                self.dictation_shortcut_control(false, &colors, cx),
-                                cx,
-                            ))
-                            .child(self.recording_shortcut_row(window, cx)),
-                    ),
-            )
+            .child(section(
+                i18n::t_resolved("In any app", cx),
+                controls::settings_group("global-shortcut-settings", global, &colors),
+            ))
             .children(FIXED_SHORTCUTS.iter().map(|(title, rows)| {
-                div()
-                    .child(section_title(i18n::t_resolved(title, cx)).mb_4())
-                    .child(div().flex().flex_col().gap_3().children(rows.iter().map(
-                        |(label, modifiers, key)| {
-                            let keys = fixed_keys(*modifiers, key);
-                            setting_row(
-                                i18n::t_resolved(label, cx),
-                                None,
-                                false,
-                                div()
-                                    .id(SharedString::from(format!("shortcut-keys:{label}")))
-                                    .a11y_text(keys.join(" "))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .children(
-                                        keys.into_iter().map(|key| shortcut_chip(key, &colors)),
-                                    ),
-                                &colors,
-                            )
-                        },
-                    )))
+                let rows = rows.iter().map(|(label, modifiers, key)| {
+                    let keys = fixed_keys(*modifiers, key);
+                    let row = setting_row(
+                        i18n::t_resolved(label, cx),
+                        None,
+                        false,
+                        div()
+                            .id(SharedString::from(format!("shortcut-keys:{label}")))
+                            .a11y_text(keys.join(" "))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children(keys.into_iter().map(|key| shortcut_chip(key, &colors))),
+                        &colors,
+                    );
+                    (row.into_any_element(), None)
+                });
+                section(
+                    i18n::t_resolved(title, cx),
+                    controls::settings_group(
+                        SharedString::from(format!("shortcut-settings:{title}")),
+                        rows,
+                        &colors,
+                    ),
+                )
             }))
             .into_any_element()
     }
