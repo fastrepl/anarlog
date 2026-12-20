@@ -563,13 +563,28 @@ enum PortalRetryAction {
     Exhausted { message: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetryPhase {
+    Idle { attempts: u32 },
+    Scheduled { attempts: u32 },
+    Declined,
+    Confirmed,
+}
+
+enum RetryEvent {
+    Reset,
+    Confirm,
+    Ready,
+    Unconfirm,
+    Decline,
+    Fail(String),
+    RetryFired,
+}
+
 struct PortalRetry {
     max_attempts: u32,
     base_delay: Duration,
-    attempts: u32,
-    declined: bool,
-    confirmed: bool,
-    retry_scheduled: bool,
+    phase: RetryPhase,
 }
 
 impl PortalRetry {
@@ -577,38 +592,38 @@ impl PortalRetry {
         Self {
             max_attempts,
             base_delay,
-            attempts: 0,
-            declined: false,
-            confirmed: false,
-            retry_scheduled: false,
+            phase: RetryPhase::Idle { attempts: 0 },
         }
     }
 
-    fn reset(&mut self) {
-        self.attempts = 0;
-        self.declined = false;
-        self.confirmed = false;
-        self.retry_scheduled = false;
-    }
-
-    fn mark_declined(&mut self) {
-        self.confirmed = false;
-        self.declined = true;
-        self.retry_scheduled = false;
-    }
-
-    fn schedule_retry(&mut self, message: String) -> PortalRetryAction {
-        if self.retry_scheduled {
-            return PortalRetryAction::None;
-        }
-        if self.attempts >= self.max_attempts {
-            return PortalRetryAction::Exhausted { message };
-        }
-        let shift = self.attempts.min(10);
-        let delay = self.base_delay.saturating_mul(1u32 << shift);
-        self.attempts += 1;
-        self.retry_scheduled = true;
-        PortalRetryAction::ScheduleRetry { delay }
+    fn transition(&mut self, event: RetryEvent) -> PortalRetryAction {
+        use RetryPhase::*;
+        let (phase, action) = match (self.phase, event) {
+            (_, RetryEvent::Reset) => (Idle { attempts: 0 }, PortalRetryAction::None),
+            (Declined, RetryEvent::Ready) => (Declined, PortalRetryAction::None),
+            (_, RetryEvent::Confirm | RetryEvent::Ready) => (Confirmed, PortalRetryAction::None),
+            (Confirmed, RetryEvent::Unconfirm) => (Idle { attempts: 0 }, PortalRetryAction::None),
+            (_, RetryEvent::Decline) => (Declined, PortalRetryAction::None),
+            (Confirmed, RetryEvent::Fail(message)) => {
+                self.phase = Idle { attempts: 0 };
+                return self.transition(RetryEvent::Fail(message));
+            }
+            (Idle { attempts }, RetryEvent::Fail(message)) if attempts >= self.max_attempts => {
+                (Idle { attempts }, PortalRetryAction::Exhausted { message })
+            }
+            (Idle { attempts }, RetryEvent::Fail(_)) => {
+                let delay = self.base_delay.saturating_mul(1u32 << attempts.min(10));
+                let attempts = attempts + 1;
+                let action = PortalRetryAction::ScheduleRetry { delay };
+                (Scheduled { attempts }, action)
+            }
+            (Scheduled { attempts }, RetryEvent::RetryFired) => {
+                (Idle { attempts }, PortalRetryAction::None)
+            }
+            (phase, _) => (phase, PortalRetryAction::None),
+        };
+        self.phase = phase;
+        action
     }
 
     fn on_outcome(
@@ -618,68 +633,54 @@ impl PortalRetry {
         record_id: Option<&str>,
     ) -> PortalRetryAction {
         let Some(record_id) = record_id else {
-            self.reset();
-            return PortalRetryAction::None;
+            return self.transition(RetryEvent::Reset);
         };
-        match outcome {
-            PortalBindingOutcome::Bound { shortcuts, .. } => {
-                let bound = has_bound_trigger(shortcuts, record_id);
-                self.confirmed = bound;
-                self.attempts = 0;
-                self.declined = false;
-                self.retry_scheduled = false;
-                if !bound && !dictation_configured {
+        let declined = self.phase == RetryPhase::Declined;
+        let event = match outcome {
+            PortalBindingOutcome::Bound { shortcuts, .. }
+            | PortalBindingOutcome::Changed { shortcuts }
+                if has_bound_trigger(shortcuts, record_id) =>
+            {
+                RetryEvent::Confirm
+            }
+            PortalBindingOutcome::Bound { .. } => {
+                if !dictation_configured {
                     tracing::warn!(
                         "Desktop portal did not assign a trigger for the meeting recording shortcut"
                     );
                 }
-                PortalRetryAction::None
+                RetryEvent::Reset
             }
-            PortalBindingOutcome::Changed { shortcuts } => {
-                let bound = has_bound_trigger(shortcuts, record_id);
-                self.confirmed = bound;
-                if bound {
-                    self.attempts = 0;
-                    self.declined = false;
-                }
-                PortalRetryAction::None
-            }
+            PortalBindingOutcome::Changed { .. } => RetryEvent::Unconfirm,
+            PortalBindingOutcome::SessionClosed if dictation_configured => RetryEvent::Unconfirm,
+            _ if dictation_configured => return PortalRetryAction::None,
             PortalBindingOutcome::Declined { message, .. } => {
-                if dictation_configured {
-                    return PortalRetryAction::None;
-                }
-                self.mark_declined();
                 tracing::warn!(
                     %message,
                     "Meeting recording global shortcut approval was declined; not retrying automatically"
                 );
-                PortalRetryAction::None
+                RetryEvent::Decline
             }
             PortalBindingOutcome::Failed { message, .. } => {
-                if dictation_configured {
-                    return PortalRetryAction::None;
+                if !declined {
+                    tracing::warn!(%message, "Meeting recording global shortcut registration failed");
                 }
-                self.confirmed = false;
-                if self.declined {
-                    return PortalRetryAction::None;
-                }
-                tracing::warn!(%message, "Meeting recording global shortcut registration failed");
-                self.schedule_retry(message.clone())
+                RetryEvent::Fail(message.clone())
             }
             PortalBindingOutcome::SessionClosed => {
-                self.confirmed = false;
-                if dictation_configured || self.declined {
-                    return PortalRetryAction::None;
+                if !declined {
+                    tracing::warn!("Wayland global shortcut portal session closed while idle");
                 }
-                tracing::warn!("Wayland global shortcut portal session closed while idle");
-                self.schedule_retry("Desktop closed the global shortcut session.".into())
+                RetryEvent::Fail("Desktop closed the global shortcut session.".into())
             }
-        }
+        };
+        self.transition(event)
     }
 
     fn take_retry_due(&mut self, dictation_configured: bool) -> bool {
-        self.retry_scheduled = false;
-        !dictation_configured && !self.declined && !self.confirmed
+        let due = !matches!(self.phase, RetryPhase::Declined | RetryPhase::Confirmed);
+        self.transition(RetryEvent::RetryFired);
+        due && !dictation_configured
     }
 }
 
@@ -941,7 +942,7 @@ impl RecordingShortcut {
             ArmingState::Configured { config, .. } if config.shortcut == desired.shortcut
         );
         if changed_shortcut || force {
-            self.portal_retry.reset();
+            self.portal_retry.transition(RetryEvent::Reset);
         }
         self.retry_task = None;
         let _ = self.shortcuts.set_suspended(false);
@@ -973,8 +974,7 @@ impl RecordingShortcut {
                     .map(Into::into);
                 self.set_binding(BindingState::Confirmed { binding_id });
                 self.shortcuts.set_portal_confirmed(true);
-                self.portal_retry.confirmed = true;
-                self.portal_retry.attempts = 0;
+                self.portal_retry.transition(RetryEvent::Ready);
                 self.update_status(cx, |status| {
                     status.ready = true;
                     status.assigned_shortcut = assigned.map(Into::into);
@@ -1006,7 +1006,7 @@ impl RecordingShortcut {
             }
             Ok(RecordingConfigureOutcome::Declined { message }) => {
                 self.set_binding(BindingState::Failed);
-                self.portal_retry.mark_declined();
+                self.portal_retry.transition(RetryEvent::Decline);
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
@@ -1079,7 +1079,7 @@ impl RecordingShortcut {
 
     fn disarm(&mut self, cx: &mut Context<Self>) {
         self.retry_task = None;
-        self.portal_retry.reset();
+        self.portal_retry.transition(RetryEvent::Reset);
         if matches!(self.arming, ArmingState::Disarmed) {
             return;
         }
@@ -1607,6 +1607,107 @@ mod tests {
             PortalRetryAction::None
         );
         assert!(!monitor.take_retry_due(false));
+    }
+
+    #[test]
+    fn portal_retry_phase_table_keeps_declines_sticky_and_bounds_backoff() {
+        use RetryPhase::*;
+        let schedule = |secs| PortalRetryAction::ScheduleRetry {
+            delay: Duration::from_secs(secs),
+        };
+        let fail = || RetryEvent::Fail("portal unavailable".into());
+        let rows = [
+            (
+                Idle { attempts: 0 },
+                fail(),
+                Scheduled { attempts: 1 },
+                schedule(1),
+            ),
+            (
+                Idle { attempts: 1 },
+                fail(),
+                Scheduled { attempts: 2 },
+                schedule(2),
+            ),
+            (
+                Idle { attempts: 2 },
+                fail(),
+                Idle { attempts: 2 },
+                PortalRetryAction::Exhausted {
+                    message: "portal unavailable".into(),
+                },
+            ),
+            (
+                Scheduled { attempts: 1 },
+                fail(),
+                Scheduled { attempts: 1 },
+                PortalRetryAction::None,
+            ),
+            (
+                Scheduled { attempts: 1 },
+                RetryEvent::RetryFired,
+                Idle { attempts: 1 },
+                PortalRetryAction::None,
+            ),
+            (Confirmed, fail(), Scheduled { attempts: 1 }, schedule(1)),
+            (
+                Confirmed,
+                RetryEvent::Unconfirm,
+                Idle { attempts: 0 },
+                PortalRetryAction::None,
+            ),
+            (
+                Scheduled { attempts: 2 },
+                RetryEvent::Unconfirm,
+                Scheduled { attempts: 2 },
+                PortalRetryAction::None,
+            ),
+            (
+                Scheduled { attempts: 2 },
+                RetryEvent::Decline,
+                Declined,
+                PortalRetryAction::None,
+            ),
+            (Declined, fail(), Declined, PortalRetryAction::None),
+            (
+                Declined,
+                RetryEvent::RetryFired,
+                Declined,
+                PortalRetryAction::None,
+            ),
+            (
+                Declined,
+                RetryEvent::Ready,
+                Declined,
+                PortalRetryAction::None,
+            ),
+            (
+                Declined,
+                RetryEvent::Confirm,
+                Confirmed,
+                PortalRetryAction::None,
+            ),
+            (
+                Idle { attempts: 2 },
+                RetryEvent::Ready,
+                Confirmed,
+                PortalRetryAction::None,
+            ),
+            (
+                Declined,
+                RetryEvent::Reset,
+                Idle { attempts: 0 },
+                PortalRetryAction::None,
+            ),
+        ];
+        for (from, event, to, action) in rows {
+            let mut retry = PortalRetry {
+                phase: from,
+                ..PortalRetry::new(2, Duration::from_secs(1))
+            };
+            assert_eq!(retry.transition(event), action, "from {from:?}");
+            assert_eq!(retry.phase, to, "from {from:?}");
+        }
     }
 
     #[gpui::test]
