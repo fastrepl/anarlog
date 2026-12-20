@@ -1875,13 +1875,34 @@ mod tests {
         search.close().await;
 
         let meta = vault.join(DEFAULT_INDEX_PATH).join("meta.json");
-        std::fs::write(meta, b"{corrupt tantivy metadata").unwrap();
-        let reopened = SearchService::new(vault);
+        std::fs::write(&meta, b"{corrupt tantivy metadata").unwrap();
+        let reopened = SearchService::new(vault.clone());
         reopened.try_register().await.unwrap();
         assert_eq!(phase(&reopened), IndexPhase::NeedsRebuild as u8);
         reopened.transition(IndexPhase::Ready, false);
         assert_eq!(phase(&reopened), IndexPhase::NeedsRebuild as u8);
-        reopened.transition(IndexPhase::Ready, true);
-        assert_eq!(phase(&reopened), IndexPhase::Ready as u8);
+        reopened.close().await;
+
+        std::fs::write(&meta, b"{corrupt tantivy metadata").unwrap();
+        let (runtime, ready) = RuntimeHandle::start_with(
+            Profile {
+                database: dir.path().join("phase.sqlite"),
+            },
+            Startup {
+                vault: Some(vault.as_ref().clone()),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime.sync_search().unwrap().receive().await.unwrap();
+        let synced = runtime
+            .submit(move |services| async move { Ok(phase(&services.search)) })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(synced, IndexPhase::Ready as u8);
+        runtime.shutdown().await.unwrap();
     }
 }
