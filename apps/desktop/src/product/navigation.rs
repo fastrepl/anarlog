@@ -567,12 +567,24 @@ pub fn page(id: &str) -> Page {
     find(id).or_else(|| find("app")).unwrap_or(PAGES[0])
 }
 
+const WORD_TERMS: &[(&str, &[&str])] = &[("shortcuts", &["Settings", "Heading 1–6", "Code block"])];
+
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
-    matches_terms(
-        [page.group, page.label].iter().chain(page.terms),
-        query,
-        locale,
-    )
+    let words = WORD_TERMS
+        .iter()
+        .find(|(id, _)| *id == page.id)
+        .map(|(_, terms)| search_text(terms.iter(), locale))
+        .unwrap_or_default();
+    let text = search_text([page.group, page.label].iter().chain(page.terms), locale);
+    query.trim().to_lowercase().split_whitespace().all(|term| {
+        text.contains(term)
+            || words.match_indices(term).any(|(at, _)| {
+                words[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|before| !before.is_ascii_alphanumeric())
+            })
+    })
 }
 
 pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
@@ -592,10 +604,15 @@ fn matches_terms<'a>(
     query: &str,
     locale: &str,
 ) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
+    let text = search_text(entries, locale);
+    query
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .all(|term| text.contains(term))
+}
+
+fn search_text<'a>(entries: impl Iterator<Item = &'a &'static str>, locale: &str) -> String {
     let locale = crate::i18n::resolve_display_locale(locale);
     let mut parts: Vec<&str> = Vec::with_capacity(entries.size_hint().0 * 2);
     for &entry in entries {
@@ -605,8 +622,7 @@ fn matches_terms<'a>(
             parts.push(translated);
         }
     }
-    let text = parts.join(" ").to_lowercase();
-    query.split_whitespace().all(|term| text.contains(term))
+    parts.join(" ").to_lowercase()
 }
 
 #[cfg(test)]
@@ -665,6 +681,8 @@ mod tests {
         assert_eq!(found("dictation shortcut"), ["shortcuts", "dictation"]);
         assert_eq!(found("brief"), ["meetings"]);
         assert_eq!(found("app lock"), ["privacy"]);
+        assert_eq!(found("cuts"), ["shortcuts"]);
+        assert_eq!(found("phone"), ["meetings", "dictation", "privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("data location"), ["privacy"]);
         assert_eq!(found("speech-to-text"), ["dictation"]);
@@ -712,6 +730,7 @@ mod tests {
         assert_eq!(found_in("앱 기본 언어", "ko"), ["app"]);
         assert_eq!(found_in("회의 시작", "ko"), ["meetings"]);
         assert_eq!(found_in("メイン言語", "ja"), ["app"]);
+        assert_eq!(found_in("地域", "ja"), ["app"]);
         assert!(found_in("기본 언어", "en").is_empty());
     }
 }

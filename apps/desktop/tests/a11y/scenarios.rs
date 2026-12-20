@@ -2436,6 +2436,37 @@ fn dictation_shortcut_capture_starts_only_from_its_own_button() {
     assert!(capturing(), "Space starts recording the meeting shortcut");
     app.keys(&["escape"]);
     assert!(!capturing());
+
+    let recording = || {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| {
+                node.role() == Role::Button && node.label().starts_with("Recording shortcut, ")
+            })
+            .map(|node| node.label().to_owned())
+            .expect("the recording shortcut button")
+    };
+    let assigned = recording();
+    app.press(button("Search shortcuts"));
+    app.keys(&["r", "e", "c"]);
+    app.focus(button("Recording shortcut, "));
+    app.key_press("space");
+    assert!(capturing());
+    app.focus(app.tree().find(Role::TextInput, "Search shortcuts").id);
+    assert!(!capturing(), "focusing the search ends recording");
+    let suspended = app.app.update(|cx| {
+        desktop_gpui::recording_shortcut::RecordingShortcutStatus::global(cx)
+            .is_some_and(|status| status.read(cx).capturing_shortcut)
+    });
+    assert!(!suspended, "global shortcuts resume");
+    app.keys(&["o", "r", "d"]);
+    app.keys(&["escape"]);
+    assert_eq!(
+        recording(),
+        assigned,
+        "typing into the search assigns nothing"
+    );
 }
 
 #[test]
