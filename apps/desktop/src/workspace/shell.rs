@@ -753,7 +753,7 @@ impl WorkspaceView {
                 if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening.is_some() {
                     return;
                 }
-                let (event, viewer) = (event.clone(), self.viewer.clone());
+                let (event, viewer) = (Arc::<str>::from(&**event), self.viewer.clone());
                 let reply = super::calendar::open_event(&self.runtime, event.clone(), viewer);
                 self.library.update(cx, |library, cx| {
                     library.set_opening(Some(event.clone()), cx)
@@ -762,7 +762,8 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
                     let _ = this.update(cx, |this, cx| {
-                        let current = this.library.read(cx).opening.as_ref() == Some(&event);
+                        let opening = this.library.read(cx).opening.clone();
+                        let current = opening.is_some_and(|opening| Arc::ptr_eq(&opening, &event));
                         let held = matches!(this.transit, Transit::Title(_) | Transit::Memo { .. });
                         if current {
                             this.library
@@ -770,10 +771,10 @@ impl WorkspaceView {
                         }
                         match result {
                             Ok(id) if current && !held => this.open_session(id, cx),
-                            Ok(_) => {}
-                            Err(error) => {
+                            Err(error) if current => {
                                 this.set_status(format!("Could not open event: {error}"), cx)
                             }
+                            _ => {}
                         }
                     });
                 })
@@ -2273,6 +2274,98 @@ mod tests {
     fn drain(runtime: &RuntimeHandle) {
         futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn reopening_an_event_is_not_taken_over_by_the_reply_to_the_first_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        run_sql(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day) VALUES ('standup','Standup','2026-12-01T10:00:00Z','2026-12-01T10:30:00Z',0)",
+        );
+        let chosen = block_on(runtime.create_note("Chosen".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        let opening = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace.library.read(cx).opening.is_some()
+            })
+        };
+        let release_first = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_unlocked_note(&OpenNote::Event("standup".into()), cx);
+            workspace.open_session(chosen.clone(), cx);
+        });
+        let first_replied = runtime.submit(|_| async { Ok(()) }).unwrap();
+        let release_second = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_unlocked_note(&OpenNote::Event("standup".into()), cx)
+        });
+        assert!(opening(cx), "the second open starts");
+        release_first();
+        block_on(first_replied.receive()).unwrap();
+        cx.run_until_parked();
+        let second_kept = opening(cx);
+        release_second();
+        settle(cx, |cx| {
+            !opening(cx)
+                && workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx).is_some())
+        });
+        let shown = workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx));
+        block_on(runtime.shutdown()).unwrap();
+        assert!(
+            second_kept,
+            "the reply to the first open must leave the second open in place"
+        );
+        assert_ne!(
+            shown,
+            Some(chosen),
+            "the second open lands on the event note"
+        );
+    }
+
+    #[gpui::test]
+    fn an_event_open_that_fails_after_the_user_moved_on_stays_quiet(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let chosen = block_on(runtime.create_note("Chosen".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let failure = format!("Could not open event: {}", ServiceError::Conflict);
+        let showing = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| crate::application::toasts::is_showing(&failure, cx))
+        };
+        let release = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_unlocked_note(&OpenNote::Event("missing".into()), cx);
+            workspace.open_session(chosen.clone(), cx);
+        });
+        release();
+        drain(&runtime);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx))
+                == Some(chosen.clone())
+        });
+        let stale = showing(cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_unlocked_note(&OpenNote::Event("missing".into()), cx)
+        });
+        settle(cx, |cx| showing(cx));
+        block_on(runtime.shutdown()).unwrap();
+        assert!(
+            !stale,
+            "a failure for an open the user left must not be shown"
+        );
     }
 
     #[gpui::test]
