@@ -185,6 +185,26 @@ pub(super) enum DocumentLifecycle {
     Loaded(SyncState),
 }
 
+impl DocumentLifecycle {
+    fn advance(&mut self, next: DocumentLifecycle) -> DocumentLifecycle {
+        use {DocumentLifecycle::*, SyncState::*};
+        let allowed = match (&*self, &next) {
+            (Loading { .. }, LoadFailed | Loaded(Clean | RemotelyDeleted { .. })) => true,
+            (Loaded(from), Loaded(ExternalUpdateDeferred(_))) => {
+                !matches!(from, RemotelyDeleted { .. })
+            }
+            (Loaded(from), Loaded(SaveConflict { remote, .. })) => {
+                matches!(remote, ConflictRemote::Loading)
+                    || matches!(from, SaveConflict { .. } | RemotelyDeleted { .. })
+            }
+            (Loaded(_), Loaded(_)) => true,
+            _ => false,
+        };
+        debug_assert!(allowed);
+        std::mem::replace(self, next)
+    }
+}
+
 #[derive(Default)]
 struct AttachmentImportState {
     importing_epoch: Option<u64>,
@@ -796,11 +816,10 @@ impl EditorPane {
                         events = Some(receiver);
                         match pending_watch {
                             Some(PendingWatchUpdate::Deleted { observed_seq }) => {
-                                this.lifecycle =
-                                    DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
-                                        dirty: false,
-                                        observed_seq,
-                                    });
+                                this.enter(SyncState::RemotelyDeleted {
+                                    dirty: false,
+                                    observed_seq,
+                                });
                                 this.read_only_locks
                                     .insert(EditorReadOnlyReason::RemotelyDeleted);
                                 this.read_only = true;
@@ -811,7 +830,7 @@ impl EditorPane {
                                 this.apply_read_only(cx);
                             }
                             Some(PendingWatchUpdate::Revision(snapshot)) => {
-                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.enter(SyncState::Clean);
                                 this.model = Some(model);
                                 this.apply_read_only(cx);
                                 this.reset_list(cx);
@@ -823,7 +842,7 @@ impl EditorPane {
                                 this.apply_external_revision(snapshot, window, cx);
                             }
                             None => {
-                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.enter(SyncState::Clean);
                                 this.model = Some(model);
                                 this.apply_read_only(cx);
                                 this.reset_list(cx);
@@ -836,7 +855,7 @@ impl EditorPane {
                         }
                     }
                     Err(error) => {
-                        this.lifecycle = DocumentLifecycle::LoadFailed;
+                        this.lifecycle.advance(DocumentLifecycle::LoadFailed);
                         this.message = error;
                     }
                 }
@@ -2058,7 +2077,7 @@ impl EditorPane {
                     SyncState::RemotelyDeleted { observed_seq, .. } => *observed_seq,
                     _ => None,
                 };
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                self.enter(SyncState::RemotelyDeleted {
                     dirty,
                     observed_seq: merge_seq(existing),
                 });
@@ -2143,7 +2162,7 @@ impl EditorPane {
                             _ => false,
                         };
                         if save_postdates_deletion {
-                            self.lifecycle = DocumentLifecycle::Loaded(if is_current_clean {
+                            self.enter(if is_current_clean {
                                 SyncState::Clean
                             } else {
                                 SyncState::Dirty { external: None }
@@ -2153,8 +2172,8 @@ impl EditorPane {
                             *dirty = false;
                         }
                     }
-                    DocumentLifecycle::Loaded(sync) => {
-                        *sync = if is_current_clean {
+                    DocumentLifecycle::Loaded(_) => {
+                        self.enter(if is_current_clean {
                             match next_deferred {
                                 Some(ext) => {
                                     reload_deferred = Some(ext.snapshot.clone());
@@ -2166,14 +2185,11 @@ impl EditorPane {
                             SyncState::Dirty {
                                 external: next_deferred,
                             }
-                        };
+                        });
                     }
                     _ => {}
                 }
                 if cleared_stale_deletion {
-                    if self.message == REMOTELY_DELETED_MESSAGE {
-                        self.message.clear();
-                    }
                     self.apply_read_only(cx);
                 }
                 if was_dirty && !self.is_dirty() {
@@ -2202,16 +2218,15 @@ impl EditorPane {
                     && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
                 {
                     if matches!(error, ServiceError::Conflict) {
-                        self.external_generation += 1;
-                        let generation = self.external_generation;
-                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                        let generation = self.next_external_generation();
+                        self.enter(SyncState::SaveConflict {
                             generation,
                             remote: ConflictRemote::Loading,
                         });
                         self.message.clear();
                         self.fetch_conflict(generation, cx);
                     } else {
-                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
+                        self.enter(SyncState::SaveError {
                             external: existing_external,
                         });
                         self.message = format!(
@@ -2507,7 +2522,7 @@ impl EditorPane {
         self.brief_preview_base_model = None;
         self.read_only_locks
             .set(EditorReadOnlyReason::SharedReadOnly, read_only);
-        self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+        self.enter(SyncState::Clean);
         self.external_emitted_revision = 0;
         self.pending_composition_publish = false;
         self.projection.clear();
@@ -2524,7 +2539,7 @@ impl EditorPane {
                 .as_ref()
                 .is_some_and(|model| model.revision == revision && !model.composing())
         {
-            self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+            self.enter(SyncState::Clean);
             cx.notify();
         }
     }
@@ -2775,7 +2790,7 @@ impl EditorPane {
         match &mut self.lifecycle {
             DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
                 let external = external.take();
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty { external });
+                self.enter(SyncState::Dirty { external });
                 self.message.clear();
                 self.publish_pending_composition(cx);
                 if let Some(journal) = &self.journal {
@@ -2786,9 +2801,8 @@ impl EditorPane {
                 remote: ConflictRemote::LoadFailed,
                 ..
             }) => {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                let generation = self.next_external_generation();
+                self.enter(SyncState::SaveConflict {
                     generation,
                     remote: ConflictRemote::Loading,
                 });
@@ -2835,19 +2849,21 @@ impl EditorPane {
             }
             model.ensure_image_trailing_paragraphs();
             match &mut self.lifecycle {
-                DocumentLifecycle::Loaded(sync) => match sync {
-                    SyncState::Clean => *sync = SyncState::Dirty { external: None },
-                    SyncState::ExternalUpdateDeferred(ext) => {
-                        *sync = SyncState::Dirty {
-                            external: Some(ext.clone()),
-                        };
-                    }
-                    SyncState::Dirty { .. }
-                    | SyncState::SaveError { .. }
-                    | SyncState::SaveConflict { .. } => {}
-                    SyncState::RemotelyDeleted { dirty, .. } => *dirty = true,
-                },
-                DocumentLifecycle::Loading { .. } | DocumentLifecycle::LoadFailed => {}
+                DocumentLifecycle::Loaded(SyncState::Clean) => {
+                    self.lifecycle
+                        .advance(DocumentLifecycle::Loaded(SyncState::Dirty {
+                            external: None,
+                        }));
+                }
+                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => {
+                    let external = Some(ext.clone());
+                    self.lifecycle
+                        .advance(DocumentLifecycle::Loaded(SyncState::Dirty { external }));
+                }
+                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { dirty, .. }) => {
+                    *dirty = true
+                }
+                _ => {}
             }
             match self.backend {
                 EditorBackend::LocalJournal => {
@@ -4824,7 +4840,7 @@ impl EditorPane {
                 }
                 match result {
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
-                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                        this.enter(SyncState::SaveConflict {
                             generation,
                             remote: ConflictRemote::Ready(ExternalRevision {
                                 generation,
@@ -4841,9 +4857,7 @@ impl EditorPane {
                                 .as_ref()
                                 .is_some_and(SaveJournal::reopen_unsaved_conflict_for_retry)
                         {
-                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
-                                external: None,
-                            });
+                            this.enter(SyncState::SaveError { external: None });
                             this.message =
                                 "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
                                     .into();
@@ -4852,7 +4866,7 @@ impl EditorPane {
                         }
                     }
                     Err(error) => {
-                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                        this.enter(SyncState::SaveConflict {
                             generation,
                             remote: ConflictRemote::LoadFailed,
                         });
@@ -4962,8 +4976,7 @@ impl EditorPane {
                                 this.reset_list(cx);
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
-                                this.lifecycle =
-                                    DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                                this.enter(SyncState::Dirty { external: None });
                                 this.projection.clear();
                                 this.invalidate_spellcheck();
                                 this.record_share_source_edit(cx);
@@ -4995,6 +5008,33 @@ impl EditorPane {
         }).detach();
     }
 
+    fn enter(&mut self, next: SyncState) {
+        let retired = match (
+            self.lifecycle.advance(DocumentLifecycle::Loaded(next)),
+            &self.lifecycle,
+        ) {
+            (
+                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
+                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
+            ) => return,
+            (DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }), _) => {
+                REMOTELY_DELETED_MESSAGE
+            }
+            (
+                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(_)),
+                DocumentLifecycle::Loaded(SyncState::Clean),
+            ) => EXTERNAL_AVAILABLE_MESSAGE,
+            _ => return,
+        };
+        self.clear_banner(retired);
+    }
+
+    fn clear_banner(&mut self, banner: &str) {
+        if self.message == banner {
+            self.message.clear();
+        }
+    }
+
     fn is_watch_stopped_message(&self) -> bool {
         self.message.starts_with(WATCH_STOPPED_PREFIX)
     }
@@ -5003,6 +5043,12 @@ impl EditorPane {
         if !self.is_watch_stopped_message() {
             self.message = EXTERNAL_AVAILABLE_MESSAGE.into();
         }
+    }
+
+    fn next_external_generation(&mut self) -> u64 {
+        self.in_flight_external_reload = None;
+        self.external_generation += 1;
+        self.external_generation
     }
 
     fn active_clean_reload(&self) -> Option<&ExternalRevision> {
@@ -5025,16 +5071,14 @@ impl EditorPane {
     }
 
     fn set_deferred_external(&mut self, external: ExternalRevision) {
-        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
-            match sync {
-                SyncState::Clean | SyncState::ExternalUpdateDeferred(_) => {
-                    *sync = SyncState::ExternalUpdateDeferred(external);
-                }
-                SyncState::Dirty { external: slot } | SyncState::SaveError { external: slot } => {
-                    *slot = Some(external);
-                }
-                SyncState::SaveConflict { .. } | SyncState::RemotelyDeleted { .. } => {}
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
+                self.enter(SyncState::ExternalUpdateDeferred(external));
             }
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { external: slot } | SyncState::SaveError { external: slot },
+            ) => *slot = Some(external),
+            _ => {}
         }
     }
 
@@ -5073,38 +5117,29 @@ impl EditorPane {
             },
             None => snapshot.clone(),
         };
-        self.external_generation += 1;
-        self.in_flight_external_reload = None;
+        self.next_external_generation();
         self.init.document = updated;
-        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
-            match sync {
-                SyncState::ExternalUpdateDeferred(ext)
-                    if ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot) =>
-                {
-                    *sync = SyncState::Clean;
-                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
-                        self.message.clear();
-                    }
-                }
-                SyncState::Dirty { external }
-                    if external.as_ref().is_some_and(|ext| {
-                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
-                    }) =>
-                {
-                    *external = None;
-                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
-                        self.message.clear();
-                    }
-                }
-                SyncState::SaveError { external }
-                    if external.as_ref().is_some_and(|ext| {
-                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
-                    }) =>
-                {
-                    *external = None;
-                }
-                _ => {}
+        let superseded = |ext: &ExternalRevision| {
+            ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
+        };
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                if superseded(ext) =>
+            {
+                self.enter(SyncState::Clean);
             }
+            DocumentLifecycle::Loaded(SyncState::Dirty { external })
+                if external.as_ref().is_some_and(superseded) =>
+            {
+                *external = None;
+                self.clear_banner(EXTERNAL_AVAILABLE_MESSAGE);
+            }
+            DocumentLifecycle::Loaded(SyncState::SaveError { external })
+                if external.as_ref().is_some_and(superseded) =>
+            {
+                *external = None;
+            }
+            _ => {}
         }
         cx.notify();
         true
@@ -5133,9 +5168,7 @@ impl EditorPane {
                             return;
                         }
                         *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
-                        if self.message == REMOTELY_DELETED_MESSAGE {
-                            self.message.clear();
-                        }
+                        self.clear_banner(REMOTELY_DELETED_MESSAGE);
                         self.apply_read_only(cx);
                     }
                     Some(PendingWatchUpdate::Revision(existing)) => {
@@ -5168,19 +5201,14 @@ impl EditorPane {
                 {
                     return;
                 }
-                if self.message == REMOTELY_DELETED_MESSAGE {
-                    self.message.clear();
-                }
                 if !dirty {
-                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                    self.enter(SyncState::Clean);
                     self.apply_read_only(cx);
                 } else {
                     match self.journal.as_ref().map(SaveJournal::status) {
                         Some(JournalStatus::Conflicted) => {
-                            self.external_generation += 1;
-                            let generation = self.external_generation;
-                            self.in_flight_external_reload = None;
-                            self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            let generation = self.next_external_generation();
+                            self.enter(SyncState::SaveConflict {
                                 generation,
                                 remote: ConflictRemote::Ready(ExternalRevision {
                                     generation,
@@ -5192,23 +5220,19 @@ impl EditorPane {
                             return;
                         }
                         Some(JournalStatus::Failed) => {
-                            self.lifecycle =
-                                DocumentLifecycle::Loaded(SyncState::SaveError { external: None });
+                            self.enter(SyncState::SaveError { external: None });
                             self.message =
                                 "Unsaved changes: Draft retained; retry or resolve the external revision."
                                     .into();
                             self.apply_read_only(cx);
                         }
                         Some(JournalStatus::Clean { acknowledged }) => {
-                            self.lifecycle =
-                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            self.enter(SyncState::Dirty { external: None });
                             let handled_same = snapshot.same_revision_content(&self.init.document)
                                 && self.supersede_same_content_observation(snapshot.clone(), cx);
                             if !handled_same {
-                                self.external_generation += 1;
-                                let generation = self.external_generation;
-                                self.in_flight_external_reload = None;
-                                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty {
+                                let generation = self.next_external_generation();
+                                self.enter(SyncState::Dirty {
                                     external: Some(ExternalRevision {
                                         generation,
                                         snapshot,
@@ -5226,8 +5250,7 @@ impl EditorPane {
                             return;
                         }
                         Some(JournalStatus::PendingOrSaving) | None => {
-                            self.lifecycle =
-                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            self.enter(SyncState::Dirty { external: None });
                             self.apply_read_only(cx);
                         }
                     }
@@ -5258,15 +5281,11 @@ impl EditorPane {
                 self.lifecycle,
                 DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_))
             ) {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.in_flight_external_reload = None;
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
-                    ExternalRevision {
-                        generation,
-                        snapshot,
-                    },
-                ));
+                let generation = self.next_external_generation();
+                self.enter(SyncState::ExternalUpdateDeferred(ExternalRevision {
+                    generation,
+                    snapshot,
+                }));
                 self.set_external_available_message();
                 cx.notify();
                 return;
@@ -5274,10 +5293,8 @@ impl EditorPane {
         }
         match &mut self.lifecycle {
             DocumentLifecycle::Loaded(SyncState::SaveConflict { .. }) => {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.in_flight_external_reload = None;
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                let generation = self.next_external_generation();
+                self.enter(SyncState::SaveConflict {
                     generation,
                     remote: ConflictRemote::Ready(ExternalRevision {
                         generation,
@@ -5288,40 +5305,28 @@ impl EditorPane {
                 cx.notify();
                 return;
             }
-            DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.in_flight_external_reload = None;
-                *external = Some(ExternalRevision {
+            DocumentLifecycle::Loaded(
+                sync @ (SyncState::SaveError { .. } | SyncState::Dirty { .. }),
+            ) => {
+                let dirty = matches!(sync, SyncState::Dirty { .. });
+                let generation = self.next_external_generation();
+                self.set_deferred_external(ExternalRevision {
                     generation,
                     snapshot,
                 });
-                cx.notify();
-                return;
-            }
-            DocumentLifecycle::Loaded(SyncState::Dirty { external }) => {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.in_flight_external_reload = None;
-                *external = Some(ExternalRevision {
-                    generation,
-                    snapshot,
-                });
-                self.set_external_available_message();
+                if dirty {
+                    self.set_external_available_message();
+                }
                 cx.notify();
                 return;
             }
             DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
                 if self.defers_external_revision() {
-                    self.external_generation += 1;
-                    let generation = self.external_generation;
-                    self.in_flight_external_reload = None;
-                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
-                        ExternalRevision {
-                            generation,
-                            snapshot,
-                        },
-                    ));
+                    let generation = self.next_external_generation();
+                    self.enter(SyncState::ExternalUpdateDeferred(ExternalRevision {
+                        generation,
+                        snapshot,
+                    }));
                     self.set_external_available_message();
                     cx.notify();
                     return;
@@ -5340,10 +5345,7 @@ impl EditorPane {
                     if ext.snapshot.id == self.init.document.id
                         && !ext.snapshot.is_newer_than(&self.init.document)
             ) {
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
-                if self.message == EXTERNAL_AVAILABLE_MESSAGE {
-                    self.message.clear();
-                }
+                self.enter(SyncState::Clean);
                 cx.notify();
             }
             return;
@@ -5355,9 +5357,7 @@ impl EditorPane {
         }
         if snapshot.same_revision_content(&self.init.document) {
             if !self.supersede_same_content_observation(snapshot.clone(), cx) {
-                self.external_generation += 1;
-                let generation = self.external_generation;
-                self.in_flight_external_reload = None;
+                let generation = self.next_external_generation();
                 self.set_deferred_external(ExternalRevision {
                     generation,
                     snapshot,
@@ -5366,10 +5366,8 @@ impl EditorPane {
             }
             return;
         }
-        self.external_generation += 1;
-        let generation = self.external_generation;
+        let generation = self.next_external_generation();
         if snapshot.body_format.as_ref() != "prosemirror_json" {
-            self.in_flight_external_reload = None;
             self.message = "Unsupported remote format retained; local document unchanged".into();
             self.set_deferred_external(ExternalRevision {
                 generation,
@@ -5427,10 +5425,7 @@ impl EditorPane {
                                 && (!ext.snapshot.is_newer_than(&this.init.document)
                                     || ext.snapshot.same_revision_content(&this.init.document))
                     ) {
-                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
-                        if this.message == EXTERNAL_AVAILABLE_MESSAGE {
-                            this.message.clear();
-                        }
+                        this.enter(SyncState::Clean);
                         cx.notify();
                     }
                     return;
@@ -5479,7 +5474,7 @@ impl EditorPane {
                             this.init.document = snapshot;
                             this.pending_composition_publish = false;
                             this.projection.clear();
-                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                            this.enter(SyncState::Clean);
                             if !this.is_watch_stopped_message() {
                                 this.message.clear();
                             }
@@ -5491,10 +5486,7 @@ impl EditorPane {
                                     if ext.snapshot.id == snapshot.id
                                         && !ext.snapshot.is_newer_than(&snapshot)
                             ) {
-                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
-                                if this.message == EXTERNAL_AVAILABLE_MESSAGE {
-                                    this.message.clear();
-                                }
+                                this.enter(SyncState::Clean);
                             }
                         }
                         Some(RebaseOutcome::Dirty) | None => {

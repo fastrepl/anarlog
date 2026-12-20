@@ -3,7 +3,7 @@ use std::sync::Arc;
 use desktop_runtime::{DocumentSnapshot, ServiceError};
 use gpui::{Context, Entity, Task, Window};
 
-use super::{DocumentLifecycle, EditorPane, SyncState, normalize_stored_prosemirror, with_title};
+use super::{EditorPane, SyncState, normalize_stored_prosemirror, with_title};
 use crate::editor::{
     document::Document,
     model::{EditorModel, Selection},
@@ -38,7 +38,7 @@ impl EditorPane {
                 model.revision = next;
                 self.adopt_document_snapshot(remote);
                 self.pending_composition_publish = false;
-                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                self.enter(SyncState::Dirty { external: None });
                 self.message.clear();
                 self.record_share_source_edit(cx);
             }
@@ -243,7 +243,7 @@ impl EditorPane {
         self.reset_list(cx);
         self.adopt_document_snapshot(remote);
         self.pending_composition_publish = false;
-        self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+        self.enter(SyncState::Dirty { external: None });
         self.projection.clear();
         self.invalidate_spellcheck();
         self.record_share_source_edit(cx);
