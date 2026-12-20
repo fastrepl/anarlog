@@ -33,7 +33,12 @@ static STAGED_INSTALLER_LOCK: Mutex<Option<fs::File>> = Mutex::new(None);
 
 struct ExecutableLock {
     path: PathBuf,
-    file: Option<fs::File>,
+    file: Option<Held>,
+}
+
+enum Held {
+    Shared(fs::File),
+    Exclusive(fs::File),
 }
 
 fn open_lock_file(path: &Path) -> Result<fs::File> {
@@ -48,17 +53,10 @@ fn open_lock_file(path: &Path) -> Result<fs::File> {
 
 impl ExecutableLock {
     fn acquire_shared(path: PathBuf) -> Result<Self> {
-        let file = open_lock_file(&path)?;
-        file.try_lock_shared().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => {
-                failure("Another Anarlog update is holding the executable lock")
-            }
-            fs::TryLockError::Error(error) => failure(error),
-        })?;
-        Ok(Self {
-            path,
-            file: Some(file),
-        })
+        let mut lock = Self { path, file: None };
+        lock.relock(Held::Shared(open_lock_file(&lock.path)?))?
+            .then_some(lock)
+            .ok_or_else(|| failure("Another Anarlog update is holding the executable lock"))
     }
 
     fn try_upgrade_exclusive(&mut self) -> Result<bool> {
@@ -66,25 +64,27 @@ impl ExecutableLock {
         if gate.try_lock().is_err() {
             return Ok(false);
         }
-        let file = open_lock_file(&self.path)?;
-        drop(self.file.take());
-        if let Err(error) = file.try_lock() {
+        let upgraded = self.relock(Held::Exclusive(open_lock_file(&self.path)?));
+        if self.file.is_none() {
             self.downgrade_to_shared();
-            return match error {
-                fs::TryLockError::WouldBlock => Ok(false),
-                fs::TryLockError::Error(error) => Err(failure(error)),
-            };
         }
-        self.file = Some(file);
-        Ok(true)
+        upgraded
     }
 
     fn downgrade_to_shared(&mut self) {
-        drop(self.file.take());
-        if let Ok(file) = open_lock_file(&self.path)
-            && file.try_lock_shared().is_ok()
-        {
-            self.file = Some(file);
+        self.file = None;
+        let _ = open_lock_file(&self.path).map(|file| self.relock(Held::Shared(file)));
+    }
+
+    fn relock(&mut self, held: Held) -> Result<bool> {
+        self.file = None;
+        let locked = match &held {
+            Held::Shared(file) => file.try_lock_shared(),
+            Held::Exclusive(file) => file.try_lock(),
+        };
+        match locked.map(|()| self.file = Some(held)) {
+            Err(fs::TryLockError::Error(error)) => Err(failure(error)),
+            locked => Ok(locked.is_ok()),
         }
     }
 }
@@ -1025,5 +1025,21 @@ mod tests {
         fs::create_dir(&gate_path).unwrap();
         assert!(lock.try_upgrade_exclusive().is_err());
         assert!(keeps_shared());
+    }
+
+    #[test]
+    fn an_abandoned_install_lets_other_profiles_share_the_executable_again() {
+        if !alone("an_abandoned_install_lets_other_profiles_share_the_executable_again") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("exec.lock");
+        let mut first = ExecutableLock::acquire_shared(lock_path.clone()).unwrap();
+        assert!(first.try_upgrade_exclusive().unwrap());
+        assert!(ExecutableLock::acquire_shared(lock_path.clone()).is_err());
+
+        first.downgrade_to_shared();
+        let mut second = ExecutableLock::acquire_shared(lock_path).unwrap();
+        assert!(!second.try_upgrade_exclusive().unwrap());
     }
 }
