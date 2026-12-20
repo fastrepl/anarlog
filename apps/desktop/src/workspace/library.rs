@@ -34,7 +34,7 @@ pub struct LibraryView {
     selection: Selection,
     active: Option<SessionId>,
     recording: HashSet<SessionId>,
-    opening: Option<Arc<str>>,
+    pub(super) opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
     title_row: Option<(Pixels, Pixels)>,
@@ -406,10 +406,6 @@ impl LibraryView {
         if !visible {
             self.scroll_row_to(row, 0.45);
         }
-    }
-
-    pub fn opening(&self) -> bool {
-        self.opening.is_some()
     }
 
     pub fn set_opening(&mut self, event: Option<Arc<str>>, cx: &mut Context<Self>) {

@@ -6900,6 +6900,146 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    #[gpui::test]
+    fn leaving_right_after_typing_in_the_memo_saves_the_latest_edit_then_moves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{contracts::EditorEvent, workspace::navigation::Route};
+
+        let fixture = open_app_with_detached_note(cx);
+        let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+        let route =
+            |cx: &mut gpui::TestAppContext| cx.read(|cx| workspace.read(cx).current_route());
+        let open_route = |route: Route, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                workspace.update(cx, |workspace, cx| workspace.open_route(route, false, cx))
+            })
+        };
+        let moved_while_dirty = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _saved = cx.update(|cx| {
+            let (moved, workspace) = (moved_while_dirty.clone(), workspace.clone());
+            cx.subscribe(&fixture.main_memo, move |memo, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::Saved(_))
+                    && memo.read(cx).is_dirty()
+                    && !matches!(workspace.read(cx).current_route(), Route::Session(_))
+                {
+                    moved.set(true);
+                }
+            })
+        });
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = fixture
+            .runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " first",
+            cx
+        ));
+        open_route(Route::Home, cx);
+        cx.run_until_parked();
+        assert!(matches!(route(cx), Route::Session(_)));
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " second",
+            cx
+        ));
+        open_route(Route::Calendar, cx);
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+        wait_until(cx, |cx| route(cx) == Route::Calendar);
+        let saved = cx.read(|cx| {
+            let memo = fixture.main_memo.read(cx);
+            !memo.is_dirty() && memo.init.document.body.contains("second")
+        });
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        assert!(
+            saved,
+            "the move must wait until the newest memo edit is saved"
+        );
+        assert!(
+            !moved_while_dirty.get(),
+            "an older save must not complete the move"
+        );
+    }
+
+    #[gpui::test]
+    fn a_memo_save_that_fails_while_leaving_keeps_the_edit_and_the_tab(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let fixture = open_app_with_detached_note(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    for event in ["INSERT", "UPDATE"] {
+                        services
+                            .executor
+                            .execute(
+                                format!(
+                                    "CREATE TRIGGER refuse_memo_{event} BEFORE {event} ON session_documents
+                                     WHEN NEW.kind = 'note' BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                                ),
+                                Vec::new(),
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept after a failed save",
+            cx
+        ));
+        cx.update(|cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_route(Route::Home, false, cx)
+            })
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(UNSAVED, cx))
+        });
+        cx.run_until_parked();
+        let (route, dirty, body) = cx.read(|cx| {
+            let memo = fixture.main_memo.read(cx);
+            (
+                workspace.read(cx).current_route(),
+                memo.is_dirty(),
+                memo.document_body(),
+            )
+        });
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        assert!(
+            matches!(route, Route::Session(_)),
+            "a failed save must not move"
+        );
+        assert!(dirty && body.is_some_and(|body| body.contains("kept after a failed save")));
+    }
+
     #[cfg(target_os = "macos")]
     #[gpui::test]
     fn the_quit_apple_event_gets_the_quit_outcome(cx: &mut gpui::TestAppContext) {

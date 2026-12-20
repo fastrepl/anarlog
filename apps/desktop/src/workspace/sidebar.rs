@@ -99,11 +99,8 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.sidebar_folders.reading = Some(id.clone());
-        self.open_session(id.clone(), cx);
-        if !matches!(
-            &self.pending,
-            Some(super::shell::Navigate::Open(Route::Session(pending), _)) if *pending == id
-        ) {
+        self.open_session(id, cx);
+        if matches!(self.transit, super::shell::Transit::Idle) {
             self.sidebar_folders.reading = None;
         }
     }

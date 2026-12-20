@@ -62,11 +62,19 @@ gpui::actions!(
     ]
 );
 
-#[derive(Clone)]
 pub(super) enum Navigate {
     Open(Route, bool),
     Select(SlotId),
     History(bool),
+}
+
+pub(super) enum Transit {
+    Idle,
+    Title(Navigate),
+    Memo { intent: Navigate, _save: Task<()> },
+    Open(Navigate, bool),
+    NewNote(bool, Option<oneshot::Sender<SessionId>>, Arc<str>),
+    Creating,
 }
 
 #[derive(Clone, Copy)]
@@ -112,22 +120,19 @@ pub struct WorkspaceView {
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
-    creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
-    pub(super) pending: Option<Navigate>,
-    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
+    pub(super) transit: Transit,
     dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
     pub(super) recording: HashSet<SessionId>,
     viewer: Option<Arc<str>>,
-    auto_start: Option<SessionId>,
     pub(super) route_content: Option<(Route, AnyView)>,
     pub(super) title_bar: Option<AnyView>,
     pub(super) native_startup: Option<Result<(), SharedString>>,
@@ -517,29 +522,31 @@ impl WorkspaceView {
             NoteEvent::Opened(session) => {
                 this.cache_title(session.summary.id.clone(), session.summary.title.clone());
                 this.reload(cx);
-                if let Some(intent) = this.pending.take() {
-                    this.apply_navigation(intent, cx);
-                }
                 this.picker.update(cx, |picker, cx| {
                     picker.remember(session.summary.id.clone(), cx)
                 });
-                if this.auto_start.as_ref() == Some(&session.summary.id) {
-                    this.auto_start = None;
-                    cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
-                        session_id: session.summary.id.clone(),
-                    }));
+                match this.transit(Transit::Idle) {
+                    Transit::Open(intent, false) => this.apply_navigation(intent, cx),
+                    Transit::Open(intent, true) => {
+                        this.apply_navigation(intent, cx);
+                        cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
+                            session_id: session.summary.id.clone(),
+                        }));
+                    }
+                    other => _ = this.transit(other),
                 }
                 cx.notify();
             }
             NoteEvent::TitleUpdated(session) => {
                 this.cache_title(session.summary.id.clone(), session.summary.title.clone());
                 this.reload(cx);
-                if let Some(intent) = this.pending.take() {
-                    this.navigate(intent, cx);
+                match this.transit(Transit::Idle) {
+                    Transit::Title(intent) => this.navigate(intent, cx),
+                    Transit::NewNote(listen, tx, path) => this.create_note(listen, tx, path, cx),
+                    other => _ = this.transit(other),
                 }
                 cx.notify();
             }
-            NoteEvent::RenameFailed => this.pending = None,
             NoteEvent::Request(request) => this.handle_note(request, cx),
             NoteEvent::OpenTemplates => this.navigate(Navigate::Open(Route::Templates, false), cx),
             NoteEvent::Open(route) => this.open_route(route.clone(), true, cx),
@@ -547,12 +554,16 @@ impl WorkspaceView {
             NoteEvent::OpenReview(id) => {
                 this.navigate(Navigate::Open(Route::Edit(id.clone()), true), cx)
             }
-            NoteEvent::Failed => {
-                this.pending = None;
-                this.set_status(
-                    "Could not open the destination. The current tab is unchanged.".into(),
-                    cx,
-                );
+            NoteEvent::RenameFailed | NoteEvent::Failed => {
+                if !matches!(this.transit, Transit::Memo { .. } | Transit::Creating) {
+                    this.transit(Transit::Idle);
+                }
+                if matches!(event, NoteEvent::Failed) {
+                    this.set_status(
+                        "Could not open the destination. The current tab is unchanged.".into(),
+                        cx,
+                    );
+                }
             }
         });
         let picker_subscription = cx.subscribe_in(
@@ -674,22 +685,19 @@ impl WorkspaceView {
             events_cancel: CancellationToken::new(),
             events_loaded: None,
             events_watch: None,
-            creating: false,
             ready: false,
             picker_open: false,
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
             return_focus: None,
             resizing: false,
-            pending: None,
-            pending_create: None,
+            transit: Transit::Idle,
             dock_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
             recording: HashSet::new(),
             viewer: None,
-            auto_start: None,
             route_content: None,
             title_bar,
             native_startup: None,
@@ -745,9 +753,10 @@ impl WorkspaceView {
                 cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
             }
             OpenNote::Event(event) => {
-                if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening() {
+                if !self.may_leave(Leave::Navigate, cx) || self.library.read(cx).opening.is_some() {
                     return;
                 }
+                let event = event.clone();
                 let reply =
                     super::calendar::open_event(&self.runtime, event.clone(), self.viewer.clone());
                 self.library.update(cx, |library, cx| {
@@ -760,12 +769,14 @@ impl WorkspaceView {
                         Err(error) => Err(error),
                     };
                     let _ = this.update(cx, |this, cx| {
-                        this.library
-                            .update(cx, |library, cx| library.set_opening(None, cx));
-                        match result {
-                            Ok(id) => this.open_session(id, cx),
-                            Err(error) => {
-                                this.set_status(format!("Could not open event: {error}"), cx)
+                        if this.library.read(cx).opening.as_ref() == Some(&event) {
+                            this.library
+                                .update(cx, |library, cx| library.set_opening(None, cx));
+                            match result {
+                                Ok(id) => this.open_session(id, cx),
+                                Err(error) => {
+                                    this.set_status(format!("Could not open event: {error}"), cx)
+                                }
                             }
                         }
                     });
@@ -922,10 +933,8 @@ impl WorkspaceView {
         let Route::Session(session) = self.current_route() else {
             return None;
         };
-        (self.pending.is_none()
-            && !self.creating
-            && self.pending_create.is_none()
-            && !self.library.read(cx).opening()
+        (matches!(self.transit, Transit::Idle)
+            && self.library.read(cx).opening.is_none()
             && self.note.read(cx).session_id() == Some(&session))
         .then_some(session)
     }
@@ -960,18 +969,21 @@ impl WorkspaceView {
     }
 
     pub fn set_session_dirty(&mut self, id: SessionId, dirty: bool, cx: &mut Context<Self>) {
-        if dirty && self.pending.is_some() {
-            self.pending = None;
-            self.note.update(cx, |note, _| note.cancel_open());
-            self.set_status(
-                "Navigation was cancelled to preserve newer edits.".into(),
-                cx,
-            );
-        }
         if dirty {
             self.dirty.insert(id);
         } else {
             self.dirty.remove(&id);
+        }
+        match self.transit(Transit::Idle) {
+            Transit::Title(_) | Transit::Open(..) if dirty => {
+                self.note.update(cx, |note, _| note.cancel_open());
+                self.set_status(
+                    "Navigation was cancelled to preserve newer edits.".into(),
+                    cx,
+                );
+            }
+            Transit::Memo { intent, .. } if !dirty => self.navigate(intent, cx),
+            other => _ = self.transit(other),
         }
         cx.notify();
     }
@@ -1113,7 +1125,7 @@ impl WorkspaceView {
         };
         if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
             Some(LeaveBlocker::Recording)
-        } else if self.creating {
+        } else if matches!(self.transit, Transit::Creating) {
             Some(LeaveBlocker::Creating)
         } else if note.is_busy() {
             Some(LeaveBlocker::NoteBusy)
@@ -1173,7 +1185,7 @@ impl WorkspaceView {
         };
         match self.navigation.current().map(|tab| tab.route.clone()) {
             Some(Route::Session(id)) => {
-                self.pending = Some(Navigate::Select(active));
+                self.transit(Transit::Open(Navigate::Select(active), false));
                 self.note.update(cx, |note, cx| note.open(id, cx));
             }
             _ => self.sync_route(cx),
@@ -1181,8 +1193,13 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    fn transit(&mut self, next: Transit) -> Transit {
+        std::mem::replace(&mut self.transit, next)
+    }
+
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
-        self.pending_create = None;
+        self.library
+            .update(cx, |library, cx| library.set_opening(None, cx));
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1190,10 +1207,25 @@ impl WorkspaceView {
             );
             return;
         }
-        if self.note.read(cx).has_unsaved_title(cx) {
-            self.pending = Some(intent);
+        if !matches!(self.transit, Transit::Creating) && self.note.read(cx).has_unsaved_title(cx) {
+            self.transit(Transit::Title(intent));
             cx.notify();
             self.note.update(cx, |note, cx| note.rename(cx));
+            return;
+        }
+        if let Some(LeaveBlocker::MemoDraft) = self.leave_blocker(Leave::Navigate, cx)
+            && let Some((_, editor)) = self.note.read(cx).dirty_memo(cx)
+        {
+            let flush = editor.update(cx, |editor, _| editor.flush());
+            let _save = cx.spawn(async move |this, cx| {
+                if !matches!(flush.await, Ok(Ok(()))) {
+                    let _ = this.update(cx, |this, cx| {
+                        this.transit(Transit::Idle);
+                        this.may_leave(Leave::Navigate, cx)
+                    });
+                }
+            });
+            self.transit(Transit::Memo { intent, _save });
             return;
         }
         if !self.may_leave(Leave::Navigate, cx) {
@@ -1203,24 +1235,16 @@ impl WorkspaceView {
             return;
         };
         self.note.update(cx, |note, _| note.cancel_open());
-        if matches!(&route, Route::Session(_))
-            && self
-                .navigation
-                .current()
-                .is_some_and(|tab| tab.route == route)
+        if let Route::Session(id) = &route
+            && self.current_route() != route
         {
-            self.pending = None;
-            self.apply_navigation(intent, cx);
-            return;
-        }
-        if let Route::Session(id) = &route {
-            self.pending = Some(intent);
+            self.transit(Transit::Open(intent, false));
             if matches!(self.current_route(), Route::Session(_)) {
                 cx.notify();
             }
             self.note.update(cx, |note, cx| note.open(id.clone(), cx));
         } else {
-            self.pending = None;
+            self.transit(Transit::Idle);
             self.apply_navigation(intent, cx);
         }
     }
@@ -1656,23 +1680,11 @@ impl WorkspaceView {
             return;
         }
         self.dock_create = None;
-        if !self.creating
-            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
+        if !matches!(self.transit, Transit::Creating)
+            && let Some(_) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
-            self.pending = None;
-            self.pending_create = Some((listen, created, folder));
+            self.transit(Transit::NewNote(listen, created, folder));
             cx.notify();
-            cx.spawn(async move |this, cx| {
-                let saved = matches!(saved.await, Ok(Ok(())));
-                let _ = this.update(cx, |this, cx| {
-                    if let Some((listen, created, folder)) = this.pending_create.take()
-                        && saved
-                    {
-                        this.create_note(listen, created, folder, cx);
-                    }
-                });
-            })
-            .detach();
             return;
         }
         if !self.may_leave(Leave::Navigate, cx) {
@@ -1685,14 +1697,13 @@ impl WorkspaceView {
             untitled.text
         };
         let reply = self.runtime.create_note_in(title.into(), folder);
-        self.creating = true;
+        self.transit(Transit::Creating);
         self.note.update(cx, |note, _| note.cancel_open());
-        self.pending = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = match reply { Ok(reply) => reply.receive().await, Err(error) => Err(error) };
             let _ = this.update(cx, |this, cx| {
-                this.creating = false;
+                this.transit(Transit::Idle);
                 match result {
                     Ok(session) => {
                         crate::telemetry::track(
@@ -1700,13 +1711,9 @@ impl WorkspaceView {
                             &[("has_event_id", serde_json::json!(false))],
                         );
                         if this.may_leave(Leave::Navigate, cx) {
-                            let id = session.summary.id.clone();
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
-                            this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
-                            if let Some(created) = created {
-                                let _ = created.send(id.clone());
-                            }
-                            this.auto_start = listen.then_some(id);
+                            this.transit(Transit::Open(Navigate::Open(Route::Session(session.summary.id.clone()), new_slot), listen));
+                            let _ = created.map(|created| created.send(session.summary.id.clone()));
                             this.note.update(cx, |note, cx| note.show(session, cx));
                         } else {
                             this.set_status("The new note was created and is available in the library. Save current edits before opening it.".into(), cx);
@@ -2177,6 +2184,63 @@ mod tests {
         press(cx);
         assert!(picker_open(cx));
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn an_event_open_that_finishes_after_the_user_moved_on_does_not_navigate(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO events(id,title,started_at,ended_at,is_all_day) VALUES ('standup','Standup','2026-12-01T10:00:00Z','2026-12-01T10:30:00Z',0)".into(),
+                            Vec::new(),
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let chosen = block_on(runtime.create_note("Chosen".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        let (release, held) = oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_unlocked_note(&OpenNote::Event("standup".into()), cx);
+            workspace.open_session(chosen.clone(), cx);
+        });
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace
+                    .library
+                    .read(cx)
+                    .opening
+                    .is_none()
+                    .then(|| workspace.visible_session(cx))
+                    .flatten()
+            })
+        };
+        settle(cx, |cx| settled(cx).is_some());
+        assert_eq!(settled(cx), Some(chosen));
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
