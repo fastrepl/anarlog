@@ -22,7 +22,7 @@ pub(super) struct SidebarFolders {
     scroll: ScrollHandle,
     draft: Option<FolderDraft>,
     reveal: Option<Arc<str>>,
-    reading: Option<desktop_runtime::SessionId>,
+    pub(super) reading: Option<desktop_runtime::SessionId>,
 }
 
 struct FolderDraft {

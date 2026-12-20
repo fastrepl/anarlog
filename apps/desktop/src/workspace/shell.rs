@@ -762,13 +762,11 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
                     let _ = this.update(cx, |this, cx| {
-                        let opening = this.library.read(cx).opening.clone();
-                        let current = opening.is_some_and(|opening| Arc::ptr_eq(&opening, &event));
+                        let current = this.library.update(cx, |view, cx| {
+                            cx.notify();
+                            view.opening.take_if(|o| Arc::ptr_eq(o, &event)).is_some()
+                        });
                         let held = matches!(this.transit, Transit::Title(_) | Transit::Memo { .. });
-                        if current {
-                            this.library
-                                .update(cx, |library, cx| library.set_opening(None, cx));
-                        }
                         match result {
                             Ok(id) if current && !held => this.open_session(id, cx),
                             Err(error) if current => {
@@ -1146,6 +1144,7 @@ impl WorkspaceView {
             }
             Some(_) => "Save or restore unsaved edits before closing or changing tabs.",
         };
+        self.sidebar_folders.reading = None;
         self.set_status(status.into(), cx);
         false
     }
@@ -1192,7 +1191,8 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
-        _ = matches!(self.transit, Transit::NewNote { .. }).then(|| self.transit(Transit::Idle));
+        _ = matches!(self.transit, Transit::NewNote { .. } | Transit::Memo { .. })
+            .then(|| self.transit(Transit::Idle));
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -2555,6 +2555,205 @@ mod tests {
         assert!(
             !expanded,
             "a folder note click that was refused must not expand the sidebar on a later open"
+        );
+    }
+
+    type EditorRequest =
+        std::rc::Rc<std::cell::RefCell<Option<(SessionId, desktop_runtime::DocumentSnapshot)>>>;
+
+    fn editor_requests(
+        workspace: &Entity<WorkspaceView>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (EditorRequest, gpui::Subscription) {
+        let requested = EditorRequest::default();
+        let subscription = cx.update(|_, cx| {
+            let requested = requested.clone();
+            cx.subscribe(workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::OpenEditor {
+                    session_id,
+                    document,
+                } = event
+                {
+                    requested.replace(Some((session_id.clone(), document.clone())));
+                }
+            })
+        });
+        (requested, subscription)
+    }
+
+    fn mount_memo(
+        runtime: &RuntimeHandle,
+        workspace: &Entity<WorkspaceView>,
+        requested: &EditorRequest,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (Entity<crate::editor::EditorPane>, gpui::Subscription) {
+        settle(cx, |_| requested.borrow().is_some());
+        let (session_id, document) = requested.take().unwrap();
+        let memo = cx.update(|window, cx| {
+            let return_focus = workspace.read(cx).focus.clone();
+            let lane = LaneContext {
+                runtime: runtime.clone(),
+            };
+            let init = crate::contracts::EditorInit {
+                session_id: session_id.clone(),
+                document,
+                return_focus,
+            };
+            cx.new(|cx| crate::editor::EditorPane::new(lane, init, window, cx))
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_editor_content(&session_id, memo.clone().into(), cx)
+        });
+        settle(cx, |cx| memo.read_with(cx, |memo, _| memo.is_loaded()));
+        let workspace = workspace.clone();
+        let forwarding = cx.update(|_, cx| {
+            cx.subscribe(&memo, move |memo, event: &EditorEvent, cx| {
+                let (id, dirty) = match event {
+                    EditorEvent::Dirty { session_id, dirty } => (session_id.clone(), *dirty),
+                    EditorEvent::Saved(snapshot) => {
+                        (snapshot.session_id.clone(), memo.read(cx).is_dirty())
+                    }
+                    EditorEvent::SaveFailed { session_id, .. } => (session_id.clone(), true),
+                    _ => return,
+                };
+                workspace.update(cx, |workspace, cx| {
+                    workspace.set_session_dirty(id, dirty, cx)
+                });
+            })
+        });
+        (memo, forwarding)
+    }
+
+    fn type_in(
+        memo: &Entity<crate::editor::EditorPane>,
+        text: &str,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            memo.update(cx, |memo, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(memo, None, text, window, cx)
+            })
+        });
+    }
+
+    #[gpui::test]
+    fn a_refused_move_also_drops_the_move_waiting_on_the_memo(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let (requested, _requests) = editor_requests(&workspace, cx);
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let titled = open(cx).unwrap();
+        let (memo, _forwarding) = mount_memo(&runtime, &workspace, &requested, cx);
+        run_sql(
+            &runtime,
+            format!(
+                "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                 VALUES ('generated-title', 'sessions', '{}', 'title', '\"Remote title\"')",
+                titled.0
+            ),
+        );
+        let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        let release = hold(&runtime);
+        type_in(&memo, " kept", cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Home, false, cx)
+        });
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
+        assert!(note.read_with(cx, |note, _| note.is_versions_busy()));
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        release();
+        settle(cx, |cx| {
+            !memo.read_with(cx, |memo, _| memo.is_dirty())
+                && workspace.read_with(cx, |workspace, cx| {
+                    matches!(workspace.transit, Transit::Idle)
+                        && !workspace.note.read(cx).is_busy()
+                        && workspace.dirty.is_empty()
+                })
+        });
+        drain(&runtime);
+        cx.run_until_parked();
+        let route = workspace.read_with(cx, |workspace, _| workspace.current_route());
+        let _ = futures::executor::block_on(runtime.shutdown());
+        assert_eq!(
+            route,
+            Route::Session(titled),
+            "a refused newer move must not leave the earlier move to finish later"
+        );
+    }
+
+    #[gpui::test]
+    fn a_folder_note_move_whose_memo_save_fails_leaves_the_sidebar_alone_later(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let (requested, _requests) = editor_requests(&workspace, cx);
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| {
+            workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        let kept = block_on(runtime.create_note("Folder note".into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id;
+        workspace.update(cx, |workspace, cx| {
+            if workspace.sidebar_expanded() {
+                workspace.toggle_sidebar(cx)
+            }
+        });
+        let (memo, _forwarding) = mount_memo(&runtime, &workspace, &requested, cx);
+        for event in ["INSERT", "UPDATE"] {
+            run_sql(
+                &runtime,
+                format!(
+                    "CREATE TRIGGER refuse_memo_{event} BEFORE {event} ON session_documents
+                     WHEN NEW.kind = 'note' BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                ),
+            );
+        }
+        type_in(&memo, " unsaved", cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_folder_note(kept.clone(), cx)
+        });
+        settle(cx, |cx| {
+            cx.update(|_, cx| crate::application::toasts::is_showing(UNSAVED, cx))
+        });
+        for event in ["INSERT", "UPDATE"] {
+            run_sql(&runtime, format!("DROP TRIGGER refuse_memo_{event}"));
+        }
+        memo.update(cx, |memo, cx| memo.retry_save(cx));
+        settle(cx, |cx| {
+            !memo.read_with(cx, |memo, _| memo.is_dirty())
+                && workspace.read_with(cx, |workspace, _| workspace.dirty.is_empty())
+        });
+        workspace.update(cx, |workspace, cx| workspace.open_session(kept.clone(), cx));
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, cx| workspace.visible_session(cx))
+                == Some(kept.clone())
+        });
+        let expanded = workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded());
+        block_on(runtime.shutdown()).unwrap();
+        assert!(
+            !expanded,
+            "a folder note move that failed must not expand the sidebar on a later open"
         );
     }
 
