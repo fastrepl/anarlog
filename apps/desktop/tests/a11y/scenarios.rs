@@ -2320,6 +2320,62 @@ fn privacy_consent_rows_change_only_from_their_own_switch() {
 }
 
 #[test]
+fn dictation_shortcut_capture_starts_only_from_its_own_button() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.open(Route::Settings("dictation".into()));
+    let shortcut = || {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| {
+                node.role() == Role::Button && node.label().starts_with("Dictation shortcut, ")
+            })
+            .and_then(|node| node.raw().bounds())
+            .expect("the dictation shortcut button")
+    };
+    let capturing = || {
+        app.tree()
+            .try_find(Role::Button, "Press shortcut…")
+            .is_some()
+    };
+
+    let button = shortcut();
+    app.click(gpui::point(
+        gpui::px(button.x1 as f32 + 8.),
+        center(button).y,
+    ));
+    app.settle();
+    assert!(!capturing(), "a click beside the button must not record");
+
+    app.click(center(button));
+    app.settle();
+    assert!(capturing());
+
+    app.keys(&["escape"]);
+    assert!(!capturing(), "Escape cancels recording");
+    shortcut();
+}
+
+#[test]
 fn every_page_names_its_controls() {
     let app = Harness::start();
     assert_named(&app.tree(), "main");
