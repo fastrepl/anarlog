@@ -115,6 +115,10 @@ fn main() {
         startup_error(&mut cx, window, release, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toastmig") {
+        toastmig(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("chat-edits") {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
@@ -4603,6 +4607,7 @@ fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationV
 
 #[derive(Default)]
 struct FakeCloud {
+    fail_sync: std::sync::Mutex<Option<String>>,
     answers: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     sync: std::sync::Mutex<desktop_gpui::product::cloud::calls::SyncState>,
 }
@@ -4690,6 +4695,11 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
         desktop_runtime::Result<Option<zeroize::Zeroizing<String>>>,
     > {
         use desktop_gpui::product::cloud::calls::{SyncBlock, SyncCommand};
+        if matches!(command, SyncCommand::SyncNow)
+            && let Some(message) = self.fail_sync.lock().unwrap().clone()
+        {
+            return Box::pin(async move { Err(desktop_runtime::ServiceError::Failed(message.into())) });
+        }
         let mut state = self.sync.lock().unwrap();
         let key = match command {
             SyncCommand::CreateRecoveryKey => Some(zeroize::Zeroizing::new(
@@ -4707,4 +4717,97 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
         Box::pin(async move { Ok(key) })
     }
     fn refresh_account(&self, _: &mut gpui::App) {}
+}
+
+fn toastmig_step(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+    fake: &FakeCloud,
+    step: &str,
+) {
+    let tag = std::env::var("ANLG_TAG").unwrap_or_default();
+    let mut parts = step.split(':');
+    match (parts.next().unwrap_or(""), parts.next(), parts.next()) {
+        ("open", Some(page), _) => {
+            open(cx, window, Route::Settings("app".into()));
+            open(cx, window, Route::Settings(page.into()));
+        }
+        ("click", Some(x), Some(y)) => click(cx, window, x.parse().unwrap(), y.parse().unwrap()),
+        ("shot", Some(name), _) => capture(cx, window, out, &format!("{tag}{name}")),
+        ("fail", Some(message), _) => *fake.fail_sync.lock().unwrap() = Some(message.into()),
+        ("heal", _, _) => *fake.fail_sync.lock().unwrap() = None,
+        ("wait", Some(ms), _) => {
+            for _ in 0..ms.parse::<u64>().unwrap() / 50 {
+                cx.advance_clock(Duration::from_millis(50));
+                cx.run_until_parked();
+            }
+        }
+        ("signin", _, _) => {
+            use desktop_gpui::product::{
+                account::{self, Account, Claims, User},
+                cloud::calls::AccountCloud,
+            };
+            let fake = std::sync::Arc::new(FakeCloud::default());
+            let _ = fake;
+            cx.update(|cx| {
+                account::set(
+                    Account {
+                        user: Some(User {
+                            id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                            email: Some("alex@example.com".into()),
+                            created_at: None,
+                        }),
+                        claims: Some(Claims {
+                            entitlements: vec!["hyprnote_pro".into()],
+                            subscription_status: Some("active".into()),
+                            current_period_end: Some(account::now() + 20 * 86_400),
+                            ..Claims::default()
+                        }),
+                        workspaces: Some(vec![].into()),
+                        trial_eligible: false,
+                        devices: None,
+                    },
+                    cx,
+                );
+                let _ = cx.try_global::<AccountCloud>();
+            });
+        }
+        _ => panic!("bad step {step}"),
+    }
+}
+
+fn toastmig(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out: &std::path::Path) {
+    use desktop_gpui::product::cloud::calls::{AccountCloud, SyncState, SyncStatus};
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "MacBook Pro", "lastSeenAt": ago(1)},
+                {"deviceFingerprint": "fp-mini-0002", "deviceName": "Mac mini", "lastSeenAt": ago(4)},
+            ],
+            "pendingDevices": []}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: true,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        fingerprint: "fp-macbook-0001".into(),
+        ..SyncState::default()
+    };
+    let steps = std::env::var("ANLG_STEPS").unwrap_or_default();
+    for step in steps.split(',').filter(|s| !s.is_empty()) {
+        if step == "cloud" {
+            cx.update(|cx| cx.set_global(AccountCloud(fake.clone())));
+            continue;
+        }
+        toastmig_step(cx, window, out, &fake, step);
+    }
 }
