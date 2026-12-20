@@ -6611,3 +6611,144 @@ async fn recovers_unmarked_legacy_cache_web_edit_base_via_locked_read_without_re
 
     runtime.shutdown().await.unwrap();
 }
+
+fn publication_state_name(publication: &super::Publication) -> &'static str {
+    match publication.state() {
+        super::PublicationState::Published => "published",
+        super::PublicationState::Pending => "pending",
+        super::PublicationState::Conflict { pending: None, .. } => "conflict",
+        super::PublicationState::Conflict {
+            pending: Some(_), ..
+        } => "conflict+pending",
+    }
+}
+
+#[test]
+fn publication_journal_keeps_flat_bytes_for_every_state() {
+    let rows = [
+        (
+            "published",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":null,"conflict":null,"attachments":[],"source":null,"summary_id":null,"pending_summary_id":null,"kept_web_snapshot":null,"journal_version":1}"#,
+        ),
+        (
+            "published",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":null,"conflict":null,"attachments":[{"id":"a"}],"source":"fp","summary_id":"sum","pending_summary_id":null,"kept_web_snapshot":{"revision":3,"title":"Web","body":{"type":"doc"}},"journal_version":4}"#,
+        ),
+        (
+            "pending",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3,"title":"Local"},"pending_local_baseline":null,"conflict":null,"attachments":[],"source":null,"summary_id":"sum","pending_summary_id":"sum2","kept_web_snapshot":null,"journal_version":2}"#,
+        ),
+        (
+            "pending",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3,"title":"Web"},"pending_local_baseline":{"title":"Local","body":{"type":"doc"},"participants":["p"],"meeting_at":"m"},"conflict":null,"attachments":[],"source":null,"summary_id":null,"pending_summary_id":"sum","kept_web_snapshot":null,"journal_version":2}"#,
+        ),
+        (
+            "pending",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3},"pending_local_baseline":null,"conflict":null,"attachments":[],"source":null,"summary_id":null,"pending_summary_id":null,"kept_web_snapshot":null,"journal_version":2}"#,
+        ),
+        (
+            "conflict",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":null,"conflict":{"contentRevision":4},"attachments":[],"source":null,"summary_id":"sum","pending_summary_id":null,"kept_web_snapshot":null,"journal_version":1}"#,
+        ),
+        (
+            "conflict+pending",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3},"pending_local_baseline":null,"conflict":{"contentRevision":4},"attachments":[],"source":null,"summary_id":null,"pending_summary_id":"sum","kept_web_snapshot":{"revision":3,"title":"Web","body":{"type":"doc"}},"journal_version":5}"#,
+        ),
+        (
+            "conflict",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":{"title":"Local","body":{"type":"doc"},"participants":[],"meeting_at":"m"},"conflict":{"contentRevision":4},"attachments":[],"source":null,"summary_id":null,"pending_summary_id":"sum","kept_web_snapshot":null,"journal_version":1}"#,
+        ),
+    ];
+    for (state, json) in rows {
+        let publication: super::Publication = serde_json::from_str(json).unwrap();
+        assert_eq!(publication_state_name(&publication), state, "{json}");
+        assert_eq!(serde_json::to_string(&publication).unwrap(), json);
+    }
+
+    let older_or_newer = [
+        (
+            "conflict",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"conflict":{"contentRevision":4},"attachments":[],"source":null}"#,
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":null,"conflict":{"contentRevision":4},"attachments":[],"source":null,"summary_id":null,"pending_summary_id":null,"kept_web_snapshot":null,"journal_version":0}"#,
+        ),
+        (
+            "published",
+            r#"{"share_id":"s","workspace_id":"w","revision":3}"#,
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":null,"pending_local_baseline":null,"conflict":null,"attachments":[],"source":null,"summary_id":null,"pending_summary_id":null,"kept_web_snapshot":null,"journal_version":0}"#,
+        ),
+        (
+            "conflict+pending",
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3},"conflict":{"contentRevision":4},"future_state":"merging","journal_version":7}"#,
+            r#"{"share_id":"s","workspace_id":"w","revision":3,"pending":{"baseRevision":3},"pending_local_baseline":null,"conflict":{"contentRevision":4},"attachments":[],"source":null,"summary_id":null,"pending_summary_id":null,"kept_web_snapshot":null,"journal_version":7}"#,
+        ),
+    ];
+    for (state, stored, written) in older_or_newer {
+        let publication: super::Publication = serde_json::from_str(stored).unwrap();
+        assert_eq!(publication_state_name(&publication), state, "{stored}");
+        assert_eq!(serde_json::to_string(&publication).unwrap(), written);
+    }
+}
+
+#[test]
+fn publication_changes_write_the_same_flat_journal_fields() {
+    use super::PublicationChange;
+
+    let flat = |publication: &super::Publication| {
+        let value = serde_json::to_value(publication).unwrap();
+        json!([
+            value["pending"],
+            value["pending_local_baseline"],
+            value["conflict"],
+            value["summary_id"],
+            value["pending_summary_id"],
+        ])
+    };
+    let baseline = || super::LocalSourceBaseline {
+        title: "Local".into(),
+        body: json!({"type": "doc"}),
+        participants: vec![],
+        meeting_at: "m".into(),
+    };
+    let mut publication = super::Publication {
+        share_id: "s".into(),
+        workspace_id: "w".into(),
+        revision: 3,
+        summary_id: Some("sum".into()),
+        ..Default::default()
+    };
+
+    publication.apply(PublicationChange::Stage(
+        json!({"baseRevision": 3}),
+        Some(baseline()),
+        "sum2".into(),
+    ));
+    assert_eq!(publication_state_name(&publication), "pending");
+    assert_eq!(
+        flat(&publication),
+        json!([{"baseRevision": 3}, baseline_json(), null, "sum", "sum2"])
+    );
+
+    publication.apply(PublicationChange::Conflict(json!({"contentRevision": 4})));
+    assert_eq!(publication_state_name(&publication), "conflict+pending");
+    publication.apply(PublicationChange::ClearConflict);
+    assert_eq!(
+        flat(&publication),
+        json!([{"baseRevision": 3}, baseline_json(), null, "sum", "sum2"])
+    );
+
+    let mut accepted = publication.clone();
+    let (sent, sent_baseline) = accepted.apply(PublicationChange::Accept);
+    assert_eq!(sent, Some(json!({"baseRevision": 3})));
+    assert!(sent_baseline.is_some());
+    assert_eq!(publication_state_name(&accepted), "published");
+    assert_eq!(flat(&accepted), json!([null, null, null, "sum2", null]));
+
+    publication.apply(PublicationChange::Conflict(json!({"contentRevision": 5})));
+    publication.apply(PublicationChange::KeepRemote);
+    assert_eq!(publication_state_name(&publication), "published");
+    assert_eq!(flat(&publication), json!([null, null, null, "sum", null]));
+}
+
+fn baseline_json() -> Value {
+    json!({"title": "Local", "body": {"type": "doc"}, "participants": [], "meeting_at": "m"})
+}

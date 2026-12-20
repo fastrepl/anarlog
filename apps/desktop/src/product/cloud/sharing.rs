@@ -292,7 +292,7 @@ pub(super) struct KeptWebSnapshot {
     pub body: Value,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Publication {
     pub share_id: String,
     pub workspace_id: String,
@@ -313,6 +313,60 @@ pub(super) struct Publication {
     pub kept_web_snapshot: Option<KeptWebSnapshot>,
     #[serde(default)]
     pub journal_version: u64,
+}
+
+pub(super) enum PublicationState<'a> {
+    Published,
+    Pending,
+    Conflict {
+        remote: &'a Value,
+        pending: Option<&'a Value>,
+    },
+}
+
+pub(super) enum PublicationChange {
+    Stage(Value, Option<LocalSourceBaseline>, String),
+    Conflict(Value),
+    ClearConflict,
+    Accept,
+    KeepRemote,
+}
+
+impl Publication {
+    pub(super) fn state(&self) -> PublicationState<'_> {
+        match (&self.conflict, &self.pending) {
+            (Some(remote), pending) => PublicationState::Conflict {
+                remote,
+                pending: pending.as_ref(),
+            },
+            (None, Some(_)) => PublicationState::Pending,
+            (None, None) => PublicationState::Published,
+        }
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        change: PublicationChange,
+    ) -> (Option<Value>, Option<LocalSourceBaseline>) {
+        match change {
+            PublicationChange::Stage(pending, local_baseline, summary_id) => {
+                self.pending = Some(pending);
+                self.pending_local_baseline = local_baseline;
+                self.pending_summary_id = Some(summary_id);
+            }
+            PublicationChange::Conflict(remote) => self.conflict = Some(remote),
+            PublicationChange::ClearConflict => self.conflict = None,
+            PublicationChange::Accept | PublicationChange::KeepRemote => {
+                self.conflict = None;
+                let summary_id = self.pending_summary_id.take();
+                if matches!(change, PublicationChange::Accept) && summary_id.is_some() {
+                    self.summary_id = summary_id;
+                }
+                return (self.pending.take(), self.pending_local_baseline.take());
+            }
+        }
+        (None, None)
+    }
 }
 
 type ShareReconciliationLocks = HashMap<(String, String), Weak<tokio::sync::Mutex<()>>>;
@@ -718,16 +772,7 @@ impl Core {
             let mut publication = existing.unwrap_or(Publication {
                 share_id: share.into(),
                 workspace_id: workspace,
-                revision: 0,
-                pending: None,
-                pending_local_baseline: None,
-                conflict: None,
-                attachments: Vec::new(),
-                source: None,
-                summary_id: None,
-                pending_summary_id: None,
-                kept_web_snapshot: None,
-                journal_version: 0,
+                ..Default::default()
             });
             self.save_share_state(services, lease, session, &mut publication)
                 .await?;
@@ -1231,14 +1276,14 @@ impl Core {
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Select a meeting"))?;
-        if state.conflict.is_some() {
+        if let PublicationState::Conflict { .. } = state.state() {
             return Err(failure(
                 "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
             ));
         }
         let mut sent_any = false;
         loop {
-            let retried = state.pending.is_some();
+            let retried = matches!(state.state(), PublicationState::Pending);
             if retried {
                 initial_source = None;
             } else {
@@ -1288,9 +1333,7 @@ impl Core {
                         PublishTrackOutcome::Unchanged { matched_hash }
                     });
                 }
-                state.pending = Some(pending);
-                state.pending_local_baseline = None;
-                state.pending_summary_id = Some(summary_id);
+                state.apply(PublicationChange::Stage(pending, None, summary_id));
                 self.save_share_state(services, lease, session, &mut state)
                     .await?;
             }
@@ -1350,11 +1393,13 @@ impl Core {
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Select a meeting"))?;
-        let retried = state
-            .pending
-            .as_ref()
-            .and_then(|pending| pending["baseRevision"].as_u64())
-            == Some(reviewed_revision);
+        let retried = match state.state() {
+            PublicationState::Conflict {
+                pending: Some(pending),
+                ..
+            } => pending["baseRevision"].as_u64() == Some(reviewed_revision),
+            _ => false,
+        };
         if !retried {
             let mut draft_state = state.clone();
             draft_state.revision = reviewed_revision;
@@ -1362,9 +1407,7 @@ impl Core {
             let (pending, _legacy_fp, summary_id) = self
                 .draft_with_legacy_fingerprint(services, lease, scope, &draft_state, flush)
                 .await?;
-            state.pending = Some(pending);
-            state.pending_local_baseline = None;
-            state.pending_summary_id = Some(summary_id);
+            state.apply(PublicationChange::Stage(pending, None, summary_id));
             self.save_share_state(services, lease, session, &mut state)
                 .await?;
         }
@@ -1425,6 +1468,44 @@ impl Core {
         state: &mut Publication,
         retain_follow_up: bool,
     ) -> Result<()> {
+        let (mut next_state, snapshot, baseline_hash) = self
+            .send_pending_snapshot(services, lease, session, state)
+            .await?;
+        self.commit_publication_receipt_with_auto_publish(
+            services,
+            lease,
+            session,
+            &mut next_state,
+            &snapshot,
+            &baseline_hash,
+            false,
+            if retain_follow_up {
+                PendingAutoPublishAction::Persist
+            } else {
+                PendingAutoPublishAction::Clear
+            },
+        )
+        .await?;
+        if let Ok(account_id) = account(lease) {
+            super::shared_attachments::sync_audio_marker_best_effort(
+                services.db.pool(),
+                account_id,
+                session.0.as_ref(),
+                &next_state.attachments,
+            )
+            .await;
+        }
+        *state = next_state;
+        Ok(())
+    }
+
+    pub(super) async fn send_pending_snapshot(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        session: &SessionId,
+        state: &mut Publication,
+    ) -> Result<(Publication, Value, String)> {
         refuse_device_home(services.db.pool(), session).await?;
         let url = self
             .auth
@@ -1450,7 +1531,9 @@ impl Core {
                 return Err(failure("Share conflict response is malformed"));
             }
             validate_snapshot(&response.body["snapshot"], &state.share_id)?;
-            state.conflict = Some(response.body["snapshot"].clone());
+            state.apply(PublicationChange::Conflict(
+                response.body["snapshot"].clone(),
+            ));
             self.save_share_state(services, lease, session, state)
                 .await?;
             return Err(desktop_runtime::ServiceError::Conflict);
@@ -1461,17 +1544,11 @@ impl Core {
         next_state.revision = snapshot["contentRevision"]
             .as_u64()
             .ok_or_else(|| failure("Invalid published revision"))?;
-        let sent_pending = next_state.pending.take();
-        let pending_local_baseline = next_state.pending_local_baseline.take();
-        let sent_summary_id = next_state.pending_summary_id.take();
-        next_state.conflict = None;
+        let (sent_pending, pending_local_baseline) = next_state.apply(PublicationChange::Accept);
         next_state.attachments = snapshot["attachments"]
             .as_array()
             .cloned()
             .ok_or_else(|| failure("Invalid attachment list"))?;
-        if let Some(summary_id) = sent_summary_id {
-            next_state.summary_id = Some(summary_id);
-        }
         next_state.source = super::shared_attachments::published_source_fingerprint(
             services.db.pool(),
             session.0.as_ref(),
@@ -1521,32 +1598,7 @@ impl Core {
                 .await?
             }
         };
-        self.commit_publication_receipt_with_auto_publish(
-            services,
-            lease,
-            session,
-            &mut next_state,
-            &snapshot,
-            &baseline_hash,
-            false,
-            if retain_follow_up {
-                PendingAutoPublishAction::Persist
-            } else {
-                PendingAutoPublishAction::Clear
-            },
-        )
-        .await?;
-        if let Ok(account_id) = account(lease) {
-            super::shared_attachments::sync_audio_marker_best_effort(
-                services.db.pool(),
-                account_id,
-                session.0.as_ref(),
-                &next_state.attachments,
-            )
-            .await;
-        }
-        *state = next_state;
-        Ok(())
+        Ok((next_state, snapshot, baseline_hash))
     }
 
     pub(super) async fn commit_publication_receipt(
@@ -4741,7 +4793,7 @@ impl Core {
                     pub_state.source = None;
                 }
                 pub_state.revision = snapshot.content_revision;
-                pub_state.conflict = None;
+                pub_state.apply(PublicationChange::ClearConflict);
                 pub_state.kept_web_snapshot = None;
                 pub_state.attachments = snapshot.attachments.clone();
                 pub_state.summary_id = Some(doc_id.to_owned());
@@ -4752,15 +4804,9 @@ impl Core {
                     share_id: snapshot.share_id.clone(),
                     workspace_id: snapshot.workspace_id.clone(),
                     revision: snapshot.content_revision,
-                    pending: None,
-                    pending_local_baseline: None,
-                    conflict: None,
                     attachments: snapshot.attachments.clone(),
-                    source: None,
                     summary_id: Some(doc_id.to_owned()),
-                    pending_summary_id: None,
-                    kept_web_snapshot: None,
-                    journal_version: 0,
+                    ..Default::default()
                 };
                 save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
             }
@@ -4882,7 +4928,7 @@ impl Core {
                 if existing_conflict_rev < snapshot.content_revision
                     && pub_state.revision < snapshot.content_revision
                 {
-                    pub_state.conflict = Some(conflict_snapshot);
+                    pub_state.apply(PublicationChange::Conflict(conflict_snapshot));
                     save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
                 }
             }
@@ -4891,16 +4937,11 @@ impl Core {
                     share_id: snapshot.share_id.clone(),
                     workspace_id: snapshot.workspace_id.clone(),
                     revision: ack_rev,
-                    pending: None,
-                    pending_local_baseline: None,
-                    conflict: Some(conflict_snapshot),
                     attachments: snapshot.attachments.clone(),
-                    source: None,
                     summary_id: matched_summary_id.map(str::to_owned),
-                    pending_summary_id: None,
-                    kept_web_snapshot: None,
-                    journal_version: 0,
+                    ..Default::default()
                 };
+                pub_state.apply(PublicationChange::Conflict(conflict_snapshot));
                 save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
             }
             Some(_) => {}
@@ -5254,7 +5295,7 @@ impl Core {
             match existing_journal_row {
                 Some(mut pub_state) if pub_state.share_id == snapshot.share_id => {
                     pub_state.revision = snapshot.content_revision;
-                    pub_state.conflict = None;
+                    pub_state.apply(PublicationChange::ClearConflict);
                     pub_state.kept_web_snapshot = None;
                     pub_state.attachments = snapshot.attachments.clone();
                     pub_state.source = None;
@@ -5266,15 +5307,9 @@ impl Core {
                         share_id: snapshot.share_id.clone(),
                         workspace_id: snapshot.workspace_id.clone(),
                         revision: snapshot.content_revision,
-                        pending: None,
-                        pending_local_baseline: None,
-                        conflict: None,
                         attachments: snapshot.attachments.clone(),
-                        source: None,
                         summary_id: Some(doc_id.clone()),
-                        pending_summary_id: None,
-                        kept_web_snapshot: None,
-                        journal_version: 0,
+                        ..Default::default()
                     };
                     save_share_state_tx(&mut tx, viewer, &session, &mut pub_state).await?;
                 }
@@ -5568,15 +5603,8 @@ impl Core {
                     share_id: row.share_id.clone(),
                     workspace_id: row.workspace_id.clone(),
                     revision: row.content_revision,
-                    pending: None,
-                    pending_local_baseline: None,
-                    conflict: None,
                     attachments: row.attachments.clone(),
-                    source: None,
-                    summary_id: None,
-                    pending_summary_id: None,
-                    kept_web_snapshot: None,
-                    journal_version: 0,
+                    ..Default::default()
                 }
             }
         };
