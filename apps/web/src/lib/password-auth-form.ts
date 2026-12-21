@@ -61,12 +61,11 @@ export function nextPasswordAuth(
 export function submitPasswordAuth(
   state: PasswordAuthState,
   event: Extract<PasswordAuthEvent, { type: "submit" }>,
-  effects: { invalid: () => void; request: (captchaToken?: string) => void },
+  on: { invalid: () => void; request: (captchaToken?: string) => void },
 ): PasswordAuthState {
   const next = nextPasswordAuth(state, event);
   if (next === state) return state;
-  if (next.phase.status === "error") effects.invalid();
-  if (next.phase.status === "submitting")
-    effects.request(next.phase.captchaToken);
+  if (next.phase.status === "error") on.invalid();
+  if (next.phase.status === "submitting") on.request(next.phase.captchaToken);
   return next;
 }
