@@ -6,6 +6,7 @@ import {
   nextPasswordAuth,
   type PasswordAuthEvent,
   type PasswordAuthState,
+  submitPasswordAuth,
 } from "./password-auth-form.ts";
 
 const run = (state: PasswordAuthState, ...events: PasswordAuthEvent[]) =>
@@ -116,4 +117,28 @@ test("switching between sign-in and sign-up clears an error but not an in-flight
     status: "submitting",
     captchaToken: "t1",
   });
+});
+
+test("a second submit while one is in flight dispatches no request and reuses no captcha token", () => {
+  const requests: (string | undefined)[] = [];
+  const invalid: string[] = [];
+  const effects = {
+    invalid: () => invalid.push("invalid"),
+    request: (captchaToken?: string) => requests.push(captchaToken),
+  };
+  const solved = run(initialPasswordAuth, { type: "captcha", token: "t1" });
+
+  const first = submitPasswordAuth(solved, signIn, effects);
+  const second = submitPasswordAuth(first, signIn, effects);
+  assert.equal(second, first);
+  assert.deepEqual(requests, ["t1"]);
+
+  const signingUp = run(initialPasswordAuth, { type: "toggle" });
+  submitPasswordAuth(
+    signingUp,
+    { type: "submit", password: "short", confirmPassword: "short" },
+    effects,
+  );
+  assert.deepEqual(invalid, ["invalid"]);
+  assert.deepEqual(requests, ["t1"]);
 });

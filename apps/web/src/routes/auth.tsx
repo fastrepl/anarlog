@@ -47,6 +47,7 @@ import {
   initialPasswordAuth,
   nextPasswordAuth,
   type PasswordAuthEvent,
+  submitPasswordAuth,
 } from "@/lib/password-auth-form";
 import { capturePrivateRouteEvent } from "@/lib/private-route-analytics";
 import { rememberAuthFlowContext } from "@/lib/root-auth-callback";
@@ -692,25 +693,23 @@ function PasswordForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const next = nextPasswordAuth(auth, {
-      type: "submit",
-      password,
-      confirmPassword,
-    });
-    setAuth(next);
-    if (next.phase.status === "error") {
-      capturePrivateRouteEvent("auth_failed", {
-        method: "password",
-        action: "sign_up",
-        flow,
-        failure_stage: "validation",
-      });
-    } else if (next.phase.status === "submitting") {
-      passwordMutation.mutate({
-        signUp: isSignUp,
-        captchaToken: next.phase.captchaToken,
-      });
-    }
+    setAuth(
+      submitPasswordAuth(
+        auth,
+        { type: "submit", password, confirmPassword },
+        {
+          invalid: () =>
+            capturePrivateRouteEvent("auth_failed", {
+              method: "password",
+              action: "sign_up",
+              flow,
+              failure_stage: "validation",
+            }),
+          request: (captchaToken) =>
+            passwordMutation.mutate({ signUp: isSignUp, captchaToken }),
+        },
+      ),
+    );
   };
 
   if (auth.phase.status === "submitted") {

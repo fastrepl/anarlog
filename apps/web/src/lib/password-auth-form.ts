@@ -12,10 +12,7 @@ export type PasswordAuthEvent =
   | { type: "captcha"; token: string | undefined }
   | { type: "toggle" }
   | { type: "submit"; password: string; confirmPassword: string }
-  | {
-      type: "settle";
-      phase: Exclude<PasswordAuthState["phase"], { status: "submitting" }>;
-    };
+  | { type: "settle"; phase: PasswordAuthState["phase"] };
 
 export const initialPasswordAuth: PasswordAuthState = {
   mode: "signIn",
@@ -43,12 +40,7 @@ export function nextPasswordAuth(
       ? { ...state, phase: event.phase }
       : state;
   }
-  if (
-    state.phase.status === "submitting" ||
-    state.phase.status === "submitted"
-  ) {
-    return state;
-  }
+  if (state.phase.status === "submitting") return state;
   const message =
     state.mode === "signIn"
       ? undefined
@@ -64,4 +56,17 @@ export function nextPasswordAuth(
         captcha: { key: state.captcha.key + 1 },
         phase: { status: "submitting", captchaToken: state.captcha.token },
       };
+}
+
+export function submitPasswordAuth(
+  state: PasswordAuthState,
+  event: Extract<PasswordAuthEvent, { type: "submit" }>,
+  effects: { invalid: () => void; request: (captchaToken?: string) => void },
+): PasswordAuthState {
+  const next = nextPasswordAuth(state, event);
+  if (next === state) return state;
+  if (next.phase.status === "error") effects.invalid();
+  if (next.phase.status === "submitting")
+    effects.request(next.phase.captchaToken);
+  return next;
 }
