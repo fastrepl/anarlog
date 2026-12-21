@@ -546,7 +546,7 @@ impl NoteView {
         let id = conflict.id.clone();
         if conflict.title {
             let restored = id.clone();
-            if self.has_unsaved_title(cx) || self.title_sync.is_reloading() {
+            if self.has_unsaved_title(cx) || self.rename_state.is_reloading() {
                 self.message = "Save or restore your title before using the other version.".into();
                 cx.notify();
                 return;
@@ -585,7 +585,7 @@ impl NoteView {
                             });
                             this.current = Some(session.clone());
                             this.newer_session = None;
-                            this.rename_state = super::RenameState::Idle;
+                            this.set_rename_state(super::RenameState::Idle);
                             cx.emit(NoteEvent::TitleUpdated(session));
                             this.versions.settle_viewing(&restored);
                             resolved.err()
