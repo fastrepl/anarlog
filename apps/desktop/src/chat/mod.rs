@@ -15,7 +15,9 @@ use std::{
 };
 
 use chrono::Utc;
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, DocumentSnapshot, Result, RuntimeHandle, ServiceError, SessionId,
+};
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task, WeakEntity, Window,
 };
@@ -693,7 +695,7 @@ impl ChatView {
         let context = self.context.clone();
         let refs = self.chat_refs();
         let observer = self.observer();
-        let tool_context = self.tool_context(&user, cx);
+        let mut tool_context = self.tool_context(&user, cx);
         self.scroll.scroll_to_bottom();
         self.poll(run, cx);
         cx.spawn(async move |this, cx| {
@@ -712,11 +714,14 @@ impl ChatView {
                     context,
                     refs,
                 ))?;
-                let system = cancel
+                let (system, shown) = cancel
                     .run_until_cancelled(prompt)
                     .await
                     .ok_or(ServiceError::Cancelled)?
                     .map_err(failure)??;
+                tool_context.edit_version = shown
+                    .filter(|summary| tool_context.edit_request.as_deref() == Some(&*summary.id.0))
+                    .map(|summary| summary.updated_at.to_string());
                 let mut messages = vec![system];
                 messages.extend(history);
                 if cancel.is_cancelled() {
@@ -763,6 +768,7 @@ impl ChatView {
                 .edit_requests
                 .get(&user.id)
                 .map(|summary| summary.to_string()),
+            edit_version: None,
             user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }
@@ -1216,7 +1222,7 @@ fn system_prompt(
     runtime: RuntimeHandle,
     current: Option<SessionId>,
     refs: Vec<ContextRef>,
-) -> futures::future::BoxFuture<'static, Result<Message>> {
+) -> futures::future::BoxFuture<'static, Result<(Message, Option<DocumentSnapshot>)>> {
     Box::pin(async move {
         let settings = crate::meeting::config::preferences(&services.ai.runtime).await?;
         let language = Some(settings.text("ai_language")).filter(|language| !language.is_empty());
@@ -1230,12 +1236,17 @@ fn system_prompt(
             .map(|reference| SessionId(reference.id.as_str().into()))
             .filter(|session| Some(session) != current.as_ref())
             .collect::<Vec<_>>();
-        sessions.extend(current);
+        sessions.extend(current.clone());
         let mut blocks = vec![system.clone()];
+        let mut shown = None;
         for session in sessions {
+            let is_current = current.as_ref() == Some(&session);
             let Ok(context) = (services.context)(session, ContextPurpose::Preview).await else {
                 continue;
             };
+            if is_current {
+                shown = context.summary.as_ref().map(|(summary, _)| summary.clone());
+            }
             if let Some(Part::Text { text }) = context
                 .history
                 .into_iter()
@@ -1260,11 +1271,14 @@ fn system_prompt(
         if text.len() > MAX_TEXT {
             return Err(failure("Meeting context exceeds the provider input limit."));
         }
-        Ok(Message {
-            id: "system".into(),
-            role: Role::System,
-            parts: vec![Part::Text { text }],
-        })
+        Ok((
+            Message {
+                id: "system".into(),
+                role: Role::System,
+                parts: vec![Part::Text { text }],
+            },
+            shown,
+        ))
     })
 }
 
@@ -1298,6 +1312,7 @@ mod tests {
         streaming: Mutex<Vec<String>>,
         released: Mutex<Vec<String>>,
         edits: std::sync::atomic::AtomicUsize,
+        before_edit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Model {
@@ -1339,6 +1354,10 @@ mod tests {
                 .any(|part| matches!(part, crate::meeting::ai::Part::Tool { .. }));
             Box::pin(async move {
                 if text.starts_with("edit:") && !decided {
+                    let before = state.before_edit.lock().unwrap().take();
+                    if let Some(before) = before {
+                        before();
+                    }
                     let call = state.edits.fetch_add(1, Ordering::SeqCst) + 1;
                     return Ok(futures::stream::iter([Ok(ProviderEvent::Tool {
                         call_id: format!("call-edit-{call}"),
@@ -2546,6 +2565,7 @@ mod tests {
             summary: Some("summary-1".into()),
             review: Some(review),
             edit_request: request.map(Into::into),
+            edit_version: request.map(|_| summary_version(runtime, session)),
             ..Default::default()
         };
         let execute = crate::meeting::tools::executor(runtime.clone(), approvals, None);
@@ -2599,6 +2619,23 @@ mod tests {
         futures::executor::block_on(crate::workspace::proposals::load(runtime, id.into()))
             .unwrap()
             .map(|proposal| proposal.status.to_string())
+    }
+
+    fn summary_version(runtime: &RuntimeHandle, session: &SessionId) -> String {
+        futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap()
+        .updated_at
+        .to_string()
     }
 
     fn save_summary(runtime: &RuntimeHandle, session: &SessionId, text: &str) {
@@ -2847,6 +2884,69 @@ mod tests {
         assert!(approvals.resolve("call-edit-2", false));
         idle(cx, &chat);
         assert_eq!(receipt(cx, "call-edit-2"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_saved_while_the_reply_generates_waits_for_review_from_either_edit_path(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, model, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        let save_while_generating = |text: &'static str| {
+            let (runtime, session) = (runtime.clone(), session.clone());
+            *model.0.before_edit.lock().unwrap() =
+                Some(Box::new(move || save_summary(&runtime, &session, text)));
+        };
+        let waits = |cx: &mut TestAppContext, call: &str| {
+            wait(cx, |_| {
+                status(&runtime, call).is_some() && approvals.is_pending(call)
+            });
+            assert_eq!(status(&runtime, call).as_deref(), Some("pending"));
+            assert!(approvals.resolve(call, false));
+            idle(cx, &chat);
+            assert_eq!(receipt(cx, call), None);
+        };
+
+        save_while_generating("Saved while typing.");
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        waits(cx, "call-edit-1");
+        assert!(summary_body(&runtime, &session).contains("Saved while typing."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        save_while_generating("Saved again.");
+        chat.update(cx, |chat, cx| {
+            chat.submit(
+                "edit: shorter".into(),
+                Vec::new(),
+                Some("summary-1".into()),
+                cx,
+            )
+        });
+        waits(cx, "call-edit-2");
+        assert!(summary_body(&runtime, &session).contains("Saved again."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        wait(cx, |cx| receipt(cx, "call-edit-3").is_some());
+        idle(cx, &chat);
+        assert_eq!(status(&runtime, "call-edit-3").as_deref(), Some("applied"));
+        assert!(summary_body(&runtime, &session).contains("next release"));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

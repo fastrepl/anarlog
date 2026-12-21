@@ -366,6 +366,8 @@ async fn execute(
                 .unwrap_or_default();
             let direct = (context.edit_request.as_deref() == Some(chosen.as_str())
                 && context.session.as_deref() == Some(session.as_str())
+                && !base.is_empty()
+                && context.edit_version.as_deref() == Some(base.as_str())
                 && matches!(
                     super::correction::shared(runtime, &session).await,
                     Ok(false)
