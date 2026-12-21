@@ -855,4 +855,87 @@ mod tests {
             ));
         });
     }
+
+    #[test]
+    fn cancelling_an_unclaimed_edit_withdraws_it() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let cancel = CancellationToken::new();
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let mut wait = Box::pin(approvals.wait(pending("e"), Some(&opened), &cancel));
+            assert!(futures::poll!(&mut wait).is_pending());
+            cancel.cancel();
+            assert!(matches!(
+                futures::poll!(&mut wait),
+                Poll::Ready(Err(ServiceError::Cancelled))
+            ));
+            assert!(!approvals.is_pending("e") && !approvals.is_claimed("e"));
+            assert!(approvals.claim("e").is_none());
+            assert!(!approvals.resolve("e", true));
+            assert!(!approvals.settle("e", Decision::Applied));
+        });
+    }
+
+    #[test]
+    fn an_unopened_direct_edit_is_withdrawn_without_review() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let closed: ReviewOpener = Arc::new(|_| false);
+            let decision = approvals
+                .wait(pending("e"), Some(&closed), &CancellationToken::new())
+                .await;
+            assert!(matches!(decision, Ok(Decision::Unopened)));
+            assert!(!approvals.is_pending("e") && !approvals.release("e"));
+        });
+    }
+
+    #[test]
+    fn a_released_edit_is_decided_once_by_review() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let cancel = CancellationToken::new();
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let mut wait = Box::pin(approvals.wait(pending("e"), Some(&opened), &cancel));
+            assert!(futures::poll!(&mut wait).is_pending());
+            assert!(!approvals.release("e"));
+            assert!(!approvals.settle("e", Decision::Applied));
+            approvals.claim("e");
+            assert!(approvals.release("e"));
+            approvals.decide("e", true);
+            assert!(matches!(
+                futures::poll!(&mut wait),
+                Poll::Ready(Ok(Decision::Approved))
+            ));
+            assert!(approvals.claim("e").is_none());
+            assert!(!approvals.resolve("e", false));
+            assert!(!approvals.settle("e", Decision::Applied));
+        });
+    }
+
+    #[test]
+    fn a_cancelled_claim_and_a_newer_edit_with_the_same_id_are_answered_separately() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let (first, second) = (CancellationToken::new(), CancellationToken::new());
+            let mut saving = Box::pin(approvals.wait(pending("e"), Some(&opened), &first));
+            assert!(futures::poll!(&mut saving).is_pending());
+            approvals.claim("e");
+            first.cancel();
+            assert!(futures::poll!(&mut saving).is_pending());
+            let mut newer = Box::pin(approvals.wait(pending("e"), Some(&opened), &second));
+            assert!(futures::poll!(&mut newer).is_pending());
+            assert!(approvals.is_pending("e") && approvals.is_claimed("e"));
+            assert!(approvals.resolve("e", false));
+            assert!(matches!(
+                futures::poll!(&mut newer),
+                Poll::Ready(Ok(Decision::Declined))
+            ));
+            assert!(approvals.settle("e", Decision::Applied));
+            assert!(matches!(
+                futures::poll!(&mut saving),
+                Poll::Ready(Ok(Decision::Applied))
+            ));
+        });
+    }
 }
