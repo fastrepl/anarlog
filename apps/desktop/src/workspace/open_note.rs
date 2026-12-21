@@ -7444,6 +7444,129 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    fn retype_the_stored_title_during_a_reload(
+        cx: &mut gpui::TestAppContext,
+        reload_fails: bool,
+    ) -> (
+        SummaryFixture,
+        &mut gpui::VisualTestContext,
+        Arc<std::sync::Mutex<Vec<&'static str>>>,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let id = fixture.open.summary.id.clone();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&note, move |_, event: &NoteEvent, _| match event {
+                NoteEvent::TitleUpdated(_) => sink.lock().unwrap().push("TitleUpdated"),
+                NoteEvent::RenameFailed => sink.lock().unwrap().push("RenameFailed"),
+                _ => {}
+            })
+            .detach()
+        });
+        let drain = |cx: &mut gpui::VisualTestContext| {
+            futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+        };
+        execute(
+            &runtime,
+            "UPDATE sessions SET title = 'Theirs' WHERE id = ?",
+            vec![json!(id.0.as_ref())],
+        );
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Local".into(), cx);
+            note.rename(cx);
+        });
+        drain(cx);
+        note.read_with(cx, |note, _| assert!(note.rename_state.is_failed()));
+        events.lock().unwrap().clear();
+
+        let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
+        let deleted = id.clone();
+        let gate = runtime
+            .submit(move |services| async move {
+                let _ = gate_rx.await;
+                if reload_fails {
+                    services
+                        .executor
+                        .execute(
+                            "UPDATE sessions SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?"
+                                .into(),
+                            vec![json!(deleted.0.as_ref())],
+                        )
+                        .await
+                        .unwrap();
+                }
+                Ok(())
+            })
+            .unwrap();
+        note.update(cx, |note, cx| {
+            note.restore_title(cx);
+            assert!(note.is_busy());
+            assert_eq!(note.message, "Loading saved title…");
+            note.edit_title_draft("Old".into(), cx);
+            note.rename(cx);
+            assert!(!note.rename_state.is_failed());
+            assert!(!note.is_renaming() && note.is_busy());
+            assert!(note.message.is_empty());
+            assert!(note.save_title(cx).is_none());
+            assert!(
+                note.flush_summary_renames(std::slice::from_ref(&id), cx)
+                    .is_empty()
+            );
+        });
+        gate_tx.send(()).unwrap();
+        futures::executor::block_on(gate.receive()).unwrap();
+        drain(cx);
+        note.read_with(cx, |note, cx| {
+            assert!(!note.is_busy());
+            assert!(!note.rename_state.is_failed());
+            assert_eq!(note.title.read(cx).buffer.text, "Old");
+        });
+        (fixture, cx, events)
+    }
+
+    #[gpui::test]
+    fn retyping_the_stored_title_during_a_reload_clears_the_failure_and_adopts_the_reload(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx, events) = retype_the_stored_title_during_a_reload(cx, false);
+        fixture.note.read_with(cx, |note, cx| {
+            assert!(note.message.is_empty());
+            assert_eq!(
+                note.current.as_ref().unwrap().summary.title.as_ref(),
+                "Theirs"
+            );
+            assert!(note.has_unsaved_title(cx));
+        });
+        assert_eq!(events.lock().unwrap().as_slice(), ["TitleUpdated"]);
+    }
+
+    #[gpui::test]
+    fn retyping_the_stored_title_during_a_reload_that_fails_hides_retry_and_restore(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx, events) = retype_the_stored_title_during_a_reload(cx, true);
+        let note = fixture.note.clone();
+        note.read_with(cx, |note, cx| {
+            assert!(
+                note.message.starts_with("Could not load the saved title:"),
+                "{}",
+                note.message
+            );
+            assert_eq!(note.current.as_ref().unwrap().summary.title.as_ref(), "Old");
+            assert!(!note.has_unsaved_title(cx));
+        });
+        assert_eq!(events.lock().unwrap().as_slice(), ["RenameFailed"]);
+        note.update(cx, |note, cx| {
+            note.restore_title(cx);
+            assert!(!note.is_busy());
+            assert!(note.message.is_empty());
+            assert!(note.save_title(cx).is_none());
+        });
+    }
+
     #[gpui::test]
     fn generated_title_shows_in_the_note_and_never_beats_a_title_being_typed(
         cx: &mut gpui::TestAppContext,
