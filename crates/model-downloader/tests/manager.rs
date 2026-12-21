@@ -461,6 +461,7 @@ async fn delete_not_downloaded_returns_error() {
 struct GatedFinalizeModel {
     inner: TestModel,
     gate: Arc<std::sync::Barrier>,
+    finalize_fails: bool,
 }
 
 impl DownloadableModel for GatedFinalizeModel {
@@ -483,6 +484,9 @@ impl DownloadableModel for GatedFinalizeModel {
     fn finalize_download(&self, _downloaded_path: &Path, _models_base: &Path) -> Result<(), Error> {
         self.gate.wait();
         self.gate.wait();
+        if self.finalize_fails {
+            return Err(Error::OperationFailed("finalize failed".into()));
+        }
         Ok(())
     }
 
@@ -504,8 +508,7 @@ impl ModelDownloaderRuntime<GatedFinalizeModel> for TestRuntime {
     }
 }
 
-#[tokio::test]
-async fn cancel_after_the_transfer_finishes_keeps_the_completed_status() {
+async fn cancel_while_finalizing(finalize_fails: bool) -> (bool, Option<DownloadStatus>) {
     let server = start_mock_server("/model.bin", b"fake weights".to_vec()).await;
     let runtime = TestRuntime::new();
     let manager = ModelDownloadManager::new(runtime.clone());
@@ -513,6 +516,7 @@ async fn cancel_after_the_transfer_finishes_keeps_the_completed_status() {
     let model = GatedFinalizeModel {
         inner: TestModel::with_url("late_cancel", format!("{}/model.bin", server.uri())),
         gate: gate.clone(),
+        finalize_fails,
     };
     let pass_gate = |gate: Arc<std::sync::Barrier>| {
         tokio::task::spawn_blocking(move || {
@@ -537,9 +541,25 @@ async fn cancel_after_the_transfer_finishes_keeps_the_completed_status() {
     pass_gate(gate).await.unwrap();
 
     assert!(cancel.await.unwrap().unwrap());
-    assert!(manager.is_downloaded(&model).await.unwrap());
+    let installed = manager.is_downloaded(&model).await.unwrap();
+    (installed, runtime.progress_statuses().last().cloned())
+}
+
+#[tokio::test]
+async fn cancel_after_the_transfer_finishes_keeps_the_completed_status() {
     assert_eq!(
-        runtime.progress_statuses().last(),
-        Some(&DownloadStatus::Completed)
+        cancel_while_finalizing(false).await,
+        (true, Some(DownloadStatus::Completed))
+    );
+}
+
+#[tokio::test]
+async fn a_failure_after_cancel_reports_the_cancel() {
+    assert_eq!(
+        cancel_while_finalizing(true).await,
+        (
+            false,
+            Some(DownloadStatus::Failed("Download cancelled".into()))
+        )
     );
 }

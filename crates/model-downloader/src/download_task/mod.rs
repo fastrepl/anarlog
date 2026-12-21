@@ -26,9 +26,7 @@ pub(crate) fn spawn_download_task<M: DownloadableModel>(
             make_progress_callback(params.runtime.clone(), params.model.clone());
 
         if let Err(error) = steps::download(&params, progress_callback).await {
-            let cancelled = !params.registry.contains(&params.key).await;
-            let reason =
-                log_download_error(&error).or(cancelled.then(|| "Download cancelled".into()));
+            let reason = log_download_error(&error);
             fail_task(&params, reason).await;
             return;
         }
@@ -67,7 +65,8 @@ pub(crate) fn spawn_download_task<M: DownloadableModel>(
 }
 
 async fn fail_task<M: DownloadableModel>(params: &DownloadTaskParams<M>, reason: Option<String>) {
-    if let Some(reason) = reason {
+    let cancelled = !params.registry.contains(&params.key).await;
+    if let Some(reason) = cancelled.then(|| "Download cancelled".into()).or(reason) {
         params.runtime.emit_progress(
             &params.model,
             crate::runtime::DownloadStatus::Failed(reason),
