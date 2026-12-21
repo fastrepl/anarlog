@@ -1528,9 +1528,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_countdown_starts_under_a_newer_toast_that_is_leaving() {
-        let start = Instant::now();
+    #[gpui::test]
+    fn a_countdown_starts_under_a_newer_toast_that_is_leaving(cx: &mut gpui::TestAppContext) {
+        let start = cx.executor().now();
         let mut toasts = store();
         toasts.insert(
             Toast::info("Anarlog 1.2.0 is ready to install")
