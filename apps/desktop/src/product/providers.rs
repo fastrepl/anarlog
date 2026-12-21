@@ -6983,10 +6983,11 @@ impl Render for ProviderView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_start()
                             .justify_between()
                             .gap_4()
-                            .child(div().flex_1().min_w_0().child(section(
+                            .child(div().flex_1().min_w(px(160.)).child(section(
                                 "API keys",
                                 Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
                                 cx,
