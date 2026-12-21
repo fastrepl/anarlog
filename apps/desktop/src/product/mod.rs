@@ -1089,11 +1089,13 @@ impl ProductPane {
         };
         let inset = crate::zoom::window_controls_top(cx);
         let header = div()
-            .h(px(48.))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .child(
                 crate::platform::windows::title_area()
+                    .flex_auto()
+                    .h(px(48.))
                     .pt(inset)
                     .pl_5()
                     .child(
@@ -1104,7 +1106,9 @@ impl ProductPane {
                         ),
                     ),
             )
-            .children(action.map(|action| div().pt(inset).pr_5().child(action)));
+            .children(
+                action.map(|action| div().ml_auto().pt(inset).pl_3().pr_5().pb_2().child(action)),
+            );
         div()
             .flex_shrink_0()
             .flex()
