@@ -6900,6 +6900,832 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    const LEFT_NOTE_UNSAVED: &str = "A note you left was not saved; reopen it to retry.";
+
+    fn run_sql(runtime: &desktop_runtime::RuntimeHandle, sql: String) -> Vec<serde_json::Value> {
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql, Vec::new())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    fn stored_memo(runtime: &desktop_runtime::RuntimeHandle, id: &SessionId) -> String {
+        run_sql(
+            runtime,
+            format!(
+                "SELECT body FROM session_documents WHERE session_id = '{}' AND kind = 'note'",
+                id.0
+            ),
+        )
+        .first()
+        .and_then(|row| row["body"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+    }
+
+    fn refuse_memo_saves(runtime: &desktop_runtime::RuntimeHandle, refuse: bool) {
+        for event in ["INSERT", "UPDATE"] {
+            run_sql(
+                runtime,
+                if refuse {
+                    format!(
+                        "CREATE TRIGGER refuse_memo_{event} BEFORE {event} ON session_documents
+                         WHEN NEW.kind = 'note' BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                    )
+                } else {
+                    format!("DROP TRIGGER IF EXISTS refuse_memo_{event}")
+                },
+            );
+        }
+    }
+
+    fn hold_queue(runtime: &desktop_runtime::RuntimeHandle) -> impl FnOnce() {
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        move || {
+            release.send(()).unwrap();
+            futures::executor::block_on(hold.receive()).unwrap();
+        }
+    }
+
+    fn new_note(fixture: &DetachedNoteFixture, title: &str) -> SessionId {
+        futures::executor::block_on(fixture.runtime.create_note(title.into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id
+    }
+
+    fn move_to(
+        fixture: &DetachedNoteFixture,
+        route: crate::workspace::navigation::Route,
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace
+                    .update(cx, |workspace, cx| workspace.open_route(route, false, cx))
+            })
+        });
+    }
+
+    fn shown(
+        fixture: &DetachedNoteFixture,
+        cx: &mut gpui::TestAppContext,
+    ) -> (crate::workspace::navigation::Route, Option<SessionId>) {
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            (
+                app.workspace.read(cx).current_route(),
+                app.editor
+                    .as_ref()
+                    .map(|editor| editor.read(cx).init.session_id.clone()),
+            )
+        })
+    }
+
+    fn left(fixture: &DetachedNoteFixture, id: &SessionId, cx: &mut gpui::TestAppContext) -> bool {
+        cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .saving
+                .contains_key(id)
+        })
+    }
+
+    fn close(fixture: DetachedNoteFixture, cx: &mut gpui::TestAppContext) -> tempfile::TempDir {
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, window, _| {
+                window.remove_window()
+            });
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        fixture._profile
+    }
+
+    #[gpui::test]
+    fn leaving_right_after_typing_moves_before_the_memo_saves(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let release = hold_queue(&fixture.runtime);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed before leaving",
+            cx
+        ));
+        move_to(&fixture, Route::Home, cx);
+        cx.run_until_parked();
+        let (route, _) = shown(&fixture, cx);
+        let unsaved = cx.read(|cx| fixture.main_memo.read(cx).is_dirty());
+        release();
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .detached_memo
+                    .read(cx)
+                    .init
+                    .document
+                    .body
+                    .contains("typed before leaving")
+            })
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert_eq!(route, Route::Home, "the move is not held by the memo save");
+        assert!(unsaved, "the memo was still saving when Home showed");
+        assert!(stored.contains("typed before leaving"));
+    }
+
+    #[gpui::test]
+    fn opening_another_note_right_after_typing_shows_it_while_the_memo_saves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed before switching",
+            cx
+        ));
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        let release = hold_queue(&fixture.runtime);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx) == (Route::Session(other.clone()), Some(other.clone()))
+        });
+        let unsaved = cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+            && left(&fixture, &fixture.session_id, cx);
+        release();
+        wait_until(cx, |cx| !left(&fixture, &fixture.session_id, cx));
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .detached_memo
+                    .read(cx)
+                    .init
+                    .document
+                    .body
+                    .contains("typed before switching")
+            })
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        let clean = !cx.read(|cx| fixture.main_memo.read(cx).is_dirty());
+        close(fixture, cx);
+        assert!(
+            unsaved,
+            "the other note showed while the left memo was still saving"
+        );
+        assert!(clean && stored.contains("typed before switching"));
+    }
+
+    #[gpui::test]
+    fn a_left_memo_whose_save_fails_keeps_its_draft_and_reopens_with_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept after a failed save",
+            cx
+        ));
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        let moved = shown(&fixture, cx) == (Route::Session(other.clone()), Some(other));
+        let kept = left(&fixture, &fixture.session_id, cx)
+            && cx.read(|cx| fixture.main_memo.read(cx).is_dirty());
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx).0 == Route::Session(fixture.session_id.clone())
+        });
+        let (reused, body) = cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            (
+                app.editor.as_ref() == Some(&fixture.main_memo),
+                fixture
+                    .main_memo
+                    .read(cx)
+                    .document_body()
+                    .unwrap_or_default(),
+            )
+        });
+        let stale = stored_memo(&fixture.runtime, &fixture.session_id);
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert!(moved, "a failed background save does not undo the move");
+        assert!(kept, "the failed save keeps the left draft");
+        assert!(reused, "reopening mounts the editor holding the draft");
+        assert!(body.contains("kept after a failed save"));
+        assert!(!stale.contains("kept after a failed save"));
+        assert!(stored.contains("kept after a failed save"));
+    }
+
+    #[gpui::test]
+    fn a_stale_save_completion_does_not_drop_a_newer_memo_edit(cx: &mut gpui::TestAppContext) {
+        use crate::{contracts::EditorEvent, workspace::navigation::Route};
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " first",
+            cx
+        ));
+        let stale = cx.read(|cx| fixture.main_memo.read(cx).init.document.clone());
+        let complete_stale = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .main_memo
+                    .update(cx, |_, cx| cx.emit(EditorEvent::Saved(stale.clone())))
+            })
+        };
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        complete_stale(cx);
+        cx.run_until_parked();
+        let kept_while_left = left(&fixture, &fixture.session_id, cx);
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx)
+                == (
+                    Route::Session(fixture.session_id.clone()),
+                    Some(fixture.session_id.clone()),
+                )
+        });
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " newer",
+            cx
+        ));
+        complete_stale(cx);
+        cx.run_until_parked();
+        let (dirty, body) = cx.read(|cx| {
+            let memo = fixture.main_memo.read(cx);
+            (memo.is_dirty(), memo.document_body().unwrap_or_default())
+        });
+        let blocked = cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace
+                    .update(cx, |workspace, cx| !workspace.can_flush_to_close(None, cx))
+            })
+        });
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert!(kept_while_left, "a stale completion keeps the left draft");
+        assert!(dirty && body.contains("first") && body.contains("newer"));
+        assert!(blocked, "a stale completion keeps the note marked unsaved");
+        assert!(stored.contains("first") && stored.contains("newer"));
+    }
+
+    #[gpui::test]
+    fn deleting_a_left_note_whose_memo_is_unsaved_is_refused(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{OpenNote, navigation::Route};
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept when deleting",
+            cx
+        ));
+        move_to(&fixture, Route::Session(other), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        let ids: std::sync::Arc<[SessionId]> = [fixture.session_id.clone()].into();
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(&OpenNote::Delete(ids), cx)
+                })
+            })
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                crate::application::toasts::is_showing(
+                    "Could not save this note's latest edits, so it was not deleted.",
+                    cx,
+                )
+            })
+        });
+        let kept = left(&fixture, &fixture.session_id, cx)
+            && cx.read(|cx| {
+                fixture
+                    .main_memo
+                    .read(cx)
+                    .document_body()
+                    .is_some_and(|body| body.contains("kept when deleting"))
+            });
+        close(fixture, cx);
+        assert!(kept, "the refused delete keeps the left draft");
+    }
+
+    #[gpui::test]
+    fn a_late_save_of_a_left_memo_does_not_cancel_a_newer_move(cx: &mut gpui::TestAppContext) {
+        use crate::{contracts::EditorEvent, workspace::navigation::Route};
+
+        let fixture = open_app_with_detached_note(cx);
+        let second = new_note(&fixture, "Second note");
+        let third = new_note(&fixture, "Third note");
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " left behind",
+            cx
+        ));
+        move_to(&fixture, Route::Session(second), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        move_to(&fixture, Route::Session(third.clone()), cx);
+        let stale = cx.read(|cx| fixture.main_memo.read(cx).init.document.clone());
+        cx.update(|cx| {
+            fixture
+                .main_memo
+                .update(cx, |_, cx| cx.emit(EditorEvent::Saved(stale)))
+        });
+        wait_until(cx, |cx| shown(&fixture, cx).1 == Some(third.clone()));
+        let route = shown(&fixture, cx).0;
+        let kept = left(&fixture, &fixture.session_id, cx);
+        close(fixture, cx);
+        assert_eq!(
+            route,
+            Route::Session(third),
+            "the newer move is not cancelled"
+        );
+        assert!(kept);
+    }
+
+    fn fail_while_offscreen(
+        destination: crate::workspace::navigation::Route,
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{contracts::EditorEvent, workspace::navigation::Route};
+
+        const UNSAVED: &str = "Save or restore unsaved edits before closing or changing tabs.";
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        let failures = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _failures = cx.update(|cx| {
+            let failures = failures.clone();
+            cx.subscribe(&fixture.main_memo, move |_, event: &EditorEvent, _| {
+                if matches!(event, EditorEvent::SaveFailed { .. }) {
+                    failures.set(failures.get() + 1);
+                }
+            })
+        });
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed before an offscreen failure",
+            cx
+        ));
+        move_to(&fixture, destination.clone(), cx);
+        let moved = shown(&fixture, cx).0 == destination;
+        wait_until(cx, |_| failures.get() == 1);
+        cx.run_until_parked();
+        let (notified, refused, still_mounted) = cx.read(|cx| {
+            (
+                crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx),
+                crate::application::toasts::is_showing(UNSAVED, cx),
+                fixture.app_entity.read(cx).editor.as_ref() == Some(&fixture.main_memo),
+            )
+        });
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        let stale = cx.read(|cx| fixture.main_memo.read(cx).init.session_id.clone());
+        cx.update(|cx| {
+            fixture.main_memo.update(cx, |_, cx| {
+                cx.emit(EditorEvent::SaveFailed {
+                    session_id: stale,
+                    error: ServiceError::Failed("disk is full".into()),
+                })
+            })
+        });
+        wait_until(cx, |cx| shown(&fixture, cx).1 == Some(other.clone()));
+        let newer_move = shown(&fixture, cx).0 == Route::Session(other);
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx)
+                == (
+                    Route::Session(fixture.session_id.clone()),
+                    Some(fixture.session_id.clone()),
+                )
+        });
+        let (reused, dirty, body) = cx.read(|cx| {
+            let memo = fixture.main_memo.read(cx);
+            (
+                fixture.app_entity.read(cx).editor.as_ref() == Some(&fixture.main_memo),
+                memo.is_dirty(),
+                memo.document_body().unwrap_or_default(),
+            )
+        });
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert!(
+            moved && still_mounted,
+            "the move goes through with the memo still mounted"
+        );
+        assert!(notified, "a failure while the note is offscreen is shown");
+        assert!(!refused, "the failure is shown once, not as a refusal too");
+        assert!(newer_move, "the failure does not cancel a newer move");
+        assert!(reused && dirty && body.contains("typed before an offscreen failure"));
+        assert!(stored.contains("typed before an offscreen failure"));
+    }
+
+    #[gpui::test]
+    fn a_save_failing_after_leaving_for_home_is_shown(cx: &mut gpui::TestAppContext) {
+        fail_while_offscreen(crate::workspace::navigation::Route::Home, cx);
+    }
+
+    #[gpui::test]
+    fn a_save_failing_after_leaving_for_the_calendar_is_shown(cx: &mut gpui::TestAppContext) {
+        fail_while_offscreen(crate::workspace::navigation::Route::Calendar, cx);
+    }
+
+    fn input(
+        fixture: &DetachedNoteFixture,
+        cx: &mut gpui::TestAppContext,
+        update: impl FnOnce(
+            &mut crate::editor::EditorPane,
+            &mut gpui::Window,
+            &mut gpui::Context<crate::editor::EditorPane>,
+        ) -> bool,
+    ) -> bool {
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                fixture
+                    .main_memo
+                    .update(cx, |editor, cx| update(editor, window, cx))
+            })
+            .unwrap()
+        })
+    }
+
+    fn compose(fixture: &DetachedNoteFixture, text: &str, cx: &mut gpui::TestAppContext) {
+        input(fixture, cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, text, None, window, cx,
+            );
+            true
+        });
+    }
+
+    fn composing(fixture: &DetachedNoteFixture, cx: &mut gpui::TestAppContext) -> bool {
+        input(fixture, cx, |editor, window, cx| {
+            gpui::EntityInputHandler::marked_text_range(editor, window, cx).is_some()
+        })
+    }
+
+    fn commit(fixture: &DetachedNoteFixture, cx: &mut gpui::TestAppContext) {
+        input(fixture, cx, |editor, window, cx| {
+            gpui::EntityInputHandler::unmark_text(editor, window, cx);
+            true
+        });
+    }
+
+    fn quit_outcome(fixture: &DetachedNoteFixture, cx: &mut gpui::TestAppContext) -> bool {
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        cx.read(|cx| fixture.app_entity.read(cx).drained)
+    }
+
+    const QUIT_PAUSED_BY_PREEDIT: &str =
+        "Quit paused: Finish composition and loading before flushing the editor";
+
+    fn leave_during_preedit(
+        destination: impl Fn(&SessionId) -> crate::workspace::navigation::Route,
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        for jamo in ["ㅎ", "하", "한"] {
+            compose(&fixture, jamo, cx);
+        }
+        let destination = destination(&other);
+        let mounted = match &destination {
+            Route::Session(id) => id.clone(),
+            _ => fixture.session_id.clone(),
+        };
+        move_to(&fixture, destination.clone(), cx);
+        wait_until(cx, |cx| shown(&fixture, cx).1 == Some(mounted.clone()));
+        let moved = shown(&fixture, cx).0 == destination;
+        let quit_while_composing = quit_outcome(&fixture, cx);
+        let quit_notice =
+            cx.read(|cx| crate::application::toasts::is_showing(QUIT_PAUSED_BY_PREEDIT, cx));
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx)
+                == (
+                    Route::Session(fixture.session_id.clone()),
+                    Some(fixture.session_id.clone()),
+                )
+        });
+        let kept = composing(&fixture, cx)
+            && cx.read(|cx| {
+                fixture
+                    .main_memo
+                    .read(cx)
+                    .document_body()
+                    .is_some_and(|body| body.contains('한'))
+            });
+        let unsaved = !stored_memo(&fixture.runtime, &fixture.session_id).contains('한');
+        commit(&fixture, cx);
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        let quit_after_commit = quit_outcome(&fixture, cx);
+        close(fixture, cx);
+        assert!(moved, "the move is not held by the preedit");
+        assert!(!quit_while_composing && quit_notice, "quit refuses visibly");
+        assert!(
+            kept && unsaved,
+            "returning shows the preedit, not committed or dropped"
+        );
+        assert!(stored.contains('한') && quit_after_commit);
+    }
+
+    #[gpui::test]
+    fn leaving_for_home_during_a_korean_preedit_keeps_it(cx: &mut gpui::TestAppContext) {
+        leave_during_preedit(|_| crate::workspace::navigation::Route::Home, cx);
+    }
+
+    #[gpui::test]
+    fn opening_another_note_during_a_korean_preedit_keeps_it(cx: &mut gpui::TestAppContext) {
+        leave_during_preedit(
+            |other| crate::workspace::navigation::Route::Session(other.clone()),
+            cx,
+        );
+    }
+
+    fn quit_refused_while_another_note_opens(
+        edit: impl FnOnce(&DetachedNoteFixture, &mut gpui::TestAppContext),
+        cx: &mut gpui::TestAppContext,
+    ) -> (bool, String) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        edit(&fixture, cx);
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        let release = hold_queue(&fixture.runtime);
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        wait_until(cx, |cx| left(&fixture, &fixture.session_id, cx));
+        release();
+        wait_until(cx, |cx| !cx.read(|cx| fixture.app_entity.read(cx).closing));
+        refuse_memo_saves(&fixture.runtime, false);
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx).1 == Some(fixture.session_id.clone())
+        });
+        commit(&fixture, cx);
+        try_edit(fixture.main_window, &fixture.main_memo, " after quit", cx);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let stored = stored_memo(&fixture.runtime, &fixture.session_id);
+        let drained = quit_outcome(&fixture, cx);
+        close(fixture, cx);
+        (drained, stored)
+    }
+
+    #[gpui::test]
+    fn a_quit_refused_while_another_note_opens_leaves_the_left_memo_editable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (drained, stored) = quit_refused_while_another_note_opens(
+            |fixture, cx| {
+                refuse_memo_saves(&fixture.runtime, true);
+                assert!(try_edit(
+                    fixture.main_window,
+                    &fixture.main_memo,
+                    " first",
+                    cx
+                ));
+            },
+            cx,
+        );
+        assert!(drained && stored.contains("first") && stored.contains("after quit"));
+    }
+
+    #[gpui::test]
+    fn a_quit_refused_by_a_preedit_while_another_note_opens_leaves_it_savable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (drained, stored) = quit_refused_while_another_note_opens(
+            |fixture, cx| {
+                for jamo in ["ㅎ", "하", "한"] {
+                    compose(fixture, jamo, cx);
+                }
+            },
+            cx,
+        );
+        assert!(drained && stored.contains('한') && stored.contains("after quit"));
+    }
+
+    #[gpui::test]
+    fn rapid_moves_keep_every_left_draft_until_quit_saves_them(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let second = new_note(&fixture, "Second note");
+        let third = new_note(&fixture, "Third note");
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " first-draft",
+            cx
+        ));
+        move_to(&fixture, Route::Session(second.clone()), cx);
+        let second_memo = {
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| {
+                            editor.read(cx).init.session_id == second && editor.read(cx).is_loaded()
+                        })
+                })
+            });
+            cx.read(|cx| fixture.app_entity.read(cx).editor.clone().unwrap())
+        };
+        assert!(try_edit(
+            fixture.main_window,
+            &second_memo,
+            " second-draft",
+            cx
+        ));
+        move_to(&fixture, Route::Session(third.clone()), cx);
+        wait_until(cx, |cx| {
+            shown(&fixture, cx) == (Route::Session(third.clone()), Some(third.clone()))
+        });
+        let kept = left(&fixture, &fixture.session_id, cx)
+            && left(&fixture, &second, cx)
+            && cx.read(|cx| {
+                fixture.main_memo.read(cx).is_dirty() && second_memo.read(cx).is_dirty()
+            });
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        let drained = cx.read(|cx| fixture.app_entity.read(cx).drained);
+        let saved = cx
+            .read(|cx| !fixture.main_memo.read(cx).is_dirty() && !second_memo.read(cx).is_dirty());
+        let session = fixture.session_id.clone();
+        let profile = close(fixture, cx);
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (first, second) = (
+            stored_memo(&runtime, &session),
+            stored_memo(&runtime, &second),
+        );
+        let _ = futures::executor::block_on(runtime.shutdown());
+        assert!(kept, "every left draft is kept while its save fails");
+        assert!(
+            drained && saved,
+            "quit saves every left draft before draining"
+        );
+        assert!(first.contains("first-draft") && second.contains("second-draft"));
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_a_left_memo_that_is_still_saving(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let other = new_note(&fixture, "Other note");
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " saved at quit",
+            cx
+        ));
+        move_to(&fixture, Route::Session(other.clone()), cx);
+        let release = hold_queue(&fixture.runtime);
+        wait_until(cx, |cx| shown(&fixture, cx).1 == Some(other.clone()));
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        cx.run_until_parked();
+        let waiting = cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            app.closing
+                && !app.drained
+                && app
+                    .workspace
+                    .read(cx)
+                    .saving
+                    .contains_key(&fixture.session_id)
+        });
+        release();
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        let drained = cx.read(|cx| fixture.app_entity.read(cx).drained);
+        let saved = !cx.read(|cx| fixture.main_memo.read(cx).is_dirty());
+        let session = fixture.session_id.clone();
+        let profile = close(fixture, cx);
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let stored = stored_memo(&runtime, &session);
+        let _ = futures::executor::block_on(runtime.shutdown());
+        assert!(waiting, "quit waits on the left memo save");
+        assert!(drained && saved && stored.contains("saved at quit"));
+    }
+
     #[cfg(target_os = "macos")]
     #[gpui::test]
     fn the_quit_apple_event_gets_the_quit_outcome(cx: &mut gpui::TestAppContext) {

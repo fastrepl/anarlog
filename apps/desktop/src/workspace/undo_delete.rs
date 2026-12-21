@@ -254,7 +254,11 @@ impl WorkspaceView {
             .iter()
             .filter_map(|note| note.read(cx).dirty_memo(cx))
             .collect();
-        let mut flushes = Vec::new();
+        let mut flushes = ids
+            .iter()
+            .filter_map(|id| self.saving.get(id))
+            .map(|(editor, _)| editor.update(cx, |editor, _| editor.flush()))
+            .collect::<Vec<_>>();
         for note in notes {
             flushes.extend(note.update(cx, |note, cx| note.flush_drafts(ids, &dirty_memos, cx)));
         }
@@ -386,6 +390,7 @@ impl WorkspaceView {
             self.titles.remove(id);
             self.title_order.retain(|cached| cached != id);
             self.dirty.remove(id);
+            self.saving.remove(id);
         }
         cx.emit(WorkspaceEvent::SessionsDeleted(ids.clone()));
         if self.current_route() != previous
