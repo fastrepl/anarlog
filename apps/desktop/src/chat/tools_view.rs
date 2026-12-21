@@ -15,7 +15,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
-    meeting::{ai_view::AiViewServices, model::failure, tools::EditTarget},
+    meeting::{ai_view::AiViewServices, model::failure, tools::Decision},
     ui::theme::{MEDIUM, Theme, radius},
     workspace::{edit_review, navigation::Route, proposals},
 };
@@ -985,15 +985,86 @@ impl ChatView {
     }
 
     pub(super) fn edit_proposed(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
-        let direct = cx
+        let Some(approvals) = cx
             .try_global::<AiViewServices>()
-            .and_then(|services| services.approvals.get(&id))
-            .is_some_and(|edit| {
-                edit.direct
-                    && matches!(edit.target, EditTarget::Summary(_))
-                    && self.takes_summary_edit(&edit.session_id, cx)
+            .map(|services| services.approvals.clone())
+        else {
+            return false;
+        };
+        if !approvals.get(&id).is_some_and(|edit| edit.direct) {
+            return false;
+        }
+        let Some(edit) = approvals.claim(&id) else {
+            return false;
+        };
+        let Some(proposal) = edit.summary_proposal() else {
+            approvals.settle(&id, Decision::Failed);
+            return true;
+        };
+        let takes = self.takes_summary_edit(&edit.session_id, cx);
+        self.deciding.insert(id.clone(), true);
+        let runtime = self.runtime.clone();
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |this, cx| {
+            let applied = if !takes {
+                Err(None)
+            } else {
+                match crate::meeting::correction::shared(&runtime, &edit.session_id).await {
+                    Ok(false) => proposals::apply_direct(&runtime, proposal, &edit.base_updated_at)
+                        .await
+                        .map_err(Some),
+                    Ok(true) => Err(None),
+                    Err(error) => Err(Some(error)),
+                }
+            };
+            let failure = match applied {
+                Ok(undo) => {
+                    cx.update(|cx| {
+                        cx.default_global::<AppliedEdits>()
+                            .0
+                            .entry(id.clone())
+                            .or_insert_with(|| AppliedEdit {
+                                lines: edit_review::diff(&edit.current, &edit.proposed).into(),
+                                undo: Some(undo),
+                                reverted: false,
+                            });
+                        cx.refresh_windows();
+                    });
+                    approvals.settle(&id, Decision::Applied);
+                    let _ = this.update(cx, |this, cx| {
+                        this.deciding.remove(&id);
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(error) => error,
+            };
+            let Some(proposal) = edit.summary_proposal() else {
+                return;
+            };
+            let persisted =
+                proposals::persist_pending(&runtime, proposal, &edit.base_updated_at).await;
+            let reviewing = match &persisted {
+                Ok(()) => approvals.release(&id),
+                Err(_) => {
+                    approvals.settle(&id, Decision::Failed);
+                    false
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.deciding.remove(&id);
+                if let Some(error) = failure.or(persisted.err()) {
+                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
+                }
+                cx.notify();
             });
-        direct && self.apply_requested(id, cx)
+            if reviewing {
+                cx.update(|cx| open_review(&workspace, id, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+        true
     }
 
     fn takes_summary_edit(&self, session: &str, cx: &App) -> bool {
@@ -1025,64 +1096,6 @@ impl ChatView {
             }))
             .any(|note| note.read(cx).summary_busy(session, cx));
         shown && takes && !busy_elsewhere
-    }
-
-    fn apply_requested(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
-        let Some(approvals) = cx
-            .try_global::<AiViewServices>()
-            .map(|services| services.approvals.clone())
-        else {
-            return false;
-        };
-        let Some(edit) = approvals.claim(&id) else {
-            return false;
-        };
-        self.deciding.insert(id.clone(), true);
-        let runtime = self.runtime.clone();
-        let workspace = self.workspace.clone();
-        cx.spawn(async move |this, cx| {
-            if !matches!(
-                crate::meeting::correction::shared(&runtime, &edit.session_id).await,
-                Ok(false)
-            ) {
-                approvals.release(&id);
-                let _ = this.update(cx, |this, cx| {
-                    this.deciding.remove(&id);
-                    cx.notify();
-                });
-                cx.update(|cx| open_review(&workspace, id, cx));
-                return;
-            }
-            let result = proposals::apply(&runtime, id.clone()).await;
-            let applied = result.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                this.deciding.remove(&id);
-                match result {
-                    Ok(undo) => {
-                        cx.default_global::<AppliedEdits>()
-                            .0
-                            .entry(id.clone())
-                            .or_insert_with(|| AppliedEdit {
-                                lines: edit_review::diff(&edit.current, &edit.proposed).into(),
-                                undo,
-                                reverted: false,
-                            });
-                        cx.refresh_windows();
-                    }
-                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
-                }
-                cx.notify();
-            });
-            if applied {
-                approvals.settle(&id, true);
-            } else {
-                approvals.release(&id);
-            }
-            cx.update(edit_review::bump);
-        })
-        .detach();
-        cx.notify();
-        true
     }
 
     pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
@@ -1132,16 +1145,18 @@ impl ChatView {
                 Ok(true) => Err(failure(SHARED_UNDO)),
                 Err(error) => Err(error),
             };
+            if result.is_ok() {
+                cx.update(|cx| {
+                    if let Some(edit) = cx.default_global::<AppliedEdits>().0.get_mut(&id) {
+                        edit.reverted = true;
+                    }
+                    cx.refresh_windows();
+                });
+            }
             let _ = this.update(cx, |this, cx| {
                 this.undoing.remove(&id);
-                match result {
-                    Ok(()) => {
-                        if let Some(edit) = cx.default_global::<AppliedEdits>().0.get_mut(&id) {
-                            edit.reverted = true;
-                        }
-                        cx.refresh_windows();
-                    }
-                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                if let Err(error) = result {
+                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
                 }
                 cx.notify();
             });

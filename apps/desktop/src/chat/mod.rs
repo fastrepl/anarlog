@@ -2500,13 +2500,25 @@ mod tests {
         call: &str,
         request: Option<&str>,
     ) -> std::sync::mpsc::Receiver<Result<Value>> {
-        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
         let reviews = chat.read_with(cx, |chat, _| chat.reviews.clone());
+        let review = Arc::new(move |id| reviews.unbounded_send(id).is_ok());
+        edit_summary_with(cx, runtime, session, call, request, review)
+    }
+
+    fn edit_summary_with(
+        cx: &mut TestAppContext,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+        call: &str,
+        request: Option<&str>,
+        review: crate::meeting::ai::ReviewOpener,
+    ) -> std::sync::mpsc::Receiver<Result<Value>> {
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
         let context = ToolContext {
             call_id: call.into(),
             session: Some(session.0.to_string()),
             summary: Some("summary-1".into()),
-            review: Some(Arc::new(move |id| reviews.unbounded_send(id).is_ok())),
+            review: Some(review),
             edit_request: request.map(Into::into),
             ..Default::default()
         };
@@ -2548,11 +2560,122 @@ mod tests {
         );
         assert!(summary_body(&runtime, &session).contains("next release"));
         assert_eq!(receipt(cx, "call-summary"), Some((true, false)));
+        assert_eq!(status(&runtime, "call-summary").as_deref(), Some("applied"));
 
         chat.update(cx, |chat, cx| chat.undo_edit("call-summary".into(), cx));
         wait(cx, |cx| receipt(cx, "call-summary") == Some((true, true)));
         assert_eq!(receipt(cx, "call-summary"), Some((true, true)));
         assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn status(runtime: &RuntimeHandle, id: &str) -> Option<String> {
+        futures::executor::block_on(crate::workspace::proposals::load(runtime, id.into()))
+            .unwrap()
+            .map(|proposal| proposal.status.to_string())
+    }
+
+    fn save_summary(runtime: &RuntimeHandle, session: &SessionId, text: &str) {
+        let base = futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap();
+        let body = anlg_tiptap::md_to_tiptap_json(text)
+            .unwrap()
+            .to_string()
+            .into();
+        futures::executor::block_on(
+            runtime
+                .save_document(desktop_runtime::SaveDocument { base, body })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_is_not_an_open_proposal_until_it_needs_review(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let (held, opened) = std::sync::mpsc::channel::<Arc<str>>();
+        let held = Mutex::new(held);
+        let review: crate::meeting::ai::ReviewOpener =
+            Arc::new(move |id| held.lock().unwrap().send(id).is_ok());
+        let reviews = chat.read_with(cx, |chat, _| chat.reviews.clone());
+
+        let applied = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-direct",
+            Some("summary-1"),
+            review.clone(),
+        );
+        wait(cx, |_| approvals.is_pending("call-direct"));
+        assert_eq!(status(&runtime, "call-direct"), None);
+        futures::executor::block_on(crate::workspace::proposals::decline(
+            &runtime,
+            "call-direct".into(),
+        ))
+        .unwrap();
+        reviews.unbounded_send(opened.recv().unwrap()).unwrap();
+        assert_eq!(
+            outcome(cx, &applied),
+            serde_json::json!({"status": "applied"})
+        );
+        assert_eq!(status(&runtime, "call-direct").as_deref(), Some("applied"));
+        futures::executor::block_on(crate::workspace::proposals::decline(
+            &runtime,
+            "call-direct".into(),
+        ))
+        .unwrap();
+        assert_eq!(status(&runtime, "call-direct").as_deref(), Some("applied"));
+
+        let stale = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-stale",
+            Some("summary-1"),
+            review,
+        );
+        wait(cx, |_| approvals.is_pending("call-stale"));
+        assert_eq!(status(&runtime, "call-stale"), None);
+        save_summary(&runtime, &session, "Edited by hand.");
+        reviews.unbounded_send(opened.recv().unwrap()).unwrap();
+        wait(cx, |_| status(&runtime, "call-stale").is_some());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, _| !chat.deciding.contains_key("call-stale"))
+        });
+        assert_eq!(status(&runtime, "call-stale").as_deref(), Some("pending"));
+        assert!(approvals.is_pending("call-stale"));
+        assert_eq!(receipt(cx, "call-stale"), None);
+        assert!(summary_body(&runtime, &session).contains("Edited by hand."));
+
+        chat.update(cx, |chat, cx| {
+            chat.review_edit("call-stale".into(), false, cx)
+        });
+        assert_eq!(
+            outcome(cx, &stale),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(status(&runtime, "call-stale").as_deref(), Some("declined"));
+        assert!(summary_body(&runtime, &session).contains("Edited by hand."));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -2836,6 +2959,7 @@ mod tests {
         wait(cx, |cx| revision(cx) > before);
         assert!(revision(cx) > before);
         assert!(approvals.is_pending("call-summary"));
+        assert_eq!(status(&runtime, "call-summary").as_deref(), Some("pending"));
         assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
 
         assert!(approvals.resolve("call-summary", false));

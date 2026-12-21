@@ -111,16 +111,41 @@ async fn target_updated_at(
     .and_then(|row| row["updated_at"].as_str().map(str::to_owned)))
 }
 
+pub async fn base_updated_at(runtime: &RuntimeHandle, proposal: &NewProposal) -> Result<Arc<str>> {
+    Ok(
+        target_updated_at(runtime, &proposal.target_id, &proposal.session_id)
+            .await?
+            .unwrap_or_default()
+            .into(),
+    )
+}
+
 pub async fn persist_chat(runtime: &RuntimeHandle, proposal: NewProposal) -> Result<()> {
-    let base = target_updated_at(runtime, &proposal.target_id, &proposal.session_id)
-        .await?
-        .unwrap_or_default();
+    let base = base_updated_at(runtime, &proposal).await?;
+    insert(runtime, proposal, &base, "pending").await
+}
+
+pub async fn persist_pending(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+) -> Result<()> {
+    insert(runtime, proposal, base, "pending").await
+}
+
+async fn insert(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+    status: &'static str,
+) -> Result<()> {
+    let base = base.to_owned();
     runtime
         .submit(move |services| async move {
             services
                 .executor
                 .execute(
-                    "INSERT INTO session_proposals (id, session_id, kind, target_id, base_updated_at, current_markdown, proposed_markdown, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'chat')".into(),
+                    "INSERT INTO session_proposals (id, session_id, kind, target_id, base_updated_at, current_markdown, proposed_markdown, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'chat')".into(),
                     vec![
                         json!(proposal.id),
                         json!(proposal.session_id),
@@ -129,6 +154,7 @@ pub async fn persist_chat(runtime: &RuntimeHandle, proposal: NewProposal) -> Res
                         json!(base),
                         json!(proposal.current),
                         json!(proposal.proposed),
+                        json!(status),
                     ],
                 )
                 .await
@@ -220,11 +246,47 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Option<Appli
             ServiceError::Conflict => stale(),
             error => error,
         })?;
-    crate::log_err!(set_status(runtime, id, "applied").await);
+    set_status(runtime, id, "applied").await?;
     Ok(Some(Applied {
         before: base,
         after,
     }))
+}
+
+pub async fn apply_direct(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+) -> Result<Applied> {
+    let before = runtime
+        .load_document(
+            DocumentId(proposal.target_id.clone()),
+            Some(SessionId(proposal.session_id.clone())),
+            CancellationToken::new(),
+        )?
+        .receive()
+        .await?
+        .ok_or_else(|| failure("Summary not found"))?;
+    if base.is_empty() || before.updated_at.as_ref() != base {
+        return Err(stale());
+    }
+    let body: Arc<str> = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
+        .map_err(failure)?
+        .to_string()
+        .into();
+    let after = runtime
+        .save_document(SaveDocument {
+            base: before.clone(),
+            body,
+        })?
+        .receive()
+        .await
+        .map_err(|error| match error {
+            ServiceError::Conflict => stale(),
+            error => error,
+        })?;
+    crate::log_err!(insert(runtime, proposal, base, "applied").await);
+    Ok(Applied { before, after })
 }
 
 pub async fn revert(runtime: &RuntimeHandle, applied: &Applied) -> Result<()> {

@@ -1188,8 +1188,7 @@ impl ChatView {
                 let context = self.context.is_some()
                     || !self.dropped.is_empty()
                     || !self.composer.read(cx).context_refs().is_empty();
-                let mut summary_edits = 0;
-                let suggestions: Vec<(&'static str, &'static str, &'static str)> = if self
+                let suggestions: Vec<(&'static str, &'static str, &'static str, bool)> = if self
                     .live_meeting(cx)
                 {
                     vec![
@@ -1197,32 +1196,36 @@ impl ChatView {
                             "Recap the last 5 minutes.",
                             "chat/HistoryIcon.svg",
                             "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now.",
+                            false,
                         ),
                         (
                             "Suggest what to ask next.",
                             "chat/LightbulbIcon.svg",
                             "Based on the conversation so far, suggest a few questions I could ask next.",
+                            false,
                         ),
                         (
                             "List action items so far.",
                             "chat/ListChecksIcon.svg",
                             "What action items have come up so far in this meeting?",
+                            false,
                         ),
                     ]
                 } else {
                     let mut suggestions = Vec::new();
                     if self.summary_shown(cx) {
-                        summary_edits = 2;
                         suggestions.extend([
                             (
                                 "Make the summary shorter.",
                                 "chat/ArrowShrinkIcon.svg",
                                 "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail.",
+                                true,
                             ),
                             (
                                 "Make the summary longer.",
                                 "chat/ArrowExpandIcon.svg",
                                 "Make the current summary more detailed than it is now. Add supporting context, rationale, and examples from the transcript without inventing anything.",
+                                true,
                             ),
                         ]);
                     }
@@ -1235,6 +1238,7 @@ impl ChatView {
                             } else {
                                 "What are my outstanding action items across my meetings?"
                             },
+                            false,
                         ),
                         (
                             "Draft follow-up email.",
@@ -1244,6 +1248,7 @@ impl ChatView {
                             } else {
                                 "Draft a follow-up email for my most recent meeting."
                             },
+                            false,
                         ),
                         (
                             "Find key decisions.",
@@ -1253,6 +1258,7 @@ impl ChatView {
                             } else {
                                 "What key decisions were made in my recent meetings?"
                             },
+                            false,
                         ),
                     ]);
                     suggestions
@@ -1263,8 +1269,7 @@ impl ChatView {
                         .flex_col()
                         .gap(px(2.))
                         .pb_1()
-                        .children(suggestions.into_iter().enumerate().map(|(index, (label, path, prompt))| {
-                            let edits_summary = index < summary_edits;
+                        .children(suggestions.into_iter().map(|(label, path, prompt, edits_summary)| {
                             let display_label = crate::i18n::t_resolved(label, cx);
                             let translated_prompt = crate::i18n::t(prompt, cx);
                             div()
