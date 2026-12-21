@@ -328,27 +328,32 @@ const RANGE_STALE: Duration = Duration::from_secs(60);
 
 type Days = (NaiveDate, NaiveDate);
 
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Scheduled(Task<()>),
+    Syncing(Option<Task<()>>, Option<Days>),
+}
+
+enum Step {
+    Debounce(Option<Task<()>>),
+    Start(Option<Days>),
+    Finish,
+}
+
+#[derive(Default)]
 pub struct CalendarSync {
     services: Option<Arc<dyn CalendarAccounts>>,
-    syncing: bool,
-    debounce: Option<Task<()>>,
+    phase: Phase,
     pub accounts: Accounts,
     poll: Option<Task<()>>,
     ranges: HashMap<Days, Instant>,
-    queued: Option<Days>,
 }
 
 impl CalendarSync {
     pub fn new() -> Self {
-        Self {
-            services: None,
-            syncing: false,
-            debounce: None,
-            accounts: Accounts::Loading,
-            poll: None,
-            ranges: HashMap::new(),
-            queued: None,
-        }
+        Self::default()
     }
 
     pub fn services(&self) -> Option<Arc<dyn CalendarAccounts>> {
@@ -367,13 +372,29 @@ impl CalendarSync {
     }
 
     pub fn status(&self) -> SyncStatus {
-        if self.syncing {
-            SyncStatus::Syncing
-        } else if self.debounce.is_some() {
-            SyncStatus::Scheduled
-        } else {
-            SyncStatus::Idle
+        match self.phase {
+            Phase::Idle => SyncStatus::Idle,
+            Phase::Scheduled(_) => SyncStatus::Scheduled,
+            Phase::Syncing(..) => SyncStatus::Syncing,
         }
+    }
+
+    fn advance(&mut self, step: Step, cx: &mut Context<Self>) -> bool {
+        use Phase::{Idle, Scheduled, Syncing};
+        let (next, changed, queued) = match (std::mem::take(&mut self.phase), step) {
+            (Syncing(d, q), Step::Debounce(t)) => (Syncing(t, q), d.is_some(), None),
+            (Syncing(d, q), Step::Start(days)) => (Syncing(d, days.or(q)), false, None),
+            (Syncing(d, q), Step::Finish) => (d.map_or(Idle, Scheduled), true, q),
+            (p, Step::Debounce(t)) => (t.map_or(Idle, Scheduled), matches!(p, Scheduled(_)), None),
+            (Scheduled(t), Step::Start(_)) => (Syncing(Some(t), None), true, None),
+            (_, Step::Start(_)) => (Syncing(None, None), true, None),
+            (p, Step::Finish) => (p, false, None),
+        };
+        self.phase = next;
+        if queued.is_some() {
+            self.run(queued, cx);
+        }
+        changed
     }
 
     pub fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {
@@ -389,66 +410,51 @@ impl CalendarSync {
     }
 
     pub fn sync_range(&mut self, from: NaiveDate, to: NaiveDate, cx: &mut Context<Self>) {
-        let days = (from, to);
-        if self.services.is_none()
-            || self
-                .ranges
-                .get(&days)
-                .is_some_and(|synced| synced.elapsed() < RANGE_STALE)
-        {
-            return;
-        }
-        if self.syncing {
-            self.queued = Some(days);
-            return;
-        }
-        self.ranges.insert(days, Instant::now());
-        let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
-        self.run(
-            Some((
-                midnight(from - chrono::Days::new(1)),
-                midnight(to + chrono::Days::new(2)),
-            )),
-            cx,
-        );
+        self.run(Some((from, to)), cx);
     }
 
-    fn run(&mut self, range: Option<(DateTime<Utc>, DateTime<Utc>)>, cx: &mut Context<Self>) {
-        let Some(services) = self.services.clone() else {
+    fn run(&mut self, days: Option<Days>, cx: &mut Context<Self>) {
+        let fresh = days
+            .and_then(|days| self.ranges.get(&days))
+            .is_some_and(|synced| synced.elapsed() < RANGE_STALE);
+        let Some(services) = self.services.clone().filter(|_| !fresh) else {
             return;
         };
-        if self.syncing {
+        if !self.advance(Step::Start(days), cx) {
             return;
         }
-        self.syncing = true;
         cx.notify();
-        let job = services.sync(range);
+        let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
+        let job = services.sync(days.map(|(from, to)| {
+            self.ranges.insert((from, to), Instant::now());
+            let start = midnight(from - chrono::Days::new(1));
+            let end = midnight(to + chrono::Days::new(2));
+            (start, end)
+        }));
         cx.spawn(async move |this, cx| {
             let _ = job.await;
             let _ = this.update(cx, |this, cx| {
-                this.syncing = false;
                 cx.notify();
-                if let Some((from, to)) = this.queued.take() {
-                    this.sync_range(from, to, cx);
-                }
+                this.advance(Step::Finish, cx);
             });
         })
         .detach();
     }
 
     pub fn schedule_debounced(&mut self, cx: &mut Context<Self>) {
-        self.debounce = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
             let _ = this.update(cx, |this, cx| {
-                this.debounce = None;
+                this.advance(Step::Debounce(None), cx);
                 this.schedule(cx);
             });
-        }));
+        });
+        self.advance(Step::Debounce(Some(task)), cx);
         cx.notify();
     }
 
     pub fn cancel_debounced(&mut self, cx: &mut Context<Self>) {
-        if self.debounce.take().is_some() {
+        if self.advance(Step::Debounce(None), cx) {
             cx.notify();
         }
     }
@@ -509,14 +515,9 @@ impl CalendarSync {
     }
 }
 
-impl Default for CalendarSync {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use gpui::AppContext;
     use serde_json::json;
 
     use super::*;
@@ -552,5 +553,105 @@ mod tests {
             connection_key(&parsed),
             connection_key(&[parsed[1].clone(), parsed[0].clone()])
         );
+    }
+
+    type Range = Option<(DateTime<Utc>, DateTime<Utc>)>;
+
+    #[derive(Default)]
+    struct Gated(std::sync::Mutex<Vec<(Range, futures::channel::oneshot::Sender<()>)>>);
+
+    impl Gated {
+        fn finish(&self, index: usize) -> Range {
+            let (range, done) = self.0.lock().unwrap().remove(index);
+            done.send(()).unwrap();
+            range
+        }
+    }
+
+    impl CalendarAccounts for Gated {
+        fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn open(
+            &self,
+            _: Provider,
+            _: Flow,
+            _: Option<Arc<str>>,
+        ) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn apple_access(&self) -> AppleAccess {
+            AppleAccess::NotDetermined
+        }
+        fn request_apple(&self) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn open_apple_settings(&self) -> Result<()> {
+            Ok(())
+        }
+        fn disconnect_apple(&self) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn sync(&self, range: Range) -> BoxFuture<'static, Result<()>> {
+            let (done, finished) = futures::channel::oneshot::channel();
+            self.0.lock().unwrap().push((range, done));
+            Box::pin(async move {
+                let _ = finished.await;
+                Ok(())
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_range_requested_mid_sync_runs_next_and_a_pending_debounce_outlives_both(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let accounts = Arc::new(Gated::default());
+        let sync = cx.new(|_| CalendarSync::new());
+        sync.update(cx, |sync, cx| sync.set_services(Some(accounts.clone()), cx));
+        let status = |cx: &mut gpui::TestAppContext| sync.read_with(cx, |sync, _| sync.status());
+        let day = |d| NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
+        let midnight = |d| Some(day(d).and_hms_opt(0, 0, 0).unwrap().and_utc());
+        assert_eq!(status(cx), SyncStatus::Idle);
+
+        sync.update(cx, |sync, cx| sync.schedule_debounced(cx));
+        cx.executor()
+            .advance_clock(DEBOUNCE - Duration::from_millis(1));
+        assert_eq!(status(cx), SyncStatus::Scheduled);
+        assert!(accounts.0.lock().unwrap().is_empty());
+
+        sync.update(cx, |sync, cx| {
+            sync.sync_range(day(2), day(8), cx);
+            sync.sync_range(day(9), day(15), cx);
+            sync.sync_range(day(16), day(22), cx);
+        });
+        assert_eq!(status(cx), SyncStatus::Syncing);
+        assert_eq!(accounts.0.lock().unwrap().len(), 1);
+
+        let first = accounts.finish(0);
+        cx.run_until_parked();
+        assert_eq!(first.map(|range| Some(range.0)), Some(midnight(1)));
+        assert_eq!(status(cx), SyncStatus::Syncing);
+        let queued = accounts.finish(0);
+        cx.run_until_parked();
+        assert_eq!(
+            queued.map(|range| (Some(range.0), Some(range.1))),
+            Some((midnight(15), midnight(24)))
+        );
+        assert_eq!(status(cx), SyncStatus::Scheduled);
+
+        cx.executor().advance_clock(Duration::from_millis(1));
+        assert_eq!(status(cx), SyncStatus::Syncing);
+        assert_eq!(accounts.finish(0), None);
+        cx.run_until_parked();
+        assert_eq!(status(cx), SyncStatus::Idle);
+
+        sync.update(cx, |sync, cx| {
+            sync.schedule_debounced(cx);
+            sync.cancel_debounced(cx);
+        });
+        cx.executor().advance_clock(DEBOUNCE);
+        assert_eq!(status(cx), SyncStatus::Idle);
+        assert!(accounts.0.lock().unwrap().is_empty());
     }
 }
