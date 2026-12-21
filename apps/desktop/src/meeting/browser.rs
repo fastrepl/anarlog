@@ -3460,4 +3460,290 @@ mod tests {
 
         runtime.shutdown().await.unwrap();
     }
+    async fn handoff_harness(
+        sessions: &'static str,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Arc<MeetingRuntime>,
+        NoticeCoordinator,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("handoff.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        format!("INSERT INTO sessions (id, title) VALUES {sessions}"),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+        (dir, runtime, meeting, coordinator)
+    }
+
+    async fn linked_native_claim(
+        meeting: &Arc<MeetingRuntime>,
+        coordinator: &NoticeCoordinator,
+        session_id: &str,
+    ) -> (CaptureIdentity, NativeNoticeClaim) {
+        let capture = meeting.begin_recording("acct-1", session_id, None).unwrap();
+        confirm_meet_call(meeting, &capture);
+        let claim = expect_native_claim(coordinator.claim_native(&capture, meeting.as_ref()).await);
+        meeting
+            .link(&capture, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+        (capture, claim)
+    }
+
+    fn spawn_extension_claim(
+        coordinator: &NoticeCoordinator,
+        meeting: &Arc<MeetingRuntime>,
+        capture: &CaptureIdentity,
+    ) -> tokio::task::JoinHandle<Option<String>> {
+        let (coordinator, meeting, capture) =
+            (coordinator.clone(), meeting.clone(), capture.clone());
+        tokio::spawn(async move {
+            coordinator
+                .claim_extension(&capture, meeting.as_ref())
+                .await
+        })
+    }
+
+    async fn disclosure_ledger(
+        runtime: &RuntimeHandle,
+        session_id: &'static str,
+    ) -> Vec<(String, String)> {
+        runtime
+            .submit(move |services| async move {
+                sqlx::query_as(
+                    "SELECT delivery, reason FROM session_disclosure_deliveries WHERE session_id = ? ORDER BY rowid",
+                )
+                .bind(session_id)
+                .fetch_all(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn native_settle_racing_a_pending_extension_handoff_posts_the_notice_once() {
+        let (_dir, runtime, meeting, coordinator) =
+            handoff_harness("('s1', 'Settle sent'), ('s2', 'Settle not sent')").await;
+
+        let (capture1, native1) = linked_native_claim(&meeting, &coordinator, "s1").await;
+        let ext1 = spawn_extension_claim(&coordinator, &meeting, &capture1);
+        native1.handoff_requested().await;
+        native1
+            .settle(&capture1, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+        assert_eq!(ext1.await.unwrap(), None);
+        assert_eq!(
+            disclosure_ledger(&runtime, "s1").await,
+            vec![("sent".to_owned(), String::new())]
+        );
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        let (capture2, native2) = linked_native_claim(&meeting, &coordinator, "s2").await;
+        let ext2 = spawn_extension_claim(&coordinator, &meeting, &capture2);
+        native2.handoff_requested().await;
+        native2
+            .settle(
+                &capture2,
+                NoticeOutcome::NotSent,
+                "google_meet",
+                "chat_unavailable",
+            )
+            .await;
+        assert_eq!(
+            ext2.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        assert_eq!(
+            disclosure_ledger(&runtime, "s2").await,
+            vec![("not_sent".to_owned(), "chat_unavailable".to_owned())]
+        );
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture2).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_claim_dropped_before_takeover_confirm_leaves_extension_the_only_poster() {
+        let (_dir, runtime, meeting, coordinator) =
+            handoff_harness("('s1', 'Drop while held'), ('s2', 'Drop while awaiting')").await;
+
+        let (capture1, native1) = linked_native_claim(&meeting, &coordinator, "s1").await;
+        let ext1 = spawn_extension_claim(&coordinator, &meeting, &capture1);
+        native1.handoff_requested().await;
+        drop(native1);
+        assert_eq!(
+            ext1.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        assert!(disclosure_ledger(&runtime, "s1").await.is_empty());
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture1).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        let (capture2, native2) = linked_native_claim(&meeting, &coordinator, "s2").await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (proceed_tx, proceed_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx, proceed_rx));
+        let ext2 = spawn_extension_claim(&coordinator, &meeting, &capture2);
+        native2.handoff_requested().await;
+        let yield_capture = capture2.clone();
+        let yield_task = tokio::spawn(async move {
+            native2
+                .yield_if_requested(&yield_capture, "google_meet")
+                .await
+        });
+        ready_rx.await.unwrap();
+        yield_task.abort();
+        let _ = yield_task.await;
+        let _ = proceed_tx.send(());
+        assert_eq!(
+            ext2.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        assert!(disclosure_ledger(&runtime, "s2").await.is_empty());
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture2).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn extension_can_take_over_again_after_native_reclaims_an_abandoned_handoff() {
+        let (_dir, runtime, meeting, coordinator) = handoff_harness("('s1', 'Retake')").await;
+
+        let (capture, native) = linked_native_claim(&meeting, &coordinator, "s1").await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (_hold_tx, hold_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx, hold_rx));
+        let ext1 = spawn_extension_claim(&coordinator, &meeting, &capture);
+        native.handoff_requested().await;
+        let yield_capture = capture.clone();
+        let yield_task = tokio::spawn(async move {
+            native
+                .yield_if_requested(&yield_capture, "google_meet")
+                .await
+        });
+        ready_rx.await.unwrap();
+        ext1.abort();
+        let _ = ext1.await;
+        let kept = expect_retained(
+            yield_task.await.unwrap(),
+            "native must reclaim after the first extension request is abandoned",
+        );
+
+        let ext2 = spawn_extension_claim(&coordinator, &meeting, &capture);
+        kept.handoff_requested().await;
+        assert!(matches!(
+            kept.yield_if_requested(&capture, "google_meet").await,
+            NativeYieldOutcome::TakenByExtension
+        ));
+        assert_eq!(
+            ext2.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        assert_eq!(
+            disclosure_ledger(&runtime, "s1").await,
+            vec![("cancelled".to_owned(), "extension_takeover".to_owned())]
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_waits_for_an_abandoned_extension_release_before_reclaiming() {
+        let (_dir, runtime, meeting, coordinator) =
+            handoff_harness("('s1', 'Abandoned release')").await;
+
+        let (capture, native) = linked_native_claim(&meeting, &coordinator, "s1").await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (_hold_tx, hold_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx, hold_rx));
+        let ext = spawn_extension_claim(&coordinator, &meeting, &capture);
+        native.handoff_requested().await;
+        let yield_capture = capture.clone();
+        let yield_task = tokio::spawn(async move {
+            native
+                .yield_if_requested(&yield_capture, "google_meet")
+                .await
+        });
+        ready_rx.await.unwrap();
+
+        let racing_claim = match coordinator.try_claim_guard(&capture).await {
+            ClaimAttempt::Claimed(guard) => guard,
+            _ => panic!("a racing extension request should claim the released notice"),
+        };
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = entered_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        entered_rx.await.unwrap();
+        let mut fillers = Vec::new();
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            fillers.push(reply);
+        }
+        drop(racing_claim);
+        ext.abort();
+        let _ = ext.await;
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+        for filler in fillers {
+            filler.receive().await.unwrap();
+        }
+
+        let kept = expect_retained(
+            yield_task.await.unwrap(),
+            "native must reclaim only after the abandoned release lands",
+        );
+        assert!(disclosure_ledger(&runtime, "s1").await.is_empty());
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        kept.settle(&capture, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+
+        runtime.shutdown().await.unwrap();
+    }
 }
