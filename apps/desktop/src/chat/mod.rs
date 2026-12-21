@@ -3107,6 +3107,81 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn show_changes_matches_the_note_title_after_a_rename(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-title",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        let saved = summary_body(&runtime, &session);
+        let editor = |cx: &mut TestAppContext| {
+            note.read_with(cx, |note, _| note.summary_editor_for("summary-1"))
+        };
+        let titled = |cx: &mut TestAppContext, title: &str| {
+            draw_all(cx);
+            editor(cx).is_some_and(|editor| {
+                editor.read_with(cx, |editor, _| {
+                    editor.is_loaded()
+                        && editor.shows_version(&saved, "prosemirror_json")
+                        && editor
+                            .document_value()
+                            .is_some_and(|value| value["content"][0].to_string().contains(title))
+                })
+            })
+        };
+        let showing = |cx: &mut TestAppContext| {
+            editor(cx).and_then(|editor| {
+                editor.read_with(cx, |editor, _| editor.showing_changes().cloned())
+            })
+        };
+        let toggle = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| chat.toggle_changes("call-title".into(), cx));
+            cx.run_until_parked();
+        };
+        wait(cx, |cx| titled(cx, "Design critique"));
+        assert!(titled(cx, "Design critique"));
+        toggle(cx);
+        assert_eq!(showing(cx).as_deref(), Some("call-title"));
+
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Design review".into(), cx);
+            note.rename(cx);
+        });
+        wait(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        wait(cx, |cx| titled(cx, "Design review"));
+        assert!(titled(cx, "Design review"));
+        if showing(cx).is_none() {
+            toggle(cx);
+        }
+        assert_eq!(showing(cx).as_deref(), Some("call-title"));
+        assert!(
+            editor(cx)
+                .unwrap()
+                .read_with(cx, |editor, _| { editor.changed_ranges_for_test() == 1 })
+        );
+        assert_eq!(summary_body(&runtime, &session), saved);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     fn outcome(
         cx: &mut TestAppContext,
         result: &std::sync::mpsc::Receiver<Result<Value>>,
