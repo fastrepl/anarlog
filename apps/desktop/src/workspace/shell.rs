@@ -919,6 +919,11 @@ impl WorkspaceView {
             && self.note.read(cx).takes_summary_edit(session, cx)
     }
 
+    #[cfg(test)]
+    pub(crate) fn visited_routes(&self) -> Vec<Route> {
+        self.navigation.visited()
+    }
+
     pub fn current_route(&self) -> Route {
         self.navigation
             .current()

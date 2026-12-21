@@ -170,14 +170,28 @@ impl ChatView {
         });
         let (reviews, mut opened) = futures::channel::mpsc::unbounded::<Arc<str>>();
         let review_workspace = workspace.clone();
+        let review_runtime = runtime.clone();
         let review_task = cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(id) = opened.next().await {
-                let Ok(applying) = this.update(cx, |this, cx| this.edit_proposed(id.clone(), cx))
-                else {
+                let Ok((applying, waiting)) = this.update(cx, |this, cx| {
+                    let applying = this.edit_proposed(id.clone(), cx);
+                    let waiting = cx
+                        .try_global::<AiViewServices>()
+                        .is_some_and(|services| services.approvals.is_pending(&id));
+                    (applying, waiting)
+                }) else {
                     break;
                 };
-                if !applying {
+                if applying {
+                    continue;
+                }
+                let stored = waiting
+                    || matches!(
+                        crate::workspace::proposals::load(&review_runtime, id.clone()).await,
+                        Ok(Some(proposal)) if proposal.status.as_ref() == "pending"
+                    );
+                if stored {
                     cx.update(|cx| tools_view::open_review(&review_workspace, id, cx));
                 }
             }
@@ -1681,15 +1695,77 @@ mod tests {
             workspace.read_with(cx, |workspace, _| workspace.current_route()),
             Route::settings("intelligence")
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 
-        chat.read_with(cx, |chat, _| {
-            chat.reviews.unbounded_send("call-review".into())
+    #[gpui::test]
+    fn a_review_request_opens_a_stored_pending_edit_but_not_one_cancelled_before_the_chat_saw_it(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
         })
         .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let lane = crate::contracts::LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
         cx.run_until_parked();
-        assert_eq!(
-            workspace.read_with(cx, |workspace, _| workspace.current_route()),
-            Route::Edit("call-review".into())
+        let created = loop {
+            match runtime.create_note("Design critique".into()) {
+                Err(ServiceError::Busy) => {
+                    cx.run_until_parked();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                created => break created.unwrap(),
+            }
+        };
+        let open = futures::executor::block_on(created.receive()).unwrap();
+        let session = open.summary.id.clone();
+        futures::executor::block_on(crate::workspace::proposals::persist_chat(
+            &runtime,
+            crate::workspace::proposals::NewProposal {
+                id: "call-manual".into(),
+                session_id: session.0.clone(),
+                kind: crate::workspace::proposals::MEMO,
+                target_id: session.0.clone(),
+                current: String::new(),
+                proposed: "Agenda".into(),
+            },
+        ))
+        .unwrap();
+        let chat = workspace.read_with(cx, |workspace, _| workspace.chat().clone());
+        let route = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.current_route())
+        };
+        for id in ["call-cancelled", "call-manual"] {
+            chat.read_with(cx, |chat, _| chat.reviews.unbounded_send(id.into()))
+                .unwrap();
+        }
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if route(cx) == Route::Edit("call-manual".into()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(route(cx), Route::Edit("call-manual".into()));
+        assert!(
+            !workspace
+                .read_with(cx, |workspace, _| workspace.visited_routes())
+                .contains(&Route::Edit("call-cancelled".into()))
+        );
+        assert!(
+            futures::executor::block_on(crate::workspace::proposals::load(
+                &runtime,
+                "call-cancelled".into()
+            ))
+            .unwrap()
+            .is_none()
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
