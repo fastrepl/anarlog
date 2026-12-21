@@ -790,6 +790,7 @@ impl ApplicationView {
             NativeEvent::About => self.show_about(cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
+            NativeEvent::ToggleRecording => self.toggle_recording(window, cx),
             NativeEvent::DeepLink { raw, .. } => {
                 let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
                 if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
