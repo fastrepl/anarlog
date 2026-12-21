@@ -781,10 +781,11 @@ impl ProductPane {
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        let inset = crate::zoom::window_controls_top(cx);
         let header = div()
-            .h(px(40.))
+            .h(inset + px(31.))
             .flex_shrink_0()
-            .pt(crate::zoom::window_controls_top(cx))
+            .pt(inset)
             .pl(crate::zoom::window_controls_gutter(cx) - px(8.))
             .flex()
             .items_start()
