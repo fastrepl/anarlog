@@ -44,7 +44,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
     .detach();
 }
 
-fn active(
+pub(super) fn active(
     this: &gpui::WeakEntity<ApplicationView>,
     cloud: &CloudServices,
     cx: &mut gpui::AsyncApp,
