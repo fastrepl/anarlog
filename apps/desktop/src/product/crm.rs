@@ -2,8 +2,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Render, SharedString, Subscription, Window, div,
-    img, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Render, SharedString, Subscription, Task, Window,
+    div, img, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -394,17 +394,32 @@ pub struct Enrichment {
     pub result: Option<(String, std::result::Result<Outcome, String>)>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Check {
+    #[default]
+    Idle,
+    Verifying,
+    Verified,
+    Disconnecting(bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Verify,
+    Disconnect,
+    Finish(bool),
+}
+
 #[derive(Default)]
 struct Row {
     connecting: Option<CancellationToken>,
-    verifying: bool,
-    verified: bool,
-    disconnecting: bool,
+    check: Check,
 }
 
 pub struct CrmView {
     signed_in: bool,
     connections: Option<std::result::Result<Vec<Connection>, String>>,
+    loading: Option<Task<()>>,
     rows: HashMap<&'static str, Row>,
     menu: Option<&'static str>,
     _subscription: Subscription,
@@ -415,6 +430,7 @@ impl CrmView {
         let mut this = Self {
             signed_in: account::current(cx).signed_in(),
             connections: None,
+            loading: None,
             rows: HashMap::new(),
             menu: None,
             _subscription: cx.observe_global::<account::Account>(|this, cx| {
@@ -435,19 +451,16 @@ impl CrmView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.connections = None;
-        let Some(service) = self.service(cx) else {
-            cx.notify();
-            return;
-        };
-        let request = service.connections();
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            let _ = this.update(cx, |this, cx| {
-                this.connections = Some(result.map_err(|error| error.to_string()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.loading = self.service(cx).map(|service| {
+            let request = service.connections();
+            cx.spawn(async move |this, cx| {
+                let result = request.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.connections = Some(result.map_err(|error| error.to_string()));
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -485,7 +498,7 @@ impl CrmView {
                         service.clone(),
                         provider.name,
                         provider.nango,
-                        cancel,
+                        cancel.clone(),
                         cx,
                     )
                     .await
@@ -501,12 +514,13 @@ impl CrmView {
             };
             if let Err(error) = &result
                 && !matches!(error, ServiceError::Cancelled)
+                && !cancel.is_cancelled()
             {
                 cx.update(|cx| toasts::error(error.to_string(), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.rows.entry(provider.id).or_default();
-                row.connecting = None;
+                row.connecting.take_if(|_| !cancel.is_cancelled());
                 if result.is_ok() {
                     this.load(cx);
                 }
@@ -517,73 +531,50 @@ impl CrmView {
         cx.notify();
     }
 
-    fn verify(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
-        self.menu = None;
-        let (Some(service), Some(connection)) = (self.service(cx), self.connection(provider))
-        else {
-            return;
+    fn step(&mut self, id: &'static str, step: Step, cx: &mut Context<Self>) {
+        let check = &mut self.rows.entry(id).or_default().check;
+        *check = match (*check, step) {
+            (_, Step::Verify) => Check::Verifying,
+            (current, Step::Disconnect) => Check::Disconnecting(current == Check::Verified),
+            (Check::Verifying, Step::Finish(true))
+            | (Check::Disconnecting(true), Step::Finish(false)) => Check::Verified,
+            (_, Step::Finish(_)) => Check::Idle,
         };
-        let row = self.rows.entry(provider.id).or_default();
-        row.verifying = true;
-        row.verified = false;
-        cx.spawn(async move |this, cx| {
-            let result = search(
-                service.as_ref(),
-                provider,
-                connection.connection_id,
-                None,
-                Some("test".into()),
-            )
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                let row = this.rows.entry(provider.id).or_default();
-                row.verifying = false;
-                match result {
-                    Ok(_) => row.verified = true,
-                    Err(error) => toasts::error(error.to_string(), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
 
-    fn disconnect(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+    fn check(&mut self, provider: &'static Provider, step: Step, cx: &mut Context<Self>) {
         self.menu = None;
         let (Some(service), Some(connection)) = (self.service(cx), self.connection(provider))
         else {
             return;
         };
-        let row = self.rows.entry(provider.id).or_default();
-        row.disconnecting = true;
+        self.step(provider.id, step, cx);
+        let disconnect = step == Step::Disconnect;
         cx.spawn(async move |this, cx| {
-            let result = service
-                .open(
-                    provider.nango,
-                    "disconnect",
-                    Some(connection.connection_id),
-                    "crm",
-                )
-                .await;
+            let id = connection.connection_id;
+            let result = if disconnect {
+                service
+                    .open(provider.nango, "disconnect", Some(id), "crm")
+                    .await
+            } else {
+                search(service.as_ref(), provider, id, None, Some("test".into()))
+                    .await
+                    .map(drop)
+            };
             let _ = this.update(cx, |this, cx| {
-                let row = this.rows.entry(provider.id).or_default();
-                row.disconnecting = false;
+                this.step(provider.id, Step::Finish(result.is_ok()), cx);
                 match result {
-                    Ok(()) => {
-                        row.verified = false;
-                        this.load(cx);
-                    }
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => {
+                    Ok(()) if disconnect => this.load(cx),
+                    Ok(()) | Err(ServiceError::Cancelled) => {}
+                    Err(error) if disconnect => {
                         toasts::error(integrations::setup_error_message(&error, cx), cx);
                     }
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
-                cx.notify();
             });
         })
         .detach();
-        cx.notify();
     }
 
     fn control(
@@ -601,8 +592,8 @@ impl CrmView {
         let pending = self.connections.is_none();
         let fg = colors.primary_foreground;
         if connected {
-            let verifying = row.is_some_and(|row| row.verifying);
-            let enabled = !verifying && !row.is_some_and(|row| row.disconnecting);
+            let verifying = row.is_some_and(|row| row.check == Check::Verifying);
+            let enabled = row.is_none_or(|row| matches!(row.check, Check::Idle | Check::Verified));
             let group = SharedString::from(format!("crm-test-{id}"));
             let open = self.menu == Some(id);
             return div()
@@ -618,7 +609,7 @@ impl CrmView {
                                 .when(enabled, |button| {
                                     button.on_click(cx.listener(
                                         move |this, _: &ClickEvent, _, cx| {
-                                            this.verify(provider, cx)
+                                            this.check(provider, Step::Verify, cx)
                                         },
                                     ))
                                 })
@@ -662,7 +653,9 @@ impl CrmView {
                                     colors,
                                 )
                                 .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| this.verify(provider, cx),
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.check(provider, Step::Verify, cx)
+                                    },
                                 )),
                             )
                             .child(
@@ -675,7 +668,7 @@ impl CrmView {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _: &ClickEvent, _, cx| {
-                                        this.disconnect(provider, cx)
+                                        this.check(provider, Step::Disconnect, cx)
                                     },
                                 )),
                             )
@@ -741,7 +734,9 @@ impl CrmView {
             } else if connection.as_ref().is_some_and(|c| !c.ready()) {
                 "Reconnect required"
             } else if connection.is_some() {
-                if row.is_some_and(|row| row.verified) {
+                if row.is_some_and(|row| {
+                    matches!(row.check, Check::Verified | Check::Disconnecting(true))
+                }) {
                     "Connected and working"
                 } else {
                     "Connected"
@@ -1043,5 +1038,129 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert!(view.rows["hubspot"].connecting.is_none());
         });
+    }
+
+    #[derive(Default)]
+    struct GatedIntegrations {
+        loads: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<Vec<Connection>>>>>,
+        opens: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<()>>>>,
+    }
+
+    impl Integrations for GatedIntegrations {
+        fn connections(&self) -> futures::future::BoxFuture<'static, Result<Vec<Connection>>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.loads.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn open(
+            &self,
+            _: &'static str,
+            _: &'static str,
+            _: Option<String>,
+            _: &'static str,
+        ) -> futures::future::BoxFuture<'static, Result<()>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.opens.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn post(&self, _: String, _: Value) -> futures::future::BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
+    }
+
+    fn signed_in_view(
+        service: Arc<dyn Integrations>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::Entity<CrmView> {
+        use gpui::AppContext;
+
+        cx.update(|cx| {
+            toasts::install(cx);
+            cx.set_global(integrations::Installed(service));
+        });
+        sign_in(true, cx);
+        cx.new(CrmView::new)
+    }
+
+    fn sign_in(signed_in: bool, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            account::set(
+                account::Account {
+                    user: signed_in.then(|| account::User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn crm_settings_ignore_a_connection_list_loaded_for_an_earlier_sign_in(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        sign_in(false, cx);
+        sign_in(true, cx);
+        cx.run_until_parked();
+        let (earlier, current) = {
+            let mut loads = fake.loads.lock().unwrap();
+            assert_eq!(loads.len(), 2);
+            let current = loads.pop().unwrap();
+            (loads.pop().unwrap(), current)
+        };
+
+        let hubspot = FakeIntegrations::connection("hubspot", "h1", None);
+        let _ = current.send(Ok(vec![hubspot.clone()]));
+        cx.run_until_parked();
+        let _ = earlier.send(Ok(vec![]));
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.connection(&PROVIDERS[0]), Some(hubspot));
+        });
+    }
+
+    #[gpui::test]
+    fn crm_connect_retried_after_cancel_stays_cancellable(cx: &mut gpui::TestAppContext) {
+        let fake = Arc::new(FakeIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+
+        let hubspot = &PROVIDERS[0];
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(integrations::POLL);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+
+        assert_eq!(fake.opened.lock().unwrap().len(), 2);
+    }
+
+    #[gpui::test]
+    fn crm_connect_cancelled_while_opening_shows_no_setup_error(cx: &mut gpui::TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        let expired = "Your session has expired. Sign in again";
+
+        let hubspot = &PROVIDERS[0];
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        let opening = fake.opens.lock().unwrap().pop().unwrap();
+        let _ = opening.send(Err(integrations::failure(expired)));
+        cx.run_until_parked();
+
+        assert!(!cx.read(|cx| toasts::is_showing(expired, cx)));
     }
 }
