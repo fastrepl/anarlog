@@ -3099,7 +3099,7 @@ mod tests {
         toggle(cx);
         assert_eq!(showing(cx).as_deref(), Some("call-show"));
         assert!(editor(cx).unwrap().read_with(cx, |editor, _| {
-            editor.changed_ranges_for_test() == 1 && !editor.is_dirty()
+            editor.changes_for_test() == (1, 0) && !editor.is_dirty()
         }));
         toggle(cx);
         assert_eq!(showing(cx), None);
@@ -3207,7 +3207,7 @@ mod tests {
         assert!(
             editor(cx)
                 .unwrap()
-                .read_with(cx, |editor, _| { editor.changed_ranges_for_test() == 1 })
+                .read_with(cx, |editor, _| { editor.changes_for_test() == (1, 0) })
         );
         assert_eq!(summary_body(&runtime, &session), saved);
         futures::executor::block_on(runtime.shutdown()).unwrap();

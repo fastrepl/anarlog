@@ -874,36 +874,38 @@ impl ChatView {
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(2.))
-                .child(
-                    Button::new(
-                        SharedString::from(format!("chat-edit-changes-{id}")),
-                        ButtonVariant::Ghost,
-                        colors,
+                .when(!memo, |row| {
+                    row.child(
+                        Button::new(
+                            SharedString::from(format!("chat-edit-changes-{id}")),
+                            ButtonVariant::Ghost,
+                            colors,
+                        )
+                        .h(px(24.))
+                        .when(narrow, |button| button.w(px(24.)).px_0())
+                        .map(|button| {
+                            if open {
+                                button.bg(info.opacity(0.15)).text_color(info)
+                            } else {
+                                button.bg(colors.secondary).text_color(colors.foreground)
+                            }
+                        })
+                        .map(|button| {
+                            if narrow {
+                                button.a11y_button(toggle_label).child(icon(
+                                    "chat/EyeIcon.svg",
+                                    14.,
+                                    if open { info } else { colors.foreground },
+                                ))
+                            } else {
+                                button.label(toggle_label)
+                            }
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_changes(toggle.clone(), cx)
+                        })),
                     )
-                    .h(px(24.))
-                    .when(narrow, |button| button.w(px(24.)).px_0())
-                    .map(|button| {
-                        if open {
-                            button.bg(info.opacity(0.15)).text_color(info)
-                        } else {
-                            button.bg(colors.secondary).text_color(colors.foreground)
-                        }
-                    })
-                    .map(|button| {
-                        if narrow {
-                            button.a11y_button(toggle_label).child(icon(
-                                "chat/EyeIcon.svg",
-                                14.,
-                                if open { info } else { colors.foreground },
-                            ))
-                        } else {
-                            button.label(toggle_label)
-                        }
-                    })
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_changes(toggle.clone(), cx)),
-                    ),
-                )
+                })
                 .when(undoable, |row| {
                     row.child(
                         Button::new(
@@ -1277,9 +1279,23 @@ impl ChatView {
             );
             return;
         }
-        editor.update(cx, |editor, cx| {
-            editor.show_changes(id, &before.0, &before.1, cx)
+        let shown = editor.update(cx, |editor, cx| {
+            editor.show_changes(id, (&before.0, &before.1), (&after.0, &after.1), cx)
         });
+        match shown {
+            Some(true) => {}
+            Some(false) => {
+                let message = SharedString::from(
+                    crate::i18n::t("This edit has no visible changes to show.", cx).to_owned(),
+                );
+                let toast = crate::application::toasts::Toast::info(message.clone()).id(message);
+                match &self.toasts {
+                    Some(stack) => crate::application::toasts::show_in(stack, toast, cx),
+                    None => crate::application::toasts::show(toast, cx),
+                }
+            }
+            None => self.changes_unavailable(cx),
+        }
         cx.notify();
     }
 

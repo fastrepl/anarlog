@@ -909,9 +909,9 @@ pub fn render_row(
                             && editor
                                 .model
                                 .as_ref()
-                                .is_some_and(|model| changes.current(&model.document))
+                                .is_some_and(|model| changes.current(model))
                         {
-                            paint_changes(&find_layout, &changes.ranges, window);
+                            paint_changes(&find_layout, &changes.ranges, &changes.removed, window);
                         }
                     }
                 },
@@ -1272,21 +1272,46 @@ fn paint_found(layout: &VisibleLayout, matches: &[Range<usize>], window: &mut Wi
     }
 }
 
-fn paint_changes(layout: &VisibleLayout, ranges: &[Range<usize>], window: &mut Window) {
+fn paint_changes(
+    layout: &VisibleLayout,
+    ranges: &[Range<usize>],
+    removed: &[(usize, bool)],
+    window: &mut Window,
+) {
     let row_start = layout.block_start + layout.row.start;
     let row_end = layout.block_start + layout.row.position(layout.row.text.len());
-    let color =
-        gpui::Hsla::from(gpui::rgb(0x009fff)).opacity(if crate::ui::theme::is_dark(window) {
-            0.24
-        } else {
-            0.14
-        });
+    let accent = gpui::Hsla::from(gpui::rgb(0x009fff));
+    let dark = crate::ui::theme::is_dark(window);
+    let color = accent.opacity(if dark { 0.24 } else { 0.14 });
     for range in ranges {
         if range.end <= row_start || range.start >= row_end {
             continue;
         }
         for rect in layout.line_rects(range.start.max(row_start), range.end.min(row_end)) {
             window.paint_quad(fill(rect, color));
+        }
+    }
+    let bounds = layout.layout.bounds();
+    for &(position, below) in removed {
+        if position < row_start || position > row_end {
+            continue;
+        }
+        let Some(caret) = layout.caret_bounds(position, false) else {
+            continue;
+        };
+        let top = if below {
+            caret.bottom() + px(3.)
+        } else {
+            caret.top() - px(4.)
+        };
+        let mut left = bounds.left();
+        while left < bounds.right() {
+            let width = px(6.).min(bounds.right() - left);
+            window.paint_quad(fill(
+                Bounds::new(point(left, top), size(width, px(1.5))),
+                accent.opacity(if dark { 0.7 } else { 0.55 }),
+            ));
+            left += px(10.);
         }
     }
 }

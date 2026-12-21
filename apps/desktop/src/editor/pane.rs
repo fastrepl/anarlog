@@ -451,12 +451,14 @@ pub(super) struct ImageResize {
 pub(super) struct ChangeMarks {
     id: Arc<str>,
     root: super::document::NodeRef,
+    revision: u64,
     pub(super) ranges: Vec<std::ops::Range<usize>>,
+    pub(super) removed: Vec<(usize, bool)>,
 }
 
 impl ChangeMarks {
-    pub(super) fn current(&self, document: &super::document::Document) -> bool {
-        Arc::ptr_eq(&document.root, &self.root)
+    pub(super) fn current(&self, model: &EditorModel) -> bool {
+        model.revision == self.revision && Arc::ptr_eq(&model.document.root, &self.root)
     }
 }
 
@@ -2561,7 +2563,10 @@ impl EditorPane {
 
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
-        super::document::Document::parse(with_title(body, self.title.as_deref())).ok()
+        let mut document =
+            super::document::Document::parse(with_title(body, self.title.as_deref())).ok()?;
+        document.ensure_image_trailing_paragraphs();
+        Some(document)
     }
 
     pub fn shows_version(&self, body: &str, format: &str) -> bool {
@@ -2574,45 +2579,69 @@ impl EditorPane {
     pub fn show_changes(
         &mut self,
         id: Arc<str>,
-        before: &str,
-        format: &str,
+        before: (&str, &str),
+        after: (&str, &str),
         cx: &mut Context<Self>,
-    ) {
-        let Some(before) = self.shown_version(before, format) else {
-            return;
+    ) -> Option<bool> {
+        let before = self.shown_version(before.0, before.1)?;
+        let after = self.shown_version(after.0, after.1)?;
+        let model = self.model.as_ref()?;
+        if !super::find::same_text(&model.document, &after) {
+            return None;
+        }
+        let (changed, removed) = super::find::block_changes(&before, &after);
+        let blocks = super::find::textblock_ranges(&model.document);
+        let (ranges, emptied): (Vec<_>, Vec<_>) = changed
+            .into_iter()
+            .filter_map(|index| blocks.get(index).cloned())
+            .partition(|range| !range.is_empty());
+        let removed = removed
+            .into_iter()
+            .filter_map(|index| match blocks.get(index) {
+                Some(range) => Some((range.start, false)),
+                None => blocks.last().map(|range| (range.end, true)),
+            })
+            .chain(emptied.into_iter().map(|range| (range.start, false)))
+            .collect::<Vec<_>>();
+        let Some(first) = ranges
+            .iter()
+            .map(|range| range.start)
+            .chain(removed.iter().map(|(position, _)| *position))
+            .min()
+        else {
+            self.hide_changes(cx);
+            return Some(false);
         };
-        let Some(model) = &self.model else {
-            return;
-        };
-        let ranges = super::find::changed_blocks(&before, &model.document);
-        let first = ranges.first().map(|range| range.start);
+        let (root, revision) = (model.document.root.clone(), model.revision);
+        let index = surface::block_index(&model.document, first);
         self.changes = Some(ChangeMarks {
             id,
-            root: model.document.root.clone(),
+            root,
+            revision,
             ranges,
+            removed,
         });
-        if let Some(position) = first {
-            self.find_center = Some(position);
-            if !self
-                .layouts
-                .values()
-                .any(|layout| layout.bounds_for(position..position).is_some())
-                && let Some(index) = surface::block_index(&model.document, position)
-            {
-                self.list.scroll_to(ListOffset {
-                    item_ix: index,
-                    offset_in_item: px(0.),
-                });
-            }
+        self.find_center = Some(first);
+        if !self
+            .layouts
+            .values()
+            .any(|layout| layout.bounds_for(first..first).is_some())
+            && let Some(index) = index
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
         }
         cx.notify();
+        Some(true)
     }
 
     #[cfg(test)]
-    pub(crate) fn changed_ranges_for_test(&self) -> usize {
-        self.changes
-            .as_ref()
-            .map_or(0, |changes| changes.ranges.len())
+    pub(crate) fn changes_for_test(&self) -> (usize, usize) {
+        self.changes.as_ref().map_or((0, 0), |changes| {
+            (changes.ranges.len(), changes.removed.len())
+        })
     }
 
     pub fn hide_changes(&mut self, cx: &mut Context<Self>) {
@@ -2625,7 +2654,7 @@ impl EditorPane {
         let model = self.model.as_ref()?;
         self.changes
             .as_ref()
-            .filter(|changes| changes.current(&model.document))
+            .filter(|changes| changes.current(model))
             .map(|changes| &changes.id)
     }
 

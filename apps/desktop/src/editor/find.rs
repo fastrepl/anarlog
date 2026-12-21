@@ -145,14 +145,14 @@ pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Ra
     merged
 }
 
-fn textblocks(document: &Document) -> Vec<(Range<usize>, String)> {
-    fn visit(node: &NodeRef, start: usize, found: &mut Vec<(Range<usize>, String)>) {
+fn textblocks(document: &Document) -> Vec<(Range<usize>, &NodeRef)> {
+    fn visit<'a>(node: &'a NodeRef, start: usize, found: &mut Vec<(Range<usize>, &'a NodeRef)>) {
         for index in 0..node.children.len() {
             let child = node.children.get(index).expect("child");
             let child_start = start + node.children.prefix(index);
             if child.is_textblock() {
                 let end = child_start + 1 + child.children.prefix(child.children.len());
-                found.push((child_start + 1..end, inline_text(&child.children)));
+                found.push((child_start + 1..end, child));
             } else if child.known() && !child.is_atom() {
                 visit(child, child_start + 1, found);
             }
@@ -163,44 +163,93 @@ fn textblocks(document: &Document) -> Vec<(Range<usize>, String)> {
     found
 }
 
+pub fn textblock_ranges(document: &Document) -> Vec<Range<usize>> {
+    textblocks(document)
+        .into_iter()
+        .map(|(range, _)| range)
+        .collect()
+}
+
 pub fn same_text(left: &Document, right: &Document) -> bool {
-    let texts = |document| textblocks(document).into_iter().map(|(_, text)| text);
+    let texts = |document| {
+        textblocks(document)
+            .into_iter()
+            .map(|(_, block)| inline_text(&block.children))
+    };
     texts(left).eq(texts(right))
 }
 
-pub fn changed_blocks(before: &Document, after: &Document) -> Vec<Range<usize>> {
-    let old = textblocks(before)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect::<Vec<_>>();
-    let new = textblocks(after);
-    let (rows, columns) = (old.len(), new.len());
-    let mut common = vec![vec![0u32; columns + 1]; rows + 1];
-    for row in (0..rows).rev() {
-        for column in (0..columns).rev() {
-            common[row][column] = if old[row] == new[column].1 {
-                common[row + 1][column + 1] + 1
-            } else {
-                common[row + 1][column].max(common[row][column + 1])
-            };
-        }
-    }
-    let (mut row, mut column) = (0, 0);
-    let mut changed = Vec::new();
-    while column < columns {
-        if row < rows && old[row] == new[column].1 {
-            row += 1;
-            column += 1;
-        } else if row < rows && common[row + 1][column] >= common[row][column + 1] {
-            row += 1;
-        } else {
-            if !new[column].1.trim().is_empty() {
-                changed.push(new[column].0.clone());
+const MAX_COMPARED_BLOCKS: usize = 40_000;
+
+fn block_keys(document: &Document) -> Vec<serde_json::Value> {
+    fn visit(node: &NodeRef, path: &mut Vec<serde_json::Value>, keys: &mut Vec<serde_json::Value>) {
+        for index in 0..node.children.len() {
+            let child = node.children.get(index).expect("child");
+            if child.is_textblock() {
+                keys.push(serde_json::json!({"in": path, "block": child.value()}));
+            } else if child.known() && !child.is_atom() {
+                path.push(serde_json::Value::Object((*child.fields).clone()));
+                visit(child, path, keys);
+                path.pop();
             }
-            column += 1;
         }
     }
-    changed
+    let mut keys = Vec::new();
+    visit(&document.root, &mut Vec::new(), &mut keys);
+    keys
+}
+
+pub fn block_changes(before: &Document, after: &Document) -> (Vec<usize>, Vec<usize>) {
+    let (old, new) = (block_keys(before), block_keys(after));
+    let prefix = old
+        .iter()
+        .zip(&new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    let old = &old[prefix..old.len() - suffix];
+    let new = &new[prefix..new.len() - suffix];
+    let (rows, columns) = (old.len(), new.len());
+    let mut changed = Vec::new();
+    let mut removed = Vec::new();
+    if rows.saturating_mul(columns) > MAX_COMPARED_BLOCKS {
+        changed.extend(prefix..prefix + columns);
+    } else {
+        let mut common = vec![vec![0u32; columns + 1]; rows + 1];
+        for row in (0..rows).rev() {
+            for column in (0..columns).rev() {
+                common[row][column] = if old[row] == new[column] {
+                    common[row + 1][column + 1] + 1
+                } else {
+                    common[row + 1][column].max(common[row][column + 1])
+                };
+            }
+        }
+        let (mut row, mut column) = (0, 0);
+        while row < rows || column < columns {
+            if row < rows && column < columns && old[row] == new[column] {
+                row += 1;
+                column += 1;
+            } else if row < rows
+                && (column == columns || common[row + 1][column] >= common[row][column + 1])
+            {
+                if removed.last() != Some(&(prefix + column)) {
+                    removed.push(prefix + column);
+                }
+                row += 1;
+            } else {
+                changed.push(prefix + column);
+                column += 1;
+            }
+        }
+    }
+    removed.retain(|at| !changed.contains(at) && (*at == 0 || !changed.contains(&(at - 1))));
+    (changed, removed)
 }
 
 pub fn editor_match_color(dark: bool) -> Hsla {
@@ -713,6 +762,48 @@ mod tests {
             case_sensitive,
             whole_word,
         }
+    }
+
+    #[test]
+    fn block_changes_mark_added_rewritten_and_reformatted_blocks_and_where_blocks_were_removed() {
+        let paragraph =
+            |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let document = |blocks: Vec<serde_json::Value>| {
+            Document::parse(json!({"type": "doc", "content": blocks}).to_string().into()).unwrap()
+        };
+        let changes = |before: &[&str], after: &[&str]| {
+            block_changes(
+                &document(before.iter().map(|text| paragraph(text)).collect()),
+                &document(after.iter().map(|text| paragraph(text)).collect()),
+            )
+        };
+        assert_eq!(changes(&["A", "B", "C"], &["A", "C"]), (vec![], vec![1]));
+        assert_eq!(changes(&["A", "B", "C"], &["A", "B"]), (vec![], vec![2]));
+        assert_eq!(changes(&["A", "B"], &["A", "X", "B"]), (vec![1], vec![]));
+        assert_eq!(
+            changes(&["A", "B", "C"], &["A", "X", "C"]),
+            (vec![1], vec![])
+        );
+        assert_eq!(changes(&["A", "B"], &["A", "B"]), (vec![], vec![]));
+        let bold = json!({"type": "paragraph", "content": [{"type": "text", "marks": [{"type": "bold"}], "text": "A"}]});
+        assert_eq!(
+            block_changes(&document(vec![paragraph("A")]), &document(vec![bold])),
+            (vec![0], vec![])
+        );
+        let list = json!({"type": "bulletList", "content": [{"type": "listItem", "content": [paragraph("A")]}]});
+        assert_eq!(
+            block_changes(&document(vec![paragraph("A")]), &document(vec![list])),
+            (vec![0], vec![])
+        );
+        let many = |prefix: &str| {
+            (0..300)
+                .map(|index| format!("{prefix}{index}"))
+                .collect::<Vec<_>>()
+        };
+        let (old, new) = (many("old"), many("new"));
+        let old = old.iter().map(String::as_str).collect::<Vec<_>>();
+        let new = new.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(changes(&old, &new), ((0..300).collect(), vec![]));
     }
 
     #[test]
