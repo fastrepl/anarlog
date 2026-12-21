@@ -719,9 +719,8 @@ impl ChatView {
                     .await
                     .ok_or(ServiceError::Cancelled)?
                     .map_err(failure)??;
-                tool_context.edit_version = shown
-                    .filter(|summary| tool_context.edit_request.as_deref() == Some(&*summary.id.0))
-                    .map(|summary| summary.updated_at.to_string());
+                tool_context.edit_base = shown
+                    .filter(|summary| tool_context.edit_request.as_deref() == Some(&*summary.id.0));
                 let mut messages = vec![system];
                 messages.extend(history);
                 if cancel.is_cancelled() {
@@ -768,7 +767,7 @@ impl ChatView {
                 .edit_requests
                 .get(&user.id)
                 .map(|summary| summary.to_string()),
-            edit_version: None,
+            edit_base: None,
             user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }
@@ -2565,7 +2564,7 @@ mod tests {
             summary: Some("summary-1".into()),
             review: Some(review),
             edit_request: request.map(Into::into),
-            edit_version: request.map(|_| summary_version(runtime, session)),
+            edit_base: request.map(|_| summary_snapshot(runtime, session)),
             ..Default::default()
         };
         let execute = crate::meeting::tools::executor(runtime.clone(), approvals, None);
@@ -2621,7 +2620,7 @@ mod tests {
             .map(|proposal| proposal.status.to_string())
     }
 
-    fn summary_version(runtime: &RuntimeHandle, session: &SessionId) -> String {
+    fn summary_snapshot(runtime: &RuntimeHandle, session: &SessionId) -> DocumentSnapshot {
         futures::executor::block_on(
             runtime
                 .load_document(
@@ -2634,8 +2633,6 @@ mod tests {
         )
         .unwrap()
         .unwrap()
-        .updated_at
-        .to_string()
     }
 
     fn save_summary(runtime: &RuntimeHandle, session: &SessionId, text: &str) {
@@ -2941,11 +2938,45 @@ mod tests {
         wait(cx, |cx| {
             chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
         });
+        let stamp = summary_snapshot(&runtime, &session).updated_at;
+        let (rewriter, rewritten) = (runtime.clone(), session.clone());
+        *model.0.before_edit.lock().unwrap() = Some(Box::new(move || {
+            let body = anlg_tiptap::md_to_tiptap_json("Saved in the same instant.")
+                .unwrap()
+                .to_string();
+            futures::executor::block_on(
+                rewriter
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "UPDATE session_documents SET body = ? WHERE id = 'summary-1' AND session_id = ?".into(),
+                                vec![serde_json::json!(body), serde_json::json!(rewritten)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }));
         type_draft(cx, &chat, "edit: tighten it");
         chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
-        wait(cx, |cx| receipt(cx, "call-edit-3").is_some());
+        waits(cx, "call-edit-3");
+        let kept = summary_snapshot(&runtime, &session);
+        assert_eq!(kept.updated_at, stamp);
+        assert!(kept.body.contains("Saved in the same instant."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        wait(cx, |cx| receipt(cx, "call-edit-4").is_some());
         idle(cx, &chat);
-        assert_eq!(status(&runtime, "call-edit-3").as_deref(), Some("applied"));
+        assert_eq!(status(&runtime, "call-edit-4").as_deref(), Some("applied"));
         assert!(summary_body(&runtime, &session).contains("next release"));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

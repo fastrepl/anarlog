@@ -29,6 +29,7 @@ pub struct PendingEdit {
     pub source: Arc<str>,
     pub direct: bool,
     pub base_updated_at: Arc<str>,
+    pub base_body: Arc<str>,
 }
 
 impl PendingEdit {
@@ -364,15 +365,25 @@ async fn execute(
                 .find(|note| note.id == chosen)
                 .map(|note| (note.markdown.clone(), note.updated_at.clone()))
                 .unwrap_or_default();
-            let direct = (context.edit_request.as_deref() == Some(chosen.as_str())
-                && context.session.as_deref() == Some(session.as_str())
-                && !base.is_empty()
-                && context.edit_version.as_deref() == Some(base.as_str())
-                && matches!(
-                    super::correction::shared(runtime, &session).await,
-                    Ok(false)
-                ))
-            .then(|| base.into());
+            let prompt = context.edit_base.as_ref().filter(|prompt| {
+                !base.is_empty()
+                    && *prompt.id.0 == *chosen
+                    && *prompt.session_id.0 == *session
+                    && *prompt.updated_at == *base
+            });
+            let direct = match prompt {
+                Some(prompt)
+                    if context.edit_request.as_deref() == Some(chosen.as_str())
+                        && context.session.as_deref() == Some(session.as_str())
+                        && matches!(
+                            super::correction::shared(runtime, &session).await,
+                            Ok(false)
+                        ) =>
+                {
+                    Some((prompt.updated_at.clone(), prompt.body.clone()))
+                }
+                _ => None,
+            };
             review(
                 runtime,
                 approvals,
@@ -628,6 +639,7 @@ impl Review<'_> {
             source: "chat".into(),
             direct: false,
             base_updated_at: "".into(),
+            base_body: "".into(),
         };
         Ok(self
             .approvals
@@ -693,7 +705,7 @@ async fn review(
     context: &ToolContext,
     proposal: NewProposal,
     target: EditTarget,
-    direct: Option<Arc<str>>,
+    direct: Option<(Arc<str>, Arc<str>)>,
     cancellation: &CancellationToken,
 ) -> Result<Value> {
     if proposal.current.len() + proposal.proposed.len() > MAX_TEXT {
@@ -714,7 +726,11 @@ async fn review(
         proposed: proposal.proposed.as_str().into(),
         source: "chat".into(),
         direct: direct.is_some(),
-        base_updated_at: direct.unwrap_or_default(),
+        base_updated_at: direct
+            .as_ref()
+            .map(|(updated_at, _)| updated_at.clone())
+            .unwrap_or_default(),
+        base_body: direct.map(|(_, body)| body).unwrap_or_default(),
     };
     if !edit.direct && proposals::persist_chat(runtime, proposal).await.is_err() {
         return Ok(saving_failed);
@@ -772,6 +788,7 @@ mod tests {
             source: "chat".into(),
             direct: true,
             base_updated_at: "".into(),
+            base_body: "".into(),
         }
     }
 

@@ -257,6 +257,7 @@ pub async fn apply_direct(
     runtime: &RuntimeHandle,
     proposal: NewProposal,
     base: &str,
+    base_body: &str,
 ) -> Result<Applied> {
     let before = runtime
         .load_document(
@@ -267,7 +268,7 @@ pub async fn apply_direct(
         .receive()
         .await?
         .ok_or_else(|| failure("Summary not found"))?;
-    if base.is_empty() || before.updated_at.as_ref() != base {
+    if base.is_empty() || before.updated_at.as_ref() != base || before.body.as_ref() != base_body {
         return Err(stale());
     }
     let body: Arc<str> = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)

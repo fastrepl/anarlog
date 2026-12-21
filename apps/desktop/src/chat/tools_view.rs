@@ -1011,9 +1011,14 @@ impl ChatView {
                             })
                             .unwrap_or(false) =>
                     {
-                        proposals::apply_direct(&runtime, proposal, &edit.base_updated_at)
-                            .await
-                            .map_err(Some)
+                        proposals::apply_direct(
+                            &runtime,
+                            proposal,
+                            &edit.base_updated_at,
+                            &edit.base_body,
+                        )
+                        .await
+                        .map_err(Some)
                     }
                     Ok(false) => Err(None),
                     Ok(true) => Err(None),

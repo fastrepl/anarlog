@@ -174,7 +174,7 @@ pub struct ToolContext {
     pub pro: bool,
     pub review: Option<ReviewOpener>,
     pub edit_request: Option<String>,
-    pub edit_version: Option<String>,
+    pub edit_base: Option<DocumentSnapshot>,
     pub user_metadata_json: Option<String>,
 }
 
