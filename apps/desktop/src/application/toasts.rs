@@ -408,16 +408,23 @@ impl Toasts {
     }
 
     fn run_timers(&mut self, now: Instant) {
-        let front = self.items.last().map(|item| item.toast.id.clone());
+        let front = self
+            .items
+            .iter()
+            .rfind(|item| item.leaving.is_none())
+            .map(|item| item.toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
-        let start = self.items.len().saturating_sub(VISIBLE);
-        let front = self.items.len().saturating_sub(1);
-        let stacked = front > start && !self.hovered;
+        let live = (0..self.items.len())
+            .filter(|&index| self.items[index].leaving.is_none())
+            .collect::<Vec<_>>();
+        let shown = &live[live.len().saturating_sub(VISIBLE)..];
+        let front = shown.last().copied();
+        let stacked = shown.len() > 1 && !self.hovered;
         for (index, item) in self.items.iter_mut().enumerate() {
-            if index < start || (stacked && index != front) {
+            if !shown.contains(&index) || (stacked && Some(index) != front) {
                 item.counting = None;
             }
             let run = !held && item.leaving.is_none() && item.counting.is_none();
@@ -1519,6 +1526,27 @@ mod tests {
             counting_under(Toast::info("Saved").id("saved"), Some(1_500)),
             (0, true)
         );
+    }
+
+    #[test]
+    fn a_countdown_starts_under_a_newer_toast_that_is_leaving() {
+        let start = Instant::now();
+        let mut toasts = store();
+        toasts.insert(
+            Toast::info("Anarlog 1.2.0 is ready to install")
+                .id("update")
+                .countdown_action(
+                    crate::i18n::LocalizedText::english("Restart"),
+                    Duration::from_secs(3),
+                    |seconds| (format!("Restarting in {seconds}s"), "en"),
+                    |_| {},
+                ),
+            start,
+        );
+        toasts.insert(Toast::info("Saved").id("saved"), start);
+        assert!(toasts.dismiss("saved", start));
+        assert!(toasts.toggle_countdown("update", start));
+        assert_eq!(toasts.expire(start + Duration::from_secs(3)).len(), 1);
     }
 
     #[test]
