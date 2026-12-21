@@ -963,11 +963,17 @@ impl ChatView {
         cx.notify();
     }
 
-    fn show_toast(&mut self, tone: voice::Tone, message: &'static str, cx: &mut Context<Self>) {
+    fn show_toast(
+        &mut self,
+        tone: voice::Tone,
+        message: impl Into<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         use crate::application::toasts::{self, Toast};
+        let message = message.into();
         let toast = match tone {
-            voice::Tone::Warning => Toast::warning(message),
-            voice::Tone::Error => Toast::error(message),
+            voice::Tone::Warning => Toast::warning(message.clone()),
+            voice::Tone::Error => Toast::error(message.clone()),
         };
         let toast = toast.id(message);
         match &self.toasts {
@@ -2342,6 +2348,26 @@ mod tests {
             chat.set_toasts(note_window.clone());
             chat.start_voice(cx)
         });
+        assert!(shown(&note_window, cx));
+        assert!(!shown(&app, cx));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_inline_edit_decision_is_a_toast_in_the_chats_window(cx: &mut TestAppContext) {
+        use crate::application::toasts::{self, Toasts};
+        const UNAVAILABLE: &str = "Proposal not found";
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let app = cx.update(toasts::install);
+        let note_window = cx.update(toasts::stack);
+        let shown = |stack: &Entity<Toasts>, cx: &TestAppContext| {
+            stack.read_with(cx, |stack, _| stack.showing(UNAVAILABLE))
+        };
+        chat.update(cx, |chat, cx| {
+            chat.set_toasts(note_window.clone());
+            chat.review_edit("missing".into(), true, cx);
+        });
+        wait(cx, |cx| shown(&note_window, cx));
         assert!(shown(&note_window, cx));
         assert!(!shown(&app, cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
