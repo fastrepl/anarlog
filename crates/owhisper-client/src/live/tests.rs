@@ -792,3 +792,56 @@ async fn request_headers_follow_consent_revoked_before_a_handshake_retry() {
 
     assert_eq!(*seen.lock().unwrap(), [None, Some("off".to_string())]);
 }
+
+#[tokio::test]
+async fn split_mistral_sockets_number_words_independently() {
+    use futures_util::{SinkExt, StreamExt};
+    use owhisper_interface::stream::StreamResponse;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..2 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            assert!(ws.next().await.unwrap().is_ok());
+            sockets.push(ws);
+        }
+        for ws in &mut sockets {
+            ws.send(r#"{"type":"transcription.text.delta","text":"one two"}"#.into())
+                .await
+                .unwrap();
+        }
+        futures_util::future::pending::<()>().await;
+    });
+
+    let client = ListenClient::builder()
+        .adapter::<crate::MistralAdapter>()
+        .api_base(base)
+        .api_key("test-key")
+        .build_dual()
+        .await
+        .unwrap();
+    let (output, _handle) = client
+        .from_realtime_audio(futures_util::stream::pending())
+        .await
+        .unwrap();
+    let starts: Vec<f64> = tokio::time::timeout(
+        Duration::from_secs(5),
+        output
+            .filter_map(|response| async move {
+                match response.ok()? {
+                    StreamResponse::TranscriptResponse { start, .. } => Some(start),
+                    _ => None,
+                }
+            })
+            .take(2)
+            .collect(),
+    )
+    .await
+    .unwrap();
+    server.abort();
+
+    assert_eq!(starts, vec![0.0, 0.0]);
+}
