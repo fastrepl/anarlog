@@ -65,7 +65,8 @@ pub(crate) fn spawn_download_task<M: DownloadableModel>(
 }
 
 async fn fail_task<M: DownloadableModel>(params: &DownloadTaskParams<M>, reason: Option<String>) {
-    if let Some(reason) = reason {
+    let cancelled = !params.registry.contains(&params.key).await;
+    if let Some(reason) = cancelled.then(|| "Download cancelled".into()).or(reason) {
         params.runtime.emit_progress(
             &params.model,
             crate::runtime::DownloadStatus::Failed(reason),
