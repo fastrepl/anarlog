@@ -913,6 +913,12 @@ impl WorkspaceView {
         self.note.read(cx).shown_summary()
     }
 
+    pub fn takes_summary_edit(&self, session: &str, cx: &App) -> bool {
+        self.visible_session(cx)
+            .is_some_and(|visible| visible.0.as_ref() == session)
+            && self.note.read(cx).takes_summary_edit(session, cx)
+    }
+
     pub fn current_route(&self) -> Route {
         self.navigation
             .current()

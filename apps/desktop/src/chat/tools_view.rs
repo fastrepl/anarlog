@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use desktop_runtime::ServiceError;
+use desktop_runtime::{ServiceError, SessionId};
 use gpui::{
-    AnyElement, Context, Div, SharedString, Transformation, Window, div, percentage, prelude::*,
-    px, rgb,
+    AnyElement, App, Context, Div, Global, SharedString, Transformation, Window, div, percentage,
+    prelude::*, px, rgb,
 };
 use serde_json::Value;
 
@@ -15,9 +15,9 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
-    meeting::ai_view::AiViewServices,
+    meeting::{ai_view::AiViewServices, tools::EditTarget},
     ui::theme::{MEDIUM, Theme, radius},
-    workspace::{edit_review, navigation::Route},
+    workspace::{edit_review, navigation::Route, proposals},
 };
 
 fn tool_title(name: &str) -> String {
@@ -587,9 +587,17 @@ impl ChatView {
         let memo = tool.name == "edit_memo";
         let status = tool.output["status"].as_str().filter(|_| tool.done());
         let (running, failed) = (tool.running(), tool.failed());
+        let id: Arc<str> = tool.id.as_str().into();
+        if self.shows_receipt(tool, cx) {
+            return self.applied_receipt(id, memo, colors, window, cx);
+        }
+        let pending = cx
+            .try_global::<AiViewServices>()
+            .is_some_and(|services| services.approvals.is_pending(&tool.id))
+            && !self.deciding.contains_key(&id);
         let label = match (memo, running, failed, status) {
-            (true, true, ..) => "Edit memo — review tab opened",
-            (false, true, ..) => "Edit summary — review tab opened",
+            (true, true, ..) if pending => "Edit memo — review tab opened",
+            (false, true, ..) if pending => "Edit summary — review tab opened",
             (true, _, true, _) => "Memo edit failed",
             (false, _, true, _) => "Summary edit failed",
             (true, _, _, Some("applied")) => "Memo updated",
@@ -608,9 +616,6 @@ impl ChatView {
             colors.muted_foreground
         };
         let content = tool.input["content"].as_str().unwrap_or_default();
-        let pending = cx
-            .try_global::<AiViewServices>()
-            .is_some_and(|services| services.approvals.is_pending(&tool.id));
         let footer_error = |text: String| {
             div()
                 .flex()
@@ -647,7 +652,6 @@ impl ChatView {
             },
             ..style.clone()
         };
-        let id: Arc<str> = tool.id.as_str().into();
         div()
             .my(px(10.))
             .overflow_hidden()
@@ -804,23 +808,420 @@ impl ChatView {
             .into_any_element()
     }
 
+    pub(super) fn shows_receipt(&self, tool: &ToolPart, cx: &App) -> bool {
+        let id = tool.id.as_str();
+        (tool.done() && tool.output["status"].as_str() == Some("applied"))
+            || self.deciding.get(id) == Some(&true)
+            || cx
+                .try_global::<AppliedEdits>()
+                .is_some_and(|edits| edits.0.contains_key(id))
+    }
+
+    fn applied_receipt(
+        &self,
+        id: Arc<str>,
+        memo: bool,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let edit = cx
+            .try_global::<AppliedEdits>()
+            .and_then(|edits| edits.0.get(&id));
+        let reverted = edit.is_some_and(|edit| edit.reverted);
+        let undoable = edit.is_some_and(|edit| edit.undo.is_some()) && !reverted;
+        let lines = edit.map(|edit| edit.lines.clone());
+        let updating = self.deciding.contains_key(&id) || self.undoing.contains(&id);
+        let open = self.changes_open.contains(&id) && lines.is_some();
+        let docked = self.docked_width(window);
+        let width = if docked > 0. {
+            docked
+        } else {
+            f32::from(self.panel_bounds.get().size.width)
+        };
+        let narrow = width < NARROW_PANEL;
+        let info: gpui::Hsla = rgb(INFO).into();
+        let muted = colors.muted_foreground;
+        let toggle_label = if open {
+            crate::i18n::t("Hide changes", cx)
+        } else {
+            crate::i18n::t("Show changes", cx)
+        };
+        let actions = if reverted {
+            div()
+                .flex_shrink_0()
+                .h(px(20.))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded(radius::FULL)
+                .bg(colors.secondary)
+                .text_color(muted)
+                .child(crate::i18n::t("Reverted", cx))
+                .into_any_element()
+        } else if updating {
+            spinner(
+                SharedString::from(format!("chat-edit-receipt-spinner-{id}")),
+                14.,
+                muted,
+            )
+            .into_any_element()
+        } else {
+            let (toggle, undo) = (id.clone(), id.clone());
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(2.))
+                .child(
+                    Button::new(
+                        SharedString::from(format!("chat-edit-changes-{id}")),
+                        ButtonVariant::Ghost,
+                        colors,
+                    )
+                    .h(px(24.))
+                    .when(narrow, |button| button.w(px(24.)).px_0())
+                    .map(|button| {
+                        if open {
+                            button.bg(info.opacity(0.15)).text_color(info)
+                        } else {
+                            button.bg(colors.secondary).text_color(colors.foreground)
+                        }
+                    })
+                    .map(|button| {
+                        if narrow {
+                            button.a11y_button(toggle_label).child(icon(
+                                "chat/EyeIcon.svg",
+                                14.,
+                                if open { info } else { colors.foreground },
+                            ))
+                        } else {
+                            button.label(toggle_label)
+                        }
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_changes(toggle.clone(), cx)),
+                    ),
+                )
+                .when(undoable, |row| {
+                    row.child(
+                        Button::new(
+                            SharedString::from(format!("chat-edit-undo-{id}")),
+                            ButtonVariant::Ghost,
+                            colors,
+                        )
+                        .size(px(24.))
+                        .px_0()
+                        .a11y_button(crate::i18n::t("Undo", cx))
+                        .child(icon("chat/ArrowTurnBackwardIcon.svg", 14., muted))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.undo_edit(undo.clone(), cx)),
+                        ),
+                    )
+                })
+                .into_any_element()
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(if narrow { 6. } else { 24. }))
+            .pl(px(12.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("chat/PencilIcon.svg", 14., info))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(info)
+                            .child(crate::i18n::t("Updated", cx)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(if memo {
+                                crate::i18n::t("Memo", cx)
+                            } else {
+                                crate::i18n::t("Summary", cx)
+                            }),
+                    ),
+            )
+            .child(actions);
+        div()
+            .id(SharedString::from(format!("chat-edit-receipt-{id}")))
+            .my(px(10.))
+            .flex()
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .when(open, |card| card.w_full())
+                    .overflow_hidden()
+                    .rounded(if open { radius::LG } else { radius::FULL })
+                    .border_1()
+                    .border_color(colors.border.opacity(0.8))
+                    .bg(surface(window))
+                    .shadow_xs()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .child(row)
+                    .when_some(lines.filter(|_| open), |card, lines| {
+                        card.child(changes(&id, &lines, colors, cx))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn edit_proposed(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let direct = cx
+            .try_global::<AiViewServices>()
+            .and_then(|services| services.approvals.get(&id))
+            .is_some_and(|edit| {
+                edit.direct
+                    && matches!(edit.target, EditTarget::Summary(_))
+                    && self.takes_summary_edit(&edit.session_id, cx)
+            });
+        if direct {
+            self.review_edit(id, true, cx);
+            return;
+        }
+        edit_review::bump(cx);
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Edit(id), true, cx)
+        });
+    }
+
+    fn takes_summary_edit(&self, session: &str, cx: &App) -> bool {
+        let shown = self
+            .context
+            .as_ref()
+            .is_some_and(|context| context.0.as_ref() == session)
+            && self.route == Route::Session(SessionId(session.into()));
+        shown
+            && match &self.note {
+                Some(note) => note
+                    .read_with(cx, |note, cx| note.takes_summary_edit(session, cx))
+                    .unwrap_or(false),
+                None => self
+                    .workspace
+                    .read_with(cx, |workspace, cx| {
+                        workspace.takes_summary_edit(session, cx)
+                    })
+                    .unwrap_or(false),
+            }
+    }
+
     pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
+        if self.deciding.contains_key(&id) {
+            return;
+        }
+        self.deciding.insert(id.clone(), approved);
+        let edit = cx
+            .try_global::<AiViewServices>()
+            .and_then(|services| services.approvals.get(&id))
+            .filter(|edit| approved && matches!(edit.target, EditTarget::Summary(_)));
         let task = edit_review::decide(
             self.runtime.clone(),
             self.workspace.clone(),
-            id,
+            id.clone(),
             approved,
             cx,
         );
-        cx.spawn(async move |this, cx| match task.await {
-            Ok(()) | Err(ServiceError::Cancelled) => {}
-            Err(error) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx)
-                });
-            }
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.deciding.remove(&id);
+                match result {
+                    Ok(undo) => {
+                        if let Some(edit) = edit {
+                            cx.default_global::<AppliedEdits>()
+                                .0
+                                .entry(id)
+                                .or_insert_with(|| AppliedEdit {
+                                    lines: edit_review::diff(&edit.current, &edit.proposed).into(),
+                                    undo,
+                                    reverted: false,
+                                });
+                        }
+                    }
+                    Err(ServiceError::Cancelled) => {}
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                }
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
     }
+
+    pub(super) fn undo_edit(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let Some(applied) = cx
+            .try_global::<AppliedEdits>()
+            .and_then(|edits| edits.0.get(&id))
+            .filter(|edit| !edit.reverted)
+            .and_then(|edit| edit.undo.clone())
+        else {
+            return;
+        };
+        let session = applied.after.session_id.0.clone();
+        let here = self
+            .context
+            .as_ref()
+            .is_some_and(|context| context.0 == session);
+        if here && !self.takes_summary_edit(&session, cx) {
+            self.show_toast(
+                super::voice::Tone::Error,
+                proposals::newer_edits().to_string(),
+                cx,
+            );
+            return;
+        }
+        if !self.undoing.insert(id.clone()) {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = proposals::revert(&runtime, &applied).await;
+            let _ = this.update(cx, |this, cx| {
+                this.undoing.remove(&id);
+                match result {
+                    Ok(()) => {
+                        if let Some(edit) = cx.default_global::<AppliedEdits>().0.get_mut(&id) {
+                            edit.reverted = true;
+                        }
+                    }
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_changes(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        if self.changes_open.remove(&id) {
+            cx.notify();
+            return;
+        }
+        if cx
+            .try_global::<AppliedEdits>()
+            .is_some_and(|edits| edits.0.contains_key(&id))
+        {
+            self.changes_open.insert(id);
+            cx.notify();
+            return;
+        }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = proposals::load(&runtime, id.clone()).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(proposal)) => {
+                        cx.default_global::<AppliedEdits>()
+                            .0
+                            .entry(id.clone())
+                            .or_insert_with(|| AppliedEdit {
+                                lines: edit_review::diff(&proposal.current, &proposal.proposed)
+                                    .into(),
+                                undo: None,
+                                reverted: false,
+                            });
+                        this.changes_open.insert(id);
+                    }
+                    Ok(None) => this.show_toast(
+                        super::voice::Tone::Error,
+                        crate::i18n::t("These changes are no longer available.", cx),
+                        cx,
+                    ),
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
+
+const INFO: u32 = 0x009fff;
+const ADDED: u32 = 0x00cab1;
+const REMOVED: u32 = 0xff2e3f;
+const NARROW_PANEL: f32 = 360.;
+
+fn changes(id: &str, lines: &[edit_review::DiffLine], colors: &Theme, cx: &App) -> AnyElement {
+    let changed = lines
+        .iter()
+        .filter(|line| line.change != edit_review::Change::Same)
+        .collect::<Vec<_>>();
+    div()
+        .id(SharedString::from(format!("chat-edit-changes-list-{id}")))
+        .max_h(px(240.))
+        .overflow_y_scroll()
+        .border_t_1()
+        .border_color(colors.border.opacity(0.8))
+        .py_1()
+        .when(changed.is_empty(), |list| {
+            list.child(
+                div()
+                    .px(px(12.))
+                    .py_1()
+                    .text_color(colors.muted_foreground)
+                    .child(crate::i18n::t("No visible changes", cx)),
+            )
+        })
+        .children(changed.into_iter().map(|line| {
+            let added = line.change == edit_review::Change::Added;
+            let accent: gpui::Hsla = rgb(if added { ADDED } else { REMOVED }).into();
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .px(px(12.))
+                .py(px(2.))
+                .bg(accent.opacity(if added { 0.12 } else { 0.1 }))
+                .child(
+                    div()
+                        .w(px(8.))
+                        .flex_shrink_0()
+                        .text_color(accent)
+                        .child(if added { "+" } else { "−" }),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_color(if added {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .when(!added, |text| text.line_through())
+                        .child(if line.text.trim().is_empty() {
+                            SharedString::new_static(" ")
+                        } else {
+                            line.text.clone()
+                        }),
+                )
+        }))
+        .into_any_element()
+}
+
+pub(super) struct AppliedEdit {
+    lines: Arc<[edit_review::DiffLine]>,
+    pub(super) undo: Option<proposals::Applied>,
+    pub(super) reverted: bool,
+}
+
+#[derive(Default)]
+pub(super) struct AppliedEdits(pub(super) HashMap<Arc<str>, AppliedEdit>);
+
+impl Global for AppliedEdits {}

@@ -27,6 +27,7 @@ pub struct PendingEdit {
     pub current: Arc<str>,
     pub proposed: Arc<str>,
     pub source: Arc<str>,
+    pub direct: bool,
 }
 
 #[derive(Clone)]
@@ -191,6 +192,7 @@ async fn execute(
                     proposed: content,
                 },
                 EditTarget::Memo,
+                false,
                 &cancellation,
             )
             .await
@@ -258,6 +260,11 @@ async fn execute(
                 .find(|note| note.id == chosen)
                 .map(|note| note.markdown.clone())
                 .unwrap_or_default();
+            let direct = context.session.as_deref() == Some(session.as_str())
+                && matches!(
+                    super::correction::shared(runtime, &session).await,
+                    Ok(false)
+                );
             review(
                 runtime,
                 approvals,
@@ -271,6 +278,7 @@ async fn execute(
                     proposed: content,
                 },
                 EditTarget::Summary(chosen.into()),
+                direct,
                 &cancellation,
             )
             .await
@@ -510,6 +518,7 @@ impl Review<'_> {
             current: current.into(),
             proposed: proposed.into(),
             source: "chat".into(),
+            direct: false,
         };
         self.approvals
             .wait(edit, self.context.review.as_ref(), self.cancellation)
@@ -573,6 +582,7 @@ async fn review(
     context: &ToolContext,
     proposal: NewProposal,
     target: EditTarget,
+    direct: bool,
     cancellation: &CancellationToken,
 ) -> Result<Value> {
     if proposal.current.len() + proposal.proposed.len() > MAX_TEXT {
@@ -590,6 +600,7 @@ async fn review(
         current: proposal.current.as_str().into(),
         proposed: proposal.proposed.as_str().into(),
         source: "chat".into(),
+        direct,
     };
     if proposals::persist_chat(runtime, proposal).await.is_err() {
         return Ok(

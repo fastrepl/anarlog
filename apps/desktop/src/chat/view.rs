@@ -555,7 +555,7 @@ fn history_rotations(progress: f32) -> (Transformation, Transformation) {
 }
 
 impl ChatView {
-    fn docked_width(&self, window: &Window) -> f32 {
+    pub(super) fn docked_width(&self, window: &Window) -> f32 {
         if self.mode != ChatMode::RightPanelOpen {
             return 0.;
         }
@@ -946,6 +946,7 @@ impl ChatView {
     ) -> Vec<AnyElement> {
         let mut segment = 0;
         let mut parts = Vec::new();
+        let mut receipts = Vec::new();
         for part in &entry.message.parts {
             match part {
                 Display::Text(_) => {
@@ -960,11 +961,17 @@ impl ChatView {
                     segment += 1;
                 }
                 Display::Tool(tool) if tool.edit() && !entry.message.user => {
-                    parts.push(self.edit_card(tool, style, colors, window, cx));
+                    let card = self.edit_card(tool, style, colors, window, cx);
+                    if self.shows_receipt(tool, cx) {
+                        receipts.push(card);
+                    } else {
+                        parts.push(card);
+                    }
                 }
                 _ => {}
             }
         }
+        parts.extend(receipts);
         parts
     }
 
@@ -1360,6 +1367,11 @@ impl ChatView {
                     )
                 }));
             if streaming {
+                let (receipts, inline_edits): (Vec<_>, Vec<_>) = self
+                    .stream_tools
+                    .iter()
+                    .filter(|tool| tool.edit())
+                    .partition(|tool| self.shows_receipt(tool, cx));
                 content = content.child(
                     div().flex().py_2().child(
                         div()
@@ -1386,9 +1398,8 @@ impl ChatView {
                                 ),
                             )
                             .children(
-                                self.stream_tools
+                                inline_edits
                                     .iter()
-                                    .filter(|tool| tool.edit())
                                     .map(|tool| self.edit_card(tool, &style, &colors, window, cx))
                                     .collect::<Vec<_>>(),
                             )
@@ -1399,7 +1410,13 @@ impl ChatView {
                                     ..style.clone()
                                 },
                                 "chat-md-stream",
-                            )),
+                            ))
+                            .children(
+                                receipts
+                                    .iter()
+                                    .map(|tool| self.edit_card(tool, &style, &colors, window, cx))
+                                    .collect::<Vec<_>>(),
+                            ),
                     ),
                 );
             } else if busy {

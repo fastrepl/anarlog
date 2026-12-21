@@ -1094,7 +1094,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "edit_summary",
-            "Propose a complete replacement for an existing session summary and open a diff review where the user can apply or cancel it. Use this for broad rewrites such as refocusing, shortening, or restructuring a summary. The content must be the full replacement markdown, not instructions or a partial patch.",
+            "Replace an existing session summary when the user asks to change it. Use this for broad rewrites such as refocusing, shortening, or restructuring a summary. The content must be the full replacement markdown, not instructions or a partial patch. A change to the open note's summary is applied right away and the user can undo it; other changes open a diff review where the user can apply or cancel them.",
             json!({
                 "sessionId": session,
                 "enhancedNoteId": string("The specific summary ID (enhanced note ID) to edit. Defaults to the active summary in the session tab when possible."),

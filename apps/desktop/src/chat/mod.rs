@@ -128,6 +128,9 @@ pub struct ChatView {
     stream_tools: Vec<ToolPart>,
     reviews: futures::channel::mpsc::UnboundedSender<Arc<str>>,
     expanded: HashSet<String>,
+    deciding: std::collections::HashMap<Arc<str>, bool>,
+    undoing: HashSet<Arc<str>>,
+    changes_open: HashSet<Arc<str>>,
     carousels: std::collections::HashMap<String, usize>,
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
@@ -163,16 +166,15 @@ impl ChatView {
             ComposerEvent::Recall(previous) => this.recall(*previous, cx),
         });
         let (reviews, mut opened) = futures::channel::mpsc::unbounded::<Arc<str>>();
-        let review_workspace = workspace.clone();
-        let review_task = cx.spawn(async move |_, cx| {
+        let review_task = cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(id) = opened.next().await {
-                let _ = cx.update(|cx| {
-                    crate::workspace::edit_review::bump(cx);
-                    review_workspace.update(cx, |workspace, cx| {
-                        workspace.open_route(Route::Edit(id), true, cx)
-                    })
-                });
+                if this
+                    .update(cx, |this, cx| this.edit_proposed(id, cx))
+                    .is_err()
+                {
+                    break;
+                }
             }
         });
         Self {
@@ -210,6 +212,9 @@ impl ChatView {
             stream_tools: Vec::new(),
             reviews,
             expanded: HashSet::new(),
+            deciding: Default::default(),
+            undoing: HashSet::new(),
+            changes_open: HashSet::new(),
             carousels: Default::default(),
             copied: None,
             markdown: markdown::Interaction::default(),
@@ -2370,6 +2375,174 @@ mod tests {
         wait(cx, |cx| shown(&note_window, cx));
         assert!(shown(&note_window, cx));
         assert!(!shown(&app, cx));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn summary_note(
+        cx: &mut TestAppContext,
+        runtime: &RuntimeHandle,
+    ) -> (SessionId, Entity<crate::workspace::NoteView>) {
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Design critique".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let id = session.clone();
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order) VALUES ('summary-1', ?, 'summary', 'Summary', 'prosemirror_json', ?, 0)".into(),
+                            vec![serde_json::json!(id), serde_json::json!(ORIGINAL_SUMMARY)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let window = cx
+            .add_window(|window, cx| crate::workspace::NoteView::new(runtime.clone(), window, cx));
+        let note = window.root(cx).unwrap();
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        let key = session.0.clone();
+        wait(cx, |cx| {
+            note.read_with(cx, |note, cx| note.takes_summary_edit(&key, cx))
+        });
+        (session, note)
+    }
+
+    const ORIGINAL_SUMMARY: &str = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"bold"}],"text":"Ship the simplified onboarding."}]}]}"#;
+
+    fn summary_body(runtime: &RuntimeHandle, session: &SessionId) -> String {
+        futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap()
+        .body
+        .to_string()
+    }
+
+    fn edit_summary(
+        cx: &mut TestAppContext,
+        chat: &Entity<ChatView>,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+    ) -> std::sync::mpsc::Receiver<Result<Value>> {
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let reviews = chat.read_with(cx, |chat, _| chat.reviews.clone());
+        let context = ToolContext {
+            call_id: "call-summary".into(),
+            session: Some(session.0.to_string()),
+            summary: Some("summary-1".into()),
+            review: Some(Arc::new(move |id| reviews.unbounded_send(id).is_ok())),
+            ..Default::default()
+        };
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals, None);
+        let tool = crate::meeting::ai::MeetingTool::EditSummary {
+            session_id: None,
+            enhanced_note_id: None,
+            content: "Ship the simplified onboarding next release.".into(),
+        };
+        let (sender, result) = std::sync::mpsc::channel();
+        let run = execute(tool, context, CancellationToken::new());
+        std::thread::spawn(move || {
+            let _ = sender.send(futures::executor::block_on(run));
+        });
+        result
+    }
+
+    #[gpui::test]
+    fn a_summary_edit_asked_for_in_the_open_notes_chat_applies_at_once_and_can_be_undone(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(cx, &chat, &runtime, &session);
+        let mut output = None;
+        wait(cx, |_| {
+            output = result.try_recv().ok();
+            output.is_some()
+        });
+        assert_eq!(
+            output.unwrap().unwrap(),
+            serde_json::json!({"status": "applied"})
+        );
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        let id: Arc<str> = "call-summary".into();
+        let receipt = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                cx.try_global::<tools_view::AppliedEdits>()
+                    .and_then(|edits| {
+                        edits
+                            .0
+                            .get(&id)
+                            .map(|edit| (edit.undo.is_some(), edit.reverted))
+                    })
+            })
+        };
+        assert_eq!(receipt(cx), Some((true, false)));
+
+        chat.update(cx, |chat, cx| chat.undo_edit("call-summary".into(), cx));
+        wait(cx, |cx| receipt(cx) == Some((true, true)));
+        assert_eq!(receipt(cx), Some((true, true)));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_edit_for_a_note_the_chat_is_not_showing_waits_for_review(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Home, cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let revision = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                cx.default_global::<crate::workspace::edit_review::ProposalRevision>()
+                    .0
+            })
+        };
+        let before = revision(cx);
+        let result = edit_summary(cx, &chat, &runtime, &session);
+        wait(cx, |cx| revision(cx) > before);
+        assert!(revision(cx) > before);
+        assert!(approvals.is_pending("call-summary"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+
+        assert!(approvals.resolve("call-summary", false));
+        let mut output = None;
+        wait(cx, |_| {
+            output = result.try_recv().ok();
+            output.is_some()
+        });
+        assert_eq!(
+            output.unwrap().unwrap(),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
