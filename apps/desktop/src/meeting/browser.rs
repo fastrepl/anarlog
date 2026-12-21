@@ -78,23 +78,98 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+#[derive(Clone, Copy, Default)]
+struct Tally {
+    waiters: usize,
+    abandoned_releases: usize,
+}
+
+#[derive(Clone, Copy)]
 enum HandoffPhase {
-    HeldByNative,
-    Releasing,
-    AwaitingTakeover,
-    Reclaiming,
+    HeldByNative(Tally),
+    Releasing(Tally),
+    AwaitingTakeover(Tally),
+    Reclaiming(Tally),
     TakenByExtension,
+}
+
+#[derive(Clone, Copy)]
+enum HandoffEvent {
+    Requested,
+    RequestDropped,
+    TakeoverConfirmed,
+    ReleaseStarted,
+    ReleaseFailed,
+    Released,
+    TakeoverPolled,
+    Reclaimed,
+    AbandonedReleaseStarted,
+    AbandonedReleaseFinished,
 }
 
 struct NativeClaim {
     capture_id: String,
-    handoff_waiters: usize,
-    pending_abandoned_releases: usize,
     phase: HandoffPhase,
     handoff_waiter: Arc<tokio::sync::Notify>,
     released: Arc<tokio::sync::Notify>,
     handoff_done: Arc<tokio::sync::Notify>,
+}
+
+impl NativeClaim {
+    fn requested(&self) -> bool {
+        matches!(
+            self.phase,
+            HandoffPhase::HeldByNative(tally)
+                | HandoffPhase::Releasing(tally)
+                | HandoffPhase::AwaitingTakeover(tally)
+                | HandoffPhase::Reclaiming(tally)
+                if tally.waiters > 0
+        )
+    }
+
+    fn on(&mut self, event: HandoffEvent) {
+        use {HandoffEvent as E, HandoffPhase as P};
+        let (P::HeldByNative(tally)
+        | P::Releasing(tally)
+        | P::AwaitingTakeover(tally)
+        | P::Reclaiming(tally)) = &mut self.phase
+        else {
+            return;
+        };
+        match event {
+            E::Requested => tally.waiters += 1,
+            E::RequestDropped | E::TakeoverConfirmed => {
+                tally.waiters = tally.waiters.saturating_sub(1);
+            }
+            E::AbandonedReleaseStarted => tally.abandoned_releases += 1,
+            E::AbandonedReleaseFinished => {
+                tally.abandoned_releases = tally.abandoned_releases.saturating_sub(1);
+            }
+            _ => {}
+        }
+        let tally = *tally;
+        let idle = tally.waiters == 0 && tally.abandoned_releases == 0;
+        self.phase = match (self.phase, event) {
+            (P::AwaitingTakeover(_), E::TakeoverConfirmed) => P::TakenByExtension,
+            (P::HeldByNative(_), E::ReleaseStarted) if tally.waiters > 0 => P::Releasing(tally),
+            (P::Releasing(_), E::ReleaseFailed) | (P::Reclaiming(_), E::Reclaimed) => {
+                P::HeldByNative(tally)
+            }
+            (P::Releasing(_), E::Released) => P::AwaitingTakeover(tally),
+            (P::AwaitingTakeover(_), E::TakeoverPolled) if idle => P::Reclaiming(tally),
+            (phase, _) => phase,
+        };
+        match (self.phase, event) {
+            (P::TakenByExtension, _) => self.handoff_done.notify_waiters(),
+            (_, E::RequestDropped | E::AbandonedReleaseFinished) if idle => {
+                self.handoff_done.notify_waiters();
+            }
+            (P::HeldByNative(_), E::ReleaseFailed) | (P::AwaitingTakeover(_), E::Released) => {
+                self.released.notify_waiters();
+            }
+            _ => {}
+        }
+    }
 }
 
 struct HandoffRequestGuard {
@@ -104,45 +179,17 @@ struct HandoffRequestGuard {
 }
 
 impl HandoffRequestGuard {
-    fn confirm_takeover(&mut self) {
-        if !self.active {
-            return;
-        }
-        self.active = false;
-        let mut state = self.coordinator.native_claim();
-        if let Some(claim) = state
-            .as_mut()
-            .filter(|claim| claim.capture_id == self.capture_id)
-        {
-            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
-            if claim.phase == HandoffPhase::AwaitingTakeover {
-                claim.phase = HandoffPhase::TakenByExtension;
-                claim.handoff_done.notify_waiters();
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        if !self.active {
-            return;
-        }
-        self.active = false;
-        let mut state = self.coordinator.native_claim();
-        if let Some(claim) = state
-            .as_mut()
-            .filter(|claim| claim.capture_id == self.capture_id)
-        {
-            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
-            if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 {
-                claim.handoff_done.notify_waiters();
-            }
+    fn resolve(&mut self, event: HandoffEvent) {
+        if std::mem::take(&mut self.active) {
+            self.coordinator
+                .with_claim(&self.capture_id, |claim| claim.on(event));
         }
     }
 }
 
 impl Drop for HandoffRequestGuard {
     fn drop(&mut self) {
-        self.clear();
+        self.resolve(HandoffEvent::RequestDropped);
     }
 }
 
@@ -153,15 +200,9 @@ struct AbandonedReleaseGuard {
 
 impl AbandonedReleaseGuard {
     fn register(coordinator: NoticeCoordinator, capture_id: String) -> Self {
-        {
-            let mut state = coordinator.native_claim();
-            if let Some(claim) = state
-                .as_mut()
-                .filter(|claim| claim.capture_id == capture_id)
-            {
-                claim.pending_abandoned_releases += 1;
-            }
-        }
+        coordinator.with_claim(&capture_id, |claim| {
+            claim.on(HandoffEvent::AbandonedReleaseStarted);
+        });
         Self {
             coordinator,
             capture_id,
@@ -171,16 +212,9 @@ impl AbandonedReleaseGuard {
 
 impl Drop for AbandonedReleaseGuard {
     fn drop(&mut self) {
-        let mut state = self.coordinator.native_claim();
-        if let Some(claim) = state
-            .as_mut()
-            .filter(|claim| claim.capture_id == self.capture_id)
-        {
-            claim.pending_abandoned_releases = claim.pending_abandoned_releases.saturating_sub(1);
-            if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 {
-                claim.handoff_done.notify_waiters();
-            }
-        }
+        self.coordinator.with_claim(&self.capture_id, |claim| {
+            claim.on(HandoffEvent::AbandonedReleaseFinished);
+        });
     }
 }
 
@@ -237,31 +271,25 @@ impl NativeNoticeClaim {
     }
 
     pub async fn handoff_requested(&self) {
-        let waiter = {
-            let state = self.coordinator.native_claim();
-            match state
-                .as_ref()
-                .filter(|claim| claim.capture_id == self.capture_id)
-            {
-                Some(claim) if claim.handoff_waiters > 0 => return,
-                Some(claim) => claim.handoff_waiter.clone(),
-                None => return,
-            }
+        let Some(waiter) = self
+            .coordinator
+            .with_claim(&self.capture_id, |claim| {
+                (!claim.requested()).then(|| claim.handoff_waiter.clone())
+            })
+            .flatten()
+        else {
+            return;
         };
         let notified = waiter.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
+        if self
+            .coordinator
+            .with_claim(&self.capture_id, |claim| !claim.requested())
+            == Some(true)
         {
-            let state = self.coordinator.native_claim();
-            match state
-                .as_ref()
-                .filter(|claim| claim.capture_id == self.capture_id)
-            {
-                Some(claim) if claim.handoff_waiters == 0 => {}
-                _ => return,
-            }
+            notified.await;
         }
-        notified.await;
     }
 
     pub async fn yield_if_requested(
@@ -272,68 +300,44 @@ impl NativeNoticeClaim {
         if self.may_have_dispatched() {
             return NativeYieldOutcome::Retained(Box::new(self));
         }
-        let Some((released, handoff_done)) = ({
-            let mut state = self.coordinator.native_claim();
-            match state
-                .as_mut()
-                .filter(|claim| claim.capture_id == self.capture_id)
-            {
-                Some(claim) if claim.handoff_waiters > 0 => {
-                    claim.phase = HandoffPhase::Releasing;
-                    Some((claim.released.clone(), claim.handoff_done.clone()))
-                }
-                _ => None,
-            }
-        }) else {
+        let Some(handoff_done) = self
+            .coordinator
+            .with_claim(&self.capture_id, |claim| {
+                claim.on(HandoffEvent::ReleaseStarted);
+                matches!(claim.phase, HandoffPhase::Releasing(_))
+                    .then(|| claim.handoff_done.clone())
+            })
+            .flatten()
+        else {
             return NativeYieldOutcome::Retained(Box::new(self));
         };
         if let Err(error) = self.coordinator.release(capture).await {
             tracing::warn!(%error, "meeting_notice_handoff_release_failed");
-            {
-                let mut state = self.coordinator.native_claim();
-                if let Some(claim) = state
-                    .as_mut()
-                    .filter(|claim| claim.capture_id == self.capture_id)
-                {
-                    claim.phase = HandoffPhase::HeldByNative;
-                    claim.released.notify_waiters();
-                }
-            }
+            self.coordinator.with_claim(&self.capture_id, |claim| {
+                claim.on(HandoffEvent::ReleaseFailed);
+            });
             return NativeYieldOutcome::Retained(Box::new(self));
         }
         self.disarm_release();
-        {
-            let mut state = self.coordinator.native_claim();
-            if let Some(claim) = state
-                .as_mut()
-                .filter(|claim| claim.capture_id == self.capture_id)
-            {
-                claim.phase = HandoffPhase::AwaitingTakeover;
-            }
-        }
-        released.notify_waiters();
+        self.coordinator.with_claim(&self.capture_id, |claim| {
+            claim.on(HandoffEvent::Released);
+        });
 
         let taken = loop {
             let notified = handoff_done.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let outcome = {
-                let mut state = self.coordinator.native_claim();
-                match state
-                    .as_mut()
-                    .filter(|claim| claim.capture_id == self.capture_id)
-                {
-                    Some(claim) if claim.phase == HandoffPhase::TakenByExtension => Some(true),
-                    Some(claim)
-                        if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 =>
-                    {
-                        claim.phase = HandoffPhase::Reclaiming;
-                        Some(false)
+            let outcome = self
+                .coordinator
+                .with_claim(&self.capture_id, |claim| {
+                    claim.on(HandoffEvent::TakeoverPolled);
+                    match claim.phase {
+                        HandoffPhase::TakenByExtension => Some(true),
+                        HandoffPhase::AwaitingTakeover(_) => None,
+                        _ => Some(false),
                     }
-                    Some(_) => None,
-                    None => Some(false),
-                }
-            };
+                })
+                .unwrap_or(Some(false));
             match outcome {
                 Some(taken) => break taken,
                 None => notified.await,
@@ -351,15 +355,9 @@ impl NativeNoticeClaim {
         match self.coordinator.try_reclaim_native_guard(capture).await {
             ClaimAttempt::Claimed(attempt) => {
                 self.attempt = Some(attempt);
-                {
-                    let mut state = self.coordinator.native_claim();
-                    if let Some(claim) = state
-                        .as_mut()
-                        .filter(|claim| claim.capture_id == self.capture_id)
-                    {
-                        claim.phase = HandoffPhase::HeldByNative;
-                    }
-                }
+                self.coordinator.with_claim(&self.capture_id, |claim| {
+                    claim.on(HandoffEvent::Reclaimed);
+                });
                 NativeYieldOutcome::Retained(Box::new(self))
             }
             ClaimAttempt::AlreadyHeld => {
@@ -520,6 +518,13 @@ impl NoticeCoordinator {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
+    fn with_claim<T>(&self, capture_id: &str, f: impl FnOnce(&mut NativeClaim) -> T) -> Option<T> {
+        self.native_claim()
+            .as_mut()
+            .filter(|claim| claim.capture_id == capture_id)
+            .map(f)
+    }
+
     pub fn runtime(&self) -> &RuntimeHandle {
         &self.runtime
     }
@@ -564,9 +569,7 @@ impl NoticeCoordinator {
             let mut state = self.native_claim();
             if let Some(previous) = state.replace(NativeClaim {
                 capture_id: capture.capture_id.clone(),
-                handoff_waiters: 0,
-                pending_abandoned_releases: 0,
-                phase: HandoffPhase::HeldByNative,
+                phase: HandoffPhase::HeldByNative(Tally::default()),
                 handoff_waiter: Arc::new(tokio::sync::Notify::new()),
                 released: Arc::new(tokio::sync::Notify::new()),
                 handoff_done: Arc::new(tokio::sync::Notify::new()),
@@ -687,7 +690,7 @@ impl NoticeCoordinator {
         }
         attempt.disarm();
         if let Some(mut guard) = handoff_guard {
-            guard.confirm_takeover();
+            guard.resolve(HandoffEvent::TakeoverConfirmed);
         }
         Some(MEETING_DISCLOSURE_MESSAGE.to_string())
     }
@@ -696,50 +699,28 @@ impl NoticeCoordinator {
         &self,
         capture: &CaptureIdentity,
     ) -> Option<HandoffRequestGuard> {
-        let (released, handoff_waiter) = {
-            let mut state = self.native_claim();
-            let claim = state
-                .as_mut()
-                .filter(|claim| claim.capture_id == capture.capture_id)?;
-            if claim.phase == HandoffPhase::TakenByExtension {
-                return None;
-            }
-            claim.handoff_waiters += 1;
-            (claim.released.clone(), claim.handoff_waiter.clone())
-        };
+        let (released, handoff_waiter) = self
+            .with_claim(&capture.capture_id, |claim| {
+                claim.on(HandoffEvent::Requested);
+                (!matches!(claim.phase, HandoffPhase::TakenByExtension))
+                    .then(|| (claim.released.clone(), claim.handoff_waiter.clone()))
+            })
+            .flatten()?;
         let mut request = HandoffRequestGuard {
             coordinator: self.clone(),
             capture_id: capture.capture_id.clone(),
             active: true,
         };
+        let phase = || self.with_claim(&capture.capture_id, |claim| claim.phase);
         let deadline = tokio::time::Instant::now() + NATIVE_HANDOFF_TIMEOUT;
-        loop {
+        let ready = loop {
             let notified = released.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let immediate = {
-                let state = self.native_claim();
-                match state
-                    .as_ref()
-                    .filter(|claim| claim.capture_id == capture.capture_id)
-                {
-                    None => Some(true),
-                    Some(claim) => match claim.phase {
-                        HandoffPhase::AwaitingTakeover => Some(true),
-                        HandoffPhase::TakenByExtension => Some(false),
-                        HandoffPhase::HeldByNative
-                        | HandoffPhase::Releasing
-                        | HandoffPhase::Reclaiming => None,
-                    },
-                }
-            };
-            if let Some(ready) = immediate {
-                return if ready {
-                    Some(request)
-                } else {
-                    request.clear();
-                    None
-                };
+            match phase() {
+                None | Some(HandoffPhase::AwaitingTakeover(_)) => break true,
+                Some(HandoffPhase::TakenByExtension) => break false,
+                Some(_) => {}
             }
             handoff_waiter.notify_one();
 
@@ -747,75 +728,40 @@ impl NoticeCoordinator {
                 .await
                 .is_ok()
             {
-                let after_wake = {
-                    let state = self.native_claim();
-                    match state
-                        .as_ref()
-                        .filter(|claim| claim.capture_id == capture.capture_id)
-                    {
-                        None => Some(true),
-                        Some(claim) => match claim.phase {
-                            HandoffPhase::AwaitingTakeover => Some(true),
-                            HandoffPhase::HeldByNative | HandoffPhase::TakenByExtension => {
-                                Some(false)
-                            }
-                            HandoffPhase::Releasing | HandoffPhase::Reclaiming => None,
-                        },
+                match phase() {
+                    None | Some(HandoffPhase::AwaitingTakeover(_)) => break true,
+                    Some(HandoffPhase::Releasing(_) | HandoffPhase::Reclaiming(_)) => continue,
+                    Some(HandoffPhase::HeldByNative(_) | HandoffPhase::TakenByExtension) => {
+                        break false;
                     }
-                };
-                match after_wake {
-                    Some(true) => return Some(request),
-                    Some(false) => {
-                        request.clear();
-                        return None;
-                    }
-                    None => continue,
                 }
             }
 
-            let wait_for_release = {
-                let mut state = self.native_claim();
-                match state
-                    .as_mut()
-                    .filter(|claim| claim.capture_id == capture.capture_id)
-                {
-                    None => {
-                        request.active = false;
-                        return Some(request);
-                    }
-                    Some(claim) => match claim.phase {
-                        HandoffPhase::AwaitingTakeover => return Some(request),
-                        HandoffPhase::Releasing => true,
-                        HandoffPhase::HeldByNative
-                        | HandoffPhase::Reclaiming
-                        | HandoffPhase::TakenByExtension => {
-                            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
-                            request.active = false;
-                            return None;
-                        }
-                    },
+            match self.with_claim(&capture.capture_id, |claim| {
+                if !matches!(
+                    claim.phase,
+                    HandoffPhase::AwaitingTakeover(_) | HandoffPhase::Releasing(_)
+                ) {
+                    claim.on(HandoffEvent::RequestDropped);
                 }
-            };
-            if wait_for_release {
-                notified.await;
-                let ready = {
-                    let state = self.native_claim();
-                    match state
-                        .as_ref()
-                        .filter(|claim| claim.capture_id == capture.capture_id)
-                    {
-                        None => true,
-                        Some(claim) => claim.phase == HandoffPhase::AwaitingTakeover,
-                    }
-                };
-                return if ready {
-                    Some(request)
-                } else {
-                    request.clear();
-                    None
-                };
+                claim.phase
+            }) {
+                None => {
+                    request.active = false;
+                    break true;
+                }
+                Some(HandoffPhase::AwaitingTakeover(_)) => break true,
+                Some(HandoffPhase::Releasing(_)) => {
+                    notified.await;
+                    break matches!(phase(), None | Some(HandoffPhase::AwaitingTakeover(_)));
+                }
+                Some(_) => {
+                    request.active = false;
+                    break false;
+                }
             }
-        }
+        };
+        ready.then_some(request)
     }
 
     pub async fn settle(
