@@ -3252,6 +3252,12 @@ impl NoteView {
         self.rename_state.is_saving()
     }
 
+    pub(crate) fn summary_editor_for(&self, id: &str) -> Option<Entity<EditorPane>> {
+        self.summary_editors
+            .get(&DocumentId(id.into()))
+            .map(|summary| summary.editor.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn summary_editors(&self) -> Vec<Entity<EditorPane>> {
         self.summary_editors

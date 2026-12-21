@@ -905,6 +905,14 @@ pub fn render_row(
                         if let Some(find) = &editor.find {
                             paint_found(&find_layout, &find.matches, window);
                         }
+                        if let Some(changes) = &editor.changes
+                            && editor
+                                .model
+                                .as_ref()
+                                .is_some_and(|model| changes.current(&model.document))
+                        {
+                            paint_changes(&find_layout, &changes.ranges, window);
+                        }
                     }
                 },
             )
@@ -1257,6 +1265,25 @@ fn paint_found(layout: &VisibleLayout, matches: &[Range<usize>], window: &mut Wi
     for range in &matches[first..] {
         if range.start >= row_end {
             break;
+        }
+        for rect in layout.line_rects(range.start.max(row_start), range.end.min(row_end)) {
+            window.paint_quad(fill(rect, color));
+        }
+    }
+}
+
+fn paint_changes(layout: &VisibleLayout, ranges: &[Range<usize>], window: &mut Window) {
+    let row_start = layout.block_start + layout.row.start;
+    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+    let color =
+        gpui::Hsla::from(gpui::rgb(0x009fff)).opacity(if crate::ui::theme::is_dark(window) {
+            0.24
+        } else {
+            0.14
+        });
+    for range in ranges {
+        if range.end <= row_start || range.start >= row_end {
+            continue;
         }
         for rect in layout.line_rects(range.start.max(row_start), range.end.min(row_end)) {
             window.paint_quad(fill(rect, color));

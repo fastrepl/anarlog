@@ -290,6 +290,7 @@ pub struct EditorPane {
     #[cfg(test)]
     attachment_tasks_pending: usize,
     pub(super) find: Option<Found>,
+    pub(super) changes: Option<ChangeMarks>,
     find_center: Option<usize>,
     pub(super) drop_cursor: Option<DropTarget>,
     drop_block_mode: bool,
@@ -447,6 +448,18 @@ pub(super) struct ImageResize {
     pub(super) width: Pixels,
 }
 
+pub(super) struct ChangeMarks {
+    id: Arc<str>,
+    root: super::document::NodeRef,
+    pub(super) ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl ChangeMarks {
+    pub(super) fn current(&self, document: &super::document::Document) -> bool {
+        Arc::ptr_eq(&document.root, &self.root)
+    }
+}
+
 pub(super) struct Found {
     query: String,
     options: FindOptions,
@@ -581,6 +594,7 @@ impl EditorPane {
             #[cfg(test)]
             attachment_tasks_pending: 0,
             find: None,
+            changes: None,
             find_center: None,
             drop_cursor: None,
             drop_block_mode: false,
@@ -943,6 +957,7 @@ impl EditorPane {
             #[cfg(test)]
             attachment_tasks_pending: 0,
             find: None,
+            changes: None,
             find_center: None,
             drop_cursor: None,
             drop_block_mode: false,
@@ -2542,6 +2557,76 @@ impl EditorPane {
             self.enter(SyncState::Clean);
             cx.notify();
         }
+    }
+
+    fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
+        let body = conflict::stored_prosemirror(body.into(), format).ok()?;
+        super::document::Document::parse(with_title(body, self.title.as_deref())).ok()
+    }
+
+    pub fn shows_version(&self, body: &str, format: &str) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            self.shown_version(body, format)
+                .is_some_and(|version| super::find::same_text(&model.document, &version))
+        })
+    }
+
+    pub fn show_changes(
+        &mut self,
+        id: Arc<str>,
+        before: &str,
+        format: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(before) = self.shown_version(before, format) else {
+            return;
+        };
+        let Some(model) = &self.model else {
+            return;
+        };
+        let ranges = super::find::changed_blocks(&before, &model.document);
+        let first = ranges.first().map(|range| range.start);
+        self.changes = Some(ChangeMarks {
+            id,
+            root: model.document.root.clone(),
+            ranges,
+        });
+        if let Some(position) = first {
+            self.find_center = Some(position);
+            if !self
+                .layouts
+                .values()
+                .any(|layout| layout.bounds_for(position..position).is_some())
+                && let Some(index) = surface::block_index(&model.document, position)
+            {
+                self.list.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn changed_ranges_for_test(&self) -> usize {
+        self.changes
+            .as_ref()
+            .map_or(0, |changes| changes.ranges.len())
+    }
+
+    pub fn hide_changes(&mut self, cx: &mut Context<Self>) {
+        if self.changes.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn showing_changes(&self) -> Option<&Arc<str>> {
+        let model = self.model.as_ref()?;
+        self.changes
+            .as_ref()
+            .filter(|changes| changes.current(&model.document))
+            .map(|changes| &changes.id)
     }
 
     pub fn set_comment_anchors(

@@ -145,6 +145,64 @@ pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Ra
     merged
 }
 
+fn textblocks(document: &Document) -> Vec<(Range<usize>, String)> {
+    fn visit(node: &NodeRef, start: usize, found: &mut Vec<(Range<usize>, String)>) {
+        for index in 0..node.children.len() {
+            let child = node.children.get(index).expect("child");
+            let child_start = start + node.children.prefix(index);
+            if child.is_textblock() {
+                let end = child_start + 1 + child.children.prefix(child.children.len());
+                found.push((child_start + 1..end, inline_text(&child.children)));
+            } else if child.known() && !child.is_atom() {
+                visit(child, child_start + 1, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    visit(&document.root, 0, &mut found);
+    found
+}
+
+pub fn same_text(left: &Document, right: &Document) -> bool {
+    let texts = |document| textblocks(document).into_iter().map(|(_, text)| text);
+    texts(left).eq(texts(right))
+}
+
+pub fn changed_blocks(before: &Document, after: &Document) -> Vec<Range<usize>> {
+    let old = textblocks(before)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>();
+    let new = textblocks(after);
+    let (rows, columns) = (old.len(), new.len());
+    let mut common = vec![vec![0u32; columns + 1]; rows + 1];
+    for row in (0..rows).rev() {
+        for column in (0..columns).rev() {
+            common[row][column] = if old[row] == new[column].1 {
+                common[row + 1][column + 1] + 1
+            } else {
+                common[row + 1][column].max(common[row][column + 1])
+            };
+        }
+    }
+    let (mut row, mut column) = (0, 0);
+    let mut changed = Vec::new();
+    while column < columns {
+        if row < rows && old[row] == new[column].1 {
+            row += 1;
+            column += 1;
+        } else if row < rows && common[row + 1][column] >= common[row][column + 1] {
+            row += 1;
+        } else {
+            if !new[column].1.trim().is_empty() {
+                changed.push(new[column].0.clone());
+            }
+            column += 1;
+        }
+    }
+    changed
+}
+
 pub fn editor_match_color(dark: bool) -> Hsla {
     if dark {
         rgba(0x713f1273).into()

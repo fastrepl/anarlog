@@ -253,7 +253,7 @@ impl EditorPane {
 
 const CHANGED_WHILE_RESTORING: &str = "The note changed while restoring. Try again.";
 
-fn stored_prosemirror(body: Arc<str>, format: &str) -> Result<Arc<str>, String> {
+pub(super) fn stored_prosemirror(body: Arc<str>, format: &str) -> Result<Arc<str>, String> {
     match format {
         "prosemirror_json" => Ok(normalize_stored_prosemirror(body)),
         "markdown" => Ok(anlg_tiptap::md_to_tiptap_json(&body)?.to_string().into()),

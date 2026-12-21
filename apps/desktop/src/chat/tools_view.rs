@@ -835,16 +835,12 @@ impl ChatView {
                 .is_some_and(|undo| {
                     self.takes_summary_edit(&undo.after.session_id.0, &undo.after.id.0, cx)
                 });
-        let lines = edit.map(|edit| edit.lines.clone());
         let updating = self.deciding.contains_key(&id) || self.undoing.contains(&id);
-        let open = self.changes_open.contains(&id) && lines.is_some();
-        let docked = self.docked_width(window);
-        let width = if docked > 0. {
-            docked
-        } else {
-            f32::from(self.panel_bounds.get().size.width)
-        };
-        let narrow = width < NARROW_PANEL;
+        let open = !reverted
+            && edit
+                .and_then(|edit| self.changes_editor(&edit.session, &edit.summary, cx))
+                .is_some_and(|editor| editor.read(cx).showing_changes() == Some(&id));
+        let narrow = self.narrow(window);
         let info: gpui::Hsla = rgb(INFO).into();
         let muted = colors.muted_foreground;
         let toggle_label = if open {
@@ -969,19 +965,15 @@ impl ChatView {
                 div()
                     .min_w_0()
                     .max_w_full()
-                    .when(open, |card| card.w_full())
                     .overflow_hidden()
-                    .rounded(if open { radius::LG } else { radius::FULL })
+                    .rounded(radius::FULL)
                     .border_1()
                     .border_color(colors.border.opacity(0.8))
                     .bg(surface(window))
                     .shadow_xs()
                     .text_xs()
                     .line_height(px(16.))
-                    .child(row)
-                    .when_some(lines.filter(|_| open), |card, lines| {
-                        card.child(changes(&id, &lines, colors, cx))
-                    }),
+                    .child(row),
             )
             .into_any_element()
     }
@@ -1035,7 +1027,10 @@ impl ChatView {
                             .0
                             .entry(id.clone())
                             .or_insert_with(|| AppliedEdit {
-                                lines: edit_review::diff(&edit.current, &edit.proposed).into(),
+                                session: edit.session_id.clone(),
+                                summary: undo.after.id.0.clone(),
+                                before: (undo.before.body.clone(), undo.before.body_format.clone()),
+                                after: (undo.after.body.clone(), undo.after.body_format.clone()),
                                 undo: Some(undo),
                                 reverted: false,
                             });
@@ -1206,46 +1201,111 @@ impl ChatView {
     }
 
     pub(super) fn toggle_changes(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
-        if self.changes_open.remove(&id) {
-            cx.notify();
-            return;
-        }
-        if cx
+        let edit = cx
             .try_global::<AppliedEdits>()
-            .is_some_and(|edits| edits.0.contains_key(&id))
-        {
-            self.changes_open.insert(id);
+            .and_then(|edits| edits.0.get(&id))
+            .map(|edit| {
+                (
+                    edit.session.clone(),
+                    edit.summary.clone(),
+                    edit.before.clone(),
+                    edit.after.clone(),
+                )
+            });
+        let Some((session, summary, before, after)) = edit else {
+            let runtime = self.runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let result = proposals::load(&runtime, id.clone()).await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(Some(proposal)) if proposal.kind.as_ref() == proposals::SUMMARY => {
+                        let markdown = |text: &str| -> Option<Version> {
+                            let body = anlg_tiptap::md_to_tiptap_json(text).ok()?.to_string();
+                            Some((body.into(), "prosemirror_json".into()))
+                        };
+                        if let (Some(before), Some(after)) =
+                            (markdown(&proposal.current), markdown(&proposal.proposed))
+                        {
+                            cx.default_global::<AppliedEdits>()
+                                .0
+                                .entry(id.clone())
+                                .or_insert_with(|| AppliedEdit {
+                                    session: proposal.session_id.clone(),
+                                    summary: proposal.target_id.clone(),
+                                    before,
+                                    after,
+                                    undo: None,
+                                    reverted: false,
+                                });
+                            this.toggle_changes(id, cx);
+                        } else {
+                            this.changes_unavailable(cx);
+                        }
+                    }
+                    Ok(_) => this.changes_unavailable(cx),
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                });
+            })
+            .detach();
+            return;
+        };
+        let Some(editor) = self.changes_editor(&session, &summary, cx) else {
+            self.show_toast(
+                super::voice::Tone::Error,
+                crate::i18n::t("Open this summary to see its changes.", cx),
+                cx,
+            );
+            return;
+        };
+        if editor.read(cx).showing_changes() == Some(&id) {
+            editor.update(cx, |editor, cx| editor.hide_changes(cx));
             cx.notify();
             return;
         }
-        let runtime = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let result = proposals::load(&runtime, id.clone()).await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(Some(proposal)) => {
-                        cx.default_global::<AppliedEdits>()
-                            .0
-                            .entry(id.clone())
-                            .or_insert_with(|| AppliedEdit {
-                                lines: edit_review::diff(&proposal.current, &proposal.proposed)
-                                    .into(),
-                                undo: None,
-                                reverted: false,
-                            });
-                        this.changes_open.insert(id);
-                    }
-                    Ok(None) => this.show_toast(
-                        super::voice::Tone::Error,
-                        crate::i18n::t("These changes are no longer available.", cx),
-                        cx,
-                    ),
-                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        if !editor.read(cx).shows_version(&after.0, &after.1) {
+            self.show_toast(
+                super::voice::Tone::Error,
+                crate::i18n::t(
+                    "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions.",
+                    cx,
+                ),
+                cx,
+            );
+            return;
+        }
+        editor.update(cx, |editor, cx| {
+            editor.show_changes(id, &before.0, &before.1, cx)
+        });
+        cx.notify();
+    }
+
+    fn changes_unavailable(&mut self, cx: &mut Context<Self>) {
+        self.show_toast(
+            super::voice::Tone::Error,
+            crate::i18n::t("These changes are no longer available.", cx),
+            cx,
+        );
+    }
+
+    fn changes_editor(
+        &self,
+        session: &str,
+        summary: &str,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::editor::EditorPane>> {
+        let shown = self
+            .context
+            .as_ref()
+            .is_some_and(|context| context.0.as_ref() == session)
+            && self.route == Route::Session(SessionId(session.into()))
+            && self.shown_summary(cx).as_deref() == Some(summary);
+        if !shown {
+            return None;
+        }
+        let note = match &self.note {
+            Some(note) => note.upgrade()?,
+            None => self.workspace.upgrade()?.read(cx).note().clone(),
+        };
+        note.read(cx).summary_editor_for(summary)
     }
 }
 
@@ -1263,70 +1323,15 @@ pub(super) fn open_review(
 const HIDDEN_UNDO: &str = "Open this summary to undo this change.";
 const SHARED_UNDO: &str = "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions.";
 const INFO: u32 = 0x009fff;
-const ADDED: u32 = 0x00cab1;
-const REMOVED: u32 = 0xff2e3f;
 const NARROW_PANEL: f32 = 360.;
 
-fn changes(id: &str, lines: &[edit_review::DiffLine], colors: &Theme, cx: &App) -> AnyElement {
-    let changed = lines
-        .iter()
-        .filter(|line| line.change != edit_review::Change::Same)
-        .collect::<Vec<_>>();
-    div()
-        .id(SharedString::from(format!("chat-edit-changes-list-{id}")))
-        .max_h(px(240.))
-        .overflow_y_scroll()
-        .border_t_1()
-        .border_color(colors.border.opacity(0.8))
-        .py_1()
-        .when(changed.is_empty(), |list| {
-            list.child(
-                div()
-                    .px(px(12.))
-                    .py_1()
-                    .text_color(colors.muted_foreground)
-                    .child(crate::i18n::t("No visible changes", cx)),
-            )
-        })
-        .children(changed.into_iter().map(|line| {
-            let added = line.change == edit_review::Change::Added;
-            let accent: gpui::Hsla = rgb(if added { ADDED } else { REMOVED }).into();
-            div()
-                .flex()
-                .items_start()
-                .gap_2()
-                .px(px(12.))
-                .py(px(2.))
-                .bg(accent.opacity(if added { 0.12 } else { 0.1 }))
-                .child(
-                    div()
-                        .w(px(8.))
-                        .flex_shrink_0()
-                        .text_color(accent)
-                        .child(if added { "+" } else { "−" }),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .text_color(if added {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        })
-                        .when(!added, |text| text.line_through())
-                        .child(if line.text.trim().is_empty() {
-                            SharedString::new_static(" ")
-                        } else {
-                            line.text.clone()
-                        }),
-                )
-        }))
-        .into_any_element()
-}
+type Version = (Arc<str>, Arc<str>);
 
 pub(super) struct AppliedEdit {
-    lines: Arc<[edit_review::DiffLine]>,
+    session: Arc<str>,
+    summary: Arc<str>,
+    before: Version,
+    after: Version,
     pub(super) undo: Option<proposals::Applied>,
     pub(super) reverted: bool,
 }

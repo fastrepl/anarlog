@@ -131,7 +131,6 @@ pub struct ChatView {
     expanded: HashSet<String>,
     deciding: std::collections::HashMap<Arc<str>, bool>,
     undoing: HashSet<Arc<str>>,
-    changes_open: HashSet<Arc<str>>,
     edit_requests: std::collections::HashMap<String, Arc<str>>,
     carousels: std::collections::HashMap<String, usize>,
     copied: Option<String>,
@@ -218,7 +217,6 @@ impl ChatView {
             expanded: HashSet::new(),
             deciding: Default::default(),
             undoing: HashSet::new(),
-            changes_open: HashSet::new(),
             edit_requests: Default::default(),
             carousels: Default::default(),
             copied: None,
@@ -2889,6 +2887,123 @@ mod tests {
         assert!(approvals.resolve("call-edit-2", false));
         idle(cx, &chat);
         assert_eq!(receipt(cx, "call-edit-2"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn draw_all(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            for window in cx.windows() {
+                let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+            }
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn show_changes_marks_the_edit_in_the_note_without_writing(cx: &mut TestAppContext) {
+        use crate::application::toasts;
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        let stack = cx.update(toasts::stack);
+        chat.update(cx, |chat, cx| {
+            chat.set_toasts(stack.clone());
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-show",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        let saved = summary_body(&runtime, &session);
+        let editor = |cx: &mut TestAppContext| {
+            note.read_with(cx, |note, _| note.summary_editor_for("summary-1"))
+        };
+        let shows = |cx: &mut TestAppContext, body: &str| {
+            draw_all(cx);
+            editor(cx).is_some_and(|editor| {
+                editor.read_with(cx, |editor, _| {
+                    editor.is_loaded() && editor.shows_version(body, "prosemirror_json")
+                })
+            })
+        };
+        wait(cx, |cx| shows(cx, &saved));
+        assert!(shows(cx, &saved));
+        let stored = |runtime: &RuntimeHandle| {
+            let snapshot = futures::executor::block_on(
+                runtime
+                    .load_document(
+                        desktop_runtime::DocumentId("summary-1".into()),
+                        Some(session.clone()),
+                        CancellationToken::new(),
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .unwrap();
+            (snapshot.body, snapshot.updated_at)
+        };
+        let before = stored(&runtime);
+        let showing = |cx: &mut TestAppContext| {
+            editor(cx).and_then(|editor| {
+                editor.read_with(cx, |editor, _| editor.showing_changes().cloned())
+            })
+        };
+        let toggle = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| chat.toggle_changes("call-show".into(), cx));
+            cx.run_until_parked();
+        };
+        let toast = |cx: &mut TestAppContext, text: &str| {
+            stack.read_with(cx, |stack, _| stack.showing(text))
+        };
+
+        toggle(cx);
+        assert_eq!(showing(cx).as_deref(), Some("call-show"));
+        assert!(editor(cx).unwrap().read_with(cx, |editor, _| {
+            editor.changed_ranges_for_test() == 1 && !editor.is_dirty()
+        }));
+        toggle(cx);
+        assert_eq!(showing(cx), None);
+        assert_eq!(stored(&runtime), before);
+        assert!(
+            editor(cx)
+                .unwrap()
+                .read_with(cx, |editor, _| !editor.is_dirty())
+        );
+
+        cx.update(|cx| {
+            cx.default_global::<tools_view::AppliedEdits>()
+                .0
+                .remove("call-show")
+        });
+        toggle(cx);
+        wait(cx, |cx| showing(cx).is_some());
+        assert_eq!(showing(cx).as_deref(), Some("call-show"));
+        assert_eq!(stored(&runtime), before);
+
+        save_summary(&runtime, &session, "Edited by hand.");
+        let edited = summary_body(&runtime, &session);
+        wait(cx, |cx| shows(cx, &edited));
+        assert!(shows(cx, &edited));
+        assert_eq!(showing(cx), None);
+        toggle(cx);
+        assert_eq!(showing(cx), None);
+        assert!(toast(
+            cx,
+            "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+        ));
+
+        chat.update(cx, |chat, cx| chat.set_route(Route::Home, cx));
+        toggle(cx);
+        assert!(toast(cx, "Open this summary to see its changes."));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
