@@ -102,7 +102,6 @@ pub struct EditReview {
     summary_title: Option<String>,
     lines: Vec<DiffLine>,
     busy: bool,
-    error: Option<String>,
 }
 
 impl EditReview {
@@ -145,7 +144,6 @@ impl EditReview {
             session_title: None,
             summary_title: None,
             busy: false,
-            error: None,
         };
         review.load(cx);
         review
@@ -187,7 +185,6 @@ impl EditReview {
             return;
         }
         self.busy = true;
-        self.error = None;
         let task = decide(
             self.runtime.clone(),
             self.workspace.clone(),
@@ -199,7 +196,7 @@ impl EditReview {
             if let Err(error) = task.await {
                 let _ = this.update(cx, |this, cx| {
                     this.busy = false;
-                    this.error = Some(error.to_string());
+                    crate::application::toasts::error(error.to_string(), cx);
                     cx.notify();
                 });
             }
@@ -346,18 +343,6 @@ impl Render for EditReview {
                             ),
                     ),
             )
-            .when_some(self.error.clone(), |view, error| {
-                view.child(
-                    div()
-                        .bg(rgb(0xfef2f2))
-                        .px_4()
-                        .py_2()
-                        .text_size(px(13.))
-                        .line_height(px(19.5))
-                        .text_color(rgb(0xdc2626))
-                        .child(error),
-                )
-            })
             .child(
                 div()
                     .id("edit-diff")

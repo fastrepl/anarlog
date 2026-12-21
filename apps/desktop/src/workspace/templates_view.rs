@@ -33,6 +33,7 @@ use crate::{
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
+const SAVE_FAILED: &str = "template-save-failed";
 
 pub enum TemplatesEvent {
     Back,
@@ -495,8 +496,13 @@ impl TemplatesView {
                     None => _ = crate::log_err!(result.as_ref()),
                 }
                 if let Err(error) = &result {
-                    this.message = format!("Could not save the template: {error}");
-                    cx.notify();
+                    crate::application::toasts::show(
+                        crate::application::toasts::Toast::error(format!(
+                            "Could not save the template: {error}"
+                        ))
+                        .id(SAVE_FAILED),
+                        cx,
+                    );
                 }
             });
             result
@@ -535,7 +541,10 @@ impl TemplatesView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(value) => then(this, value, cx),
-                    Err(error) => this.message = format!("Could not update templates: {error}"),
+                    Err(error) => crate::application::toasts::error(
+                        format!("Could not update templates: {error}"),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -2082,6 +2091,7 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
+        cx.update(crate::application::toasts::install);
         let create = || block_on(templates::create(&runtime).unwrap().receive()).unwrap();
         let (first, second) = (create(), create());
         let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
@@ -2113,10 +2123,7 @@ mod tests {
         view.update(cx, |view, cx| view.select(Selection::Mine(second), cx));
         block_on(runtime.flush().unwrap().receive()).unwrap();
         cx.run_until_parked();
-        assert!(
-            view.read_with(cx, |view, _| view.message.clone())
-                .starts_with("Could not save the template")
-        );
+        assert!(cx.update(|cx| crate::application::toasts::is_showing(SAVE_FAILED, cx)));
         block_on(runtime.shutdown()).unwrap();
     }
 

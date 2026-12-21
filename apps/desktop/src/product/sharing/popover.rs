@@ -122,7 +122,7 @@ pub struct SharePopover {
     pending: Option<Pending>,
     loading: bool,
     load_failed: bool,
-    error: Option<SharedString>,
+    window: gpui::AnyWindowHandle,
     optimistic: Option<GeneralAccess>,
     recap_lookup: Option<Vec<String>>,
     recap_recipients: Option<Arc<[String]>>,
@@ -205,7 +205,7 @@ impl SharePopover {
             pending: None,
             loading: false,
             load_failed: false,
-            error: None,
+            window: window.window_handle(),
             optimistic: None,
             recap_lookup: None,
             recap_recipients: None,
@@ -518,9 +518,7 @@ impl SharePopover {
                         this.recap_footer = Some(setting)
                     }
                     Ok(_) => {}
-                    Err(_) => {
-                        this.error = Some(i18n::t_shared("Could not update this setting.", cx))
-                    }
+                    Err(_) => this.fail("Could not update this setting.", cx),
                 }
                 cx.notify();
             });
@@ -564,8 +562,7 @@ impl SharePopover {
         let command = command.into();
         let account = account::current(cx);
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
-            self.error = Some(i18n::t_shared(failure_message(&command), cx));
-            cx.notify();
+            self.fail(failure_message(&command), cx);
             return;
         };
         let scope = Scope {
@@ -574,7 +571,6 @@ impl SharePopover {
             ..Scope::default()
         };
         self.pending = Some(pending);
-        self.error = None;
         self.menu = None;
         let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| match command.clone() {
@@ -638,7 +634,7 @@ impl SharePopover {
                             {
                                 remember(this.session.clone(), share, cx);
                             }
-                            this.error = Some(i18n::t_shared(failure_message(&command), cx));
+                            this.fail(failure_message(&command), cx);
                         }
                     }
                     cx.notify();
@@ -697,7 +693,7 @@ impl SharePopover {
                         Err(error) => {
                             let message =
                                 recap_failure(&error).unwrap_or_else(|| failure_message(&command));
-                            this.error = Some(i18n::t_shared(message, cx))
+                            this.fail(message, cx)
                         }
                     }
                     cx.notify();
@@ -706,6 +702,17 @@ impl SharePopover {
         })
         .detach();
         cx.notify();
+    }
+
+    fn fail(&self, message: &'static str, cx: &mut Context<Self>) {
+        let message = i18n::t_resolved(message, cx);
+        crate::application::toasts::show_for(
+            self.window,
+            crate::application::toasts::Toast::error(message.text)
+                .id(message.text)
+                .locale(message.locale),
+            cx,
+        );
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
@@ -719,7 +726,7 @@ impl SharePopover {
             let _ = this.update(cx, |this, cx| {
                 this.pending = None;
                 if result.is_err() {
-                    this.error = Some(i18n::t_shared("Could not start sign-in.", cx));
+                    this.fail("Could not start sign-in.", cx);
                 }
                 cx.notify();
             });
@@ -1245,16 +1252,6 @@ impl SharePopover {
                     colors,
                     cx,
                 )),
-            })
-            .when_some(self.error.clone(), |view, error| {
-                view.child(
-                    div()
-                        .px(px(6.))
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(error),
-                )
             });
         let footer = self.footer(share.as_ref(), gated, can_publish, paid, colors, cx);
         let content = div()

@@ -18,6 +18,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::toasts,
     chat::state::distance_to_now,
     i18n,
     product::controls,
@@ -298,10 +299,7 @@ pub struct SyncView {
     state: Load<SyncState>,
     devices: Load<Devices>,
     pending: Option<Pending>,
-    error: Option<String>,
     keychain_error: bool,
-    repair_error: Option<String>,
-    device_error: Option<String>,
     log_open: bool,
     add_device: bool,
     setup: Option<Setup>,
@@ -352,10 +350,7 @@ impl SyncView {
             state: None,
             devices: None,
             pending: None,
-            error: None,
             keychain_error: false,
-            repair_error: None,
-            device_error: None,
             log_open: false,
             add_device: false,
             setup: None,
@@ -451,7 +446,6 @@ impl SyncView {
     }
 
     fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.error = None;
         self.keychain_error = false;
         self.run(
             Pending::Toggle(enabled),
@@ -490,7 +484,7 @@ impl SyncView {
                         None,
                     );
                     this.keychain_error = error.contains("could not access your recovery key");
-                    this.error = Some(error);
+                    toasts::error(error, cx);
                 }
             },
             cx,
@@ -625,13 +619,12 @@ impl SyncView {
     }
 
     fn approval(&mut self, command: SyncCommand, cx: &mut Context<Self>) {
-        self.error = None;
         self.run(
             Pending::Approval,
             command,
-            |this, result, _| {
+            |_, result, cx| {
                 if let Err(error) = result {
-                    this.error = Some(error);
+                    toasts::error(error, cx);
                 }
             },
             cx,
@@ -639,27 +632,26 @@ impl SyncView {
     }
 
     fn repair(&mut self, cx: &mut Context<Self>) {
-        self.repair_error = None;
         self.run(
             Pending::Repair,
             SyncCommand::RepairKeychain,
-            |this, result, _| match result {
-                Ok(_) => {
-                    this.error = None;
-                    this.keychain_error = false;
-                }
-                Err(error) => this.repair_error = Some(error),
+            |this, result, cx| match result {
+                Ok(_) => this.keychain_error = false,
+                Err(error) => toasts::error(error, cx),
             },
             cx,
         );
     }
 
     fn disconnect(&mut self, fingerprint: Arc<str>, cx: &mut Context<Self>) {
-        self.device_error = None;
         self.run(
             Pending::Remove(fingerprint.clone()),
             SyncCommand::RemoveDevice(fingerprint.to_string()),
-            |this, result, _| this.device_error = result.err(),
+            |_, result, cx| {
+                if let Err(error) = result {
+                    toasts::error(error, cx);
+                }
+            },
             cx,
         );
     }
@@ -894,38 +886,23 @@ impl SyncView {
                         .aria_label(i18n::t("Cloud sync", cx)),
                     ),
             )
-            .children(
-                self.error
-                    .as_ref()
-                    .map(|error| small_text(error.clone(), red())),
-            )
             .when(keychain, |view| {
                 let pending = matches!(self.pending, Some(Pending::Repair));
                 view.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_2()
-                        .child(
-                            button(
-                                "repair-keychain",
-                                i18n::t("Repair Keychain Access", cx),
-                                Variant::Outline,
-                                true,
-                                pending.then_some("product/LoaderCircleIcon.svg"),
-                                !pending,
-                                colors,
-                            )
-                            .when(!pending, |view| {
-                                view.on_click(cx.listener(|this, _, _, cx| this.repair(cx)))
-                            }),
+                    div().flex().flex_col().items_start().gap_2().child(
+                        button(
+                            "repair-keychain",
+                            i18n::t("Repair Keychain Access", cx),
+                            Variant::Outline,
+                            true,
+                            pending.then_some("product/LoaderCircleIcon.svg"),
+                            !pending,
+                            colors,
                         )
-                        .children(
-                            self.repair_error
-                                .as_ref()
-                                .map(|error| small_text(error.clone(), red())),
-                        ),
+                        .when(!pending, |view| {
+                            view.on_click(cx.listener(|this, _, _, cx| this.repair(cx)))
+                        }),
+                    ),
                 )
             })
             .child(
@@ -950,11 +927,10 @@ impl SyncView {
                         )
                         .when(sync_now_enabled, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
-                                this.error = None;
                                 this.run(
                                     Pending::SyncNow,
                                     SyncCommand::SyncNow,
-                                    |this, result, _| match result {
+                                    |this, result, cx| match result {
                                         Ok(_) => {}
                                         Err(error) => {
                                             let [failure_stage, error_code, retryable, attempt] =
@@ -980,7 +956,7 @@ impl SyncView {
                                             );
                                             this.keychain_error = error
                                                 .contains("could not access your recovery key");
-                                            this.error = Some(error);
+                                            toasts::error(error, cx);
                                         }
                                     },
                                     cx,
@@ -1326,25 +1302,18 @@ impl SyncView {
                 }
             }
         }
-        div()
-            .child(header)
-            .child(
-                div()
-                    .rounded(radius::LG)
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(border)
-                    .children(rows.into_iter().enumerate().map(|(index, row)| {
-                        div()
-                            .when(index > 0, |view| view.border_t_1().border_color(border))
-                            .child(row)
-                    })),
-            )
-            .children(
-                self.device_error
-                    .as_ref()
-                    .map(|error| small_text(error.clone(), red()).mt_2()),
-            )
+        div().child(header).child(
+            div()
+                .rounded(radius::LG)
+                .overflow_hidden()
+                .border_1()
+                .border_color(border)
+                .children(rows.into_iter().enumerate().map(|(index, row)| {
+                    div()
+                        .when(index > 0, |view| view.border_t_1().border_color(border))
+                        .child(row)
+                })),
+        )
     }
 
     fn dialogs(

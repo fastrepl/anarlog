@@ -5,10 +5,11 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Background, Context, ElementId, Entity, FontWeight,
-    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder, px, relative, rgb,
+    Animation, AnimationExt, AnyWindowHandle, App, AppContext, Background, Context, ElementId,
+    Entity, FontWeight, Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Task,
+    WeakEntity, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder, px,
+    relative, rgb,
 };
 
 use crate::ui::a11y::Accessible;
@@ -290,6 +291,11 @@ struct ToastStore(Entity<Toasts>);
 
 impl Global for ToastStore {}
 
+#[derive(Default)]
+struct WindowStacks(Vec<(AnyWindowHandle, WeakEntity<Toasts>)>);
+
+impl Global for WindowStacks {}
+
 pub fn install(cx: &mut App) -> Entity<Toasts> {
     let toasts = stack(cx);
     cx.set_global(ToastStore(toasts.clone()));
@@ -303,6 +309,28 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         hidden: false,
         ticker: None,
     })
+}
+
+pub fn window_stack(window: AnyWindowHandle, cx: &mut App) -> Entity<Toasts> {
+    let toasts = stack(cx);
+    let stacks = &mut cx.default_global::<WindowStacks>().0;
+    stacks.retain(|(_, stack)| stack.upgrade().is_some());
+    stacks.push((window, toasts.downgrade()));
+    toasts
+}
+
+pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
+    let stack = cx.try_global::<WindowStacks>().and_then(|stacks| {
+        stacks
+            .0
+            .iter()
+            .find(|(handle, _)| *handle == window)
+            .and_then(|(_, stack)| stack.upgrade())
+    });
+    match stack {
+        Some(stack) => show_in(&stack, toast, cx),
+        None => show(toast, cx),
+    }
 }
 
 pub fn show(toast: Toast, cx: &mut App) {
@@ -1276,6 +1304,31 @@ mod tests {
             })
         });
         assert_eq!((acted, showing), (0, true));
+    }
+
+    #[gpui::test]
+    fn an_error_raised_in_a_note_window_shows_in_that_window(cx: &mut gpui::TestAppContext) {
+        use gpui::VisualContext;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let main = cx.update(install);
+        let note_window = cx.add_window_view(|_, _| store()).1.window_handle();
+        let other_window = cx.add_window_view(|_, _| store()).1.window_handle();
+        let note_stack = cx.update(|cx| window_stack(note_window, cx));
+
+        let error = |message: &'static str| Toast::error(message).id(message);
+        cx.update(|cx| show_for(note_window, error("Could not update this setting."), cx));
+        cx.update(|cx| show_for(other_window, error("Could not start sign-in."), cx));
+
+        cx.update(|cx| {
+            assert!(
+                note_stack
+                    .read(cx)
+                    .showing("Could not update this setting.")
+            );
+            assert!(!main.read(cx).showing("Could not update this setting."));
+            assert!(main.read(cx).showing("Could not start sign-in."));
+        });
     }
 
     #[gpui::test]

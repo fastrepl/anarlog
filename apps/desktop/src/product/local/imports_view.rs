@@ -169,12 +169,16 @@ impl ImportsView {
         };
         for provider in providers.clone() {
             if self.connected(provider) {
-                self.sync(provider, cx);
+                self.sync_with(provider, false, cx);
             }
         }
     }
 
     fn sync(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+        self.sync_with(provider, true, cx);
+    }
+
+    fn sync_with(&mut self, provider: &'static Provider, manual: bool, cx: &mut Context<Self>) {
         let (Some(service), Some(connection)) = (
             self.service(cx),
             self.connection(provider).map(|c| c.connection_id.clone()),
@@ -189,6 +193,9 @@ impl ImportsView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = sync(&runtime, service.as_ref(), provider, connection).await;
+            if manual && let Err(error) = &result {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.syncing = false;
@@ -198,6 +205,7 @@ impl ImportsView {
                         row.warnings = warnings;
                         row.error = None;
                     }
+                    Err(_) if manual => row.error = None,
                     Err(error) => row.error = Some(error.to_string()),
                 }
                 this.load_history(cx);
@@ -248,37 +256,30 @@ impl ImportsView {
                     .await
                 }
                 Err(ServiceError::Cancelled) => Err(ServiceError::Cancelled),
-                Err(error) => {
-                    let message = cx.update(|cx| {
-                        let message = integrations::setup_error_message(&error, cx);
-                        if integrations::is_pro_required(&error) {
-                            account::notify_plan_required(cx);
-                        } else {
-                            toasts::error(message.clone(), cx);
-                        }
-                        message
-                    });
-                    Err(integrations::failure(message))
+                Err(error) if integrations::is_pro_required(&error) => {
+                    cx.update(account::notify_plan_required);
+                    Err(ServiceError::Cancelled)
                 }
+                Err(error) => Err(integrations::failure(
+                    cx.update(|cx| integrations::setup_error_message(&error, cx)),
+                )),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.connecting = None;
-                match result {
-                    Ok(connection) => {
-                        if let Some(Ok(connections)) = &mut this.connections {
-                            connections.retain(|c| c.connection_id != connection.connection_id);
-                            connections.insert(0, connection);
-                        } else {
-                            this.connections = Some(Ok(vec![connection]));
-                        }
-                        this.sync(provider, cx);
+                if let Ok(connection) = result {
+                    if let Some(Ok(connections)) = &mut this.connections {
+                        connections.retain(|c| c.connection_id != connection.connection_id);
+                        connections.insert(0, connection);
+                    } else {
+                        this.connections = Some(Ok(vec![connection]));
                     }
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => {
-                        row.open = true;
-                        row.error = Some(error.to_string());
-                    }
+                    this.sync(provider, cx);
                 }
                 cx.notify();
             });
@@ -365,15 +366,17 @@ impl ImportsView {
                 Ok(files) => imports::run(&runtime, provider.id, files, Mode::Export).await,
                 Err(error) => Err(error),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.importing = false;
-                match result {
-                    Ok(result) => {
-                        row.result = Some(result);
-                        row.warnings.clear();
-                    }
-                    Err(error) => row.error = Some(error.to_string()),
+                if let Ok(result) = result {
+                    row.result = Some(result);
+                    row.warnings.clear();
                 }
                 this.load_history(cx);
                 cx.notify();
@@ -1205,6 +1208,7 @@ mod tests {
             Ok(json!({"files": [{"path": "oauth://google-meet/meet-1.json", "name": "meet-1.json", "content": meeting.to_string()}], "warnings": []})),
         ));
         cx.update(|cx| {
+            toasts::install(cx);
             cx.set_global(integrations::Installed(fake.clone()));
             cx.set_global(imports::InstalledAppsOverride(Arc::new(Apps)));
             account::set(
@@ -1257,7 +1261,13 @@ mod tests {
         let known =
             futures::executor::block_on(imports::known_ids(&runtime, "google-meet")).unwrap();
         assert_eq!(known, vec!["meet-1".to_owned()]);
+
+        let released = view.downgrade();
+        view.update(cx, |view, cx| view.import_files(meet, Vec::new(), cx));
         drop(view);
+        cx.run_until_parked();
+        assert!(released.upgrade().is_none());
+        assert!(cx.read(|cx| toasts::is_showing("Select between 1 and 1,000 files", cx)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

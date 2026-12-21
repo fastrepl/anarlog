@@ -250,7 +250,10 @@ impl NoteHomesView {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(settings) => this.settings = Some(settings),
+                    Ok(settings) => {
+                        this.settings = Some(settings);
+                        this.error = None;
+                    }
                     Err(error) => {
                         tracing::error!(%error, "note home settings failed to load");
                         this.error =
@@ -318,9 +321,12 @@ impl NoteHomesView {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
-                this.error = result
-                    .is_err()
-                    .then(|| i18n::t_shared("Couldn't save this setting.", cx));
+                if result.is_err() {
+                    crate::application::toasts::error(
+                        i18n::t("Couldn't save this setting.", cx),
+                        cx,
+                    );
+                }
                 this.load(cx);
             });
         })

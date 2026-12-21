@@ -18,7 +18,6 @@ pub(super) struct Card {
     pub(super) managed_off: bool,
     task: Option<Task>,
     cancel: CancellationToken,
-    error: Option<String>,
     received: Arc<AtomicU64>,
 }
 
@@ -151,13 +150,11 @@ impl ProviderView {
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                self.antigravity.error = Some(error.to_string());
-                cx.notify();
+                crate::application::toasts::error(error.to_string(), cx);
                 return;
             }
         };
         self.antigravity.task = Some(task);
-        self.antigravity.error = None;
         cx.spawn(async move |this, cx| {
             let result = reply.receive().await;
             let _ = this.update(cx, |this, cx| {
@@ -165,8 +162,8 @@ impl ProviderView {
                 match result {
                     Ok(Ok(value)) => done(&mut this.antigravity, value),
                     Ok(Err(Error::Cancelled)) | Err(ServiceError::Cancelled) => {}
-                    Ok(Err(error)) => this.antigravity.error = Some(error.to_string()),
-                    Err(error) => this.antigravity.error = Some(error.to_string()),
+                    Ok(Err(error)) => crate::application::toasts::error(error.to_string(), cx),
+                    Err(error) => crate::application::toasts::error(error.to_string(), cx),
                 }
                 this.refresh_antigravity(cx);
             });
@@ -408,10 +405,9 @@ impl ProviderView {
                     "Try again",
                     true,
                     colors,
-                    Some(Box::new(cx.listener(|this, _, _, cx| {
-                        this.antigravity.error = None;
-                        this.refresh_antigravity(cx);
-                    }))),
+                    Some(Box::new(
+                        cx.listener(|this, _, _, cx| this.refresh_antigravity(cx)),
+                    )),
                 ));
             }
             (None, Some(Ok(source))) => {
@@ -481,16 +477,6 @@ impl ProviderView {
                 Some(Box::new(|_, _, cx: &mut gpui::App| cx.open_url(TERMS_URL))),
             ));
         }
-        section
-            .when_some(card.error.clone(), |view, error| {
-                view.child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(error),
-                )
-            })
-            .child(actions)
+        section.child(actions)
     }
 }

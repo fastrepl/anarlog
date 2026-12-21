@@ -400,7 +400,6 @@ struct Row {
     verifying: bool,
     verified: bool,
     disconnecting: bool,
-    error: Option<String>,
 }
 
 pub struct CrmView {
@@ -474,7 +473,6 @@ impl CrmView {
         let cancel = CancellationToken::new();
         let row = self.rows.entry(provider.id).or_default();
         row.connecting = Some(cancel.clone());
-        row.error = None;
         cx.spawn(async move |this, cx| {
             let action = if reconnect.is_some() {
                 "reconnect"
@@ -493,26 +491,24 @@ impl CrmView {
                     .await
                 }
                 Err(ServiceError::Cancelled) => Err(ServiceError::Cancelled),
-                Err(error) => {
-                    let message = cx.update(|cx| {
-                        let message = integrations::setup_error_message(&error, cx);
-                        if integrations::is_pro_required(&error) {
-                            account::notify_plan_required(cx);
-                        } else {
-                            toasts::error(message.clone(), cx);
-                        }
-                        message
-                    });
-                    Err(integrations::failure(message))
+                Err(error) if integrations::is_pro_required(&error) => {
+                    cx.update(account::notify_plan_required);
+                    Err(ServiceError::Cancelled)
                 }
+                Err(error) => Err(integrations::failure(
+                    cx.update(|cx| integrations::setup_error_message(&error, cx)),
+                )),
             };
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled)
+            {
+                cx.update(|cx| toasts::error(error.to_string(), cx));
+            }
             let _ = this.update(cx, |this, cx| {
                 let row = this.rows.entry(provider.id).or_default();
                 row.connecting = None;
-                match result {
-                    Ok(_) => this.load(cx),
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => row.error = Some(error.to_string()),
+                if result.is_ok() {
+                    this.load(cx);
                 }
                 cx.notify();
             });
@@ -530,7 +526,6 @@ impl CrmView {
         let row = self.rows.entry(provider.id).or_default();
         row.verifying = true;
         row.verified = false;
-        row.error = None;
         cx.spawn(async move |this, cx| {
             let result = search(
                 service.as_ref(),
@@ -545,7 +540,7 @@ impl CrmView {
                 row.verifying = false;
                 match result {
                     Ok(_) => row.verified = true,
-                    Err(error) => row.error = Some(error.to_string()),
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -562,7 +557,6 @@ impl CrmView {
         };
         let row = self.rows.entry(provider.id).or_default();
         row.disconnecting = true;
-        row.error = None;
         cx.spawn(async move |this, cx| {
             let result = service
                 .open(
@@ -582,9 +576,7 @@ impl CrmView {
                     }
                     Err(ServiceError::Cancelled) => {}
                     Err(error) => {
-                        let message = integrations::setup_error_message(&error, cx);
-                        row.error = Some(message.clone());
-                        toasts::error(message, cx);
+                        toasts::error(integrations::setup_error_message(&error, cx), cx);
                     }
                 }
                 cx.notify();
@@ -803,17 +795,6 @@ impl CrmView {
                     )
                     .child(self.control(provider, colors, window, cx)),
             )
-            .when_some(row.and_then(|row| row.error.clone()), |view, error| {
-                view.child(
-                    div()
-                        .px_4()
-                        .pb_3()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(error),
-                )
-            })
     }
 }
 
@@ -1023,6 +1004,7 @@ mod tests {
 
         let fake = Arc::new(FakeIntegrations::default());
         cx.update(|cx| {
+            toasts::install(cx);
             cx.set_global(integrations::Installed(fake.clone()));
             account::set(
                 account::Account {
@@ -1047,28 +1029,19 @@ mod tests {
         ));
         view.update(cx, |view, cx| view.connect(hubspot, cx));
         wait_until(cx.executor(), "the expired-session HubSpot error", || {
-            view.read_with(cx, |view, _| {
-                view.rows
-                    .get("hubspot")
-                    .is_some_and(|row| row.connecting.is_none() && row.error.is_some())
-            })
+            cx.read(|cx| toasts::is_showing("Your session has expired. Sign in again", cx))
         });
         view.read_with(cx, |view, _| {
-            assert_eq!(
-                view.rows["hubspot"].error.as_deref(),
-                Some("Your session has expired. Sign in again")
-            );
+            assert!(view.rows["hubspot"].connecting.is_none());
         });
 
         *fake.open_error.lock().unwrap() = Some(ServiceError::Closed);
         view.update(cx, |view, cx| view.connect(hubspot, cx));
         wait_until(cx.executor(), "the HubSpot setup error", || {
-            view.read_with(cx, |view, _| {
-                view.rows.get("hubspot").is_some_and(|row| {
-                    row.connecting.is_none()
-                        && row.error.as_deref() == Some(integrations::SETUP_ERROR)
-                })
-            })
+            cx.read(|cx| toasts::is_showing(integrations::SETUP_ERROR, cx))
+        });
+        view.read_with(cx, |view, _| {
+            assert!(view.rows["hubspot"].connecting.is_none());
         });
     }
 }
