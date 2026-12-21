@@ -1,0 +1,99 @@
+---
+meta_title: "Works Council Approval for AI Meeting Notetakers in Europe"
+display_title: "Can a European Works Council Block an AI Meeting Notetaker?"
+meta_description: "How German BetrVG, French CSE, Dutch WOR, and the EU AI Act govern AI meeting notetakers, what triggers co-determination, and how local-first tools pass review."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-21"
+---
+
+**Yes.** In Germany, France, and the Netherlands, a works council can stop or freeze an AI meeting notetaker when the employer skips statutory co-determination or consultation. The pause is not a privacy preference. It is a statutory gate on tools that capture speech, attribute speakers, or score how people talk.
+
+Bring one question into the first review session: "If a line manager opens last Thursday's stand-up by speaker, what would they see?" A searchable transcript, a talk-time bar, or a sentiment badge is usually enough for employee representatives to treat the product as workplace monitoring. Procurement teams that skip this step often discover it after a pilot is already on laptops, which is the expensive order of operations. Treat this as operational and technical guidance for IT, DPOs, and employee representatives. It is not legal advice. Counsel in each country should apply the statutes to your facts.
+
+## Can a German Betriebsrat block an AI meeting notetaker?
+
+[BetrVG Section 87(1) No. 6](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Betriebsrat Mitbestimmung on introducing and applying technical devices that are designed, or in practice able, to watch how people work or how well they perform. The test is capability, not the HR memo. Transcripts, speaker labels, admin logs, and talk-time charts still trigger co-determination even when leadership says nobody will use them for appraisals.
+
+Skip that process and the Betriebsrat can withhold agreement and send the dispute to the Einigungsstelle. Until there is a Betriebsvereinbarung, a company-wide notetaker that writes employee speech into a searchable store is a blocked rollout, not a delayed IT ticket.
+
+Run the capability test on a real meeting type. A weekly engineering standup produces speaker-labeled lines, an admin audit trail of who started capture, and, in many SaaS products, a chart of who held the floor. None of those artifacts require a manager to press "score this person." They exist as soon as the product can store them. That is why "we turned the dashboard off for now" rarely ends the hearing. If a later admin can turn it back on, the device is still able to monitor.
+
+[StGB Section 201](https://www.gesetze-im-internet.de/stgb/__201.html) adds a criminal floor. Recording another person's non-public spoken words without authorization, or handing that recording to a third party, can bring imprisonment for as long as three years, or a fine. Silent capture, hidden desktop recorders, and "the bot never joined so nobody needed to know" are hard stops in a Betriebsrat hearing, independent of GDPR. Bot-free capture can still be lawful if people are told and can refuse. It is not lawful merely because the Zoom guest list stayed empty.
+
+A [Hacker News thread on EU AI Act enforcement](https://news.ycombinator.com/item?id=49506213) put the same point in engineering terms: worker representatives already have rights over workplace software, and an AI notetaker is software that records what staff say. Do not walk into that review with a slide that says "we will not look." Walk in with a configuration that cannot look.
+
+## How do France, the Netherlands, and the EU AI Act treat meeting AI?
+
+France does not copy German Mitbestimmung, but it does require prior information and consultation. [Code du travail Article L2312-8](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043975196) puts the Comite social et economique (CSE) on the introduction of new technologies and on changes that affect working conditions. Consultation is supposed to happen before the employer decides, not after a quiet rollout. [Article L2312-38](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000035610275) requires the CSE to be informed and consulted before the employer implements means or techniques that can control employee activity. An AI notetaker that stores speech, labels speakers, and exposes recaps to managers sits in both buckets.
+
+The [Tribunal judiciaire de Nanterre order of 14 February 2025, RG no. 24/01457](https://socos-avocats.com/wp-content/uploads/2025/03/ord.-TJ-14_2_2025-IA.pdf) shows what happens when the consultation is still open and the tools are already in staff hands. The court treated a "pilot" that employees were actually using as a first deployment, found a trouble manifestement illicite, and ordered the employer to suspend the AI applications until the CSE procedure finished, with a daily astreinte. Training emails and open access for a whole team were enough. Starting consultation after go-live is not a workaround. If your French rollout plan says "we will consult once the proof of concept is done," rewrite the plan so the CSE sees the design before anyone transcribes a real call.
+
+In the Netherlands, [WOR Article 27(1)(k) and (l)](https://bureaugrondslag.nl/wetten/BWBR0002747/wet-op-de-ondernemingsraden/artikel-27) give the Ondernemingsraad instemmingsrecht over rules for processing employee personal data and over systems suited to observing or controlling presence, behavior, or performance. The entrepreneur must put the proposed decision in writing, state the reasons, and describe expected effects on people working in the enterprise. Without that consent, or permission from the kantonrechter, the decision can be voided if the council invokes it. A cloud notetaker with org-wide search and per-speaker metrics is exactly the kind of "voorziening" that sentence describes.
+
+The EU AI Act sits on top of those national gates. [Article 5(1)(f)](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-5) of Regulation (EU) 2024/1689 prohibits placing on the market, putting into service for that purpose, or using AI systems that infer emotions of a natural person in the workplace, except for medical or safety reasons. [Article 3(39)](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-3) defines an emotion recognition system as identifying or inferring emotions or intentions from biometric data. Facial video, voice-as-biometrics, and similar signals are that path. A label built only from transcript wording is not that prohibition by itself. That prohibition, and [Article 4](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-4) on AI literacy, have applied since 2 February 2025 under [Article 113](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-113). Article 4 is the training duty: people who operate or use the system need enough understanding to do so responsibly. A notetaker rollout with no briefing for hosts on when to stop capture fails that as an operational matter, even before anyone classifies the tool as high-risk.
+
+[Article 26(7)](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-26) separately requires employers who deploy high-risk workplace AI to inform workers' representatives and affected workers beforehand. For Annex III high-risk systems, that deployer duty applies from 2 December 2027 under the amended Article 113 timetable. Do not wait until 2027 to brief the council. National co-determination already applies, and workplace emotion inference from biometric data is already banned. Do not start a 2026 EU pilot with facial affect scoring. Transcript sentiment still belongs in the council packet as a monitoring feature.
+
+## Which AI notetaker features trigger works council objections?
+
+Employee representatives usually object to the monitoring surface, not to someone taking notes. Map the product against these exhibits:
+
+- **A central archive of employee speech.** If an admin, HR partner, or support engineer can search what a named person said last month, the tool is a monitoring store.
+- **Speaker attribution plus talk-time.** Duration, word count, longest monologue, and share of airtime are performance proxies even when the vendor labels them "meeting hygiene."
+- **Affective scores.** Sentiment, engagement, and combined "meeting quality" numbers infer how people felt. Facial or other biometric affect in the workplace is the Article 5(1)(f) problem. A score built only from transcript wording is not that ban by itself. It still triggers BetrVG capability analysis, CSE consultation, and WOR consent as a performance proxy.
+- **Silent capture.** Desktop recorders that skip a visible bot and skip an in-meeting announcement fail StGB Section 201 review and CSE/OR notice tests.
+- **Uncontrolled egress.** Audio or text leaving the laptop for a vendor cloud, a US model endpoint, or a training pipeline is the DPO's Chapter V file and the council's "who else hears this" file.
+
+Do not argue that "notes are for the employee only" if the product also offers a team workspace, a recap email, a CRM push, or a manager digest. Those extra copies are the exhibits. Bring a packet that names every recipient of audio, transcript, prompt, and summary, including the conferencing platform's own recap if it is on.
+
+Public discussion already treats those points as blockers. An [X thread on European enterprise AI pilots](https://x.com/GAUTAMGUPTA10/status/2134639203111641283) described works council and DPO review stalling when audio and text leave the company without a mapped destination. A [separate X thread on rolling notetakers out across an enterprise](https://x.com/jairogomezso/status/2133999074361626949) focused on the privacy and behavioral effects of making capture the default. Neither thread is a statute. Both match what councils actually ask.
+
+## How do five AI meeting tools compare on works council risk?
+
+These are the vendors' published descriptions as of 21 December 2026. The last column is the question I would take to the Betriebsrat, CSE, or OR, not a claim about a particular tenant.
+
+| Product | What the vendor documents | What employee representatives usually ask |
+| --- | --- | --- |
+| [Read AI](https://support.read.ai/hc/en-us/articles/4406653674003-About-Sentiment-Engagement-and-the-Read-Score) | Read Score combines Sentiment and Engagement. For EU/UK users it excludes video and facial elements. It also skips affective metrics in Teams. Account Settings can turn affective metrics off. Verbal affective scoring remains part of the platform. | Can we disable Read Score, Sentiment, and Engagement for the whole tenant, not per user, and prove no residual verbal affect pipeline remains? |
+| [Fireflies.ai](https://docs.fireflies.ai/schema/meeting-analytics) | The MeetingAnalytics API exposes Sentiments, AnalyticsCategories, and per-speaker AnalyticsSpeaker fields (duration, word count, longest monologue, duration_pct, filler words) in a centralized cloud workspace. | Who in the employer org can query talk-time and sentiment for a named employee, and where is that stored? |
+| [Microsoft Copilot in Teams](https://learn.microsoft.com/en-us/microsoftteams/copilot-teams-transcription) | Organizer and admin policy can set "During and after the meeting" (saved transcript) or "Only during the meeting" (speech-to-text that is not saved as a transcript). Purview retention can still keep Copilot prompts and responses. | What is the tenant default, who can switch a meeting to a saved transcript, and which Purview policy covers prompts? |
+| [Granola Enterprise](https://docs.granola.ai/help-center/consent-security-privacy/transparency-solutions/for-enterprise-admins) | Enterprise admins can enforce an automated chat message and a video watermark on macOS and Windows. Cloud processing still happens, so DPO transfer review remains. | Does the watermark and chat notice fire on every platform we use, and which subprocessors receive the audio? |
+| [Anarlog](https://anarlog.so/eu/) | MIT-licensed desktop client, local SQLite (`app.db`), no meeting bots, no central admin surveillance dashboard, and no sentiment, emotion, or talk-time scoring. | Can IT lock cloud paths off so Fastrepl never receives meeting content, and can the council read the policy file? |
+
+Read AI's EU/UK carve-out removes video and facial inputs from the Read Score. It does not document the same exclusion for voice. The help article still describes Sentiment and Engagement, including verbal cues, and it lists pitch, volume, and intonation with no EU/UK qualifier. Residual verbal scoring is a works council exhibit. Voice-based inputs stay under review until Read confirms they are off for EU/UK tenants. Fireflies publishes speaker-level analytics as an API, which is the opposite of "nobody can query this." Copilot's "only during" mode shrinks the saved transcript, not the consultation duty, and not Purview. Granola's Enterprise notices help with StGB-style announcement; they do not remove a US cloud processing path. Anarlog's gap is the other way around: the monitoring features are absent, and the remaining review is about capture notice, local retention, and whether anyone signed into a US-hosted account.
+
+## What belongs in a works council agreement for meeting notes?
+
+Write the Betriebsvereinbarung, accord CSE, or OR instemmingsregeling so a later admin cannot reopen the monitoring surface in a settings panel. Cover at least:
+
+1. **Technical lock-downs.** Pin the approved capture path. Forbid org-wide transcript search, talk-time dashboards, sentiment or engagement scores, and vendor training on meeting content. For Anarlog, that is a `managed_settings.json` file next to `app.db` that turns off Cloud Sync, telemetry, and crash reporting, and pins on-device or approved EU/internal endpoints.
+2. **Consent and announcement protocol.** State that capture is announced at the start of the meeting, on the calendar invite, and through a visible in-call cue where the platform allows it. Silent recording is out. Anyone may ask for capture to stop; the host must comply for that session.
+3. **Retention and deletion.** Set how long audio files, transcripts, summaries, and backups live. Prefer deleting recordings once transcription finishes. Name who can delete, and how the council can sample that deletion actually happened.
+4. **No performance-scoring clause.** Transcripts and notes may support minutes and action items. They may not feed appraisals, ranking, attendance scoring, or inferred emotion. Managers do not search another person's meetings without a documented legal basis and a named approver.
+5. **Auditability.** Employee representatives get the architecture note, the subprocessor list (or an explicit "none for meeting content"), and the right to inspect the managed policy file. Open-source client code is evidence; a marketing PDF is not.
+6. **Change control.** Any new model endpoint, sync feature, or analytics toggle comes back to the council before IT ships it. A quarterly config dump from a sample laptop is cheaper than rediscovering a vendor feature flag after it ships.
+
+Put the mock meeting in the agreement as the acceptance test: one invented topic, one clean device, one observer from the council. If the observer can pull another person's transcript, talk-time, or mood score, the tool failed. If capture started without a spoken notice, it failed. If audio left the machine toward an unlisted host, it failed. Write the pass/fail result into the decision record before anyone enables the tool on a production calendar.
+
+Pair the agreement with a DPIA. The [EU deployment packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) is a starting architecture note, not a substitute for the negotiation.
+
+## How does Anarlog's local-first architecture simplify works council review?
+
+I co-founded Anarlog, so the bias is explicit. The architecture that usually shortens the hearing is the one that removes the exhibits rather than promising not to use them.
+
+The desktop client is MIT-licensed. Canonical notes and transcripts live in local SQLite (`app.db`) on the employee's machine. Nothing joins the Zoom, Teams, or Meet roster as a bot. There is no employer dashboard that lists talk time, sentiment, or who spoke most. Admins who need fleet counts see metadata (seats, devices), not the contents of private meetings.
+
+Fastrepl, Inc. is a US company. Cloud services we operate run in the United States. We have no certified EU cloud SKU. European teams that need zero US transfer of meeting content pick one of three layouts on the [EU page](/eu/):
+
+- **Local-Only.** Stay signed out. Lock telemetry, crash reporting, and Cloud Sync off. Built-in speech recognition through Soniqo Parakeet covers 25 European languages on Apple Silicon. Windows and Linux builds are in beta; do not treat them as shipping the same on-device speech engine. Summaries can run through Ollama, LM Studio, Unsloth, or Apple Intelligence on the same machine. While signed out with those locks, Fastrepl subprocessors do not receive meeting content. If the Mac is lost, recovery is your backup, not ours. That is the trade: Fastrepl cannot restore a transcript we never held.
+- **EU BYOK or an internal gateway.** Audio and notes stay on the laptop. Speech or language-model requests go from the app straight to an endpoint your DPO already approved. Fastrepl does not relay that call.
+- **Customer-hosted capture.** For teams that need server-side capture inside their own European environment, that path is documented separately. It is not a Fastrepl EU region of our public cloud. Review that option with the same question as any other host: who can recover a transcript if the employee leaves, and under which law that party sits.
+
+IT encodes the works-agreement clauses in [`managed_settings.json`](https://docs.anarlog.so/enterprise/managed-deployment) beside `app.db`. SQLite triggers stop users from flipping locked keys in the UI. Startup fails closed: unreadable file, invalid JSON, payload over 64 KiB, wrong `schema_version`, unknown keys, or invalid values all refuse to start the app. A missing file is not a failure. The client treats absence as an empty policy, clears the managed rows, and leaves earlier values in `app_settings` editable. Removing the file removes the locks. The file is applied at startup, so restoring it while the app is running does not relock settings. Put the file in place before launch, restart after restoring it, and confirm the agreed keys stay locked in the UI. Hand the council the JSON, the default path for `app.db` on each OS, and a laptop that refuses to start if you corrupt the file.
+
+If the review still stalls, it is usually because someone enabled a hosted account, left Cloud Sync on, or asked the model to search the web during a confidential call. Fix the configuration, then re-run a mock meeting the council can watch. For the wider DPO file, use the [GDPR notetaker guide](/blog/gdpr-compliant-ai-notetaker/) and the [security review checklist](/blog/ai-notetaker-security-review/).
+
+[Download Anarlog](/download/) on a spare laptop, apply the managed policy, and invite the Betriebsrat, CSE, or OR to the next dry run. The useful artifact is not a promise on a slide. It is a laptop that cannot score how your colleagues spoke.
