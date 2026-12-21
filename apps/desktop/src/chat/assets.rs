@@ -16,6 +16,10 @@ pub const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowShrinkIcon.svg"),
     ),
     (
+        "ArrowTurnBackwardIcon",
+        include_bytes!("icons/ArrowTurnBackwardIcon.svg"),
+    ),
+    (
         "ArrowTurnForwardIcon",
         include_bytes!("icons/ArrowTurnForwardIcon.svg"),
     ),
@@ -25,6 +29,7 @@ pub const ICONS: &[(&str, &[u8])] = &[
     ("CopyIcon", include_bytes!("icons/CopyIcon.svg")),
     ("Download01Icon", include_bytes!("icons/Download01Icon.svg")),
     ("Folder01Icon", include_bytes!("icons/Folder01Icon.svg")),
+    ("EyeIcon", include_bytes!("icons/EyeIcon.svg")),
     (
         "ExternalLinkIcon",
         include_bytes!("icons/ExternalLinkIcon.svg"),

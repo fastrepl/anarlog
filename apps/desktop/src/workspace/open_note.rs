@@ -3115,6 +3115,24 @@ impl NoteView {
             .any(|summary| summary.editor.read(cx).is_dirty())
     }
 
+    pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.summary.id.0.as_ref() == session)
+            && (!self.summary_locks.is_empty() || self.has_unsaved_summary(cx))
+    }
+
+    pub fn takes_summary_edit(&self, session: &str, cx: &gpui::App) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.summary.id.0.as_ref() == session)
+            && !self.summary_busy(session, cx)
+            && matches!(
+                crate::application::lock::note_access(&SessionId(session.into()), cx),
+                crate::application::lock::NoteAccess::Open
+            )
+    }
+
     pub fn flush_summaries(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
         self.flush_summaries_with_reason(
             read_only.then_some(EditorReadOnlyReason::WritersPaused),
@@ -3222,6 +3240,12 @@ impl NoteView {
 
     pub fn is_renaming(&self) -> bool {
         self.rename_state.is_saving()
+    }
+
+    pub(crate) fn summary_editor_for(&self, id: &str) -> Option<Entity<EditorPane>> {
+        self.summary_editors
+            .get(&DocumentId(id.into()))
+            .map(|summary| summary.editor.clone())
     }
 
     #[cfg(test)]

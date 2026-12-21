@@ -555,7 +555,7 @@ fn history_rotations(progress: f32) -> (Transformation, Transformation) {
 }
 
 impl ChatView {
-    fn docked_width(&self, window: &Window) -> f32 {
+    pub(super) fn docked_width(&self, window: &Window) -> f32 {
         if self.mode != ChatMode::RightPanelOpen {
             return 0.;
         }
@@ -946,6 +946,7 @@ impl ChatView {
     ) -> Vec<AnyElement> {
         let mut segment = 0;
         let mut parts = Vec::new();
+        let mut receipts = Vec::new();
         for part in &entry.message.parts {
             match part {
                 Display::Text(_) => {
@@ -960,11 +961,17 @@ impl ChatView {
                     segment += 1;
                 }
                 Display::Tool(tool) if tool.edit() && !entry.message.user => {
-                    parts.push(self.edit_card(tool, style, colors, window, cx));
+                    let card = self.edit_card(tool, style, colors, window, cx);
+                    if self.shows_receipt(tool, cx) {
+                        receipts.push(card);
+                    } else {
+                        parts.push(card);
+                    }
                 }
                 _ => {}
             }
         }
+        parts.extend(receipts);
         parts
     }
 
@@ -1181,7 +1188,7 @@ impl ChatView {
                 let context = self.context.is_some()
                     || !self.dropped.is_empty()
                     || !self.composer.read(cx).context_refs().is_empty();
-                let suggestions: Vec<(&'static str, &'static str, &'static str)> = if self
+                let suggestions: Vec<(&'static str, &'static str, &'static str, bool)> = if self
                     .live_meeting(cx)
                 {
                     vec![
@@ -1189,16 +1196,19 @@ impl ChatView {
                             "Recap the last 5 minutes.",
                             "chat/HistoryIcon.svg",
                             "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now.",
+                            false,
                         ),
                         (
                             "Suggest what to ask next.",
                             "chat/LightbulbIcon.svg",
                             "Based on the conversation so far, suggest a few questions I could ask next.",
+                            false,
                         ),
                         (
                             "List action items so far.",
                             "chat/ListChecksIcon.svg",
                             "What action items have come up so far in this meeting?",
+                            false,
                         ),
                     ]
                 } else {
@@ -1209,11 +1219,13 @@ impl ChatView {
                                 "Make the summary shorter.",
                                 "chat/ArrowShrinkIcon.svg",
                                 "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail.",
+                                true,
                             ),
                             (
                                 "Make the summary longer.",
                                 "chat/ArrowExpandIcon.svg",
                                 "Make the current summary more detailed than it is now. Add supporting context, rationale, and examples from the transcript without inventing anything.",
+                                true,
                             ),
                         ]);
                     }
@@ -1226,6 +1238,7 @@ impl ChatView {
                             } else {
                                 "What are my outstanding action items across my meetings?"
                             },
+                            false,
                         ),
                         (
                             "Draft follow-up email.",
@@ -1235,6 +1248,7 @@ impl ChatView {
                             } else {
                                 "Draft a follow-up email for my most recent meeting."
                             },
+                            false,
                         ),
                         (
                             "Find key decisions.",
@@ -1244,6 +1258,7 @@ impl ChatView {
                             } else {
                                 "What key decisions were made in my recent meetings?"
                             },
+                            false,
                         ),
                     ]);
                     suggestions
@@ -1254,7 +1269,7 @@ impl ChatView {
                         .flex_col()
                         .gap(px(2.))
                         .pb_1()
-                        .children(suggestions.into_iter().map(|(label, path, prompt)| {
+                        .children(suggestions.into_iter().map(|(label, path, prompt, edits_summary)| {
                             let display_label = crate::i18n::t_resolved(label, cx);
                             let translated_prompt = crate::i18n::t(prompt, cx);
                             div()
@@ -1279,7 +1294,10 @@ impl ChatView {
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let refs = this.pending_refs(cx);
-                                    this.submit(translated_prompt.to_owned(), refs, cx)
+                                    let summary = edits_summary
+                                        .then(|| this.shown_summary(cx))
+                                        .flatten();
+                                    this.submit(translated_prompt.to_owned(), refs, summary, cx)
                                 }))
                                 .child(
                                     div().size(px(24.)).flex().items_center().justify_center().child(
@@ -1360,6 +1378,11 @@ impl ChatView {
                     )
                 }));
             if streaming {
+                let (receipts, inline_edits): (Vec<_>, Vec<_>) = self
+                    .stream_tools
+                    .iter()
+                    .filter(|tool| tool.edit())
+                    .partition(|tool| self.shows_receipt(tool, cx));
                 content = content.child(
                     div().flex().py_2().child(
                         div()
@@ -1386,9 +1409,8 @@ impl ChatView {
                                 ),
                             )
                             .children(
-                                self.stream_tools
+                                inline_edits
                                     .iter()
-                                    .filter(|tool| tool.edit())
                                     .map(|tool| self.edit_card(tool, &style, &colors, window, cx))
                                     .collect::<Vec<_>>(),
                             )
@@ -1399,7 +1421,13 @@ impl ChatView {
                                     ..style.clone()
                                 },
                                 "chat-md-stream",
-                            )),
+                            ))
+                            .children(
+                                receipts
+                                    .iter()
+                                    .map(|tool| self.edit_card(tool, &style, &colors, window, cx))
+                                    .collect::<Vec<_>>(),
+                            ),
                     ),
                 );
             } else if busy {
@@ -1713,6 +1741,43 @@ impl ChatView {
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
+        let edit_summary =
+            (has_content && !busy && !voice && self.summary_edit_target(cx).is_some()).then(|| {
+                let narrow = self.narrow(window);
+                let label = crate::i18n::t_resolved("Edit summary", cx);
+                crate::i18n::locale_scope(
+                    "chat-edit-summary-locale",
+                    label.locale,
+                    div()
+                        .id("chat-edit-summary")
+                        .a11y_button(label.text)
+                        .h(px(28.))
+                        .when(narrow, |view| view.w(px(28.)).justify_center())
+                        .when(!narrow, |view| view.pl(px(8.)).pr(px(10.)))
+                        .rounded(radius::FULL)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(5.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .text_color(colors.foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.muted))
+                        .active(|style| style.bg(colors.muted.opacity(0.8)))
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_summary_edit(cx)))
+                        .child(icon("chat/PencilIcon.svg", 14., colors.muted_foreground))
+                        .when(!narrow, |view| view.child(label.text)),
+                )
+                .into_any_element()
+            });
+        let edit_width = match &edit_summary {
+            Some(_) if self.narrow(window) => 32.,
+            Some(_) => 112.,
+            None => 0.,
+        };
         let actions = if voice {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
@@ -1723,6 +1788,7 @@ impl ChatView {
                 .gap_1()
                 .when(!busy, |view| view.child(mic))
                 .when(busy, |view| view.child(stop))
+                .children(edit_summary)
                 .when(!busy && show_send, |view| view.child(send))
         };
         let indicator = self.sent.position().map(|(position, total)| {
@@ -1748,7 +1814,7 @@ impl ChatView {
         let padding = if right || voice {
             0.
         } else if has_content && !busy {
-            74.
+            74. + edit_width
         } else {
             42.
         };

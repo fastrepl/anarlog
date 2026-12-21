@@ -211,6 +211,14 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    #[cfg(test)]
+    pub fn visited(&self) -> Vec<Route> {
+        self.tabs
+            .iter()
+            .flat_map(|tab| tab.history.iter().cloned())
+            .collect()
+    }
+
     pub fn current(&self) -> Option<&Tab> {
         self.tabs.iter().find(|tab| Some(tab.slot) == self.active)
     }

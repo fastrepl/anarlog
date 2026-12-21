@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use desktop_runtime::ServiceError;
+use desktop_runtime::{ServiceError, SessionId};
 use gpui::{
-    AnyElement, Context, Div, SharedString, Transformation, Window, div, percentage, prelude::*,
-    px, rgb,
+    AnyElement, App, Context, Div, Global, SharedString, Transformation, Window, div, percentage,
+    prelude::*, px, rgb,
 };
 use serde_json::Value;
 
@@ -15,9 +15,9 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
-    meeting::ai_view::AiViewServices,
+    meeting::{ai_view::AiViewServices, model::failure, tools::Decision},
     ui::theme::{MEDIUM, Theme, radius},
-    workspace::{edit_review, navigation::Route},
+    workspace::{edit_review, navigation::Route, proposals},
 };
 
 fn tool_title(name: &str) -> String {
@@ -587,9 +587,17 @@ impl ChatView {
         let memo = tool.name == "edit_memo";
         let status = tool.output["status"].as_str().filter(|_| tool.done());
         let (running, failed) = (tool.running(), tool.failed());
+        let id: Arc<str> = tool.id.as_str().into();
+        if self.shows_receipt(tool, cx) {
+            return self.applied_receipt(id, memo, colors, window, cx);
+        }
+        let pending = cx
+            .try_global::<AiViewServices>()
+            .is_some_and(|services| services.approvals.is_pending(&tool.id))
+            && !self.deciding.contains_key(&id);
         let label = match (memo, running, failed, status) {
-            (true, true, ..) => "Edit memo — review tab opened",
-            (false, true, ..) => "Edit summary — review tab opened",
+            (true, true, ..) if pending => "Edit memo — review tab opened",
+            (false, true, ..) if pending => "Edit summary — review tab opened",
             (true, _, true, _) => "Memo edit failed",
             (false, _, true, _) => "Summary edit failed",
             (true, _, _, Some("applied")) => "Memo updated",
@@ -608,9 +616,6 @@ impl ChatView {
             colors.muted_foreground
         };
         let content = tool.input["content"].as_str().unwrap_or_default();
-        let pending = cx
-            .try_global::<AiViewServices>()
-            .is_some_and(|services| services.approvals.is_pending(&tool.id));
         let footer_error = |text: String| {
             div()
                 .flex()
@@ -647,7 +652,6 @@ impl ChatView {
             },
             ..style.clone()
         };
-        let id: Arc<str> = tool.id.as_str().into();
         div()
             .my(px(10.))
             .overflow_hidden()
@@ -804,23 +808,556 @@ impl ChatView {
             .into_any_element()
     }
 
-    pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
-        let task = edit_review::decide(
-            self.runtime.clone(),
-            self.workspace.clone(),
-            id,
-            approved,
-            cx,
-        );
-        cx.spawn(async move |this, cx| match task.await {
-            Ok(()) | Err(ServiceError::Cancelled) => {}
-            Err(error) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx)
+    pub(super) fn shows_receipt(&self, tool: &ToolPart, cx: &App) -> bool {
+        let id = tool.id.as_str();
+        (tool.done() && tool.output["status"].as_str() == Some("applied"))
+            || self.deciding.get(id) == Some(&true)
+            || cx
+                .try_global::<AppliedEdits>()
+                .is_some_and(|edits| edits.0.contains_key(id))
+    }
+
+    fn applied_receipt(
+        &self,
+        id: Arc<str>,
+        memo: bool,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let edit = cx
+            .try_global::<AppliedEdits>()
+            .and_then(|edits| edits.0.get(&id));
+        let reverted = edit.is_some_and(|edit| edit.reverted);
+        let undoable = !reverted
+            && edit
+                .and_then(|edit| edit.undo.as_ref())
+                .is_some_and(|undo| {
+                    self.takes_summary_edit(&undo.after.session_id.0, &undo.after.id.0, cx)
                 });
+        let updating = self.deciding.contains_key(&id) || self.undoing.contains(&id);
+        let open = !reverted
+            && edit
+                .and_then(|edit| self.changes_editor(&edit.session, &edit.summary, cx))
+                .is_some_and(|editor| editor.read(cx).showing_changes() == Some(&id));
+        let narrow = self.narrow(window);
+        let info: gpui::Hsla = rgb(INFO).into();
+        let muted = colors.muted_foreground;
+        let toggle_label = if open {
+            crate::i18n::t("Hide changes", cx)
+        } else {
+            crate::i18n::t("Show changes", cx)
+        };
+        let actions = if reverted {
+            div()
+                .flex_shrink_0()
+                .h(px(20.))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded(radius::FULL)
+                .bg(colors.secondary)
+                .text_color(muted)
+                .child(crate::i18n::t("Reverted", cx))
+                .into_any_element()
+        } else if updating {
+            spinner(
+                SharedString::from(format!("chat-edit-receipt-spinner-{id}")),
+                14.,
+                muted,
+            )
+            .into_any_element()
+        } else {
+            let (toggle, undo) = (id.clone(), id.clone());
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(2.))
+                .when(!memo, |row| {
+                    row.child(
+                        Button::new(
+                            SharedString::from(format!("chat-edit-changes-{id}")),
+                            ButtonVariant::Ghost,
+                            colors,
+                        )
+                        .h(px(24.))
+                        .when(narrow, |button| button.w(px(24.)).px_0())
+                        .map(|button| {
+                            if open {
+                                button.bg(info.opacity(0.15)).text_color(info)
+                            } else {
+                                button.bg(colors.secondary).text_color(colors.foreground)
+                            }
+                        })
+                        .map(|button| {
+                            if narrow {
+                                button.a11y_button(toggle_label).child(icon(
+                                    "chat/EyeIcon.svg",
+                                    14.,
+                                    if open { info } else { colors.foreground },
+                                ))
+                            } else {
+                                button.label(toggle_label)
+                            }
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_changes(toggle.clone(), cx)
+                        })),
+                    )
+                })
+                .when(undoable, |row| {
+                    row.child(
+                        Button::new(
+                            SharedString::from(format!("chat-edit-undo-{id}")),
+                            ButtonVariant::Ghost,
+                            colors,
+                        )
+                        .size(px(24.))
+                        .px_0()
+                        .a11y_button(crate::i18n::t("Undo", cx))
+                        .child(icon("chat/ArrowTurnBackwardIcon.svg", 14., muted))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.undo_edit(undo.clone(), cx)),
+                        ),
+                    )
+                })
+                .into_any_element()
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(if narrow { 6. } else { 24. }))
+            .pl(px(12.))
+            .pr(px(6.))
+            .py(px(5.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("chat/PencilIcon.svg", 14., info))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(info)
+                            .child(crate::i18n::t("Updated", cx)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(if memo {
+                                crate::i18n::t("Memo", cx)
+                            } else {
+                                crate::i18n::t("Summary", cx)
+                            }),
+                    ),
+            )
+            .child(actions);
+        div()
+            .id(SharedString::from(format!("chat-edit-receipt-{id}")))
+            .my(px(10.))
+            .flex()
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .overflow_hidden()
+                    .rounded(radius::FULL)
+                    .border_1()
+                    .border_color(colors.border.opacity(0.8))
+                    .bg(surface(window))
+                    .shadow_xs()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .child(row),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn edit_proposed(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
+        let Some(approvals) = cx
+            .try_global::<AiViewServices>()
+            .map(|services| services.approvals.clone())
+        else {
+            return false;
+        };
+        if !approvals.get(&id).is_some_and(|edit| edit.direct) {
+            return false;
+        }
+        let Some(edit) = approvals.claim(&id) else {
+            return false;
+        };
+        let Some(proposal) = edit.summary_proposal() else {
+            approvals.settle(&id, Decision::Failed);
+            return true;
+        };
+        let takes = self.takes_summary_edit(&edit.session_id, &proposal.target_id, cx);
+        self.deciding.insert(id.clone(), true);
+        let runtime = self.runtime.clone();
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |this, cx| {
+            let applied = if !takes {
+                Err(None)
+            } else {
+                match crate::meeting::correction::shared(&runtime, &edit.session_id).await {
+                    Ok(false)
+                        if this
+                            .read_with(cx, |this, cx| {
+                                this.takes_summary_edit(&edit.session_id, &proposal.target_id, cx)
+                            })
+                            .unwrap_or(false) =>
+                    {
+                        proposals::apply_direct(
+                            &runtime,
+                            proposal,
+                            &edit.base_updated_at,
+                            &edit.base_body,
+                        )
+                        .await
+                        .map_err(Some)
+                    }
+                    Ok(false) => Err(None),
+                    Ok(true) => Err(None),
+                    Err(error) => Err(Some(error)),
+                }
+            };
+            let failure = match applied {
+                Ok(undo) => {
+                    cx.update(|cx| {
+                        cx.default_global::<AppliedEdits>()
+                            .0
+                            .entry(id.clone())
+                            .or_insert_with(|| AppliedEdit {
+                                session: edit.session_id.clone(),
+                                summary: undo.after.id.0.clone(),
+                                before: (undo.before.body.clone(), undo.before.body_format.clone()),
+                                after: (undo.after.body.clone(), undo.after.body_format.clone()),
+                                undo: Some(undo),
+                                reverted: false,
+                            });
+                        cx.refresh_windows();
+                    });
+                    approvals.settle(&id, Decision::Applied);
+                    let _ = this.update(cx, |this, cx| {
+                        this.deciding.remove(&id);
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(error) => error,
+            };
+            let Some(proposal) = edit.summary_proposal() else {
+                return;
+            };
+            let persisted =
+                proposals::persist_pending(&runtime, proposal, &edit.base_updated_at).await;
+            let reviewing = match &persisted {
+                Ok(()) => approvals.release(&id),
+                Err(_) => {
+                    approvals.settle(&id, Decision::Failed);
+                    false
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.deciding.remove(&id);
+                if let Some(error) = failure.or(persisted.err()) {
+                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
+                }
+                cx.notify();
+            });
+            if reviewing {
+                cx.update(|cx| open_review(&workspace, id, cx));
             }
         })
         .detach();
         cx.notify();
+        true
+    }
+
+    pub(super) fn summary_edit_target(&self, cx: &App) -> Option<Arc<str>> {
+        let session = self.context.as_ref()?.0.clone();
+        let summary = self.shown_summary(cx)?;
+        self.takes_summary_edit(&session, &summary, cx)
+            .then_some(summary)
+    }
+
+    pub(super) fn narrow(&self, window: &Window) -> bool {
+        let docked = self.docked_width(window);
+        let width = if docked > 0. {
+            docked
+        } else {
+            f32::from(self.panel_bounds.get().size.width)
+        };
+        width < NARROW_PANEL
+    }
+
+    fn takes_summary_edit(&self, session: &str, summary: &str, cx: &App) -> bool {
+        let shown = self
+            .context
+            .as_ref()
+            .is_some_and(|context| context.0.as_ref() == session)
+            && self.route == Route::Session(SessionId(session.into()))
+            && self.shown_summary(cx).as_deref() == Some(summary);
+        let takes = match &self.note {
+            Some(note) => note
+                .read_with(cx, |note, cx| note.takes_summary_edit(session, cx))
+                .unwrap_or(false),
+            None => self
+                .workspace
+                .read_with(cx, |workspace, cx| {
+                    workspace.takes_summary_edit(session, cx)
+                })
+                .unwrap_or(false),
+        };
+        let busy_elsewhere = self
+            .workspace
+            .upgrade()
+            .map(|workspace| workspace.read(cx).note().clone())
+            .into_iter()
+            .chain(cx.windows().into_iter().filter_map(|window| {
+                window
+                    .downcast::<crate::note_window::NoteWindow>()
+                    .and_then(|window| window.read(cx).ok().map(|view| view.note()))
+            }))
+            .any(|note| note.read(cx).summary_busy(session, cx));
+        shown && takes && !busy_elsewhere
+    }
+
+    pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
+        if self.deciding.contains_key(&id) {
+            return;
+        }
+        self.deciding.insert(id.clone(), approved);
+        let task = edit_review::decide(
+            self.runtime.clone(),
+            self.workspace.clone(),
+            id.clone(),
+            approved,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.deciding.remove(&id);
+                match result {
+                    Ok(_) | Err(ServiceError::Cancelled) => {}
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn undo_edit(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let Some(applied) = cx
+            .try_global::<AppliedEdits>()
+            .and_then(|edits| edits.0.get(&id))
+            .filter(|edit| !edit.reverted)
+            .and_then(|edit| edit.undo.clone())
+        else {
+            return;
+        };
+        let session = applied.after.session_id.0.clone();
+        if !self.takes_summary_edit(&session, &applied.after.id.0, cx)
+            || !self.undoing.insert(id.clone())
+        {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = match crate::meeting::correction::shared(&runtime, &session).await {
+                Ok(false)
+                    if this
+                        .read_with(cx, |this, cx| {
+                            this.takes_summary_edit(&session, &applied.after.id.0, cx)
+                        })
+                        .unwrap_or(false) =>
+                {
+                    proposals::revert(&runtime, &applied).await
+                }
+                Ok(false) => Err(failure(HIDDEN_UNDO)),
+                Ok(true) => Err(failure(SHARED_UNDO)),
+                Err(error) => Err(error),
+            };
+            if result.is_ok() {
+                cx.update(|cx| {
+                    if let Some(edit) = cx.default_global::<AppliedEdits>().0.get_mut(&id) {
+                        edit.reverted = true;
+                    }
+                    cx.refresh_windows();
+                });
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.undoing.remove(&id);
+                if let Err(error) = result {
+                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_changes(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let edit = cx
+            .try_global::<AppliedEdits>()
+            .and_then(|edits| edits.0.get(&id))
+            .map(|edit| {
+                (
+                    edit.session.clone(),
+                    edit.summary.clone(),
+                    edit.before.clone(),
+                    edit.after.clone(),
+                )
+            });
+        let Some((session, summary, before, after)) = edit else {
+            let runtime = self.runtime.clone();
+            cx.spawn(async move |this, cx| {
+                let result = proposals::load(&runtime, id.clone()).await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(Some(proposal)) if proposal.kind.as_ref() == proposals::SUMMARY => {
+                        let markdown = |text: &str| -> Option<Version> {
+                            let body = anlg_tiptap::md_to_tiptap_json(text).ok()?.to_string();
+                            Some((body.into(), "prosemirror_json".into()))
+                        };
+                        if let (Some(before), Some(after)) =
+                            (markdown(&proposal.current), markdown(&proposal.proposed))
+                        {
+                            cx.default_global::<AppliedEdits>()
+                                .0
+                                .entry(id.clone())
+                                .or_insert_with(|| AppliedEdit {
+                                    session: proposal.session_id.clone(),
+                                    summary: proposal.target_id.clone(),
+                                    before,
+                                    after,
+                                    undo: None,
+                                    reverted: false,
+                                });
+                            this.toggle_changes(id, cx);
+                        } else {
+                            this.changes_unavailable(cx);
+                        }
+                    }
+                    Ok(_) => this.changes_unavailable(cx),
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                });
+            })
+            .detach();
+            return;
+        };
+        let Some(editor) = self.changes_editor(&session, &summary, cx) else {
+            self.show_toast(
+                super::voice::Tone::Error,
+                crate::i18n::t("Open this summary to see its changes.", cx),
+                cx,
+            );
+            return;
+        };
+        if editor.read(cx).showing_changes() == Some(&id) {
+            editor.update(cx, |editor, cx| editor.hide_changes(cx));
+            cx.notify();
+            return;
+        }
+        if !editor.read(cx).shows_version(&after.0, &after.1) {
+            self.show_toast(
+                super::voice::Tone::Error,
+                crate::i18n::t(
+                    "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions.",
+                    cx,
+                ),
+                cx,
+            );
+            return;
+        }
+        let shown = editor.update(cx, |editor, cx| {
+            editor.show_changes(id, (&before.0, &before.1), (&after.0, &after.1), cx)
+        });
+        match shown {
+            Some(true) => {}
+            Some(false) => {
+                let message = SharedString::from(
+                    crate::i18n::t("This edit has no visible changes to show.", cx).to_owned(),
+                );
+                let toast = crate::application::toasts::Toast::info(message.clone()).id(message);
+                match &self.toasts {
+                    Some(stack) => crate::application::toasts::show_in(stack, toast, cx),
+                    None => crate::application::toasts::show(toast, cx),
+                }
+            }
+            None => self.changes_unavailable(cx),
+        }
+        cx.notify();
+    }
+
+    fn changes_unavailable(&mut self, cx: &mut Context<Self>) {
+        self.show_toast(
+            super::voice::Tone::Error,
+            crate::i18n::t("These changes are no longer available.", cx),
+            cx,
+        );
+    }
+
+    fn changes_editor(
+        &self,
+        session: &str,
+        summary: &str,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::editor::EditorPane>> {
+        let shown = self
+            .context
+            .as_ref()
+            .is_some_and(|context| context.0.as_ref() == session)
+            && self.route == Route::Session(SessionId(session.into()))
+            && self.shown_summary(cx).as_deref() == Some(summary);
+        if !shown {
+            return None;
+        }
+        let note = match &self.note {
+            Some(note) => note.upgrade()?,
+            None => self.workspace.upgrade()?.read(cx).note().clone(),
+        };
+        note.read(cx).summary_editor_for(summary)
     }
 }
+
+pub(super) fn open_review(
+    workspace: &gpui::WeakEntity<crate::workspace::WorkspaceView>,
+    id: Arc<str>,
+    cx: &mut App,
+) {
+    edit_review::bump(cx);
+    let _ = workspace.update(cx, |workspace, cx| {
+        workspace.open_route(Route::Edit(id), true, cx)
+    });
+}
+
+const HIDDEN_UNDO: &str = "Open this summary to undo this change.";
+const SHARED_UNDO: &str = "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions.";
+const INFO: u32 = 0x009fff;
+const NARROW_PANEL: f32 = 360.;
+
+type Version = (Arc<str>, Arc<str>);
+
+pub(super) struct AppliedEdit {
+    session: Arc<str>,
+    summary: Arc<str>,
+    before: Version,
+    after: Version,
+    pub(super) undo: Option<proposals::Applied>,
+    pub(super) reverted: bool,
+}
+
+#[derive(Default)]
+pub(super) struct AppliedEdits(pub(super) HashMap<Arc<str>, AppliedEdit>);
+
+impl Global for AppliedEdits {}

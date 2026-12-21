@@ -111,16 +111,41 @@ async fn target_updated_at(
     .and_then(|row| row["updated_at"].as_str().map(str::to_owned)))
 }
 
+async fn base_updated_at(runtime: &RuntimeHandle, proposal: &NewProposal) -> Result<Arc<str>> {
+    Ok(
+        target_updated_at(runtime, &proposal.target_id, &proposal.session_id)
+            .await?
+            .unwrap_or_default()
+            .into(),
+    )
+}
+
 pub async fn persist_chat(runtime: &RuntimeHandle, proposal: NewProposal) -> Result<()> {
-    let base = target_updated_at(runtime, &proposal.target_id, &proposal.session_id)
-        .await?
-        .unwrap_or_default();
+    let base = base_updated_at(runtime, &proposal).await?;
+    insert(runtime, proposal, &base, "pending").await
+}
+
+pub async fn persist_pending(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+) -> Result<()> {
+    insert(runtime, proposal, base, "pending").await
+}
+
+async fn insert(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+    status: &'static str,
+) -> Result<()> {
+    let base = base.to_owned();
     runtime
         .submit(move |services| async move {
             services
                 .executor
                 .execute(
-                    "INSERT INTO session_proposals (id, session_id, kind, target_id, base_updated_at, current_markdown, proposed_markdown, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'chat')".into(),
+                    "INSERT INTO session_proposals (id, session_id, kind, target_id, base_updated_at, current_markdown, proposed_markdown, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'chat')".into(),
                     vec![
                         json!(proposal.id),
                         json!(proposal.session_id),
@@ -129,6 +154,7 @@ pub async fn persist_chat(runtime: &RuntimeHandle, proposal: NewProposal) -> Res
                         json!(base),
                         json!(proposal.current),
                         json!(proposal.proposed),
+                        json!(status),
                     ],
                 )
                 .await
@@ -156,17 +182,23 @@ async fn set_status(runtime: &RuntimeHandle, id: Arc<str>, status: &'static str)
         .await
 }
 
-pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
+#[derive(Clone, Debug)]
+pub struct Applied {
+    pub before: DocumentSnapshot,
+    pub after: DocumentSnapshot,
+}
+
+pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Option<Applied>> {
     let proposal = load(runtime, id.clone())
         .await?
         .ok_or_else(|| failure("Proposal not found"))?;
     match proposal.status.as_ref() {
-        "applied" => return Ok(()),
+        "applied" => return Ok(None),
         "pending" => {}
         status => return Err(failure(format!("Proposal is {status}"))),
     }
     if proposal.kind.as_ref() == SUMMARY_CREATE {
-        return create_summary(runtime, &proposal).await;
+        return create_summary(runtime, &proposal).await.map(|()| None);
     }
     let target = if proposal.target_id.is_empty() {
         &proposal.session_id
@@ -203,15 +235,100 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
         .map_err(failure)?
         .to_string()
         .into();
-    runtime
-        .save_document(SaveDocument { base, body })?
+    let after = runtime
+        .save_document(SaveDocument {
+            base: base.clone(),
+            body,
+        })?
         .receive()
         .await
         .map_err(|error| match error {
             ServiceError::Conflict => stale(),
             error => error,
         })?;
-    set_status(runtime, id, "applied").await
+    set_status(runtime, id, "applied").await?;
+    Ok(Some(Applied {
+        before: base,
+        after,
+    }))
+}
+
+pub async fn apply_direct(
+    runtime: &RuntimeHandle,
+    proposal: NewProposal,
+    base: &str,
+    base_body: &str,
+) -> Result<Applied> {
+    let before = runtime
+        .load_document(
+            DocumentId(proposal.target_id.clone()),
+            Some(SessionId(proposal.session_id.clone())),
+            CancellationToken::new(),
+        )?
+        .receive()
+        .await?
+        .ok_or_else(|| failure("Summary not found"))?;
+    if base.is_empty() || before.updated_at.as_ref() != base || before.body.as_ref() != base_body {
+        return Err(stale());
+    }
+    let body: Arc<str> = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
+        .map_err(failure)?
+        .to_string()
+        .into();
+    let after = runtime
+        .save_document(SaveDocument {
+            base: before.clone(),
+            body,
+        })?
+        .receive()
+        .await
+        .map_err(|error| match error {
+            ServiceError::Conflict => stale(),
+            error => error,
+        })?;
+    crate::log_err!(insert(runtime, proposal, base, "applied").await);
+    Ok(Applied { before, after })
+}
+
+pub async fn revert(runtime: &RuntimeHandle, applied: &Applied) -> Result<()> {
+    let current = runtime
+        .load_document(
+            applied.after.id.clone(),
+            Some(applied.after.session_id.clone()),
+            CancellationToken::new(),
+        )?
+        .receive()
+        .await?
+        .ok_or_else(|| failure("Summary not found"))?;
+    if current.updated_at != applied.after.updated_at || current.body != applied.after.body {
+        return Err(newer_edits());
+    }
+    let body = if applied.before.body_format.as_ref() == "markdown" {
+        anlg_tiptap::md_to_tiptap_json(&applied.before.body)
+            .map_err(failure)?
+            .to_string()
+            .into()
+    } else {
+        applied.before.body.clone()
+    };
+    runtime
+        .save_document(SaveDocument {
+            base: applied.after.clone(),
+            body,
+        })?
+        .receive()
+        .await
+        .map_err(|error| match error {
+            ServiceError::Conflict => newer_edits(),
+            error => error,
+        })?;
+    Ok(())
+}
+
+pub fn newer_edits() -> ServiceError {
+    failure(
+        "Couldn't undo this change. The summary has newer edits; its version history keeps earlier versions.",
+    )
 }
 
 async fn create_summary(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<()> {
@@ -402,6 +519,77 @@ mod tests {
             .to_owned();
         assert!(body.contains("Edited by hand"), "{body}");
         assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn revert_restores_the_replaced_summary_only_while_the_edit_is_the_latest() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        let original = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"bold"}],"text":"Old"}]}]}"#;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"bold"}],"text":"Old"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        let body = || async {
+            rows(
+                &runtime,
+                "SELECT body FROM session_documents WHERE id = 'd'".into(),
+                vec![],
+            )
+            .await
+            .unwrap()[0]["body"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let propose = |id: &'static str| NewProposal {
+            id: id.into(),
+            session_id: "s".into(),
+            kind: SUMMARY,
+            target_id: "d".into(),
+            current: "**Old**".into(),
+            proposed: format!("New from {id}"),
+        };
+
+        persist_chat(&runtime, propose("p1")).await.unwrap();
+        let applied = apply(&runtime, "p1".into()).await.unwrap().unwrap();
+        assert!(apply(&runtime, "p1".into()).await.unwrap().is_none());
+        assert!(body().await.contains("New from p1"));
+        revert(&runtime, &applied).await.unwrap();
+        assert_eq!(body().await, original);
+
+        persist_chat(&runtime, propose("p2")).await.unwrap();
+        let applied = apply(&runtime, "p2".into()).await.unwrap().unwrap();
+        let base = runtime
+            .load_document(
+                DocumentId("d".into()),
+                Some(SessionId("s".into())),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .unwrap();
+        runtime
+            .save_document(SaveDocument {
+                base,
+                body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Edited by hand"}]}]}"#.into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let refused = revert(&runtime, &applied).await.unwrap_err().to_string();
+        assert!(refused.contains("newer edits"), "{refused}");
+        assert!(body().await.contains("Edited by hand"));
         runtime.shutdown().await.unwrap();
     }
 

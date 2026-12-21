@@ -4822,3 +4822,56 @@ fn dictation_the_note_rejects_is_not_taken_and_the_note_is_unchanged(cx: &mut Te
     assert_eq!(doc["content"][0]["type"], "futureWidget");
     assert_eq!(doc["content"][1]["content"][0]["text"], "Keep me");
 }
+
+#[gpui::test]
+fn show_changes_marks_a_removed_block_and_reports_an_edit_with_nothing_to_show(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("A"), paragraph("C")]);
+    let body = |content: Vec<Value>| json!({"type": "doc", "content": content}).to_string();
+    let before = body(vec![paragraph("A"), paragraph("B"), paragraph("C")]);
+    let after = body(vec![paragraph("A"), paragraph("C")]);
+    let json = "prosemirror_json";
+    fixture.editor.update(cx, |editor, cx| {
+        assert_eq!(
+            editor.show_changes("removed".into(), (&before, json), (&after, json), cx),
+            Some(true)
+        );
+        assert_eq!(editor.changes_for_test(), (0, 1));
+        assert_eq!(editor.showing_changes().map(|id| &**id), Some("removed"));
+        assert_eq!(
+            editor.show_changes("same".into(), (&after, json), (&after, json), cx),
+            Some(false)
+        );
+        assert_eq!(editor.showing_changes(), None);
+    });
+    frame(cx);
+}
+
+#[gpui::test]
+fn show_changes_matches_an_image_summary_and_clears_for_good_after_an_edit_is_undone(
+    cx: &mut TestAppContext,
+) {
+    let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("B"), image.clone(), json!({"type": "paragraph"})],
+    );
+    let body = |content: Vec<Value>| json!({"type": "doc", "content": content}).to_string();
+    let before = body(vec![paragraph("A"), image.clone()]);
+    let after = body(vec![paragraph("B"), image]);
+    let json = "prosemirror_json";
+    fixture.editor.update(cx, |editor, cx| {
+        assert_eq!(
+            editor.show_changes("image".into(), (&before, json), (&after, json), cx),
+            Some(true)
+        );
+        assert_eq!(editor.changes_for_test(), (1, 0));
+        let model = editor.model.as_mut().unwrap();
+        model.type_text(1..1, "x").unwrap();
+        assert_eq!(editor.showing_changes(), None);
+        editor.model.as_mut().unwrap().undo().unwrap();
+        assert_eq!(editor.showing_changes(), None);
+    });
+    frame(cx);
+}

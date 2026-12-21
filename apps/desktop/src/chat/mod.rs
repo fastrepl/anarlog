@@ -15,7 +15,9 @@ use std::{
 };
 
 use chrono::Utc;
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, DocumentSnapshot, Result, RuntimeHandle, ServiceError, SessionId,
+};
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task, WeakEntity, Window,
 };
@@ -71,6 +73,7 @@ struct Queued {
     id: u64,
     text: String,
     refs: Vec<ContextRef>,
+    summary: Option<Arc<str>>,
 }
 
 #[derive(Default)]
@@ -128,6 +131,9 @@ pub struct ChatView {
     stream_tools: Vec<ToolPart>,
     reviews: futures::channel::mpsc::UnboundedSender<Arc<str>>,
     expanded: HashSet<String>,
+    deciding: std::collections::HashMap<Arc<str>, bool>,
+    undoing: HashSet<Arc<str>>,
+    edit_requests: std::collections::HashMap<String, Arc<str>>,
     carousels: std::collections::HashMap<String, usize>,
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
@@ -164,15 +170,30 @@ impl ChatView {
         });
         let (reviews, mut opened) = futures::channel::mpsc::unbounded::<Arc<str>>();
         let review_workspace = workspace.clone();
-        let review_task = cx.spawn(async move |_, cx| {
+        let review_runtime = runtime.clone();
+        let review_task = cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(id) = opened.next().await {
-                let _ = cx.update(|cx| {
-                    crate::workspace::edit_review::bump(cx);
-                    review_workspace.update(cx, |workspace, cx| {
-                        workspace.open_route(Route::Edit(id), true, cx)
-                    })
-                });
+                let Ok((applying, waiting)) = this.update(cx, |this, cx| {
+                    let applying = this.edit_proposed(id.clone(), cx);
+                    let waiting = cx
+                        .try_global::<AiViewServices>()
+                        .is_some_and(|services| services.approvals.is_pending(&id));
+                    (applying, waiting)
+                }) else {
+                    break;
+                };
+                if applying {
+                    continue;
+                }
+                let stored = waiting
+                    || matches!(
+                        crate::workspace::proposals::load(&review_runtime, id.clone()).await,
+                        Ok(Some(proposal)) if proposal.status.as_ref() == "pending"
+                    );
+                if stored {
+                    cx.update(|cx| tools_view::open_review(&review_workspace, id, cx));
+                }
             }
         });
         Self {
@@ -210,6 +231,9 @@ impl ChatView {
             stream_tools: Vec::new(),
             reviews,
             expanded: HashSet::new(),
+            deciding: Default::default(),
+            undoing: HashSet::new(),
+            edit_requests: Default::default(),
             carousels: Default::default(),
             copied: None,
             markdown: markdown::Interaction::default(),
@@ -509,6 +533,20 @@ impl ChatView {
         })
     }
 
+    fn shown_summary(&self, cx: &gpui::App) -> Option<Arc<str>> {
+        if !self.summary_shown(cx) {
+            return None;
+        }
+        match &self.note {
+            Some(note) => note.read_with(cx, |note, _| note.shown_summary()).ok(),
+            None => self
+                .workspace
+                .read_with(cx, |workspace, cx| workspace.shown_summary(cx))
+                .ok(),
+        }
+        .flatten()
+    }
+
     fn summary_shown(&self, cx: &gpui::App) -> bool {
         self.context.is_some()
             && matches!(self.route, Route::Session(_))
@@ -522,6 +560,16 @@ impl ChatView {
     }
 
     fn submit_draft(&mut self, cx: &mut Context<Self>) {
+        self.submit_draft_as(None, cx);
+    }
+
+    fn submit_summary_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(summary) = self.summary_edit_target(cx) {
+            self.submit_draft_as(Some(summary), cx);
+        }
+    }
+
+    fn submit_draft_as(&mut self, summary: Option<Arc<str>>, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
         let text = composer.text().trim().to_owned();
         if text.is_empty() || self.model_ready(cx) != Some(true) {
@@ -531,24 +579,37 @@ impl ChatView {
         let refs = self.pending_refs(cx);
         self.sent.push(doc);
         self.composer.update(cx, |composer, cx| composer.clear(cx));
-        self.submit(text, refs, cx);
+        self.submit(text, refs, summary, cx);
     }
 
-    fn submit(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
+    fn submit(
+        &mut self,
+        text: String,
+        refs: Vec<ContextRef>,
+        summary: Option<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy() || self.loading {
             self.next_queued += 1;
             self.queue.push(Queued {
                 id: self.next_queued,
                 text,
                 refs,
+                summary,
             });
             cx.notify();
             return;
         }
-        self.send(text, refs, cx);
+        self.send(text, refs, summary, cx);
     }
 
-    fn send(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
+    fn send(
+        &mut self,
+        text: String,
+        refs: Vec<ContextRef>,
+        summary: Option<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) {
         if text.len() > MAX_TEXT {
             self.phase = Phase::Failed("Message exceeds the size limit.".into());
             cx.notify();
@@ -561,6 +622,9 @@ impl ChatView {
             created_at: Some(Utc::now()),
             refs,
         };
+        if let Some(summary) = summary {
+            self.edit_requests.insert(user.id.clone(), summary);
+        }
         self.entries.push(Entry::new(user.clone()));
         crate::telemetry::track("message_sent", &[]);
         self.start(user, None, cx);
@@ -574,6 +638,7 @@ impl ChatView {
             return;
         };
         let user = user.message.clone();
+        self.edit_requests.remove(&user.id);
         let previous = self
             .entries
             .last()
@@ -644,7 +709,7 @@ impl ChatView {
         let context = self.context.clone();
         let refs = self.chat_refs();
         let observer = self.observer();
-        let tool_context = self.tool_context(&user, cx);
+        let mut tool_context = self.tool_context(&user, cx);
         self.scroll.scroll_to_bottom();
         self.poll(run, cx);
         cx.spawn(async move |this, cx| {
@@ -663,11 +728,13 @@ impl ChatView {
                     context,
                     refs,
                 ))?;
-                let system = cancel
+                let (system, shown) = cancel
                     .run_until_cancelled(prompt)
                     .await
                     .ok_or(ServiceError::Cancelled)?
                     .map_err(failure)??;
+                tool_context.edit_base = shown
+                    .filter(|summary| tool_context.edit_request.as_deref() == Some(&*summary.id.0));
                 let mut messages = vec![system];
                 messages.extend(history);
                 if cancel.is_cancelled() {
@@ -710,6 +777,11 @@ impl ChatView {
                 .collect(),
             pro: crate::product::account::is_pro(cx),
             review: Some(Arc::new(move |id| reviews.unbounded_send(id).is_ok())),
+            edit_request: self
+                .edit_requests
+                .get(&user.id)
+                .map(|summary| summary.to_string()),
+            edit_base: None,
             user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }
@@ -801,7 +873,7 @@ impl ChatView {
     fn send_queued(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Ready && !self.loading && !self.queue.is_empty() {
             let next = self.queue.remove(0);
-            self.send(next.text, next.refs, cx);
+            self.send(next.text, next.refs, next.summary, cx);
         }
     }
 
@@ -1163,7 +1235,7 @@ fn system_prompt(
     runtime: RuntimeHandle,
     current: Option<SessionId>,
     refs: Vec<ContextRef>,
-) -> futures::future::BoxFuture<'static, Result<Message>> {
+) -> futures::future::BoxFuture<'static, Result<(Message, Option<DocumentSnapshot>)>> {
     Box::pin(async move {
         let settings = crate::meeting::config::preferences(&services.ai.runtime).await?;
         let language = Some(settings.text("ai_language")).filter(|language| !language.is_empty());
@@ -1177,12 +1249,17 @@ fn system_prompt(
             .map(|reference| SessionId(reference.id.as_str().into()))
             .filter(|session| Some(session) != current.as_ref())
             .collect::<Vec<_>>();
-        sessions.extend(current);
+        sessions.extend(current.clone());
         let mut blocks = vec![system.clone()];
+        let mut shown = None;
         for session in sessions {
+            let is_current = current.as_ref() == Some(&session);
             let Ok(context) = (services.context)(session, ContextPurpose::Preview).await else {
                 continue;
             };
+            if is_current {
+                shown = context.summary.as_ref().map(|(summary, _)| summary.clone());
+            }
             if let Some(Part::Text { text }) = context
                 .history
                 .into_iter()
@@ -1207,11 +1284,14 @@ fn system_prompt(
         if text.len() > MAX_TEXT {
             return Err(failure("Meeting context exceeds the provider input limit."));
         }
-        Ok(Message {
-            id: "system".into(),
-            role: Role::System,
-            parts: vec![Part::Text { text }],
-        })
+        Ok((
+            Message {
+                id: "system".into(),
+                role: Role::System,
+                parts: vec![Part::Text { text }],
+            },
+            shown,
+        ))
     })
 }
 
@@ -1244,6 +1324,8 @@ mod tests {
         failed: AtomicBool,
         streaming: Mutex<Vec<String>>,
         released: Mutex<Vec<String>>,
+        edits: std::sync::atomic::AtomicUsize,
+        before_edit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Model {
@@ -1274,7 +1356,29 @@ mod tests {
                 .find(|message| message.role == Role::User)
                 .map(message_text)
                 .unwrap_or_default();
+            let last_user = request
+                .messages
+                .iter()
+                .rposition(|message| message.role == Role::User)
+                .unwrap_or_default();
+            let decided = request.messages[last_user..]
+                .iter()
+                .flat_map(|message| &message.parts)
+                .any(|part| matches!(part, crate::meeting::ai::Part::Tool { .. }));
             Box::pin(async move {
+                if text.starts_with("edit:") && !decided {
+                    let before = state.before_edit.lock().unwrap().take();
+                    if let Some(before) = before {
+                        before();
+                    }
+                    let call = state.edits.fetch_add(1, Ordering::SeqCst) + 1;
+                    return Ok(futures::stream::iter([Ok(ProviderEvent::Tool {
+                        call_id: format!("call-edit-{call}"),
+                        name: "edit_summary".into(),
+                        input: serde_json::json!({"content": "Ship the simplified onboarding next release."}),
+                    })])
+                    .boxed());
+                }
                 if text == "fail" && !state.failed.swap(true, Ordering::SeqCst) {
                     return Err(failure("The model is unavailable."));
                 }
@@ -1349,7 +1453,9 @@ mod tests {
     }
 
     fn send(cx: &mut TestAppContext, chat: &Entity<ChatView>, text: &str) {
-        chat.update(cx, |chat, cx| chat.submit(text.into(), Vec::new(), cx));
+        chat.update(cx, |chat, cx| {
+            chat.submit(text.into(), Vec::new(), None, cx)
+        });
     }
 
     #[gpui::test]
@@ -1402,7 +1508,7 @@ mod tests {
     fn stopping_while_a_reply_prepares_never_sends_it(cx: &mut TestAppContext) {
         let (_directory, runtime, _, chat) = chat_with_model(cx);
         chat.update(cx, |chat, cx| {
-            chat.submit("hello".into(), Vec::new(), cx);
+            chat.submit("hello".into(), Vec::new(), None, cx);
             chat.stop(cx);
         });
         idle(cx, &chat);
@@ -1419,7 +1525,7 @@ mod tests {
         chat.update(cx, |chat, cx| {
             chat.new_chat(cx);
             chat.select_group(group, cx);
-            chat.submit("second".into(), Vec::new(), cx);
+            chat.submit("second".into(), Vec::new(), None, cx);
         });
         idle(cx, &chat);
         assert_eq!(
@@ -1567,8 +1673,14 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn opening_ai_settings_from_chat_navigates_after_the_click(cx: &mut TestAppContext) {
+    fn workspace_window(
+        cx: &mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<WorkspaceView>,
+        &mut gpui::VisualTestContext,
+    ) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1581,6 +1693,12 @@ mod tests {
         };
         let (workspace, cx) =
             cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
+        (directory, runtime, workspace, cx)
+    }
+
+    #[gpui::test]
+    fn opening_ai_settings_from_chat_navigates_after_the_click(cx: &mut TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace_window(cx);
         cx.run_until_parked();
         let chat = workspace.read_with(cx, |workspace, _| workspace.chat().clone());
         chat.update(cx, |chat, cx| chat.open_settings(cx));
@@ -1588,6 +1706,62 @@ mod tests {
         assert_eq!(
             workspace.read_with(cx, |workspace, _| workspace.current_route()),
             Route::settings("intelligence")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_review_request_opens_a_stored_pending_edit_but_not_one_cancelled_before_the_chat_saw_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace_window(cx);
+        let mut created = None;
+        crate::test_support::wait_until(cx.executor(), "the note to be created", || match runtime
+            .create_note("Design critique".into())
+        {
+            Err(ServiceError::Busy) => false,
+            result => {
+                created = Some(result.unwrap());
+                true
+            }
+        });
+        let open = futures::executor::block_on(created.unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        futures::executor::block_on(crate::workspace::proposals::persist_chat(
+            &runtime,
+            crate::workspace::proposals::NewProposal {
+                id: "call-manual".into(),
+                session_id: session.0.clone(),
+                kind: crate::workspace::proposals::MEMO,
+                target_id: session.0.clone(),
+                current: String::new(),
+                proposed: "Agenda".into(),
+            },
+        ))
+        .unwrap();
+        let chat = workspace.read_with(cx, |workspace, _| workspace.chat().clone());
+        let route = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.current_route())
+        };
+        for id in ["call-cancelled", "call-manual"] {
+            chat.read_with(cx, |chat, _| chat.reviews.unbounded_send(id.into()))
+                .unwrap();
+        }
+        crate::test_support::wait_until(cx.executor(), "the manual review to open", || {
+            route(cx) == Route::Edit("call-manual".into())
+        });
+        assert!(
+            !workspace
+                .read_with(cx, |workspace, _| workspace.visited_routes())
+                .contains(&Route::Edit("call-cancelled".into()))
+        );
+        assert!(
+            futures::executor::block_on(crate::workspace::proposals::load(
+                &runtime,
+                "call-cancelled".into()
+            ))
+            .unwrap()
+            .is_none()
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
@@ -2370,6 +2544,1057 @@ mod tests {
         wait(cx, |cx| shown(&note_window, cx));
         assert!(shown(&note_window, cx));
         assert!(!shown(&app, cx));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn summary_note(
+        cx: &mut TestAppContext,
+        runtime: &RuntimeHandle,
+    ) -> (SessionId, Entity<crate::workspace::NoteView>) {
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Design critique".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let id = session.clone();
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order) VALUES ('summary-1', ?, 'summary', 'Summary', 'prosemirror_json', ?, 0)".into(),
+                            vec![serde_json::json!(id), serde_json::json!(ORIGINAL_SUMMARY)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let window = cx
+            .add_window(|window, cx| crate::workspace::NoteView::new(runtime.clone(), window, cx));
+        let note = window.root(cx).unwrap();
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        let key = session.0.clone();
+        wait(cx, |cx| {
+            note.read_with(cx, |note, cx| note.takes_summary_edit(&key, cx))
+        });
+        (session, note)
+    }
+
+    const ORIGINAL_SUMMARY: &str = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"bold"}],"text":"Ship the simplified onboarding."}]}]}"#;
+
+    fn summary_body(runtime: &RuntimeHandle, session: &SessionId) -> String {
+        futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap()
+        .body
+        .to_string()
+    }
+
+    fn edit_summary(
+        cx: &mut TestAppContext,
+        chat: &Entity<ChatView>,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+        call: &str,
+        request: Option<&str>,
+    ) -> std::sync::mpsc::Receiver<Result<Value>> {
+        let reviews = chat.read_with(cx, |chat, _| chat.reviews.clone());
+        let review = Arc::new(move |id| reviews.unbounded_send(id).is_ok());
+        edit_summary_with(cx, runtime, session, call, request, review)
+    }
+
+    fn edit_summary_with(
+        cx: &mut TestAppContext,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+        call: &str,
+        request: Option<&str>,
+        review: crate::meeting::ai::ReviewOpener,
+    ) -> std::sync::mpsc::Receiver<Result<Value>> {
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let context = ToolContext {
+            call_id: call.into(),
+            session: Some(session.0.to_string()),
+            summary: Some("summary-1".into()),
+            review: Some(review),
+            edit_request: request.map(Into::into),
+            edit_base: request.map(|_| summary_snapshot(runtime, session)),
+            ..Default::default()
+        };
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals, None);
+        let tool = crate::meeting::ai::MeetingTool::EditSummary {
+            session_id: None,
+            enhanced_note_id: None,
+            content: "Ship the simplified onboarding next release.".into(),
+        };
+        let (sender, result) = std::sync::mpsc::channel();
+        let run = execute(tool, context, CancellationToken::new());
+        std::thread::spawn(move || {
+            let _ = sender.send(futures::executor::block_on(run));
+        });
+        result
+    }
+
+    #[gpui::test]
+    fn a_summary_edit_asked_for_in_the_open_notes_chat_applies_at_once_and_can_be_undone(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-summary",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        assert_eq!(receipt(cx, "call-summary"), Some((true, false)));
+        assert_eq!(status(&runtime, "call-summary").as_deref(), Some("applied"));
+
+        chat.update(cx, |chat, cx| chat.undo_edit("call-summary".into(), cx));
+        wait(cx, |cx| receipt(cx, "call-summary") == Some((true, true)));
+        assert_eq!(receipt(cx, "call-summary"), Some((true, true)));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn status(runtime: &RuntimeHandle, id: &str) -> Option<String> {
+        futures::executor::block_on(crate::workspace::proposals::load(runtime, id.into()))
+            .unwrap()
+            .map(|proposal| proposal.status.to_string())
+    }
+
+    fn summary_snapshot(runtime: &RuntimeHandle, session: &SessionId) -> DocumentSnapshot {
+        futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    fn save_summary(runtime: &RuntimeHandle, session: &SessionId, text: &str) {
+        let base = futures::executor::block_on(
+            runtime
+                .load_document(
+                    desktop_runtime::DocumentId("summary-1".into()),
+                    Some(session.clone()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap();
+        let body = anlg_tiptap::md_to_tiptap_json(text)
+            .unwrap()
+            .to_string()
+            .into();
+        futures::executor::block_on(
+            runtime
+                .save_document(desktop_runtime::SaveDocument { base, body })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_is_not_an_open_proposal_until_it_needs_review(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let (held, opened) = std::sync::mpsc::channel::<Arc<str>>();
+        let held = Mutex::new(held);
+        let review: crate::meeting::ai::ReviewOpener =
+            Arc::new(move |id| held.lock().unwrap().send(id).is_ok());
+        let reviews = chat.read_with(cx, |chat, _| chat.reviews.clone());
+
+        let applied = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-direct",
+            Some("summary-1"),
+            review.clone(),
+        );
+        wait(cx, |_| approvals.is_pending("call-direct"));
+        assert_eq!(status(&runtime, "call-direct"), None);
+        futures::executor::block_on(crate::workspace::proposals::decline(
+            &runtime,
+            "call-direct".into(),
+        ))
+        .unwrap();
+        reviews.unbounded_send(opened.recv().unwrap()).unwrap();
+        assert_eq!(
+            outcome(cx, &applied),
+            serde_json::json!({"status": "applied"})
+        );
+        assert_eq!(status(&runtime, "call-direct").as_deref(), Some("applied"));
+        futures::executor::block_on(crate::workspace::proposals::decline(
+            &runtime,
+            "call-direct".into(),
+        ))
+        .unwrap();
+        assert_eq!(status(&runtime, "call-direct").as_deref(), Some("applied"));
+
+        let stale = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-stale",
+            Some("summary-1"),
+            review,
+        );
+        wait(cx, |_| approvals.is_pending("call-stale"));
+        assert_eq!(status(&runtime, "call-stale"), None);
+        save_summary(&runtime, &session, "Edited by hand.");
+        reviews.unbounded_send(opened.recv().unwrap()).unwrap();
+        wait(cx, |_| status(&runtime, "call-stale").is_some());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, _| !chat.deciding.contains_key("call-stale"))
+        });
+        assert_eq!(status(&runtime, "call-stale").as_deref(), Some("pending"));
+        assert!(approvals.is_pending("call-stale"));
+        assert_eq!(receipt(cx, "call-stale"), None);
+        assert!(summary_body(&runtime, &session).contains("Edited by hand."));
+
+        chat.update(cx, |chat, cx| {
+            chat.review_edit("call-stale".into(), false, cx)
+        });
+        assert_eq!(
+            outcome(cx, &stale),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(status(&runtime, "call-stale").as_deref(), Some("declined"));
+        assert!(summary_body(&runtime, &session).contains("Edited by hand."));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_once_another_tab_is_shown(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = waits_for_review(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-hidden",
+            Some("summary-1"),
+        );
+        wait(cx, |_| status(&runtime, "call-hidden").is_some());
+        assert_eq!(status(&runtime, "call-hidden").as_deref(), Some("pending"));
+        assert!(approvals.resolve("call-hidden", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_when_its_note_is_left_while_checking_sharing(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-left",
+            Some("summary-1"),
+            Arc::new(|_| true),
+        );
+        wait(cx, |_| approvals.get("call-left").is_some());
+        chat.update(cx, |chat, cx| {
+            assert!(chat.edit_proposed("call-left".into(), cx));
+            chat.set_route(Route::Home, cx);
+        });
+        wait(cx, |_| {
+            status(&runtime, "call-left").is_some() && !approvals.is_claimed("call-left")
+        });
+        assert_eq!(status(&runtime, "call-left").as_deref(), Some("pending"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-left", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_no_chat_received_is_stored_for_review(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, _chat) = chat_with_model(cx);
+        let (session, _note) = summary_note(cx, &runtime);
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-unopened",
+            Some("summary-1"),
+            Arc::new(|_| false),
+        );
+        wait(cx, |_| {
+            status(&runtime, "call-unopened").is_some() && approvals.is_pending("call-unopened")
+        });
+        assert_eq!(
+            status(&runtime, "call-unopened").as_deref(),
+            Some("pending")
+        );
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-unopened", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(
+            status(&runtime, "call-unopened").as_deref(),
+            Some("declined")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn type_draft(cx: &mut TestAppContext, chat: &Entity<ChatView>, text: &str) {
+        let composer = chat.read_with(cx, |chat, _| chat.composer.clone());
+        composer.update(cx, |composer, cx| composer.insert_text(text, cx));
+    }
+
+    #[gpui::test]
+    fn a_typed_request_sent_as_edit_summary_applies_while_the_same_text_sent_normally_waits(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let target =
+            |cx: &mut TestAppContext| chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx));
+        wait(cx, |cx| target(cx).is_some());
+        assert_eq!(target(cx).as_deref(), Some("summary-1"));
+
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        idle(cx, &chat);
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        assert_eq!(receipt(cx, "call-edit-1"), Some((true, false)));
+        assert_eq!(status(&runtime, "call-edit-1").as_deref(), Some("applied"));
+
+        chat.update(cx, |chat, cx| chat.undo_edit("call-edit-1".into(), cx));
+        wait(cx, |cx| receipt(cx, "call-edit-1") == Some((true, true)));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_draft(cx));
+        wait(cx, |_| approvals.is_pending("call-edit-2"));
+        assert!(approvals.is_pending("call-edit-2"));
+        assert_eq!(status(&runtime, "call-edit-2").as_deref(), Some("pending"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-edit-2", false));
+        idle(cx, &chat);
+        assert_eq!(receipt(cx, "call-edit-2"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_saved_while_the_reply_generates_waits_for_review_from_either_edit_path(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, model, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        let save_while_generating = |text: &'static str| {
+            let (runtime, session) = (runtime.clone(), session.clone());
+            *model.0.before_edit.lock().unwrap() =
+                Some(Box::new(move || save_summary(&runtime, &session, text)));
+        };
+        let waits = |cx: &mut TestAppContext, call: &str| {
+            wait(cx, |_| {
+                status(&runtime, call).is_some() && approvals.is_pending(call)
+            });
+            assert_eq!(status(&runtime, call).as_deref(), Some("pending"));
+            assert!(approvals.resolve(call, false));
+            idle(cx, &chat);
+            assert_eq!(receipt(cx, call), None);
+        };
+
+        save_while_generating("Saved while typing.");
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        waits(cx, "call-edit-1");
+        assert!(summary_body(&runtime, &session).contains("Saved while typing."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        save_while_generating("Saved again.");
+        chat.update(cx, |chat, cx| {
+            chat.submit(
+                "edit: shorter".into(),
+                Vec::new(),
+                Some("summary-1".into()),
+                cx,
+            )
+        });
+        waits(cx, "call-edit-2");
+        assert!(summary_body(&runtime, &session).contains("Saved again."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        let stamp = summary_snapshot(&runtime, &session).updated_at;
+        let (rewriter, rewritten) = (runtime.clone(), session.clone());
+        *model.0.before_edit.lock().unwrap() = Some(Box::new(move || {
+            let body = anlg_tiptap::md_to_tiptap_json("Saved in the same instant.")
+                .unwrap()
+                .to_string();
+            futures::executor::block_on(
+                rewriter
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "UPDATE session_documents SET body = ? WHERE id = 'summary-1' AND session_id = ?".into(),
+                                vec![serde_json::json!(body), serde_json::json!(rewritten)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }));
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        waits(cx, "call-edit-3");
+        let kept = summary_snapshot(&runtime, &session);
+        assert_eq!(kept.updated_at, stamp);
+        assert!(kept.body.contains("Saved in the same instant."));
+
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        wait(cx, |cx| receipt(cx, "call-edit-4").is_some());
+        idle(cx, &chat);
+        assert_eq!(status(&runtime, "call-edit-4").as_deref(), Some("applied"));
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_edit_summary_send_keeps_its_target_through_the_queue_but_not_a_retry(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, model, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        send(cx, &chat, "slow first");
+        wait(cx, |_| model.streaming("slow first"));
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        let queued = chat.read_with(cx, |chat, _| {
+            chat.queue
+                .iter()
+                .map(|queued| queued.summary.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(queued, [Some("summary-1".into())]);
+        model.release("slow first");
+        wait(cx, |cx| receipt(cx, "call-edit-1").is_some());
+        idle(cx, &chat);
+        assert_eq!(status(&runtime, "call-edit-1").as_deref(), Some("applied"));
+
+        chat.update(cx, |chat, cx| chat.regenerate(cx));
+        wait(cx, |_| approvals.is_pending("call-edit-2"));
+        assert!(approvals.is_pending("call-edit-2"));
+        assert!(approvals.resolve("call-edit-2", false));
+        idle(cx, &chat);
+        assert_eq!(receipt(cx, "call-edit-2"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn draw_all(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            for window in cx.windows() {
+                let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+            }
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn show_changes_marks_the_edit_in_the_note_without_writing(cx: &mut TestAppContext) {
+        use crate::application::toasts;
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        let stack = cx.update(toasts::stack);
+        chat.update(cx, |chat, cx| {
+            chat.set_toasts(stack.clone());
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-show",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        let saved = summary_body(&runtime, &session);
+        let editor = |cx: &mut TestAppContext| {
+            note.read_with(cx, |note, _| note.summary_editor_for("summary-1"))
+        };
+        let shows = |cx: &mut TestAppContext, body: &str| {
+            draw_all(cx);
+            editor(cx).is_some_and(|editor| {
+                editor.read_with(cx, |editor, _| {
+                    editor.is_loaded() && editor.shows_version(body, "prosemirror_json")
+                })
+            })
+        };
+        wait(cx, |cx| shows(cx, &saved));
+        assert!(shows(cx, &saved));
+        let stored = |runtime: &RuntimeHandle| {
+            let snapshot = futures::executor::block_on(
+                runtime
+                    .load_document(
+                        desktop_runtime::DocumentId("summary-1".into()),
+                        Some(session.clone()),
+                        CancellationToken::new(),
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .unwrap();
+            (snapshot.body, snapshot.updated_at)
+        };
+        let before = stored(&runtime);
+        let showing = |cx: &mut TestAppContext| {
+            editor(cx).and_then(|editor| {
+                editor.read_with(cx, |editor, _| editor.showing_changes().cloned())
+            })
+        };
+        let toggle = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| chat.toggle_changes("call-show".into(), cx));
+            cx.run_until_parked();
+        };
+        let toast = |cx: &mut TestAppContext, text: &str| {
+            stack.read_with(cx, |stack, _| stack.showing(text))
+        };
+
+        toggle(cx);
+        assert_eq!(showing(cx).as_deref(), Some("call-show"));
+        assert!(editor(cx).unwrap().read_with(cx, |editor, _| {
+            editor.changes_for_test() == (1, 0) && !editor.is_dirty()
+        }));
+        toggle(cx);
+        assert_eq!(showing(cx), None);
+        assert_eq!(stored(&runtime), before);
+        assert!(
+            editor(cx)
+                .unwrap()
+                .read_with(cx, |editor, _| !editor.is_dirty())
+        );
+
+        cx.update(|cx| {
+            cx.default_global::<tools_view::AppliedEdits>()
+                .0
+                .remove("call-show")
+        });
+        toggle(cx);
+        wait(cx, |cx| showing(cx).is_some());
+        assert_eq!(showing(cx).as_deref(), Some("call-show"));
+        assert_eq!(stored(&runtime), before);
+
+        save_summary(&runtime, &session, "Edited by hand.");
+        let edited = summary_body(&runtime, &session);
+        wait(cx, |cx| shows(cx, &edited));
+        assert!(shows(cx, &edited));
+        assert_eq!(showing(cx), None);
+        toggle(cx);
+        assert_eq!(showing(cx), None);
+        assert!(toast(
+            cx,
+            "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+        ));
+
+        chat.update(cx, |chat, cx| chat.set_route(Route::Home, cx));
+        toggle(cx);
+        assert!(toast(cx, "Open this summary to see its changes."));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn show_changes_matches_the_note_title_after_a_rename(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-title",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        let saved = summary_body(&runtime, &session);
+        let editor = |cx: &mut TestAppContext| {
+            note.read_with(cx, |note, _| note.summary_editor_for("summary-1"))
+        };
+        let titled = |cx: &mut TestAppContext, title: &str| {
+            draw_all(cx);
+            editor(cx).is_some_and(|editor| {
+                editor.read_with(cx, |editor, _| {
+                    editor.is_loaded()
+                        && editor.shows_version(&saved, "prosemirror_json")
+                        && editor
+                            .document_value()
+                            .is_some_and(|value| value["content"][0].to_string().contains(title))
+                })
+            })
+        };
+        let showing = |cx: &mut TestAppContext| {
+            editor(cx).and_then(|editor| {
+                editor.read_with(cx, |editor, _| editor.showing_changes().cloned())
+            })
+        };
+        let toggle = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| chat.toggle_changes("call-title".into(), cx));
+            cx.run_until_parked();
+        };
+        wait(cx, |cx| titled(cx, "Design critique"));
+        assert!(titled(cx, "Design critique"));
+        toggle(cx);
+        assert_eq!(showing(cx).as_deref(), Some("call-title"));
+
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Design review".into(), cx);
+            note.rename(cx);
+        });
+        wait(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        wait(cx, |cx| titled(cx, "Design review"));
+        assert!(titled(cx, "Design review"));
+        if showing(cx).is_none() {
+            toggle(cx);
+        }
+        assert_eq!(showing(cx).as_deref(), Some("call-title"));
+        assert!(
+            editor(cx)
+                .unwrap()
+                .read_with(cx, |editor, _| { editor.changes_for_test() == (1, 0) })
+        );
+        assert_eq!(summary_body(&runtime, &session), saved);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn outcome(
+        cx: &mut TestAppContext,
+        result: &std::sync::mpsc::Receiver<Result<Value>>,
+    ) -> Value {
+        let mut output = None;
+        wait(cx, |_| {
+            output = result.try_recv().ok();
+            output.is_some()
+        });
+        output.unwrap().unwrap()
+    }
+
+    fn receipt(cx: &mut TestAppContext, id: &str) -> Option<(bool, bool)> {
+        cx.update(|cx| {
+            cx.try_global::<tools_view::AppliedEdits>()
+                .and_then(|edits| {
+                    edits
+                        .0
+                        .get(id)
+                        .map(|edit| (edit.undo.is_some(), edit.reverted))
+                })
+        })
+    }
+
+    fn share(runtime: &RuntimeHandle, session: &SessionId, shared: bool) {
+        let id = format!("gpui.share.test.{}", session.0);
+        let sql = if shared {
+            "INSERT INTO app_settings (id, value_json) VALUES (?, 'true')"
+        } else {
+            "DELETE FROM app_settings WHERE id = ?"
+        };
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![serde_json::json!(id)])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn waits_for_review(
+        cx: &mut TestAppContext,
+        chat: &Entity<ChatView>,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+        call: &str,
+        request: Option<&str>,
+    ) -> std::sync::mpsc::Receiver<Result<Value>> {
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary(cx, chat, runtime, session, call, request);
+        wait(cx, |_| approvals.is_pending(call));
+        assert!(approvals.is_pending(call), "{call} waits for review");
+        assert_eq!(summary_body(runtime, session), ORIGINAL_SUMMARY);
+        result
+    }
+
+    #[gpui::test]
+    fn a_summary_edit_the_turn_did_not_ask_for_waits_for_review_and_applies_without_undo(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+
+        let other = waits_for_review(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-other",
+            Some("summary-2"),
+        );
+        assert!(approvals.resolve("call-other", false));
+        assert_eq!(
+            outcome(cx, &other),
+            serde_json::json!({"status": "declined"})
+        );
+
+        let plain = waits_for_review(cx, &chat, &runtime, &session, "call-plain", None);
+        chat.update(cx, |chat, cx| {
+            chat.review_edit("call-plain".into(), true, cx)
+        });
+        assert_eq!(
+            outcome(cx, &plain),
+            serde_json::json!({"status": "applied"})
+        );
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        assert_eq!(receipt(cx, "call-plain"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_while_the_note_is_shared(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        share(&runtime, &session, true);
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = waits_for_review(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-shared",
+            Some("summary-1"),
+        );
+        assert!(approvals.resolve("call-shared", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_while_another_window_has_a_summary_draft(
+        cx: &mut TestAppContext,
+    ) {
+        let (directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let open = futures::executor::block_on(
+            runtime
+                .open_session(session.clone(), CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let vault = directory.path().to_path_buf();
+        let runtime_view = runtime.clone();
+        let second = cx.add_window(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let summary = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let _ = cx.update_window(second.into(), |_, window, cx| window.draw(cx).clear(cx));
+                second
+                    .read(cx)
+                    .ok()
+                    .and_then(|view| view.note().read(cx).summary_editors().first().cloned())
+                    .filter(|editor| editor.read(cx).is_loaded())
+            })
+        };
+        wait(cx, |cx| summary(cx).is_some());
+        let editor = summary(cx).unwrap();
+        let dirty = cx.update(|cx| {
+            cx.update_window(second.into(), |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    gpui::EntityInputHandler::replace_text_in_range(
+                        editor, None, "Draft ", window, cx,
+                    );
+                    editor.is_dirty()
+                })
+            })
+            .unwrap()
+        });
+        assert!(dirty);
+
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = waits_for_review(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-draft",
+            Some("summary-1"),
+        );
+        assert!(approvals.resolve("call-draft", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn undo_is_refused_while_the_summary_is_not_safe_to_restore(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-undo",
+            Some("summary-1"),
+        );
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        let applied = summary_body(&runtime, &session);
+        let undo = |cx: &mut TestAppContext| {
+            chat.update(cx, |chat, cx| chat.undo_edit("call-undo".into(), cx));
+            wait(cx, |cx| {
+                chat.read_with(cx, |chat, _| !chat.undoing.contains("call-undo"))
+            });
+        };
+
+        chat.update(cx, |chat, cx| chat.set_route(Route::Home, cx));
+        undo(cx);
+        assert_eq!(summary_body(&runtime, &session), applied, "chat elsewhere");
+        chat.update(cx, |chat, cx| {
+            chat.set_route(Route::Session(session.clone()), cx)
+        });
+
+        note.update(cx, |note, cx| {
+            note.lock_summaries(crate::editor::EditorReadOnlyReason::WritersPaused, cx)
+        });
+        undo(cx);
+        assert_eq!(summary_body(&runtime, &session), applied, "writers paused");
+        note.update(cx, |note, cx| note.resume_summaries(cx));
+
+        share(&runtime, &session, true);
+        undo(cx);
+        assert_eq!(summary_body(&runtime, &session), applied, "shared note");
+        assert_eq!(receipt(cx, "call-undo"), Some((true, false)));
+        share(&runtime, &session, false);
+
+        chat.update(cx, |chat, cx| {
+            chat.undo_edit("call-undo".into(), cx);
+            chat.set_route(Route::Home, cx);
+        });
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, _| !chat.undoing.contains("call-undo"))
+        });
+        assert_eq!(
+            summary_body(&runtime, &session),
+            applied,
+            "left while checking"
+        );
+        chat.update(cx, |chat, cx| {
+            chat.set_route(Route::Session(session.clone()), cx)
+        });
+
+        undo(cx);
+        assert_eq!(receipt(cx, "call-undo"), Some((true, true)));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_edit_for_a_note_the_chat_is_not_showing_waits_for_review(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Home, cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let revision = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                cx.default_global::<crate::workspace::edit_review::ProposalRevision>()
+                    .0
+            })
+        };
+        let before = revision(cx);
+        let result = edit_summary(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-summary",
+            Some("summary-1"),
+        );
+        wait(cx, |cx| revision(cx) > before);
+        assert!(revision(cx) > before);
+        assert!(approvals.is_pending("call-summary"));
+        assert_eq!(status(&runtime, "call-summary").as_deref(), Some("pending"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+
+        assert!(approvals.resolve("call-summary", false));
+        let mut output = None;
+        wait(cx, |_| {
+            output = result.try_recv().ok();
+            output.is_some()
+        });
+        assert_eq!(
+            output.unwrap().unwrap(),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

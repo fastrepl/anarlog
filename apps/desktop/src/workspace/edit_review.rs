@@ -42,15 +42,22 @@ pub fn decide(
     id: Arc<str>,
     approved: bool,
     cx: &mut App,
-) -> Task<Result<()>> {
+) -> Task<Result<Option<proposals::Applied>>> {
     let approvals = approvals(cx);
+    if approvals
+        .as_ref()
+        .is_some_and(|approvals| approvals.is_claimed(&id))
+    {
+        return Task::ready(Err(failure("This edit is already being applied.")));
+    }
     let stored = approvals
         .as_ref()
         .and_then(|approvals| approvals.get(&id))
         .is_none_or(|edit| edit.target != EditTarget::Changes);
     cx.spawn(async move |cx| {
+        let mut applied = None;
         if stored && approved {
-            proposals::apply(&runtime, id.clone()).await?;
+            applied = proposals::apply(&runtime, id.clone()).await?;
         } else if stored {
             proposals::decline(&runtime, id.clone()).await?;
         }
@@ -63,7 +70,7 @@ pub fn decide(
                 workspace.close_route(&Route::Edit(id), cx)
             });
         });
-        Ok(())
+        Ok(applied)
     })
 }
 
@@ -360,21 +367,21 @@ impl Render for EditReview {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Change {
+pub(crate) enum Change {
     Same,
     Removed,
     Added,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct DiffLine {
-    change: Change,
+pub(crate) struct DiffLine {
+    pub(crate) change: Change,
     old: Option<usize>,
     new: Option<usize>,
-    text: SharedString,
+    pub(crate) text: SharedString,
 }
 
-fn diff(old: &str, new: &str) -> Vec<DiffLine> {
+pub(crate) fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     let (a, b) = (
         old.lines().collect::<Vec<_>>(),
         new.lines().collect::<Vec<_>>(),
