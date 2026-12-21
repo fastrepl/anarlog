@@ -3125,12 +3125,18 @@ impl NoteView {
             .any(|summary| summary.editor.read(cx).is_dirty())
     }
 
+    pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.summary.id.0.as_ref() == session)
+            && (!self.summary_locks.is_empty() || self.has_unsaved_summary(cx))
+    }
+
     pub fn takes_summary_edit(&self, session: &str, cx: &gpui::App) -> bool {
         self.current
             .as_ref()
             .is_some_and(|current| current.summary.id.0.as_ref() == session)
-            && self.summary_locks.is_empty()
-            && !self.has_unsaved_summary(cx)
+            && !self.summary_busy(session, cx)
             && matches!(
                 crate::application::lock::note_access(&SessionId(session.into()), cx),
                 crate::application::lock::NoteAccess::Open

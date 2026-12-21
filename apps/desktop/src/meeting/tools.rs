@@ -40,6 +40,8 @@ pub struct Proposal {
 struct Waiting {
     edit: PendingEdit,
     reply: oneshot::Sender<bool>,
+    claimed: bool,
+    cancelled: bool,
 }
 
 #[derive(Clone, Default)]
@@ -53,7 +55,7 @@ impl Approvals {
     pub fn get(&self, id: &str) -> Option<PendingEdit> {
         self.waiting()
             .iter()
-            .find(|waiting| waiting.edit.id.as_ref() == id)
+            .find(|waiting| waiting.edit.id.as_ref() == id && !waiting.claimed)
             .map(|waiting| waiting.edit.clone())
     }
 
@@ -61,24 +63,65 @@ impl Approvals {
         self.get(id).is_some()
     }
 
+    pub fn is_claimed(&self, id: &str) -> bool {
+        self.waiting()
+            .iter()
+            .any(|waiting| waiting.edit.id.as_ref() == id && waiting.claimed)
+    }
+
+    fn take(&self, id: &str, claimed: bool) -> Option<Waiting> {
+        let mut waiting = self.waiting();
+        let index = waiting
+            .iter()
+            .position(|entry| entry.edit.id.as_ref() == id && entry.claimed == claimed)?;
+        Some(waiting.remove(index))
+    }
+
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
+        self.take(id, false)
+            .map(|entry| entry.reply.send(approved))
+            .is_some()
+    }
+
+    pub fn claim(&self, id: &str) -> Option<PendingEdit> {
+        let mut waiting = self.waiting();
+        let entry = waiting
+            .iter_mut()
+            .find(|entry| entry.edit.id.as_ref() == id && !entry.claimed)?;
+        entry.claimed = true;
+        Some(entry.edit.clone())
+    }
+
+    pub fn settle(&self, id: &str, approved: bool) -> bool {
+        self.take(id, true)
+            .map(|entry| entry.reply.send(approved))
+            .is_some()
+    }
+
+    pub fn release(&self, id: &str) {
         let mut waiting = self.waiting();
         let Some(index) = waiting
             .iter()
-            .position(|entry| entry.edit.id.as_ref() == id)
+            .position(|entry| entry.edit.id.as_ref() == id && entry.claimed)
         else {
-            return false;
+            return;
         };
-        let _ = waiting.remove(index).reply.send(approved);
-        true
+        if waiting[index].cancelled {
+            waiting.remove(index);
+        } else {
+            waiting[index].claimed = false;
+        }
     }
 
     pub fn pending(&self) -> Option<Proposal> {
-        self.waiting().first().map(|waiting| Proposal {
-            id: waiting.edit.id.clone(),
-            before: waiting.edit.current.clone(),
-            after: waiting.edit.proposed.clone(),
-        })
+        self.waiting()
+            .iter()
+            .find(|waiting| !waiting.claimed)
+            .map(|waiting| Proposal {
+                id: waiting.edit.id.clone(),
+                before: waiting.edit.current.clone(),
+                after: waiting.edit.proposed.clone(),
+            })
     }
 
     pub fn decide(&self, id: &str, approved: bool) {
@@ -93,8 +136,13 @@ impl Approvals {
     ) -> Result<bool> {
         let id = edit.id.clone();
         let stored = edit.target != EditTarget::Changes;
-        let (reply, receive) = oneshot::channel();
-        self.waiting().push(Waiting { edit, reply });
+        let (reply, mut receive) = oneshot::channel();
+        self.waiting().push(Waiting {
+            edit,
+            reply,
+            claimed: false,
+            cancelled: false,
+        });
         let opened = review.is_some_and(|review| review(id.clone()));
         if !opened && !stored {
             self.waiting().retain(|waiting| waiting.edit.id != id);
@@ -102,10 +150,25 @@ impl Approvals {
         }
         tokio::select! {
             _ = cancel.cancelled() => {
-                self.waiting().retain(|waiting| waiting.edit.id != id);
-                Err(ServiceError::Cancelled)
+                let applying = {
+                    let mut waiting = self.waiting();
+                    match waiting.iter_mut().find(|entry| entry.edit.id == id && entry.claimed) {
+                        Some(entry) => {
+                            entry.cancelled = true;
+                            true
+                        }
+                        None => {
+                            waiting.retain(|entry| entry.edit.id != id);
+                            false
+                        }
+                    }
+                };
+                if !applying {
+                    return Err(ServiceError::Cancelled);
+                }
+                receive.await.map_err(|_| ServiceError::Cancelled)
             }
-            approved = receive => approved.map_err(|_| ServiceError::Closed),
+            approved = &mut receive => approved.map_err(|_| ServiceError::Closed),
         }
     }
 }
@@ -260,7 +323,8 @@ async fn execute(
                 .find(|note| note.id == chosen)
                 .map(|note| note.markdown.clone())
                 .unwrap_or_default();
-            let direct = context.session.as_deref() == Some(session.as_str())
+            let direct = context.edit_request.as_deref() == Some(chosen.as_str())
+                && context.session.as_deref() == Some(session.as_str())
                 && matches!(
                     super::correction::shared(runtime, &session).await,
                     Ok(false)
@@ -621,4 +685,64 @@ async fn review(
         );
     }
     Ok(json!({"status": "applied"}))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::Poll;
+
+    use super::*;
+
+    fn pending(id: &str) -> PendingEdit {
+        PendingEdit {
+            id: id.into(),
+            session_id: "s".into(),
+            target: EditTarget::Summary("d".into()),
+            current: "Old".into(),
+            proposed: "New".into(),
+            source: "chat".into(),
+            direct: true,
+        }
+    }
+
+    #[test]
+    fn a_claimed_edit_refuses_decline_and_reports_its_save_after_cancellation() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let cancel = CancellationToken::new();
+            let mut wait = Box::pin(approvals.wait(pending("e"), None, &cancel));
+            assert!(futures::poll!(&mut wait).is_pending());
+            assert!(approvals.claim("e").is_some());
+            assert!(approvals.claim("e").is_none());
+            assert!(!approvals.resolve("e", false));
+            assert!(approvals.pending().is_none());
+            cancel.cancel();
+            assert!(futures::poll!(&mut wait).is_pending());
+            assert!(approvals.settle("e", true));
+            assert!(matches!(futures::poll!(&mut wait), Poll::Ready(Ok(true))));
+        });
+    }
+
+    #[test]
+    fn a_released_claim_returns_to_review_unless_the_turn_was_cancelled() {
+        futures::executor::block_on(async {
+            let approvals = Approvals::default();
+            let cancel = CancellationToken::new();
+            let mut wait = Box::pin(approvals.wait(pending("e"), None, &cancel));
+            assert!(futures::poll!(&mut wait).is_pending());
+            approvals.claim("e");
+            approvals.release("e");
+            assert!(approvals.is_pending("e"));
+
+            approvals.claim("e");
+            cancel.cancel();
+            assert!(futures::poll!(&mut wait).is_pending());
+            approvals.release("e");
+            assert!(!approvals.is_pending("e") && !approvals.is_claimed("e"));
+            assert!(matches!(
+                futures::poll!(&mut wait),
+                Poll::Ready(Err(ServiceError::Cancelled))
+            ));
+        });
+    }
 }

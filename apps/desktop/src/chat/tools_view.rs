@@ -15,7 +15,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
-    meeting::{ai_view::AiViewServices, tools::EditTarget},
+    meeting::{ai_view::AiViewServices, model::failure, tools::EditTarget},
     ui::theme::{MEDIUM, Theme, radius},
     workspace::{edit_review, navigation::Route, proposals},
 };
@@ -829,7 +829,10 @@ impl ChatView {
             .try_global::<AppliedEdits>()
             .and_then(|edits| edits.0.get(&id));
         let reverted = edit.is_some_and(|edit| edit.reverted);
-        let undoable = edit.is_some_and(|edit| edit.undo.is_some()) && !reverted;
+        let undoable = !reverted
+            && edit
+                .and_then(|edit| edit.undo.as_ref())
+                .is_some_and(|undo| self.takes_summary_edit(&undo.after.session_id.0, cx));
         let lines = edit.map(|edit| edit.lines.clone());
         let updating = self.deciding.contains_key(&id) || self.undoing.contains(&id);
         let open = self.changes_open.contains(&id) && lines.is_some();
@@ -981,7 +984,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    pub(super) fn edit_proposed(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+    pub(super) fn edit_proposed(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
         let direct = cx
             .try_global::<AiViewServices>()
             .and_then(|services| services.approvals.get(&id))
@@ -990,14 +993,7 @@ impl ChatView {
                     && matches!(edit.target, EditTarget::Summary(_))
                     && self.takes_summary_edit(&edit.session_id, cx)
             });
-        if direct {
-            self.review_edit(id, true, cx);
-            return;
-        }
-        edit_review::bump(cx);
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.open_route(Route::Edit(id), true, cx)
-        });
+        direct && self.apply_requested(id, cx)
     }
 
     fn takes_summary_edit(&self, session: &str, cx: &App) -> bool {
@@ -1006,18 +1002,87 @@ impl ChatView {
             .as_ref()
             .is_some_and(|context| context.0.as_ref() == session)
             && self.route == Route::Session(SessionId(session.into()));
-        shown
-            && match &self.note {
-                Some(note) => note
-                    .read_with(cx, |note, cx| note.takes_summary_edit(session, cx))
-                    .unwrap_or(false),
-                None => self
-                    .workspace
-                    .read_with(cx, |workspace, cx| {
-                        workspace.takes_summary_edit(session, cx)
-                    })
-                    .unwrap_or(false),
+        let takes = match &self.note {
+            Some(note) => note
+                .read_with(cx, |note, cx| note.takes_summary_edit(session, cx))
+                .unwrap_or(false),
+            None => self
+                .workspace
+                .read_with(cx, |workspace, cx| {
+                    workspace.takes_summary_edit(session, cx)
+                })
+                .unwrap_or(false),
+        };
+        let busy_elsewhere = self
+            .workspace
+            .upgrade()
+            .map(|workspace| workspace.read(cx).note().clone())
+            .into_iter()
+            .chain(cx.windows().into_iter().filter_map(|window| {
+                window
+                    .downcast::<crate::note_window::NoteWindow>()
+                    .and_then(|window| window.read(cx).ok().map(|view| view.note()))
+            }))
+            .any(|note| note.read(cx).summary_busy(session, cx));
+        shown && takes && !busy_elsewhere
+    }
+
+    fn apply_requested(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
+        let Some(approvals) = cx
+            .try_global::<AiViewServices>()
+            .map(|services| services.approvals.clone())
+        else {
+            return false;
+        };
+        let Some(edit) = approvals.claim(&id) else {
+            return false;
+        };
+        self.deciding.insert(id.clone(), true);
+        let runtime = self.runtime.clone();
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |this, cx| {
+            if !matches!(
+                crate::meeting::correction::shared(&runtime, &edit.session_id).await,
+                Ok(false)
+            ) {
+                approvals.release(&id);
+                let _ = this.update(cx, |this, cx| {
+                    this.deciding.remove(&id);
+                    cx.notify();
+                });
+                cx.update(|cx| open_review(&workspace, id, cx));
+                return;
             }
+            let result = proposals::apply(&runtime, id.clone()).await;
+            let applied = result.is_ok();
+            let _ = this.update(cx, |this, cx| {
+                this.deciding.remove(&id);
+                match result {
+                    Ok(undo) => {
+                        cx.default_global::<AppliedEdits>()
+                            .0
+                            .entry(id.clone())
+                            .or_insert_with(|| AppliedEdit {
+                                lines: edit_review::diff(&edit.current, &edit.proposed).into(),
+                                undo,
+                                reverted: false,
+                            });
+                        cx.refresh_windows();
+                    }
+                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                }
+                cx.notify();
+            });
+            if applied {
+                approvals.settle(&id, true);
+            } else {
+                approvals.release(&id);
+            }
+            cx.update(edit_review::bump);
+        })
+        .detach();
+        cx.notify();
+        true
     }
 
     pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
@@ -1025,10 +1090,6 @@ impl ChatView {
             return;
         }
         self.deciding.insert(id.clone(), approved);
-        let edit = cx
-            .try_global::<AiViewServices>()
-            .and_then(|services| services.approvals.get(&id))
-            .filter(|edit| approved && matches!(edit.target, EditTarget::Summary(_)));
         let task = edit_review::decide(
             self.runtime.clone(),
             self.workspace.clone(),
@@ -1041,19 +1102,7 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 this.deciding.remove(&id);
                 match result {
-                    Ok(undo) => {
-                        if let Some(edit) = edit {
-                            cx.default_global::<AppliedEdits>()
-                                .0
-                                .entry(id)
-                                .or_insert_with(|| AppliedEdit {
-                                    lines: edit_review::diff(&edit.current, &edit.proposed).into(),
-                                    undo,
-                                    reverted: false,
-                                });
-                        }
-                    }
-                    Err(ServiceError::Cancelled) => {}
+                    Ok(_) | Err(ServiceError::Cancelled) => {}
                     Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
                 }
                 cx.notify();
@@ -1073,24 +1122,16 @@ impl ChatView {
             return;
         };
         let session = applied.after.session_id.0.clone();
-        let here = self
-            .context
-            .as_ref()
-            .is_some_and(|context| context.0 == session);
-        if here && !self.takes_summary_edit(&session, cx) {
-            self.show_toast(
-                super::voice::Tone::Error,
-                proposals::newer_edits().to_string(),
-                cx,
-            );
-            return;
-        }
-        if !self.undoing.insert(id.clone()) {
+        if !self.takes_summary_edit(&session, cx) || !self.undoing.insert(id.clone()) {
             return;
         }
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let result = proposals::revert(&runtime, &applied).await;
+            let result = match crate::meeting::correction::shared(&runtime, &session).await {
+                Ok(false) => proposals::revert(&runtime, &applied).await,
+                Ok(true) => Err(failure(SHARED_UNDO)),
+                Err(error) => Err(error),
+            };
             let _ = this.update(cx, |this, cx| {
                 this.undoing.remove(&id);
                 match result {
@@ -1098,6 +1139,7 @@ impl ChatView {
                         if let Some(edit) = cx.default_global::<AppliedEdits>().0.get_mut(&id) {
                             edit.reverted = true;
                         }
+                        cx.refresh_windows();
                     }
                     Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
                 }
@@ -1152,6 +1194,18 @@ impl ChatView {
     }
 }
 
+pub(super) fn open_review(
+    workspace: &gpui::WeakEntity<crate::workspace::WorkspaceView>,
+    id: Arc<str>,
+    cx: &mut App,
+) {
+    edit_review::bump(cx);
+    let _ = workspace.update(cx, |workspace, cx| {
+        workspace.open_route(Route::Edit(id), true, cx)
+    });
+}
+
+const SHARED_UNDO: &str = "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions.";
 const INFO: u32 = 0x009fff;
 const ADDED: u32 = 0x00cab1;
 const REMOVED: u32 = 0xff2e3f;

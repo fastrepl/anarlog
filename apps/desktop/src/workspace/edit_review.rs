@@ -44,6 +44,12 @@ pub fn decide(
     cx: &mut App,
 ) -> Task<Result<Option<proposals::Applied>>> {
     let approvals = approvals(cx);
+    if approvals
+        .as_ref()
+        .is_some_and(|approvals| approvals.is_claimed(&id))
+    {
+        return Task::ready(Err(failure("This edit is already being applied.")));
+    }
     let stored = approvals
         .as_ref()
         .and_then(|approvals| approvals.get(&id))

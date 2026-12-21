@@ -173,6 +173,7 @@ pub struct ToolContext {
     pub folders: Vec<String>,
     pub pro: bool,
     pub review: Option<ReviewOpener>,
+    pub edit_request: Option<String>,
     pub user_metadata_json: Option<String>,
 }
 

@@ -220,7 +220,7 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Option<Appli
             ServiceError::Conflict => stale(),
             error => error,
         })?;
-    set_status(runtime, id, "applied").await?;
+    crate::log_err!(set_status(runtime, id, "applied").await);
     Ok(Some(Applied {
         before: base,
         after,
@@ -237,7 +237,7 @@ pub async fn revert(runtime: &RuntimeHandle, applied: &Applied) -> Result<()> {
         .receive()
         .await?
         .ok_or_else(|| failure("Summary not found"))?;
-    if current.updated_at != applied.after.updated_at {
+    if current.updated_at != applied.after.updated_at || current.body != applied.after.body {
         return Err(newer_edits());
     }
     let body = if applied.before.body_format.as_ref() == "markdown" {
@@ -250,7 +250,7 @@ pub async fn revert(runtime: &RuntimeHandle, applied: &Applied) -> Result<()> {
     };
     runtime
         .save_document(SaveDocument {
-            base: current,
+            base: applied.after.clone(),
             body,
         })?
         .receive()

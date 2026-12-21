@@ -1188,6 +1188,7 @@ impl ChatView {
                 let context = self.context.is_some()
                     || !self.dropped.is_empty()
                     || !self.composer.read(cx).context_refs().is_empty();
+                let mut summary_edits = 0;
                 let suggestions: Vec<(&'static str, &'static str, &'static str)> = if self
                     .live_meeting(cx)
                 {
@@ -1211,6 +1212,7 @@ impl ChatView {
                 } else {
                     let mut suggestions = Vec::new();
                     if self.summary_shown(cx) {
+                        summary_edits = 2;
                         suggestions.extend([
                             (
                                 "Make the summary shorter.",
@@ -1261,7 +1263,8 @@ impl ChatView {
                         .flex_col()
                         .gap(px(2.))
                         .pb_1()
-                        .children(suggestions.into_iter().map(|(label, path, prompt)| {
+                        .children(suggestions.into_iter().enumerate().map(|(index, (label, path, prompt))| {
+                            let edits_summary = index < summary_edits;
                             let display_label = crate::i18n::t_resolved(label, cx);
                             let translated_prompt = crate::i18n::t(prompt, cx);
                             div()
@@ -1286,7 +1289,10 @@ impl ChatView {
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let refs = this.pending_refs(cx);
-                                    this.submit(translated_prompt.to_owned(), refs, cx)
+                                    let summary = edits_summary
+                                        .then(|| this.shown_summary(cx))
+                                        .flatten();
+                                    this.submit_request(translated_prompt.to_owned(), refs, summary, cx)
                                 }))
                                 .child(
                                     div().size(px(24.)).flex().items_center().justify_center().child(
