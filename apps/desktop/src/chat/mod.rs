@@ -1673,8 +1673,14 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn opening_ai_settings_from_chat_navigates_after_the_click(cx: &mut TestAppContext) {
+    fn workspace_window(
+        cx: &mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<WorkspaceView>,
+        &mut gpui::VisualTestContext,
+    ) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1687,6 +1693,12 @@ mod tests {
         };
         let (workspace, cx) =
             cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
+        (directory, runtime, workspace, cx)
+    }
+
+    #[gpui::test]
+    fn opening_ai_settings_from_chat_navigates_after_the_click(cx: &mut TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace_window(cx);
         cx.run_until_parked();
         let chat = workspace.read_with(cx, |workspace, _| workspace.chat().clone());
         chat.update(cx, |chat, cx| chat.open_settings(cx));
@@ -1702,29 +1714,18 @@ mod tests {
     fn a_review_request_opens_a_stored_pending_edit_but_not_one_cancelled_before_the_chat_saw_it(
         cx: &mut TestAppContext,
     ) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let lane = crate::contracts::LaneContext {
-            runtime: runtime.clone(),
-        };
-        let (workspace, cx) =
-            cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
-        cx.run_until_parked();
-        let created = loop {
-            match runtime.create_note("Design critique".into()) {
-                Err(ServiceError::Busy) => {
-                    cx.run_until_parked();
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                created => break created.unwrap(),
+        let (_directory, runtime, workspace, cx) = workspace_window(cx);
+        let mut created = None;
+        crate::test_support::wait_until(cx.executor(), "the note to be created", || match runtime
+            .create_note("Design critique".into())
+        {
+            Err(ServiceError::Busy) => false,
+            result => {
+                created = Some(result.unwrap());
+                true
             }
-        };
-        let open = futures::executor::block_on(created.receive()).unwrap();
+        });
+        let open = futures::executor::block_on(created.unwrap().receive()).unwrap();
         let session = open.summary.id.clone();
         futures::executor::block_on(crate::workspace::proposals::persist_chat(
             &runtime,
@@ -1746,14 +1747,9 @@ mod tests {
             chat.read_with(cx, |chat, _| chat.reviews.unbounded_send(id.into()))
                 .unwrap();
         }
-        for _ in 0..1000 {
-            cx.run_until_parked();
-            if route(cx) == Route::Edit("call-manual".into()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(route(cx), Route::Edit("call-manual".into()));
+        crate::test_support::wait_until(cx.executor(), "the manual review to open", || {
+            route(cx) == Route::Edit("call-manual".into())
+        });
         assert!(
             !workspace
                 .read_with(cx, |workspace, _| workspace.visited_routes())
