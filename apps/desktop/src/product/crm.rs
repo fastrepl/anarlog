@@ -2,8 +2,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Render, SharedString, Subscription, Window, div,
-    img, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Render, SharedString, Subscription, Task, Window,
+    div, img, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -405,6 +405,7 @@ struct Row {
 pub struct CrmView {
     signed_in: bool,
     connections: Option<std::result::Result<Vec<Connection>, String>>,
+    loading: Option<Task<()>>,
     rows: HashMap<&'static str, Row>,
     menu: Option<&'static str>,
     _subscription: Subscription,
@@ -415,6 +416,7 @@ impl CrmView {
         let mut this = Self {
             signed_in: account::current(cx).signed_in(),
             connections: None,
+            loading: None,
             rows: HashMap::new(),
             menu: None,
             _subscription: cx.observe_global::<account::Account>(|this, cx| {
@@ -435,19 +437,16 @@ impl CrmView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.connections = None;
-        let Some(service) = self.service(cx) else {
-            cx.notify();
-            return;
-        };
-        let request = service.connections();
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            let _ = this.update(cx, |this, cx| {
-                this.connections = Some(result.map_err(|error| error.to_string()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.loading = self.service(cx).map(|service| {
+            let request = service.connections();
+            cx.spawn(async move |this, cx| {
+                let result = request.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.connections = Some(result.map_err(|error| error.to_string()));
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -1042,6 +1041,93 @@ mod tests {
         });
         view.read_with(cx, |view, _| {
             assert!(view.rows["hubspot"].connecting.is_none());
+        });
+    }
+
+    #[derive(Default)]
+    struct GatedIntegrations {
+        loads: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<Vec<Connection>>>>>,
+        opens: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<()>>>>,
+    }
+
+    impl Integrations for GatedIntegrations {
+        fn connections(&self) -> futures::future::BoxFuture<'static, Result<Vec<Connection>>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.loads.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn open(
+            &self,
+            _: &'static str,
+            _: &'static str,
+            _: Option<String>,
+            _: &'static str,
+        ) -> futures::future::BoxFuture<'static, Result<()>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.opens.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn post(&self, _: String, _: Value) -> futures::future::BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
+    }
+
+    fn signed_in_view(
+        service: Arc<dyn Integrations>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::Entity<CrmView> {
+        use gpui::AppContext;
+
+        cx.update(|cx| {
+            toasts::install(cx);
+            cx.set_global(integrations::Installed(service));
+        });
+        sign_in(true, cx);
+        cx.new(CrmView::new)
+    }
+
+    fn sign_in(signed_in: bool, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            account::set(
+                account::Account {
+                    user: signed_in.then(|| account::User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn crm_settings_ignore_a_connection_list_loaded_for_an_earlier_sign_in(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        sign_in(false, cx);
+        sign_in(true, cx);
+        cx.run_until_parked();
+        let (earlier, current) = {
+            let mut loads = fake.loads.lock().unwrap();
+            assert_eq!(loads.len(), 2);
+            let current = loads.pop().unwrap();
+            (loads.pop().unwrap(), current)
+        };
+
+        let hubspot = FakeIntegrations::connection("hubspot", "h1", None);
+        let _ = current.send(Ok(vec![hubspot.clone()]));
+        cx.run_until_parked();
+        let _ = earlier.send(Ok(vec![]));
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.connection(&PROVIDERS[0]), Some(hubspot));
         });
     }
 }
