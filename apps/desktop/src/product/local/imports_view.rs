@@ -264,6 +264,7 @@ impl ImportsView {
             };
             if let Err(error) = &result
                 && !matches!(error, ServiceError::Cancelled)
+                && !cancel.is_cancelled()
             {
                 cx.update(|cx| toasts::error(error.to_string(), cx));
             }
@@ -1385,5 +1386,22 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(fake.opened.lock().unwrap().len(), 2);
+    }
+
+    #[gpui::test]
+    fn imports_connect_cancelled_while_opening_shows_no_setup_error(cx: &mut TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        let expired = "Your session has expired. Sign in again";
+
+        let meet = google_meet();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        let opening = fake.opens.lock().unwrap().pop().unwrap();
+        let _ = opening.send(Err(integrations::failure(expired)));
+        cx.run_until_parked();
+
+        assert!(!cx.read(|cx| toasts::is_showing(expired, cx)));
     }
 }
