@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use desktop_runtime::ServiceError;
 use gpui::{
     AnyElement, Context, Div, SharedString, Transformation, Window, div, percentage, prelude::*,
     px, rgb,
@@ -803,14 +804,22 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
-        edit_review::decide(
+    pub(super) fn review_edit(&mut self, id: Arc<str>, approved: bool, cx: &mut Context<Self>) {
+        let task = edit_review::decide(
             self.runtime.clone(),
             self.workspace.clone(),
             id,
             approved,
             cx,
-        )
+        );
+        cx.spawn(async move |this, cx| match task.await {
+            Ok(()) | Err(ServiceError::Cancelled) => {}
+            Err(error) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx)
+                });
+            }
+        })
         .detach();
         cx.notify();
     }
