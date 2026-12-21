@@ -111,7 +111,7 @@ async fn target_updated_at(
     .and_then(|row| row["updated_at"].as_str().map(str::to_owned)))
 }
 
-pub async fn base_updated_at(runtime: &RuntimeHandle, proposal: &NewProposal) -> Result<Arc<str>> {
+async fn base_updated_at(runtime: &RuntimeHandle, proposal: &NewProposal) -> Result<Arc<str>> {
     Ok(
         target_updated_at(runtime, &proposal.target_id, &proposal.session_id)
             .await?

@@ -2679,6 +2679,69 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_once_another_tab_is_shown(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = waits_for_review(
+            cx,
+            &chat,
+            &runtime,
+            &session,
+            "call-hidden",
+            Some("summary-1"),
+        );
+        wait(cx, |_| status(&runtime, "call-hidden").is_some());
+        assert_eq!(status(&runtime, "call-hidden").as_deref(), Some("pending"));
+        assert!(approvals.resolve("call-hidden", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_requested_summary_edit_no_chat_received_is_stored_for_review(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, _chat) = chat_with_model(cx);
+        let (session, _note) = summary_note(cx, &runtime);
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-unopened",
+            Some("summary-1"),
+            Arc::new(|_| false),
+        );
+        wait(cx, |_| {
+            status(&runtime, "call-unopened").is_some() && approvals.is_pending("call-unopened")
+        });
+        assert_eq!(
+            status(&runtime, "call-unopened").as_deref(),
+            Some("pending")
+        );
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-unopened", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        assert_eq!(
+            status(&runtime, "call-unopened").as_deref(),
+            Some("declined")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     fn outcome(
         cx: &mut TestAppContext,
         result: &std::sync::mpsc::Receiver<Result<Value>>,

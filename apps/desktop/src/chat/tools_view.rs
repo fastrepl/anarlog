@@ -832,7 +832,9 @@ impl ChatView {
         let undoable = !reverted
             && edit
                 .and_then(|edit| edit.undo.as_ref())
-                .is_some_and(|undo| self.takes_summary_edit(&undo.after.session_id.0, cx));
+                .is_some_and(|undo| {
+                    self.takes_summary_edit(&undo.after.session_id.0, &undo.after.id.0, cx)
+                });
         let lines = edit.map(|edit| edit.lines.clone());
         let updating = self.deciding.contains_key(&id) || self.undoing.contains(&id);
         let open = self.changes_open.contains(&id) && lines.is_some();
@@ -1001,7 +1003,7 @@ impl ChatView {
             approvals.settle(&id, Decision::Failed);
             return true;
         };
-        let takes = self.takes_summary_edit(&edit.session_id, cx);
+        let takes = self.takes_summary_edit(&edit.session_id, &proposal.target_id, cx);
         self.deciding.insert(id.clone(), true);
         let runtime = self.runtime.clone();
         let workspace = self.workspace.clone();
@@ -1067,12 +1069,13 @@ impl ChatView {
         true
     }
 
-    fn takes_summary_edit(&self, session: &str, cx: &App) -> bool {
+    fn takes_summary_edit(&self, session: &str, summary: &str, cx: &App) -> bool {
         let shown = self
             .context
             .as_ref()
             .is_some_and(|context| context.0.as_ref() == session)
-            && self.route == Route::Session(SessionId(session.into()));
+            && self.route == Route::Session(SessionId(session.into()))
+            && self.shown_summary(cx).as_deref() == Some(summary);
         let takes = match &self.note {
             Some(note) => note
                 .read_with(cx, |note, cx| note.takes_summary_edit(session, cx))
@@ -1135,7 +1138,9 @@ impl ChatView {
             return;
         };
         let session = applied.after.session_id.0.clone();
-        if !self.takes_summary_edit(&session, cx) || !self.undoing.insert(id.clone()) {
+        if !self.takes_summary_edit(&session, &applied.after.id.0, cx)
+            || !self.undoing.insert(id.clone())
+        {
             return;
         }
         let runtime = self.runtime.clone();

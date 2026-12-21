@@ -53,6 +53,7 @@ pub enum Decision {
     Approved,
     Applied,
     Failed,
+    Unopened,
 }
 
 #[derive(Clone)]
@@ -168,6 +169,7 @@ impl Approvals {
     ) -> Result<Decision> {
         let id = edit.id.clone();
         let stored = edit.target != EditTarget::Changes;
+        let direct = edit.direct;
         let (reply, mut receive) = oneshot::channel();
         self.waiting().push(Waiting {
             edit,
@@ -176,9 +178,13 @@ impl Approvals {
             cancelled: false,
         });
         let opened = review.is_some_and(|review| review(id.clone()));
-        if !opened && !stored {
+        if !opened && (direct || !stored) {
             self.waiting().retain(|waiting| waiting.edit.id != id);
-            return Ok(Decision::Declined);
+            return Ok(if direct {
+                Decision::Unopened
+            } else {
+                Decision::Declined
+            });
         }
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -290,7 +296,7 @@ async fn execute(
                     proposed: content,
                 },
                 EditTarget::Memo,
-                false,
+                None,
                 &cancellation,
             )
             .await
@@ -353,17 +359,18 @@ async fn execute(
                     json!({"status": "error", "message": "Multiple summaries exist for this session. Specify enhancedNoteId explicitly.", "candidates": candidates}),
                 );
             };
-            let current = notes
+            let (current, base) = notes
                 .iter()
                 .find(|note| note.id == chosen)
-                .map(|note| note.markdown.clone())
+                .map(|note| (note.markdown.clone(), note.updated_at.clone()))
                 .unwrap_or_default();
-            let direct = context.edit_request.as_deref() == Some(chosen.as_str())
+            let direct = (context.edit_request.as_deref() == Some(chosen.as_str())
                 && context.session.as_deref() == Some(session.as_str())
                 && matches!(
                     super::correction::shared(runtime, &session).await,
                     Ok(false)
-                );
+                ))
+            .then(|| base.into());
             review(
                 runtime,
                 approvals,
@@ -684,7 +691,7 @@ async fn review(
     context: &ToolContext,
     proposal: NewProposal,
     target: EditTarget,
-    direct: bool,
+    direct: Option<Arc<str>>,
     cancellation: &CancellationToken,
 ) -> Result<Value> {
     if proposal.current.len() + proposal.proposed.len() > MAX_TEXT {
@@ -697,14 +704,6 @@ async fn review(
     };
     let saving_failed =
         json!({"status": "error", "message": format!("Failed to save the proposed {label} edit.")});
-    let base = if direct {
-        let Ok(base) = proposals::base_updated_at(runtime, &proposal).await else {
-            return Ok(saving_failed);
-        };
-        base
-    } else {
-        "".into()
-    };
     let edit = PendingEdit {
         id: proposal.id.clone(),
         session_id: proposal.session_id.clone(),
@@ -712,19 +711,35 @@ async fn review(
         current: proposal.current.as_str().into(),
         proposed: proposal.proposed.as_str().into(),
         source: "chat".into(),
-        direct,
-        base_updated_at: base,
+        direct: direct.is_some(),
+        base_updated_at: direct.unwrap_or_default(),
     };
-    if !direct && proposals::persist_chat(runtime, proposal).await.is_err() {
+    if !edit.direct && proposals::persist_chat(runtime, proposal).await.is_err() {
         return Ok(saving_failed);
     }
     let id = edit.id.clone();
-    match approvals
-        .wait(edit, context.review.as_ref(), cancellation)
-        .await?
-    {
+    let mut decision = approvals
+        .wait(edit.clone(), context.review.as_ref(), cancellation)
+        .await?;
+    if decision == Decision::Unopened {
+        let Some(proposal) = edit.summary_proposal() else {
+            return Ok(saving_failed);
+        };
+        if proposals::persist_pending(runtime, proposal, &edit.base_updated_at)
+            .await
+            .is_err()
+        {
+            return Ok(saving_failed);
+        }
+        let edit = PendingEdit {
+            direct: false,
+            ..edit
+        };
+        decision = approvals.wait(edit, None, cancellation).await?;
+    }
+    match decision {
         Decision::Applied => return Ok(json!({"status": "applied"})),
-        Decision::Failed => return Ok(saving_failed),
+        Decision::Failed | Decision::Unopened => return Ok(saving_failed),
         Decision::Declined => {
             proposals::decline(runtime, id).await?;
             return Ok(json!({"status": "declined"}));
@@ -763,7 +778,8 @@ mod tests {
         futures::executor::block_on(async {
             let approvals = Approvals::default();
             let cancel = CancellationToken::new();
-            let mut wait = Box::pin(approvals.wait(pending("e"), None, &cancel));
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let mut wait = Box::pin(approvals.wait(pending("e"), Some(&opened), &cancel));
             assert!(futures::poll!(&mut wait).is_pending());
             assert!(approvals.claim("e").is_some());
             assert!(approvals.claim("e").is_none());
@@ -784,7 +800,8 @@ mod tests {
         futures::executor::block_on(async {
             let approvals = Approvals::default();
             let cancel = CancellationToken::new();
-            let mut wait = Box::pin(approvals.wait(pending("e"), None, &cancel));
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let mut wait = Box::pin(approvals.wait(pending("e"), Some(&opened), &cancel));
             assert!(futures::poll!(&mut wait).is_pending());
             approvals.claim("e");
             assert!(approvals.settle("e", Decision::Applied));
@@ -801,7 +818,8 @@ mod tests {
         futures::executor::block_on(async {
             let approvals = Approvals::default();
             let cancel = CancellationToken::new();
-            let mut wait = Box::pin(approvals.wait(pending("e"), None, &cancel));
+            let opened: ReviewOpener = Arc::new(|_| true);
+            let mut wait = Box::pin(approvals.wait(pending("e"), Some(&opened), &cancel));
             assert!(futures::poll!(&mut wait).is_pending());
             approvals.claim("e");
             assert!(approvals.release("e"));
