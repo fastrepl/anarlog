@@ -1106,9 +1106,15 @@ impl ProductPane {
                         ),
                     ),
             )
-            .children(
-                action.map(|action| div().ml_auto().pt(inset).pl_3().pr_5().pb_2().child(action)),
-            );
+            .children(action.map(|action| {
+                div()
+                    .ml_auto()
+                    .h(px(48.))
+                    .pt(inset)
+                    .pl_3()
+                    .pr_5()
+                    .child(action)
+            }));
         div()
             .flex_shrink_0()
             .flex()
