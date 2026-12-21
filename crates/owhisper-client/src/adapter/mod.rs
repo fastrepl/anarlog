@@ -173,7 +173,7 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
     }
 
     fn fork_session(&self) -> Self {
-        self.clone()
+        Self::default()
     }
 
     fn provider_name(&self) -> &'static str;
