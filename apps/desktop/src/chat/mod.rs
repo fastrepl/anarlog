@@ -2710,6 +2710,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_requested_summary_edit_waits_for_review_when_its_note_is_left_while_checking_sharing(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-left",
+            Some("summary-1"),
+            Arc::new(|_| true),
+        );
+        wait(cx, |_| approvals.get("call-left").is_some());
+        chat.update(cx, |chat, cx| {
+            assert!(chat.edit_proposed("call-left".into(), cx));
+            chat.set_route(Route::Home, cx);
+        });
+        wait(cx, |_| {
+            status(&runtime, "call-left").is_some() && !approvals.is_claimed("call-left")
+        });
+        assert_eq!(status(&runtime, "call-left").as_deref(), Some("pending"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-left", false));
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_requested_summary_edit_no_chat_received_is_stored_for_review(cx: &mut TestAppContext) {
         let (_directory, runtime, _, _chat) = chat_with_model(cx);
         let (session, _note) = summary_note(cx, &runtime);
@@ -2988,6 +3025,22 @@ mod tests {
         assert_eq!(summary_body(&runtime, &session), applied, "shared note");
         assert_eq!(receipt(cx, "call-undo"), Some((true, false)));
         share(&runtime, &session, false);
+
+        chat.update(cx, |chat, cx| {
+            chat.undo_edit("call-undo".into(), cx);
+            chat.set_route(Route::Home, cx);
+        });
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, _| !chat.undoing.contains("call-undo"))
+        });
+        assert_eq!(
+            summary_body(&runtime, &session),
+            applied,
+            "left while checking"
+        );
+        chat.update(cx, |chat, cx| {
+            chat.set_route(Route::Session(session.clone()), cx)
+        });
 
         undo(cx);
         assert_eq!(receipt(cx, "call-undo"), Some((true, true)));

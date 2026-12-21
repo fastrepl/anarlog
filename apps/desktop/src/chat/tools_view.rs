@@ -1012,9 +1012,18 @@ impl ChatView {
                 Err(None)
             } else {
                 match crate::meeting::correction::shared(&runtime, &edit.session_id).await {
-                    Ok(false) => proposals::apply_direct(&runtime, proposal, &edit.base_updated_at)
-                        .await
-                        .map_err(Some),
+                    Ok(false)
+                        if this
+                            .read_with(cx, |this, cx| {
+                                this.takes_summary_edit(&edit.session_id, &proposal.target_id, cx)
+                            })
+                            .unwrap_or(false) =>
+                    {
+                        proposals::apply_direct(&runtime, proposal, &edit.base_updated_at)
+                            .await
+                            .map_err(Some)
+                    }
+                    Ok(false) => Err(None),
                     Ok(true) => Err(None),
                     Err(error) => Err(Some(error)),
                 }
@@ -1146,7 +1155,16 @@ impl ChatView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = match crate::meeting::correction::shared(&runtime, &session).await {
-                Ok(false) => proposals::revert(&runtime, &applied).await,
+                Ok(false)
+                    if this
+                        .read_with(cx, |this, cx| {
+                            this.takes_summary_edit(&session, &applied.after.id.0, cx)
+                        })
+                        .unwrap_or(false) =>
+                {
+                    proposals::revert(&runtime, &applied).await
+                }
+                Ok(false) => Err(failure(HIDDEN_UNDO)),
                 Ok(true) => Err(failure(SHARED_UNDO)),
                 Err(error) => Err(error),
             };
@@ -1225,6 +1243,7 @@ pub(super) fn open_review(
     });
 }
 
+const HIDDEN_UNDO: &str = "Open this summary to undo this change.";
 const SHARED_UNDO: &str = "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions.";
 const INFO: u32 = 0x009fff;
 const ADDED: u32 = 0x00cab1;
