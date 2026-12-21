@@ -269,7 +269,7 @@ impl ImportsView {
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
-                row.connecting = None;
+                row.connecting.take_if(|_| !cancel.is_cancelled());
                 if let Ok(connection) = result {
                     if let Some(Ok(connections)) = &mut this.connections {
                         connections.retain(|c| c.connection_id != connection.connection_id);
@@ -1365,5 +1365,25 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert_eq!(view.connection(google_meet()), Some(&meet));
         });
+    }
+
+    #[gpui::test]
+    fn imports_connect_retried_after_cancel_stays_cancellable(cx: &mut TestAppContext) {
+        let fake = Arc::new(FakeIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+
+        let meet = google_meet();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(integrations::POLL);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+
+        assert_eq!(fake.opened.lock().unwrap().len(), 2);
     }
 }
