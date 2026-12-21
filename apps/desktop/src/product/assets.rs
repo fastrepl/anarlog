@@ -38,6 +38,7 @@ icons!(
     "GitMergeIcon",
     "GitPullRequestIcon",
     "GithubLogo",
+    "InfoIcon",
     "LoaderCircleIcon",
     "LockPasswordIcon",
     "Message01Icon",
