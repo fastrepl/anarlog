@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useReducer, useState } from "react";
+import { useReducer, useRef, useState } from "react";
 import { z } from "zod";
 
 import { Check, Copy } from "@anlg/ui/components/icons";
@@ -192,33 +192,33 @@ function Component() {
     onSettled: (deeplink) => dispatch(deeplink ?? null),
   });
 
+  const handoffStarted = useRef(false);
   useMountEffect(() => {
     prepareAuthRoutePrivacy();
     if (
-      search.handoff === "stored" ||
-      (search.access_token && search.refresh_token)
-    ) {
-      const stored = consumeDesktopAuthHandoff(
-        Date.now(),
+      handoffStarted.current ||
+      (search.handoff !== "stored" &&
+        !(search.access_token && search.refresh_token))
+    )
+      return;
+    handoffStarted.current = true;
+    const stored = consumeDesktopAuthHandoff(Date.now(), search.desktop_state);
+    if (!search.code_challenge) {
+      const deeplink = buildDesktopAuthDeeplink(
+        search.scheme,
+        search.access_token ?? stored?.accessToken,
+        search.refresh_token ?? stored?.refreshToken,
+        search.method,
         search.desktop_state,
+        country,
       );
-      if (!search.code_challenge) {
-        const deeplink = buildDesktopAuthDeeplink(
-          search.scheme,
-          search.access_token ?? stored?.accessToken,
-          search.refresh_token ?? stored?.refreshToken,
-          search.method,
-          search.desktop_state,
-          country,
-        );
-        if (deeplink) dispatch(deeplink);
-      } else if (stored) {
-        codeMutation.mutate({
-          ...stored,
-          codeChallenge: search.code_challenge,
-        });
-      }
-    }
+      dispatch(deeplink);
+    } else if (stored) {
+      codeMutation.mutate({
+        ...stored,
+        codeChallenge: search.code_challenge,
+      });
+    } else dispatch(null);
   });
 
   if (search.error || handoff.status === "failed") {
