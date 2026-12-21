@@ -394,12 +394,26 @@ pub struct Enrichment {
     pub result: Option<(String, std::result::Result<Outcome, String>)>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Check {
+    #[default]
+    Idle,
+    Verifying,
+    Verified,
+    Disconnecting(bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Verify,
+    Disconnect,
+    Finish(bool),
+}
+
 #[derive(Default)]
 struct Row {
     connecting: Option<CancellationToken>,
-    verifying: bool,
-    verified: bool,
-    disconnecting: bool,
+    check: Check,
 }
 
 pub struct CrmView {
@@ -517,73 +531,50 @@ impl CrmView {
         cx.notify();
     }
 
-    fn verify(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
-        self.menu = None;
-        let (Some(service), Some(connection)) = (self.service(cx), self.connection(provider))
-        else {
-            return;
+    fn step(&mut self, id: &'static str, step: Step, cx: &mut Context<Self>) {
+        let check = &mut self.rows.entry(id).or_default().check;
+        *check = match (*check, step) {
+            (_, Step::Verify) => Check::Verifying,
+            (current, Step::Disconnect) => Check::Disconnecting(current == Check::Verified),
+            (Check::Verifying, Step::Finish(true))
+            | (Check::Disconnecting(true), Step::Finish(false)) => Check::Verified,
+            (_, Step::Finish(_)) => Check::Idle,
         };
-        let row = self.rows.entry(provider.id).or_default();
-        row.verifying = true;
-        row.verified = false;
-        cx.spawn(async move |this, cx| {
-            let result = search(
-                service.as_ref(),
-                provider,
-                connection.connection_id,
-                None,
-                Some("test".into()),
-            )
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                let row = this.rows.entry(provider.id).or_default();
-                row.verifying = false;
-                match result {
-                    Ok(_) => row.verified = true,
-                    Err(error) => toasts::error(error.to_string(), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
 
-    fn disconnect(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+    fn check(&mut self, provider: &'static Provider, step: Step, cx: &mut Context<Self>) {
         self.menu = None;
         let (Some(service), Some(connection)) = (self.service(cx), self.connection(provider))
         else {
             return;
         };
-        let row = self.rows.entry(provider.id).or_default();
-        row.disconnecting = true;
+        self.step(provider.id, step, cx);
+        let disconnect = step == Step::Disconnect;
         cx.spawn(async move |this, cx| {
-            let result = service
-                .open(
-                    provider.nango,
-                    "disconnect",
-                    Some(connection.connection_id),
-                    "crm",
-                )
-                .await;
+            let id = connection.connection_id;
+            let result = if disconnect {
+                service
+                    .open(provider.nango, "disconnect", Some(id), "crm")
+                    .await
+            } else {
+                search(service.as_ref(), provider, id, None, Some("test".into()))
+                    .await
+                    .map(drop)
+            };
             let _ = this.update(cx, |this, cx| {
-                let row = this.rows.entry(provider.id).or_default();
-                row.disconnecting = false;
+                this.step(provider.id, Step::Finish(result.is_ok()), cx);
                 match result {
-                    Ok(()) => {
-                        row.verified = false;
-                        this.load(cx);
-                    }
-                    Err(ServiceError::Cancelled) => {}
-                    Err(error) => {
+                    Ok(()) if disconnect => this.load(cx),
+                    Ok(()) | Err(ServiceError::Cancelled) => {}
+                    Err(error) if disconnect => {
                         toasts::error(integrations::setup_error_message(&error, cx), cx);
                     }
+                    Err(error) => toasts::error(error.to_string(), cx),
                 }
-                cx.notify();
             });
         })
         .detach();
-        cx.notify();
     }
 
     fn control(
@@ -601,8 +592,8 @@ impl CrmView {
         let pending = self.connections.is_none();
         let fg = colors.primary_foreground;
         if connected {
-            let verifying = row.is_some_and(|row| row.verifying);
-            let enabled = !verifying && !row.is_some_and(|row| row.disconnecting);
+            let verifying = row.is_some_and(|row| row.check == Check::Verifying);
+            let enabled = row.is_none_or(|row| matches!(row.check, Check::Idle | Check::Verified));
             let group = SharedString::from(format!("crm-test-{id}"));
             let open = self.menu == Some(id);
             return div()
@@ -618,7 +609,7 @@ impl CrmView {
                                 .when(enabled, |button| {
                                     button.on_click(cx.listener(
                                         move |this, _: &ClickEvent, _, cx| {
-                                            this.verify(provider, cx)
+                                            this.check(provider, Step::Verify, cx)
                                         },
                                     ))
                                 })
@@ -662,7 +653,9 @@ impl CrmView {
                                     colors,
                                 )
                                 .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| this.verify(provider, cx),
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.check(provider, Step::Verify, cx)
+                                    },
                                 )),
                             )
                             .child(
@@ -675,7 +668,7 @@ impl CrmView {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _: &ClickEvent, _, cx| {
-                                        this.disconnect(provider, cx)
+                                        this.check(provider, Step::Disconnect, cx)
                                     },
                                 )),
                             )
@@ -741,7 +734,9 @@ impl CrmView {
             } else if connection.as_ref().is_some_and(|c| !c.ready()) {
                 "Reconnect required"
             } else if connection.is_some() {
-                if row.is_some_and(|row| row.verified) {
+                if row.is_some_and(|row| {
+                    matches!(row.check, Check::Verified | Check::Disconnecting(true))
+                }) {
                     "Connected and working"
                 } else {
                     "Connected"
