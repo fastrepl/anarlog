@@ -37,7 +37,7 @@ use crate::{
         EditorEvent, EditorInit, LaneContext, MeetingIntent, ProductEvent, ProductRoute,
         WorkspaceEvent,
     },
-    editor::{EditorPane, menu::EditorRequest},
+    editor::{EditorPane, EditorReadOnlyReason, menu::EditorRequest},
     meeting::{
         MeetingServices,
         capture::{CaptureEvent, CaptureService, Phase},
@@ -1159,6 +1159,7 @@ impl ApplicationView {
 
     fn can_flush_drafts(&mut self, cx: &mut Context<Self>) -> bool {
         if self.pins_saving
+            || !self.workspace.read(cx).saving.is_empty()
             || self.pins_pending.is_some()
             || self.note_windows.values().any(|window| {
                 window
@@ -1710,16 +1711,22 @@ impl ApplicationView {
             });
             return;
         }
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).is_dirty())
+        if let Some(editor) = self.editor.take_if(|editor| editor.read(cx).is_dirty()) {
+            let id = editor.read(cx).init.session_id.clone();
+            let parked = (editor, std::mem::take(&mut self.editor_subscriptions));
+            self.workspace
+                .update(cx, |workspace, _| workspace.saving.insert(id, parked));
+        }
+        if let Some((editor, subscriptions)) = self
+            .workspace
+            .update(cx, |workspace, _| workspace.saving.remove(&session_id))
         {
-            self.status(
-                "Unsaved editor retained. Save before opening another note.",
-                cx,
-            );
-            return;
+            let paused = self.writers_paused || self.closing;
+            editor.update(cx, |editor, cx| {
+                editor.set_read_only_reason(EditorReadOnlyReason::WritersPaused, paused, cx)
+            });
+            (self.editor, self.editor_subscriptions) = (Some(editor), subscriptions);
+            return self.open_editor(session_id, document, window, cx);
         }
         self.pending_product = None;
         let return_focus = self.workspace.read(cx).focus_handle(cx);
@@ -1767,6 +1774,12 @@ impl ApplicationView {
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.set_session_dirty(snapshot.session_id.clone(), dirty, cx)
                     });
+                }
+                EditorEvent::SaveFailed { session_id, .. }
+                    if this.workspace.read(cx).current_route()
+                        != Route::Session(session_id.clone()) =>
+                {
+                    this.status("A note you left was not saved; reopen it to retry.", cx)
                 }
                 EditorEvent::SaveFailed { session_id, .. } => {
                     this.workspace.update(cx, |workspace, cx| {
@@ -2246,6 +2259,13 @@ impl ApplicationView {
             .collect::<Vec<_>>();
         summaries.extend(note.update(cx, |note, cx| note.flush_summaries(true, cx)));
         summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
+        summaries.extend(self.workspace.update(cx, |workspace, cx| {
+            workspace
+                .saving
+                .values()
+                .map(|(editor, _)| editor.update(cx, |editor, _| editor.flush()))
+                .collect::<Vec<_>>()
+        }));
         let notes = self
             .note_windows
             .values()
