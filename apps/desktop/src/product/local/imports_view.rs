@@ -49,6 +49,7 @@ pub struct ImportsView {
     history: Vec<ImportRun>,
     connections: Option<std::result::Result<Vec<Connection>, String>>,
     signed_in: bool,
+    loading: Option<Task<()>>,
     rows: HashMap<&'static str, Row>,
     menu: Option<&'static str>,
     _sync: Task<()>,
@@ -73,6 +74,7 @@ impl ImportsView {
             history: Vec::new(),
             connections: None,
             signed_in: account::current(cx).signed_in(),
+            loading: None,
             rows: HashMap::new(),
             menu: None,
             _sync: sync,
@@ -124,22 +126,18 @@ impl ImportsView {
     }
 
     fn load_connections(&mut self, cx: &mut Context<Self>) {
-        let Some(service) = self.service(cx) else {
-            self.connections = None;
-            cx.notify();
-            return;
-        };
         self.connections = None;
-        let request = service.connections();
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            let _ = this.update(cx, |this, cx| {
-                this.connections = Some(result.map_err(|error| error.to_string()));
-                this.sync_connected(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        self.loading = self.service(cx).map(|service| {
+            let request = service.connections();
+            cx.spawn(async move |this, cx| {
+                let result = request.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.connections = Some(result.map_err(|error| error.to_string()));
+                    this.sync_connected(cx);
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -186,7 +184,7 @@ impl ImportsView {
             return;
         };
         let row = self.row(provider);
-        if row.syncing {
+        if row.syncing || row.disconnecting {
             return;
         }
         row.syncing = true;
@@ -266,12 +264,13 @@ impl ImportsView {
             };
             if let Err(error) = &result
                 && !matches!(error, ServiceError::Cancelled)
+                && !cancel.is_cancelled()
             {
                 cx.update(|cx| toasts::error(error.to_string(), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
-                row.connecting = None;
+                row.connecting.take_if(|_| !cancel.is_cancelled());
                 if let Ok(connection) = result {
                     if let Some(Ok(connections)) = &mut this.connections {
                         connections.retain(|c| c.connection_id != connection.connection_id);
@@ -1269,5 +1268,172 @@ mod tests {
         assert!(released.upgrade().is_none());
         assert!(cx.read(|cx| toasts::is_showing("Select between 1 and 1,000 files", cx)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[derive(Default)]
+    struct GatedIntegrations {
+        loads: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<Vec<Connection>>>>>,
+        opens: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<Result<()>>>>,
+    }
+
+    impl Integrations for GatedIntegrations {
+        fn connections(&self) -> futures::future::BoxFuture<'static, Result<Vec<Connection>>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.loads.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn open(
+            &self,
+            _: &'static str,
+            _: &'static str,
+            _: Option<String>,
+            _: &'static str,
+        ) -> futures::future::BoxFuture<'static, Result<()>> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.opens.lock().unwrap().push(sender);
+            Box::pin(async move { receiver.await.unwrap_or(Err(ServiceError::Cancelled)) })
+        }
+
+        fn post(&self, _: String, _: Value) -> futures::future::BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
+    }
+
+    fn google_meet() -> &'static Provider {
+        imports::PROVIDERS
+            .iter()
+            .find(|provider| provider.id == "google-meet")
+            .unwrap()
+    }
+
+    fn signed_in_view(
+        service: Arc<dyn Integrations>,
+        cx: &mut TestAppContext,
+    ) -> gpui::Entity<ImportsView> {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.update(|cx| {
+            toasts::install(cx);
+            cx.set_global(integrations::Installed(service));
+            cx.set_global(imports::InstalledAppsOverride(Arc::new(Apps)));
+        });
+        sign_in(true, cx);
+        cx.new(|cx| ImportsView::new(runtime, cx))
+    }
+
+    fn sign_in(signed_in: bool, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            account::set(
+                Account {
+                    user: signed_in.then(|| User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn imports_ignore_a_connection_list_loaded_for_an_earlier_sign_in(cx: &mut TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        sign_in(false, cx);
+        sign_in(true, cx);
+        cx.run_until_parked();
+        let (earlier, current) = {
+            let mut loads = fake.loads.lock().unwrap();
+            assert_eq!(loads.len(), 2);
+            let current = loads.pop().unwrap();
+            (loads.pop().unwrap(), current)
+        };
+
+        let meet = FakeIntegrations::connection("google-meet", "m1", None);
+        let _ = current.send(Ok(vec![meet.clone()]));
+        cx.run_until_parked();
+        let _ = earlier.send(Ok(vec![]));
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.connection(google_meet()), Some(&meet));
+        });
+    }
+
+    #[gpui::test]
+    fn imports_connect_retried_after_cancel_stays_cancellable(cx: &mut TestAppContext) {
+        let fake = Arc::new(FakeIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+
+        let meet = google_meet();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(integrations::POLL);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+
+        assert_eq!(fake.opened.lock().unwrap().len(), 2);
+    }
+
+    #[gpui::test]
+    fn imports_connect_cancelled_while_opening_shows_no_setup_error(cx: &mut TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        let expired = "Your session has expired. Sign in again";
+
+        let meet = google_meet();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(meet, cx));
+        let opening = fake.opens.lock().unwrap().pop().unwrap();
+        let _ = opening.send(Err(integrations::failure(expired)));
+        cx.run_until_parked();
+
+        assert!(!cx.read(|cx| toasts::is_showing(expired, cx)));
+    }
+
+    #[gpui::test]
+    fn imports_sync_timer_during_disconnect_leaves_no_sync_error(cx: &mut TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+        let meet = google_meet();
+        let loaded = fake.loads.lock().unwrap().pop().unwrap();
+        let _ = loaded.send(Ok(vec![FakeIntegrations::connection(
+            "google-meet",
+            "m1",
+            None,
+        )]));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.sync(meet, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.rows["google-meet"].error.is_none())
+        });
+
+        view.update(cx, |view, cx| view.disconnect(meet, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(SYNC_INTERVAL);
+        cx.run_until_parked();
+        let disconnecting = fake.opens.lock().unwrap().pop().unwrap();
+        let _ = disconnecting.send(Ok(()));
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert!(view.rows["google-meet"].error.is_none())
+        });
     }
 }
