@@ -268,7 +268,7 @@ impl Item {
     }
 
     fn has_details(&self) -> bool {
-        self.toast.description.is_some() && !self.automatic()
+        self.toast.description.is_some()
     }
 
     fn countdown(&self) -> Option<&Countdown> {
@@ -906,15 +906,19 @@ impl Toasts {
             });
             actions.push(match action.press {
                 Press::Run(handler) => button
-                    .on_click(run(id.clone(), Some(handler), toast.action_dismisses))
+                    .when(!ghost, |button| {
+                        button.on_click(run(id.clone(), Some(handler), toast.action_dismisses))
+                    })
                     .into_any_element(),
                 Press::Countdown(_) => {
                     let id = id.clone();
                     button
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.press_countdown(&id, cx);
-                        }))
+                        .when(!ghost, |button| {
+                            button.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.press_countdown(&id, cx);
+                            }))
+                        })
                         .into_any_element()
                 }
             });
@@ -965,7 +969,9 @@ impl Toasts {
                         .inset_0(),
                     )
                 })
-                .on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                .when(!ghost, |button| {
+                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                })
                 .into_any_element(),
             );
         }
@@ -994,7 +1000,9 @@ impl Toasts {
                         .size(ICON)
                         .text_color(colors.muted_foreground),
                 )
-                .on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                .when(!ghost, |button| {
+                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                })
         });
         let message = div()
             .flex_1()
@@ -1033,7 +1041,7 @@ impl Toasts {
                         .when(item.has_details(), |header| header.cursor_pointer())
                         .child(lead.flex_1()),
                 )
-                .when(expanded, |card| {
+                .when(expanded || actions.is_some(), |card| {
                     card.child(
                         div()
                             .flex()
@@ -1041,15 +1049,18 @@ impl Toasts {
                             .gap(GAP)
                             .px(PADDING)
                             .pb(PADDING)
-                            .when_some(toast.description.clone(), |details, description| {
-                                details.child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .line_height(px(20.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(description),
-                                )
-                            })
+                            .when_some(
+                                toast.description.clone().filter(|_| expanded),
+                                |details, description| {
+                                    details.child(
+                                        div()
+                                            .text_size(px(14.))
+                                            .line_height(px(20.))
+                                            .text_color(colors.muted_foreground)
+                                            .child(description),
+                                    )
+                                },
+                            )
                             .children(actions),
                     )
                 })
@@ -1085,11 +1096,8 @@ impl Toasts {
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
             .shadow(toast_shadow(window))
-            .on_click(toggle)
-            .child(body)
-            .when(ghost, |card| {
-                card.child(div().absolute().inset_0().occlude())
-            });
+            .when(!ghost, |card| card.on_click(toggle))
+            .child(body);
         let wrapper = div().relative().flex().justify_end().child(card);
         if reduce_motion {
             return wrapper
@@ -1175,7 +1183,14 @@ impl Render for Toasts {
         let count = visible.len();
         let stacked = count > 1 && !self.hovered;
         let peek = STACK_OFFSET * count.saturating_sub(1) as f32;
-        let cards = if stacked {
+        let newest_live = live.last().copied();
+        let overlays = (first..self.items.len())
+            .filter(|&index| {
+                self.items[index].leaving.is_some()
+                    && newest_live.is_none_or(|newest| index > newest)
+            })
+            .collect::<Vec<_>>();
+        let mut cards = if stacked {
             let front = visible[count - 1];
             let mut cards = visible[..count - 1]
                 .iter()
@@ -1185,21 +1200,24 @@ impl Render for Toasts {
                 })
                 .collect::<Vec<_>>();
             cards.push(self.card(&self.items[front], now, window, cx));
-            cards.extend((front + 1..self.items.len()).map(|index| {
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .right_0()
-                    .child(self.card(&self.items[index], now, window, cx))
-                    .into_any_element()
-            }));
             cards
         } else {
             (first..self.items.len())
-                .filter(|&index| self.items[index].leaving.is_some() || visible.contains(&index))
+                .filter(|&index| {
+                    visible.contains(&index)
+                        || (self.items[index].leaving.is_some() && !overlays.contains(&index))
+                })
                 .map(|index| self.card(&self.items[index], now, window, cx))
                 .collect()
         };
+        cards.extend(overlays.into_iter().map(|index| {
+            div()
+                .absolute()
+                .bottom_0()
+                .right_0()
+                .child(self.card(&self.items[index], now, window, cx))
+                .into_any_element()
+        }));
         div()
             .absolute()
             .right(EDGE)
