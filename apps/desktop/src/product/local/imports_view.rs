@@ -184,7 +184,7 @@ impl ImportsView {
             return;
         };
         let row = self.row(provider);
-        if row.syncing {
+        if row.syncing || row.disconnecting {
             return;
         }
         row.syncing = true;
@@ -1403,5 +1403,37 @@ mod tests {
         cx.run_until_parked();
 
         assert!(!cx.read(|cx| toasts::is_showing(expired, cx)));
+    }
+
+    #[gpui::test]
+    fn imports_sync_timer_during_disconnect_leaves_no_sync_error(cx: &mut TestAppContext) {
+        let fake = Arc::new(GatedIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+        let meet = google_meet();
+        let loaded = fake.loads.lock().unwrap().pop().unwrap();
+        let _ = loaded.send(Ok(vec![FakeIntegrations::connection(
+            "google-meet",
+            "m1",
+            None,
+        )]));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.sync(meet, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.rows["google-meet"].error.is_none())
+        });
+
+        view.update(cx, |view, cx| view.disconnect(meet, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(SYNC_INTERVAL);
+        cx.run_until_parked();
+        let disconnecting = fake.opens.lock().unwrap().pop().unwrap();
+        let _ = disconnecting.send(Ok(()));
+        cx.run_until_parked();
+
+        view.read_with(cx, |view, _| {
+            assert!(view.rows["google-meet"].error.is_none())
+        });
     }
 }
