@@ -37,9 +37,6 @@ impl InworldAdapter {
 }
 
 impl RealtimeSttAdapter for InworldAdapter {
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
     fn provider_name(&self) -> &'static str {
         "inworld"
     }

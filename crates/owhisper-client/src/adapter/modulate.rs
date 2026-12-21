@@ -39,9 +39,6 @@ impl ModulateAdapter {
     }
 }
 impl RealtimeSttAdapter for ModulateAdapter {
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
     fn provider_name(&self) -> &'static str {
         "modulate"
     }

@@ -30,9 +30,6 @@ impl GradiumAdapter {
     }
 }
 impl RealtimeSttAdapter for GradiumAdapter {
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
     fn provider_name(&self) -> &'static str {
         "gradium"
     }
