@@ -1110,7 +1110,7 @@ fn toasts(
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
     capture(cx, window, out, "toast-undo-hover");
-    click(cx, window, 597., 558.);
+    click(cx, window, 858., 561.);
     capture(cx, window, out, "toast-undo-restored");
     past_notes(cx, window);
     modified_click(cx, window, 335., 152.);
