@@ -1,6 +1,5 @@
 use gpui::{
-    App, FontStyle, FontWeight, Global, Pixels, SharedString, TextSystem, Window, WindowAppearance,
-    font, px,
+    App, FontStyle, FontWeight, Global, SharedString, TextSystem, Window, WindowAppearance, font,
 };
 
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
@@ -48,8 +47,6 @@ pub const MEDIUM: FontWeight = FontWeight(if cfg!(target_os = "macos") {
 } else {
     500.
 });
-
-pub const TITLE_SIZE: Pixels = px(15.);
 
 pub struct UiFonts {
     sans: SharedString,

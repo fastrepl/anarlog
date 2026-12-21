@@ -31,7 +31,7 @@ pub mod trial;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, Focusable, KeyDownEvent, Render, SharedString,
+    Context, Div, Entity, EventEmitter, Focusable, KeyDownEvent, Pixels, Render, SharedString,
     Subscription, Window, WindowAppearance, div, prelude::*, px,
 };
 
@@ -711,8 +711,51 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
+const SIDEBAR_WIDTH: Pixels = px(224.);
+
+fn nav_item(
+    id: &'static str,
+    active: bool,
+    colors: &Theme,
+    surface: gpui::Hsla,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(34.))
+        .flex_shrink_0()
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_sm()
+        .line_height(px(20.))
+        .cursor_pointer()
+        .when_else(
+            active,
+            |row| {
+                row.border_color(colors.border)
+                    .bg(surface)
+                    .text_color(colors.foreground)
+                    .font_weight(crate::ui::theme::MEDIUM)
+            },
+            |row| {
+                row.text_color(colors.muted_foreground)
+                    .hover(|style| style.bg(surface.opacity(0.7)).text_color(colors.foreground))
+            },
+        )
+}
+
 impl ProductPane {
-    fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn sidebar(
+        &self,
+        colors: &Theme,
+        surface: gpui::Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let query = self.search.read(cx).buffer.text.clone();
         let searching = !query.is_empty();
         let locale = crate::i18n::current_locale(cx);
@@ -738,12 +781,12 @@ impl ProductPane {
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        let inset = crate::zoom::window_controls_top(cx);
         let header = div()
-            .h(px(48.))
+            .h(inset + px(31.))
             .flex_shrink_0()
-            .pt(crate::zoom::window_controls_top(cx))
-            .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
-            .pr_1()
+            .pt(inset)
+            .pl(crate::zoom::window_controls_gutter(cx) - px(8.))
             .flex()
             .items_start()
             .child(
@@ -773,13 +816,13 @@ impl ProductPane {
                     ),
             )
             .child(crate::platform::windows::title_area());
-        let search = div().pb_2().flex_shrink_0().child(
+        let search = div().pb_3().flex_shrink_0().child(
             controls::search_field(focused, self.search.clone(), colors)
                 .when(!focused, |view| view.bg(gpui::transparent_black()))
                 .w_full()
-                .h(px(28.))
-                .px_2()
-                .text_size(px(13.))
+                .h(px(32.))
+                .px(px(9.))
+                .text_size(px(14.))
                 .when(searching, |view| {
                     view.child(
                         div()
@@ -805,8 +848,8 @@ impl ProductPane {
         let list = div()
             .flex()
             .flex_col()
-            .gap_5()
-            .pb_6()
+            .gap_6()
+            .pb_8()
             .when(groups.is_empty(), |view| {
                 view.child(
                     div()
@@ -830,7 +873,7 @@ impl ProductPane {
             .children(groups.into_iter().map(|(group, pages)| {
                 let group_label = crate::i18n::t_resolved(group, cx);
                 let identity = (group == "Account" && !searching)
-                    .then(|| self.identity_row(&account, colors, cx));
+                    .then(|| self.identity_row(&account, colors, surface, cx));
                 div()
                     .id(group)
                     .a11y_group(gpui::Role::List, group_label.text)
@@ -857,7 +900,7 @@ impl ProductPane {
                         let tint = if active { colors.foreground } else { muted };
                         let group = SharedString::from(format!("settings-nav-{}", page.id));
                         let page_label = crate::i18n::t_resolved(page.label, cx);
-                        crate::workspace::nav_item(page.id, active, *colors)
+                        nav_item(page.id, active, colors, surface)
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -870,7 +913,7 @@ impl ProductPane {
                             .group(group.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)))
                             .child(
-                                controls::icon(page.icon, 16., tint)
+                                controls::icon(page.icon, 15., tint)
                                     .group_hover(group.clone(), |style| {
                                         style.text_color(colors.foreground)
                                     }),
@@ -887,10 +930,10 @@ impl ProductPane {
                     }))
             }));
         div()
-            .w(px(200.))
+            .w(SIDEBAR_WIDTH)
             .h_full()
             .flex_shrink_0()
-            .pr_1()
+            .px_2()
             .flex()
             .flex_col()
             .child(header)
@@ -911,6 +954,7 @@ impl ProductPane {
         &self,
         account: &account::Account,
         colors: &Theme,
+        surface: gpui::Hsla,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let active = self.active.id == "profile";
@@ -952,21 +996,23 @@ impl ProductPane {
             .id("settings-identity")
             .debug_selector(|| "settings-identity".into())
             .a11y_row(label, active)
-            .mb_2()
             .px_2()
             .py(px(6.))
             .flex()
+            .flex_shrink_0()
             .items_center()
-            .gap_2()
+            .gap(px(10.))
             .rounded(if detail.is_some() {
                 radius::LG
             } else {
                 radius::FULL
             })
+            .border_1()
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .when(active, |row| row.bg(colors.sidebar_accent))
+            .when(active, |row| row.border_color(colors.border).bg(surface))
             .when(!active, |row| {
-                row.hover(|style| style.bg(colors.sidebar_accent.opacity(0.5)))
+                row.hover(|style| style.bg(surface.opacity(0.7)))
             })
             .on_click(
                 cx.listener(|this, _, _, cx| this.select_page(navigation::page("profile"), cx)),
@@ -974,7 +1020,7 @@ impl ProductPane {
             .child(profile::avatar(
                 name.as_deref().unwrap_or_default(),
                 photo.as_ref(),
-                32.,
+                28.,
                 colors,
             ))
             .child(
@@ -986,8 +1032,8 @@ impl ProductPane {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
+                            .text_sm()
+                            .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.foreground)
                             .child(title),
@@ -1043,32 +1089,38 @@ impl ProductPane {
         };
         let inset = crate::zoom::window_controls_top(cx);
         let header = div()
-            .h(px(48.))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .child(
                 crate::platform::windows::title_area()
+                    .flex_auto()
+                    .h(px(48.))
                     .pt(inset)
-                    .pl_6()
+                    .pl_5()
                     .child(
                         div().h(px(28.)).flex().items_center().child(
                             controls::page_title(title.text)
-                                .when(
-                                    self.service.is_none() && self.active.id == "shortcuts",
-                                    |title| title.text_size(px(20.)).line_height(px(28.)),
-                                )
                                 .debug_selector(|| "settings-title".into())
                                 .a11y_language(title.locale),
                         ),
                     ),
             )
-            .children(action.map(|action| div().pt(inset).pr_6().child(action)));
+            .children(action.map(|action| {
+                div()
+                    .ml_auto()
+                    .h(px(48.))
+                    .pt(inset)
+                    .pl_3()
+                    .pr_5()
+                    .child(action)
+            }));
         div()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .child(header)
-            .children(stacked.map(|row| div().px_6().pb_2().child(row)))
+            .children(stacked.map(|row| div().px_5().pb_2().child(row)))
     }
 
     fn clear_shortcut_search(&mut self, cx: &mut Context<Self>) {
@@ -1425,7 +1477,8 @@ impl Render for ProductPane {
         );
         let account = account::current(cx);
         self.profile(&account, cx);
-        let sidebar = self.sidebar(&colors, window, cx);
+        let surface = if dark { colors.accent } else { colors.card };
+        let sidebar = self.sidebar(&colors, surface, window, cx);
         let header = self.header(&colors, window, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
@@ -1434,7 +1487,6 @@ impl Render for ProductPane {
             .relative()
             .size_full()
             .flex()
-            .pl(px(4.))
             .bg(colors.background)
             .text_color(colors.foreground)
             .font_family(system_font(cx))
@@ -1458,7 +1510,7 @@ impl Render for ProductPane {
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .bg(if dark { colors.accent } else { colors.card })
+                    .bg(surface)
                     .border_l_1()
                     .border_color(colors.border)
                     .child(header)
@@ -1468,9 +1520,9 @@ impl Render for ProductPane {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px_6()
-                            .pt_6()
-                            .pb_10()
+                            .px_5()
+                            .pt(px(18.))
+                            .pb_6()
                             .child(page),
                     ),
             )

@@ -4904,6 +4904,7 @@ impl ProviderView {
         let connected = self.connected(info);
         let managed = self.card_managed(id);
         let inline = inline_key(info);
+        let narrow = window.viewport_size().width < px(760.);
         let open = self.address_visible(info);
         let saving = self.operation == Some(Operation::Saving);
         let typed = self
@@ -5035,11 +5036,16 @@ impl ProviderView {
                             .on_click(cx.listener(move |this, _, _, cx| this.save_key(id, cx))),
                         )
                     })
+                    .when(narrow, |view| view.flex_1().min_w_0())
                     .child(
                         field_frame(input, window, colors, cx)
                             .id(SharedString::from(format!("provider-key-{id}")))
                             .debug_selector(move || format!("provider-key-{id}"))
-                            .w(px(224.)),
+                            .when_else(
+                                narrow,
+                                |field| field.flex_1().min_w_0(),
+                                |field| field.w(px(224.)),
+                            ),
                     )
                     .into_any_element()
             })
@@ -5072,6 +5078,20 @@ impl ProviderView {
                 .into_any_element(),
             )
         };
+        let (control, address_button, below) = if narrow && inline && control.is_some() {
+            let below = div()
+                .pl(px(52.))
+                .pr_4()
+                .pb_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .children(control)
+                .children(address_button);
+            (None, None, Some(below))
+        } else {
+            (control, address_button, None)
+        };
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
@@ -5097,10 +5117,13 @@ impl ProviderView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_x_2()
+                                    .gap_y_1()
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .text_sm()
                                             .line_height(px(20.))
                                             .font_weight(crate::ui::theme::MEDIUM)
@@ -5124,6 +5147,7 @@ impl ProviderView {
                     .children(control)
                     .children(address_button),
             )
+            .children(below)
             .when(open, |view| {
                 view.child(
                     div()
@@ -5285,10 +5309,13 @@ impl ProviderView {
                             .flex_1()
                             .min_w_0()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_x_2()
+                            .gap_y_1()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(crate::ui::theme::MEDIUM)
@@ -6983,10 +7010,11 @@ impl Render for ProviderView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_start()
                             .justify_between()
                             .gap_4()
-                            .child(div().flex_1().min_w_0().child(section(
+                            .child(div().flex_1().min_w(px(160.)).child(section(
                                 "API keys",
                                 Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
                                 cx,

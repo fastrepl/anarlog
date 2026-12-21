@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{TITLE_SIZE, Theme, radius};
+use crate::ui::theme::{Theme, radius};
 
 pub const CONTROL_WIDTH: f32 = 192.;
 
@@ -22,8 +22,8 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .a11y_heading(title.clone(), 1)
         .min_w_0()
         .truncate()
-        .text_size(TITLE_SIZE)
-        .line_height(px(20.))
+        .text_size(px(20.))
+        .line_height(px(28.))
         .font(crate::ui::theme::heading_font())
         .child(title)
 }
@@ -33,10 +33,9 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("section-title:{title}")))
         .a11y_heading(title.clone(), 2)
-        .text_size(px(13.))
-        .line_height(px(20.))
-        .font(crate::ui::theme::heading_font())
-        .opacity(0.62)
+        .text_size(px(16.))
+        .line_height(px(24.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(title)
 }
 
