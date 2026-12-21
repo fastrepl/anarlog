@@ -128,33 +128,47 @@ struct FinalizedSharedAttachment {
     was_finalized: bool,
 }
 
-#[derive(Debug, Clone, FromRow)]
-struct SharedCacheJobRow {
-    viewer_user_id: String,
-    share_id: String,
-    attachment_id: String,
-    filename: String,
-    content_type: String,
-    size_bytes: i64,
-    sha256: String,
-    cache_id: String,
-    availability: String,
-    access_version: i64,
-    attempt_count: i64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+enum CacheAvailability {
+    Pending,
+    Downloading,
+    Present,
+    DeletePending,
+    Deleting,
+    Failed,
 }
 
-#[derive(Debug, Clone)]
+enum CacheEvent {
+    Claim,
+    Retry,
+}
+
+impl CacheAvailability {
+    fn next(self, event: CacheEvent) -> Self {
+        match (self, event) {
+            (Self::DeletePending, CacheEvent::Claim) => Self::Deleting,
+            (_, CacheEvent::Claim) => Self::Downloading,
+            (Self::Deleting, CacheEvent::Retry) => Self::DeletePending,
+            (_, CacheEvent::Retry) => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
 struct ClaimedSharedCacheJob {
     viewer_user_id: String,
     share_id: String,
     attachment_id: String,
     filename: String,
     content_type: String,
+    #[sqlx(try_from = "i64")]
     size_bytes: u64,
     sha256: String,
     cache_id: String,
+    #[sqlx(skip)]
     claim_token: String,
-    deleting: bool,
+    availability: CacheAvailability,
     access_version: i64,
     attempt_count: i64,
 }
@@ -399,7 +413,7 @@ impl SharedAttachmentCacheRunner {
                                 }
                                 Ok(false) => {}
                                 Err(error) => {
-                                    if !job.deleting
+                                    if job.availability == CacheAvailability::Downloading
                                         && matches!(
                                             error,
                                             SharedJobError::Gateway {
@@ -467,7 +481,7 @@ impl SharedAttachmentCacheRunner {
         if cancel.is_cancelled() {
             return Err(SharedJobError::Core(CoreError::Cancelled));
         }
-        if job.deleting {
+        if job.availability == CacheAvailability::Deleting {
             remove_shared_attachment(&self.paths, &job.viewer_user_id, &job.attachment_id).await?;
             let removed = complete_shared_delete(pool, job)
                 .await
@@ -672,7 +686,7 @@ impl SharedAttachmentResolver {
             .runtime()
             .service(move |services| async move {
                 let pool = services.db.pool();
-                let row: Option<(String, String, i64, String, String, i64)> = sqlx::query_as(
+                let row: Option<(String, String, i64, String, CacheAvailability, i64)> = sqlx::query_as(
                     "SELECT filename, content_type, size_bytes, sha256, availability, access_version
                      FROM shared_session_attachment_cache
                      WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?
@@ -695,7 +709,7 @@ impl SharedAttachmentResolver {
                 else {
                     return Ok(None);
                 };
-                if availability != "present" {
+                if availability != CacheAvailability::Present {
                     return Ok(None);
                 }
                 match existing_shared_attachment_path(&this.paths, &viewer_user_id, &attachment_id)
@@ -1953,7 +1967,7 @@ async fn claim_next_shared_job(
     viewer_user_id: &str,
 ) -> std::result::Result<Option<ClaimedSharedCacheJob>, sqlx::Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query_as::<_, SharedCacheJobRow>(
+    let job = sqlx::query_as::<_, ClaimedSharedCacheJob>(
         "SELECT
            viewer_user_id,
            share_id,
@@ -1981,13 +1995,12 @@ async fn claim_next_shared_job(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(row) = row else {
+    let Some(mut job) = job else {
         tx.commit().await?;
         return Ok(None);
     };
-    let deleting = row.availability == "delete_pending";
-    let claimed_availability = if deleting { "deleting" } else { "downloading" };
-    let claim_token = Uuid::new_v4().to_string();
+    let claimed = job.availability.next(CacheEvent::Claim);
+    job.claim_token = Uuid::new_v4().to_string();
     let updated = sqlx::query(
         "UPDATE shared_session_attachment_cache
          SET availability = ?,
@@ -2000,12 +2013,12 @@ async fn claim_next_shared_job(
            AND attachment_id = ?
            AND availability = ?",
     )
-    .bind(claimed_availability)
-    .bind(&claim_token)
-    .bind(&row.viewer_user_id)
-    .bind(&row.share_id)
-    .bind(&row.attachment_id)
-    .bind(&row.availability)
+    .bind(claimed)
+    .bind(&job.claim_token)
+    .bind(&job.viewer_user_id)
+    .bind(&job.share_id)
+    .bind(&job.attachment_id)
+    .bind(job.availability)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -2013,20 +2026,9 @@ async fn claim_next_shared_job(
     if updated != 1 {
         return Ok(None);
     }
-    Ok(Some(ClaimedSharedCacheJob {
-        viewer_user_id: row.viewer_user_id,
-        share_id: row.share_id,
-        attachment_id: row.attachment_id,
-        filename: row.filename,
-        content_type: row.content_type,
-        size_bytes: u64::try_from(row.size_bytes).unwrap_or(0),
-        sha256: row.sha256,
-        cache_id: row.cache_id,
-        claim_token,
-        deleting,
-        access_version: row.access_version,
-        attempt_count: row.attempt_count + 1,
-    }))
+    job.availability = claimed;
+    job.attempt_count += 1;
+    Ok(Some(job))
 }
 
 async fn complete_shared_download(
@@ -2146,16 +2148,6 @@ async fn retry_shared_job(
     message: &str,
     next_attempt_at: &str,
 ) -> std::result::Result<(), sqlx::Error> {
-    let next_availability = if job.deleting {
-        "delete_pending"
-    } else {
-        "failed"
-    };
-    let expected_availability = if job.deleting {
-        "deleting"
-    } else {
-        "downloading"
-    };
     let bounded: String = message.chars().take(2048).collect();
     sqlx::query(
         "UPDATE shared_session_attachment_cache
@@ -2170,13 +2162,13 @@ async fn retry_shared_job(
            AND availability = ?
            AND claim_token = ?",
     )
-    .bind(next_availability)
+    .bind(job.availability.next(CacheEvent::Retry))
     .bind(next_attempt_at)
     .bind(&bounded)
     .bind(&job.viewer_user_id)
     .bind(&job.share_id)
     .bind(&job.attachment_id)
-    .bind(expected_availability)
+    .bind(job.availability)
     .bind(&job.claim_token)
     .execute(pool)
     .await?;
@@ -2387,5 +2379,55 @@ fn map_shared_job_error(error: SharedJobError) -> ServiceError {
     match error {
         SharedJobError::Core(CoreError::Cancelled) => ServiceError::Cancelled,
         other => failure(&other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cache_availability_keeps_the_stored_spellings_the_schema_accepts() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../../../../crates/db-app/migrations/20260717171000_shared_session_attachment_cache.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let states = [
+            (CacheAvailability::Pending, "pending"),
+            (CacheAvailability::Downloading, "downloading"),
+            (CacheAvailability::Present, "present"),
+            (CacheAvailability::DeletePending, "delete_pending"),
+            (CacheAvailability::Deleting, "deleting"),
+            (CacheAvailability::Failed, "failed"),
+        ];
+        for (state, spelling) in states {
+            sqlx::query(
+                "INSERT INTO shared_session_attachment_cache
+                   (viewer_user_id, share_id, attachment_id, sha256, availability)
+                 VALUES ('viewer', 'share', ?, ?, ?)",
+            )
+            .bind(spelling)
+            .bind("0".repeat(64))
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let (stored, decoded): (String, CacheAvailability) = sqlx::query_as(
+                "SELECT availability, availability FROM shared_session_attachment_cache
+                 WHERE attachment_id = ?",
+            )
+            .bind(spelling)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!((stored.as_str(), decoded), (spelling, state));
+        }
     }
 }
