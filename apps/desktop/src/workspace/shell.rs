@@ -72,6 +72,7 @@ pub(super) enum Navigate {
 #[derive(Clone, Copy)]
 enum Leave<'a> {
     Navigate,
+    Switch(Option<&'a SessionId>),
     Close,
     Flush(Option<&'a SessionId>),
     Quit(Option<&'a SessionId>),
@@ -1102,9 +1103,9 @@ impl WorkspaceView {
 
     fn leave_blocker(&self, leave: Leave, cx: &App) -> Option<LeaveBlocker> {
         let note = self.note.read(cx);
-        let flushed = match leave {
+        let exempt = match leave {
             Leave::Navigate | Leave::Close => None,
-            Leave::Flush(mounted) | Leave::Quit(mounted) => Some(mounted),
+            Leave::Switch(mounted) | Leave::Flush(mounted) | Leave::Quit(mounted) => Some(mounted),
         };
         if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
             Some(LeaveBlocker::Recording)
@@ -1114,10 +1115,11 @@ impl WorkspaceView {
             Some(LeaveBlocker::NoteBusy)
         } else if note.has_unsaved_title(cx) {
             Some(LeaveBlocker::TitleDraft)
-        } else if flushed.is_none() && note.has_unsaved_summary(cx) {
+        } else if !matches!(leave, Leave::Flush(_) | Leave::Quit(_)) && note.has_unsaved_summary(cx)
+        {
             Some(LeaveBlocker::SummaryDraft)
         } else if self.dirty.iter().any(|id| {
-            flushed.is_none_or(|mounted| mounted != Some(id) && !self.saving.contains_key(id))
+            exempt.is_none_or(|mounted| mounted != Some(id) && !self.saving.contains_key(id))
         }) {
             Some(LeaveBlocker::MemoDraft)
         } else {
@@ -1190,11 +1192,7 @@ impl WorkspaceView {
             return;
         }
         let mounted = self.note.read(cx).dirty_memo(cx).map(|(id, _)| id);
-        let saving = |id: &SessionId| mounted.as_ref() == Some(id) || self.saving.contains_key(id);
-        let blocker = self.leave_blocker(Leave::Navigate, cx);
-        if !(matches!(blocker, Some(LeaveBlocker::MemoDraft)) && self.dirty.iter().all(saving))
-            && !self.may_leave(Leave::Navigate, cx)
-        {
+        if !self.may_leave(Leave::Switch(mounted.as_ref()), cx) {
             return;
         }
         let Some(route) = self.destination(&intent) else {
@@ -2598,5 +2596,34 @@ mod tests {
             "no meeting starts on any note"
         );
         assert_eq!(second, Err(oneshot::Canceled));
+    }
+
+    #[gpui::test]
+    fn a_move_waits_for_a_memo_draft_that_cannot_save_in_the_background(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let elsewhere = SessionId("elsewhere".into());
+        let route = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.current_route())
+        };
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(elsewhere.clone(), true, cx);
+            workspace.open_route(Route::Calendar, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            route(cx),
+            Route::Home,
+            "an unsaved memo with no editor keeps the tab"
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(elsewhere.clone(), false, cx);
+            workspace.open_route(Route::Calendar, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(route(cx), Route::Calendar);
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 }
