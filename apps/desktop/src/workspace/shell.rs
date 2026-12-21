@@ -2597,4 +2597,33 @@ mod tests {
         );
         assert_eq!(second, Err(oneshot::Canceled));
     }
+
+    #[gpui::test]
+    fn a_move_waits_for_a_memo_draft_that_cannot_save_in_the_background(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let elsewhere = SessionId("elsewhere".into());
+        let route = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.current_route())
+        };
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(elsewhere.clone(), true, cx);
+            workspace.open_route(Route::Calendar, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            route(cx),
+            Route::Home,
+            "an unsaved memo with no editor keeps the tab"
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_session_dirty(elsewhere.clone(), false, cx);
+            workspace.open_route(Route::Calendar, false, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(route(cx), Route::Calendar);
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
 }
