@@ -33,6 +33,10 @@ use crate::{
 };
 
 const CONTENT_WIDTH: f32 = 248.;
+const ADD_FAILED: &str = "meeting-info-add-participant-failed";
+const REMOVE_FAILED: &str = "meeting-info-remove-participant-failed";
+const TEMPLATE_FAILED: &str = "meeting-info-default-template-failed";
+const DATE_FAILED: &str = "meeting-info-date-failed";
 const PICKER_PADDING: Pixels = px(8.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -435,6 +439,7 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<String>,
+    window: gpui::AnyWindowHandle,
     enhancing: Option<Arc<str>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
@@ -449,6 +454,7 @@ impl MeetingInfo {
         runtime: RuntimeHandle,
         session: SessionId,
         clock: Clock,
+        window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let participants_label = crate::i18n::t("Participants", cx);
@@ -498,6 +504,7 @@ impl MeetingInfo {
             date: None,
             date_error: None,
             message: None,
+            window,
             enhancing: None,
             cancel: CancellationToken::new(),
             _watch: None,
@@ -659,6 +666,7 @@ impl MeetingInfo {
         self.saving_template = true;
         let runtime = self.runtime.clone();
         let series = self.series_id.clone();
+        let window = self.window;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = async {
@@ -667,16 +675,24 @@ impl MeetingInfo {
                     .await
             }
             .await;
+            let failed = result.is_err();
             let _ = this.update(cx, |this, cx| {
                 this.saving_template = false;
-                match result {
-                    Ok(()) => this.load_series_templates(cx),
-                    Err(error) => {
-                        this.message = Some(format!("Could not update default template: {error}"));
-                    }
+                if !failed {
+                    this.load_series_templates(cx);
                 }
                 cx.notify();
             });
+            if let Err(error) = result {
+                cx.update(|cx| {
+                    fail(
+                        window,
+                        TEMPLATE_FAILED,
+                        format!("Could not update default template: {error}"),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }
@@ -758,8 +774,10 @@ impl MeetingInfo {
             (!new).then(|| option.id.clone()),
             option.name.clone(),
         );
+        let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
+            let error = result.as_ref().err().map(ToString::to_string);
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
@@ -773,15 +791,21 @@ impl MeetingInfo {
                         .as_ref()
                         .is_some_and(|human| !added.contains(human))
                 });
-                match result {
-                    Ok(_) if new => this.load_humans(cx),
-                    Ok(_) => {}
-                    Err(error) => {
-                        this.message = Some(format!("Could not add participant: {error}"));
-                    }
+                if result.is_ok() && new {
+                    this.load_humans(cx);
                 }
                 cx.notify();
             });
+            if let Some(error) = error {
+                cx.update(|cx| {
+                    fail(
+                        window,
+                        ADD_FAILED,
+                        format!("Could not add participant: {error}"),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -821,11 +845,16 @@ impl MeetingInfo {
             participant.id,
             participant.human,
         );
-        cx.spawn(async move |this, cx| {
+        let window = self.window;
+        cx.spawn(async move |_, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.message = Some(format!("Could not remove participant: {error}"));
-                    cx.notify();
+                cx.update(|cx| {
+                    fail(
+                        window,
+                        REMOVE_FAILED,
+                        format!("Could not remove participant: {error}"),
+                        cx,
+                    )
                 });
             }
         })
@@ -901,17 +930,22 @@ impl MeetingInfo {
                 .map_err(failure)?;
             Ok(())
         });
+        let window = self.window;
         cx.spawn(async move |this, cx| {
             let saved = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| match saved {
                 Ok(()) => cx.emit(MeetingInfoEvent::DateChanged),
                 Err(_) => {
                     this.pending_created_at = None;
-                    this.message =
-                        Some(crate::i18n::t("Could not update the note date.", cx).to_owned());
                     cx.notify();
                 }
             });
+            if saved.is_err() {
+                cx.update(|cx| {
+                    let message = crate::i18n::t("Could not update the note date.", cx);
+                    fail(window, DATE_FAILED, message, cx)
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -1735,6 +1769,15 @@ impl Render for MeetingInfo {
     }
 }
 
+fn fail(
+    window: gpui::AnyWindowHandle,
+    id: &'static str,
+    message: impl Into<SharedString>,
+    cx: &mut gpui::App,
+) {
+    toasts::show_for(window, toasts::Toast::error(message).id(id), cx);
+}
+
 fn separator(colors: Theme) -> gpui::Div {
     div().h(px(1.)).bg(colors.accent)
 }
@@ -2138,7 +2181,7 @@ mod tests {
         let window = crate::ui::a11y::TestA11yWindow::open(
             gpui::size(px(320.), px(500.)),
             |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
-            move |_, cx| {
+            move |window, cx| {
                 MeetingInfo::new(
                     view_runtime,
                     SessionId("s".into()),
@@ -2146,6 +2189,7 @@ mod tests {
                         use_24_hour_time: false,
                         timezone: Some(chrono_tz::UTC),
                     },
+                    window.window_handle(),
                     cx,
                 )
             },
@@ -2421,7 +2465,7 @@ mod tests {
         let window = crate::ui::a11y::TestA11yWindow::open(
             gpui::size(px(320.), px(500.)),
             |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
-            move |_, cx| {
+            move |window, cx| {
                 MeetingInfo::new(
                     view_runtime,
                     SessionId("s".into()),
@@ -2429,18 +2473,21 @@ mod tests {
                         use_24_hour_time: false,
                         timezone: Some(chrono_tz::UTC),
                     },
+                    window.window_handle(),
                     cx,
                 )
             },
         );
         window.update_view(|view, _, _| view._watch = None);
+        let stack =
+            window.update_view(|_, window, cx| toasts::window_stack(window.window_handle(), cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
 
         window.update_view(|view, _, cx| {
             view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx)
         });
         crate::test_support::block_until("the add fail", || {
-            window.update_view(|view, _, _| view.message.is_some())
+            window.update_view(|_, _, cx| stack.read(cx).showing(ADD_FAILED))
         });
         let tree = window.draw_tree();
         assert!(
@@ -2492,7 +2539,7 @@ mod tests {
         let window = crate::ui::a11y::TestA11yWindow::open(
             gpui::size(px(320.), px(500.)),
             |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
-            move |_, cx| {
+            move |window, cx| {
                 MeetingInfo::new(
                     view_runtime,
                     SessionId("s-rec".into()),
@@ -2500,6 +2547,7 @@ mod tests {
                         use_24_hour_time: false,
                         timezone: Some(chrono_tz::UTC),
                     },
+                    window.window_handle(),
                     cx,
                 )
             },
