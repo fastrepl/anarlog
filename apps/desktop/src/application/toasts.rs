@@ -26,7 +26,7 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: f32 = 320.;
-const TOP: Pixels = px(48.);
+const EDGE: Pixels = px(16.);
 const PADDING: Pixels = px(8.);
 const GAP: Pixels = px(8.);
 const ICON: Pixels = px(16.);
@@ -777,8 +777,8 @@ impl Toasts {
                 toast.locale,
             )
             .absolute()
-            .top(px(offset))
-            .bottom(px(peek - offset))
+            .top(px(peek - offset))
+            .bottom(px(offset))
             .left(relative(inset))
             .right(relative(inset))
             .rounded(radius_for_buttons())
@@ -1090,7 +1090,7 @@ impl Toasts {
             .when(ghost, |card| {
                 card.child(div().absolute().inset_0().occlude())
             });
-        let wrapper = div().relative().flex().justify_center().child(card);
+        let wrapper = div().relative().flex().justify_end().child(card);
         if reduce_motion {
             return wrapper
                 .when(item.leaving.is_some(), |wrapper| wrapper.opacity(0.))
@@ -1188,8 +1188,7 @@ impl Render for Toasts {
             cards.extend((front + 1..self.items.len()).map(|index| {
                 div()
                     .absolute()
-                    .top_0()
-                    .left_0()
+                    .bottom_0()
                     .right_0()
                     .child(self.card(&self.items[index], now, window, cx))
                     .into_any_element()
@@ -1197,18 +1196,14 @@ impl Render for Toasts {
             cards
         } else {
             (first..self.items.len())
-                .rev()
                 .filter(|&index| self.items[index].leaving.is_some() || visible.contains(&index))
                 .map(|index| self.card(&self.items[index], now, window, cx))
                 .collect()
         };
         div()
             .absolute()
-            .top(TOP)
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
+            .right(EDGE)
+            .bottom(EDGE)
             .font_family(system_font(cx))
             .when(!cards.is_empty(), |root| {
                 root.child(
@@ -1217,9 +1212,9 @@ impl Render for Toasts {
                         .relative()
                         .flex()
                         .flex_col()
-                        .items_center()
+                        .items_end()
                         .when(!stacked, |stack| stack.gap(GAP))
-                        .when(stacked, |stack| stack.pb(px(peek)))
+                        .when(stacked, |stack| stack.pt(px(peek)))
                         .occlude()
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
