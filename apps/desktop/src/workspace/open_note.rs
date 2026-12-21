@@ -237,6 +237,7 @@ pub struct NoteView {
     floating_bar_enabled: bool,
     always_on_top: Option<bool>,
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
+    window: gpui::AnyWindowHandle,
     menu_bounds: Option<gpui::Bounds<Pixels>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
@@ -874,6 +875,7 @@ impl NoteView {
             floating_bar_enabled: true,
             always_on_top: None,
             meeting_info: None,
+            window: window.window_handle(),
             menu_bounds: None,
             export: None,
             tab_menu: None,
@@ -2318,7 +2320,8 @@ impl NoteView {
         }
         let runtime = self.runtime.clone();
         let clock = self.clock;
-        let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, cx));
+        let window = self.window;
+        let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, window, cx));
         let subscription = cx.subscribe(&info, |this, _, event, cx| match event {
             MeetingInfoEvent::OpenContact(human) => {
                 this.menu = false;
