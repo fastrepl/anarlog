@@ -761,28 +761,25 @@ impl MeetingInfo {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(human) => {
-                        if let Some(pending) = this.pending.iter_mut().find(|p| p.key == key) {
-                            pending.human = Some(human);
-                        }
-                        if new {
-                            this.load_humans(cx);
-                        }
+                let added: Vec<Arc<str>> =
+                    this.participants.iter().map(|p| p.human.clone()).collect();
+                this.pending.retain_mut(|pending| {
+                    if pending.key != key {
+                        return true;
                     }
+                    pending.human = result.as_ref().ok().cloned();
+                    pending
+                        .human
+                        .as_ref()
+                        .is_some_and(|human| !added.contains(human))
+                });
+                match result {
+                    Ok(_) if new => this.load_humans(cx),
+                    Ok(_) => {}
                     Err(error) => {
                         this.message = Some(format!("Could not add participant: {error}"));
                     }
                 }
-                let added: Vec<Arc<str>> =
-                    this.participants.iter().map(|p| p.human.clone()).collect();
-                this.pending.retain(|pending| {
-                    pending.key != key
-                        || pending
-                            .human
-                            .as_ref()
-                            .is_some_and(|human| !added.contains(human))
-                });
                 cx.notify();
             });
         })
@@ -2410,6 +2407,49 @@ mod tests {
             shutdown.is_some()
         });
         shutdown.unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_failed_add_of_an_existing_contact_drops_its_pending_chip() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock {
+                        use_24_hour_time: false,
+                        timezone: Some(chrono_tz::UTC),
+                    },
+                    cx,
+                )
+            },
+        );
+        window.update_view(|view, _, _| view._watch = None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+
+        window.update_view(|view, _, cx| {
+            view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx)
+        });
+        crate::test_support::block_until("the add fail", || {
+            window.update_view(|view, _, _| view.message.is_some())
+        });
+        let tree = window.draw_tree();
+        assert!(
+            tree.all()
+                .iter()
+                .all(|node| node.value() != Some("Adding Maya Chen")),
+            "{}",
+            tree.outline()
+        );
     }
 
     #[test]
