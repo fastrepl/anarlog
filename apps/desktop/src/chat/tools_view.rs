@@ -1078,6 +1078,23 @@ impl ChatView {
         true
     }
 
+    pub(super) fn summary_edit_target(&self, cx: &App) -> Option<Arc<str>> {
+        let session = self.context.as_ref()?.0.clone();
+        let summary = self.shown_summary(cx)?;
+        self.takes_summary_edit(&session, &summary, cx)
+            .then_some(summary)
+    }
+
+    pub(super) fn narrow(&self, window: &Window) -> bool {
+        let docked = self.docked_width(window);
+        let width = if docked > 0. {
+            docked
+        } else {
+            f32::from(self.panel_bounds.get().size.width)
+        };
+        width < NARROW_PANEL
+    }
+
     fn takes_summary_edit(&self, session: &str, summary: &str, cx: &App) -> bool {
         let shown = self
             .context

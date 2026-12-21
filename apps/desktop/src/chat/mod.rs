@@ -546,6 +546,16 @@ impl ChatView {
     }
 
     fn submit_draft(&mut self, cx: &mut Context<Self>) {
+        self.submit_draft_as(None, cx);
+    }
+
+    fn submit_summary_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(summary) = self.summary_edit_target(cx) {
+            self.submit_draft_as(Some(summary), cx);
+        }
+    }
+
+    fn submit_draft_as(&mut self, summary: Option<Arc<str>>, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
         let text = composer.text().trim().to_owned();
         if text.is_empty() || self.model_ready(cx) != Some(true) {
@@ -555,14 +565,10 @@ impl ChatView {
         let refs = self.pending_refs(cx);
         self.sent.push(doc);
         self.composer.update(cx, |composer, cx| composer.clear(cx));
-        self.submit(text, refs, cx);
+        self.submit(text, refs, summary, cx);
     }
 
-    fn submit(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
-        self.submit_request(text, refs, None, cx);
-    }
-
-    fn submit_request(
+    fn submit(
         &mut self,
         text: String,
         refs: Vec<ContextRef>,
@@ -618,6 +624,7 @@ impl ChatView {
             return;
         };
         let user = user.message.clone();
+        self.edit_requests.remove(&user.id);
         let previous = self
             .entries
             .last()
@@ -1292,6 +1299,7 @@ mod tests {
         failed: AtomicBool,
         streaming: Mutex<Vec<String>>,
         released: Mutex<Vec<String>>,
+        edits: std::sync::atomic::AtomicUsize,
     }
 
     impl Model {
@@ -1322,7 +1330,25 @@ mod tests {
                 .find(|message| message.role == Role::User)
                 .map(message_text)
                 .unwrap_or_default();
+            let last_user = request
+                .messages
+                .iter()
+                .rposition(|message| message.role == Role::User)
+                .unwrap_or_default();
+            let decided = request.messages[last_user..]
+                .iter()
+                .flat_map(|message| &message.parts)
+                .any(|part| matches!(part, crate::meeting::ai::Part::Tool { .. }));
             Box::pin(async move {
+                if text.starts_with("edit:") && !decided {
+                    let call = state.edits.fetch_add(1, Ordering::SeqCst) + 1;
+                    return Ok(futures::stream::iter([Ok(ProviderEvent::Tool {
+                        call_id: format!("call-edit-{call}"),
+                        name: "edit_summary".into(),
+                        input: serde_json::json!({"content": "Ship the simplified onboarding next release."}),
+                    })])
+                    .boxed());
+                }
                 if text == "fail" && !state.failed.swap(true, Ordering::SeqCst) {
                     return Err(failure("The model is unavailable."));
                 }
@@ -1397,7 +1423,9 @@ mod tests {
     }
 
     fn send(cx: &mut TestAppContext, chat: &Entity<ChatView>, text: &str) {
-        chat.update(cx, |chat, cx| chat.submit(text.into(), Vec::new(), cx));
+        chat.update(cx, |chat, cx| {
+            chat.submit(text.into(), Vec::new(), None, cx)
+        });
     }
 
     #[gpui::test]
@@ -1450,7 +1478,7 @@ mod tests {
     fn stopping_while_a_reply_prepares_never_sends_it(cx: &mut TestAppContext) {
         let (_directory, runtime, _, chat) = chat_with_model(cx);
         chat.update(cx, |chat, cx| {
-            chat.submit("hello".into(), Vec::new(), cx);
+            chat.submit("hello".into(), Vec::new(), None, cx);
             chat.stop(cx);
         });
         idle(cx, &chat);
@@ -1467,7 +1495,7 @@ mod tests {
         chat.update(cx, |chat, cx| {
             chat.new_chat(cx);
             chat.select_group(group, cx);
-            chat.submit("second".into(), Vec::new(), cx);
+            chat.submit("second".into(), Vec::new(), None, cx);
         });
         idle(cx, &chat);
         assert_eq!(
@@ -2776,6 +2804,91 @@ mod tests {
             status(&runtime, "call-unopened").as_deref(),
             Some("declined")
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn type_draft(cx: &mut TestAppContext, chat: &Entity<ChatView>, text: &str) {
+        let composer = chat.read_with(cx, |chat, _| chat.composer.clone());
+        composer.update(cx, |composer, cx| composer.insert_text(text, cx));
+    }
+
+    #[gpui::test]
+    fn a_typed_request_sent_as_edit_summary_applies_while_the_same_text_sent_normally_waits(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let target =
+            |cx: &mut TestAppContext| chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx));
+        wait(cx, |cx| target(cx).is_some());
+        assert_eq!(target(cx).as_deref(), Some("summary-1"));
+
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        idle(cx, &chat);
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        assert_eq!(receipt(cx, "call-edit-1"), Some((true, false)));
+        assert_eq!(status(&runtime, "call-edit-1").as_deref(), Some("applied"));
+
+        chat.update(cx, |chat, cx| chat.undo_edit("call-edit-1".into(), cx));
+        wait(cx, |cx| receipt(cx, "call-edit-1") == Some((true, true)));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_draft(cx));
+        wait(cx, |_| approvals.is_pending("call-edit-2"));
+        assert!(approvals.is_pending("call-edit-2"));
+        assert_eq!(status(&runtime, "call-edit-2").as_deref(), Some("pending"));
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        assert!(approvals.resolve("call-edit-2", false));
+        idle(cx, &chat);
+        assert_eq!(receipt(cx, "call-edit-2"), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_edit_summary_send_keeps_its_target_through_the_queue_but_not_a_retry(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, model, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = Some(true);
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        wait(cx, |cx| {
+            chat.read_with(cx, |chat, cx| chat.summary_edit_target(cx).is_some())
+        });
+        send(cx, &chat, "slow first");
+        wait(cx, |_| model.streaming("slow first"));
+        type_draft(cx, &chat, "edit: tighten it");
+        chat.update(cx, |chat, cx| chat.submit_summary_edit(cx));
+        let queued = chat.read_with(cx, |chat, _| {
+            chat.queue
+                .iter()
+                .map(|queued| queued.summary.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(queued, [Some("summary-1".into())]);
+        model.release("slow first");
+        wait(cx, |cx| receipt(cx, "call-edit-1").is_some());
+        idle(cx, &chat);
+        assert_eq!(status(&runtime, "call-edit-1").as_deref(), Some("applied"));
+
+        chat.update(cx, |chat, cx| chat.regenerate(cx));
+        wait(cx, |_| approvals.is_pending("call-edit-2"));
+        assert!(approvals.is_pending("call-edit-2"));
+        assert!(approvals.resolve("call-edit-2", false));
+        idle(cx, &chat);
+        assert_eq!(receipt(cx, "call-edit-2"), None);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

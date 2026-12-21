@@ -1297,7 +1297,7 @@ impl ChatView {
                                     let summary = edits_summary
                                         .then(|| this.shown_summary(cx))
                                         .flatten();
-                                    this.submit_request(translated_prompt.to_owned(), refs, summary, cx)
+                                    this.submit(translated_prompt.to_owned(), refs, summary, cx)
                                 }))
                                 .child(
                                     div().size(px(24.)).flex().items_center().justify_center().child(
@@ -1741,6 +1741,43 @@ impl ChatView {
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
+        let edit_summary =
+            (has_content && !busy && !voice && self.summary_edit_target(cx).is_some()).then(|| {
+                let narrow = self.narrow(window);
+                let label = crate::i18n::t_resolved("Edit summary", cx);
+                crate::i18n::locale_scope(
+                    "chat-edit-summary-locale",
+                    label.locale,
+                    div()
+                        .id("chat-edit-summary")
+                        .a11y_button(label.text)
+                        .h(px(28.))
+                        .when(narrow, |view| view.w(px(28.)).justify_center())
+                        .when(!narrow, |view| view.pl(px(8.)).pr(px(10.)))
+                        .rounded(radius::FULL)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(5.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .text_color(colors.foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.muted))
+                        .active(|style| style.bg(colors.muted.opacity(0.8)))
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_summary_edit(cx)))
+                        .child(icon("chat/PencilIcon.svg", 14., colors.muted_foreground))
+                        .when(!narrow, |view| view.child(label.text)),
+                )
+                .into_any_element()
+            });
+        let edit_width = match &edit_summary {
+            Some(_) if self.narrow(window) => 32.,
+            Some(_) => 112.,
+            None => 0.,
+        };
         let actions = if voice {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
@@ -1751,6 +1788,7 @@ impl ChatView {
                 .gap_1()
                 .when(!busy, |view| view.child(mic))
                 .when(busy, |view| view.child(stop))
+                .children(edit_summary)
                 .when(!busy && show_send, |view| view.child(send))
         };
         let indicator = self.sent.position().map(|(position, total)| {
@@ -1776,7 +1814,7 @@ impl ChatView {
         let padding = if right || voice {
             0.
         } else if has_content && !busy {
-            74.
+            74. + edit_width
         } else {
             42.
         };
