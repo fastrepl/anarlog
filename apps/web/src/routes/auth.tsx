@@ -43,6 +43,12 @@ import {
   buildDesktopAuthCallbackPath,
   resolveDesktopAuthCallbackMethod,
 } from "@/lib/desktop-auth-handoff";
+import {
+  initialPasswordAuth,
+  nextPasswordAuth,
+  type PasswordAuthEvent,
+  submitPasswordAuth,
+} from "@/lib/password-auth-form";
 import { capturePrivateRouteEvent } from "@/lib/private-route-analytics";
 import { rememberAuthFlowContext } from "@/lib/root-auth-callback";
 
@@ -597,128 +603,63 @@ function PasswordForm({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [isSignUp, setIsSignUp] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-  const [captchaToken, setCaptchaToken] = useState<string>();
-  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0);
+  const [auth, setAuth] = useState(initialPasswordAuth);
+  const send = (event: PasswordAuthEvent) =>
+    setAuth((state) => nextPasswordAuth(state, event));
 
-  const signInMutation = useMutation({
-    mutationFn: (captchaToken: string | undefined) => {
+  const passwordMutation = useMutation({
+    mutationFn: async (submit: { signUp: boolean; captchaToken?: string }) => {
       capturePrivateRouteEvent("auth_started", {
         method: "password",
-        action: "sign_in",
+        action: submit.signUp ? "sign_up" : "sign_in",
         flow,
       });
-      return doPasswordSignIn({
-        data: {
-          email,
-          password,
-          flow,
-          scheme,
-          desktop_state,
-          code_challenge,
-          redirect,
-          ...(captchaToken ? { captchaToken } : {}),
-        },
-      });
+      const data = {
+        email,
+        password,
+        flow,
+        scheme,
+        desktop_state,
+        code_challenge,
+        redirect,
+        ...(submit.captchaToken ? { captchaToken: submit.captchaToken } : {}),
+      };
+      return submit.signUp
+        ? doPasswordSignUp({ data: { name, ...data } })
+        : doPasswordSignIn({ data });
     },
-    onSuccess: (result) => {
+    onSuccess: (result, { signUp }) => {
+      const action = signUp ? "sign_up" : "sign_in";
       if (result && "error" in result && result.error) {
         capturePrivateRouteEvent("auth_failed", {
           method: "password",
-          action: "sign_in",
+          action,
           flow,
           failure_stage: "provider",
         });
-        setErrorMessage(
-          (result as { error: boolean; message: string }).message,
-        );
-        return;
-      }
-      if (
-        result &&
-        "success" in result &&
-        result.success &&
-        "access_token" in result
-      ) {
-        capturePrivateRouteEvent("auth_completed", {
-          method: "password",
-          action: "sign_in",
-          flow,
-          new_account:
-            "createdAccount" in result && result.createdAccount === true,
+        send({
+          type: "settle",
+          phase: {
+            status: "error",
+            message: (result as { error: boolean; message: string }).message,
+          },
         });
-        handlePasswordSuccess(
-          result.access_token as string,
-          result.refresh_token as string,
-          flow,
-          scheme,
-          desktop_state,
-          code_challenge,
-          redirect,
-          false,
-        );
-      }
-    },
-    onError: () => {
-      capturePrivateRouteEvent("auth_failed", {
-        method: "password",
-        action: "sign_in",
-        flow,
-        failure_stage: "request",
-      });
-    },
-  });
-
-  const signUpMutation = useMutation({
-    mutationFn: (captchaToken: string | undefined) => {
-      capturePrivateRouteEvent("auth_started", {
-        method: "password",
-        action: "sign_up",
-        flow,
-      });
-      return doPasswordSignUp({
-        data: {
-          name,
-          email,
-          password,
-          flow,
-          scheme,
-          desktop_state,
-          code_challenge,
-          redirect,
-          ...(captchaToken ? { captchaToken } : {}),
-        },
-      });
-    },
-    onSuccess: (result) => {
-      if (result && "error" in result && result.error) {
-        capturePrivateRouteEvent("auth_failed", {
-          method: "password",
-          action: "sign_up",
-          flow,
-          failure_stage: "provider",
-        });
-        setErrorMessage(
-          (result as { error: boolean; message: string }).message,
-        );
         return;
       }
       if (result && "success" in result && result.success) {
         if ("needsConfirmation" in result && result.needsConfirmation) {
           capturePrivateRouteEvent("auth_confirmation_sent", {
             method: "password",
-            action: "sign_up",
+            action,
             flow,
           });
-          setSubmitted(true);
+          send({ type: "settle", phase: { status: "submitted" } });
           return;
         }
         if ("access_token" in result) {
           capturePrivateRouteEvent("auth_completed", {
             method: "password",
-            action: "sign_up",
+            action,
             flow,
             new_account:
               "createdAccount" in result && result.createdAccount === true,
@@ -736,57 +677,42 @@ function PasswordForm({
         }
       }
     },
-    onError: () => {
+    onError: (_error, { signUp }) => {
       capturePrivateRouteEvent("auth_failed", {
         method: "password",
-        action: "sign_up",
+        action: signUp ? "sign_up" : "sign_in",
         flow,
         failure_stage: "request",
       });
     },
+    onSettled: () => send({ type: "settle", phase: { status: "editing" } }),
   });
 
-  const isPending = signInMutation.isPending || signUpMutation.isPending;
+  const isPending = auth.phase.status === "submitting";
+  const isSignUp = auth.mode === "signUp";
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMessage("");
-
-    if (isSignUp) {
-      if (password !== confirmPassword) {
-        capturePrivateRouteEvent("auth_failed", {
-          method: "password",
-          action: "sign_up",
-          flow,
-          failure_stage: "validation",
-        });
-        setErrorMessage("Passwords do not match");
-        return;
-      }
-      if (password.length < 6) {
-        capturePrivateRouteEvent("auth_failed", {
-          method: "password",
-          action: "sign_up",
-          flow,
-          failure_stage: "validation",
-        });
-        setErrorMessage("Password must be at least 6 characters");
-        return;
-      }
-    }
-
-    const submittedCaptchaToken = captchaToken;
-    setCaptchaToken(undefined);
-    setCaptchaWidgetKey((key) => key + 1);
-
-    if (isSignUp) {
-      signUpMutation.mutate(submittedCaptchaToken);
-    } else {
-      signInMutation.mutate(submittedCaptchaToken);
-    }
+    setAuth(
+      submitPasswordAuth(
+        auth,
+        { type: "submit", password, confirmPassword },
+        {
+          invalid: () =>
+            capturePrivateRouteEvent("auth_failed", {
+              method: "password",
+              action: "sign_up",
+              flow,
+              failure_stage: "validation",
+            }),
+          request: (captchaToken) =>
+            passwordMutation.mutate({ signUp: isSignUp, captchaToken }),
+        },
+      ),
+    );
   };
 
-  if (submitted) {
+  if (auth.phase.status === "submitted") {
     return (
       <div className={authNoticeClassName}>
         <p className="font-medium text-[#4f4940]">Check your email</p>
@@ -836,9 +762,12 @@ function PasswordForm({
           className={authInputClassName}
         />
       )}
-      <Turnstile key={captchaWidgetKey} onToken={setCaptchaToken} />
-      {errorMessage && (
-        <p className="text-center text-sm text-red-700">{errorMessage}</p>
+      <Turnstile
+        key={auth.captcha.key}
+        onToken={(token) => send({ type: "captcha", token })}
+      />
+      {auth.phase.status === "error" && auth.phase.message && (
+        <p className="text-center text-sm text-red-700">{auth.phase.message}</p>
       )}
       <button
         type="submit"
@@ -847,7 +776,7 @@ function PasswordForm({
           !email ||
           !password ||
           (isSignUp && (!name.trim() || !confirmPassword)) ||
-          (isTurnstileEnabled && !captchaToken)
+          (isTurnstileEnabled && !auth.captcha.token)
         }
         className={authPrimaryButtonClassName}
       >
@@ -857,8 +786,7 @@ function PasswordForm({
         <button
           type="button"
           onClick={() => {
-            setIsSignUp(!isSignUp);
-            setErrorMessage("");
+            send({ type: "toggle" });
             setName("");
             setConfirmPassword("");
           }}
