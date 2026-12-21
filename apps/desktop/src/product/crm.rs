@@ -484,7 +484,7 @@ impl CrmView {
                         service.clone(),
                         provider.name,
                         provider.nango,
-                        cancel,
+                        cancel.clone(),
                         cx,
                     )
                     .await
@@ -505,7 +505,7 @@ impl CrmView {
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.rows.entry(provider.id).or_default();
-                row.connecting = None;
+                row.connecting.take_if(|_| !cancel.is_cancelled());
                 if result.is_ok() {
                     this.load(cx);
                 }
@@ -1129,5 +1129,25 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert_eq!(view.connection(&PROVIDERS[0]), Some(hubspot));
         });
+    }
+
+    #[gpui::test]
+    fn crm_connect_retried_after_cancel_stays_cancellable(cx: &mut gpui::TestAppContext) {
+        let fake = Arc::new(FakeIntegrations::default());
+        let view = signed_in_view(fake.clone(), cx);
+        cx.run_until_parked();
+
+        let hubspot = &PROVIDERS[0];
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(integrations::POLL);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.connect(hubspot, cx));
+        cx.run_until_parked();
+
+        assert_eq!(fake.opened.lock().unwrap().len(), 2);
     }
 }
