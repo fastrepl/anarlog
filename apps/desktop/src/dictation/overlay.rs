@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::controller::Phase;
+use crate::i18n::LocalizedText;
 use crate::meeting::floating::{
     ACCENT, EXPANDED_PADDING, FloatingDrag, floating_drag_canvas, icon,
 };
@@ -49,18 +50,21 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn placeholder(&self) -> &'static str {
-        if self.preview_unavailable {
-            "Live preview is unavailable. Your text will appear when you finish."
-        } else if !self.preview_enabled {
-            "Enable Live transcript preview in Settings → Dictation to see words as you speak."
-        } else {
-            match self.phase {
-                Phase::Transcribing => "Finishing…",
-                Phase::Starting => "Starting…",
-                _ => "Listening…",
-            }
-        }
+    pub fn placeholder(&self, cx: &App) -> LocalizedText {
+        crate::i18n::t_resolved(
+            if self.preview_unavailable {
+                "Live preview is unavailable. Your text will appear when you finish."
+            } else if !self.preview_enabled {
+                "Enable Live transcript preview in Settings → Dictation to see words as you speak."
+            } else {
+                match self.phase {
+                    Phase::Transcribing => "Finishing…",
+                    Phase::Starting => "Starting…",
+                    _ => "Listening…",
+                }
+            },
+            cx,
+        )
     }
 
     fn words(&self) -> String {
@@ -89,23 +93,52 @@ impl Panel {
     }
 
     pub fn hint(&self, cx: &App) -> String {
+        self.localized_hint(cx).0
+    }
+
+    fn localized_hint(&self, cx: &App) -> (String, &'static str) {
         if let Some(error) = &self.error {
-            return error.clone();
+            return localized_error(crate::i18n::current_locale(cx), error);
         }
+        let label = |msgid| {
+            let label = crate::i18n::t_resolved(msgid, cx);
+            (label.text.to_owned(), label.locale)
+        };
         match self.phase {
-            Phase::Idle | Phase::Starting => crate::i18n::t("Starting…", cx).to_owned(),
-            Phase::Transcribing => crate::i18n::t("Finishing…", cx).to_owned(),
-            Phase::Recording if self.shortcut.is_empty() => {
-                crate::i18n::t("Listening…", cx).to_owned()
-            }
+            Phase::Idle | Phase::Starting => label("Starting…"),
+            Phase::Transcribing => label("Finishing…"),
+            Phase::Recording if self.shortcut.is_empty() => label("Listening…"),
             Phase::Recording if self.hands_free => {
-                crate::i18n::tf("Press {key} to finish", &[("key", &self.shortcut)], cx)
+                crate::i18n::tf_resolved("Press {key} to finish", &[("key", &self.shortcut)], cx)
             }
             Phase::Recording => {
-                crate::i18n::tf("Release {key} to finish", &[("key", &self.shortcut)], cx)
+                crate::i18n::tf_resolved("Release {key} to finish", &[("key", &self.shortcut)], cx)
             }
         }
     }
+}
+
+fn localized_error(locale: &str, error: &str) -> (String, &'static str) {
+    let templates = [
+        (super::insertion::SCOPED_ACCESS_FAILURE, "pane"),
+        (super::insertion::ACCESS_FAILURE, "pane"),
+        (super::transcribe::LANGUAGES_UNSUPPORTED, "provider"),
+        (super::transcribe::PLATFORM_UNSUPPORTED, "provider"),
+    ];
+    for (template, key) in templates {
+        let placeholder = format!("{{{key}}}");
+        let Some((prefix, suffix)) = template.split_once(placeholder.as_str()) else {
+            continue;
+        };
+        if let Some(value) = error
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .filter(|value| !value.is_empty())
+        {
+            return crate::i18n::tf_resolved_for(locale, template, &[(key, value)]);
+        }
+    }
+    crate::i18n::tf_resolved_for(locale, error, &[])
 }
 
 pub fn size(panel: &Panel, cx: &App) -> Size<gpui::Pixels> {
@@ -121,9 +154,10 @@ pub fn size(panel: &Panel, cx: &App) -> Size<gpui::Pixels> {
 }
 
 fn error_lines(panel: &Panel, cx: &App) -> usize {
-    let Some(error) = &panel.error else {
+    if panel.error.is_none() {
         return 1;
-    };
+    }
+    let (error, _) = panel.localized_hint(cx);
     let mut wrapper = cx
         .text_system()
         .line_wrapper(TextStyle::default().font(), px(TEXT_SIZE));
@@ -428,14 +462,18 @@ impl DictationBar {
     fn expand_button(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.panel.expanded;
         let hover = colors.hover;
-        div()
-            .id("dictation-expand")
-            .a11y_button(if expanded {
+        let label = crate::i18n::t_resolved(
+            if expanded {
                 "Collapse transcript"
             } else {
                 "Expand transcript"
-            })
-            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            },
+            cx,
+        );
+        div()
+            .id("dictation-expand")
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
             .aria_expanded(expanded)
             .flex_shrink_0()
             .size(px(EXPAND_SIZE))
@@ -467,12 +505,7 @@ impl DictationBar {
         let panel = &self.panel;
         let has_words = !panel.text.is_empty() || !panel.partial.is_empty();
         let (text, highlight): (SharedString, _) = if !has_words {
-            let placeholder = match panel.placeholder() {
-                "Starting…" => crate::i18n::t("Starting…", cx),
-                "Listening…" => crate::i18n::t("Listening…", cx),
-                "Finishing…" => crate::i18n::t("Finishing…", cx),
-                other => other,
-            };
+            let placeholder = panel.placeholder(cx).text;
             (placeholder.into(), 0..placeholder.len())
         } else {
             let separator = if panel.text.is_empty() || panel.partial.is_empty() {
@@ -487,6 +520,7 @@ impl DictationBar {
         let content = colors.content;
         let chip_bg = colors.surface;
         let chip_border = colors.border;
+        let bottom_label = crate::i18n::t_resolved("Go to bottom", cx);
         div()
             .relative()
             .w_full()
@@ -536,7 +570,8 @@ impl DictationBar {
                         .child(
                             div()
                                 .id("dictation-bottom")
-                                .a11y_button("Go to bottom")
+                                .a11y_button(bottom_label.text)
+                                .a11y_language(bottom_label.locale)
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -551,7 +586,7 @@ impl DictationBar {
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .cursor_pointer()
                                 .child(icon("meeting/ArrowDown02Icon.svg", 10., content))
-                                .child("Go to bottom")
+                                .child(bottom_label.text)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if this.drag.borrow().suppressing_click() {
                                         return;
@@ -567,7 +602,7 @@ impl DictationBar {
 
     fn row(
         &self,
-        hint: String,
+        (hint, hint_locale): (String, &'static str),
         overflowing: bool,
         reduce_motion: bool,
         colors: &Colors,
@@ -581,14 +616,18 @@ impl DictationBar {
         let expanded = panel.expanded_view();
         let corner = radius::XL - px(1.);
         let divider = || div().w(px(1.)).h_full().flex_shrink_0().bg(colors.border);
-        let cancel = div()
-            .id("dictation-cancel")
-            .a11y_button(if failed {
+        let cancel_label = crate::i18n::t_resolved(
+            if failed {
                 "Dismiss"
             } else {
                 "Cancel dictation"
-            })
-            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            },
+            cx,
+        );
+        let cancel = div()
+            .id("dictation-cancel")
+            .a11y_button(cancel_label.text)
+            .a11y_language(cancel_label.locale)
             .w(px(CANCEL_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -617,7 +656,7 @@ impl DictationBar {
             .child(
                 div()
                     .id("dictation-status")
-                    .a11y_status(hint.clone(), failed)
+                    .a11y_status_language(hint.clone(), failed, hint_locale)
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -653,14 +692,18 @@ impl DictationBar {
             );
         let stop_hovered = self.stop_hovered && recording;
         let live = colors.live;
-        let trailing = div()
-            .id("dictation-done")
-            .a11y_button(if transcribing {
+        let done_label = crate::i18n::t_resolved(
+            if transcribing {
                 "Finishing dictation"
             } else {
                 "Stop dictation"
-            })
-            .a11y_disabled_language(!recording, crate::i18n::SOURCE_LOCALE)
+            },
+            cx,
+        );
+        let trailing = div()
+            .id("dictation-done")
+            .a11y_button(done_label.text)
+            .a11y_disabled_language(!recording, done_label.locale)
             .w(px(LEVEL_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -735,7 +778,7 @@ impl Render for DictationBar {
         let overflowing = self.panel.shows_words()
             && !self.panel.expanded_view()
             && self.overflowing(&words, window, &font);
-        let hint = self.panel.hint(cx);
+        let hint = self.panel.localized_hint(cx);
         let dictation_label = crate::i18n::t_resolved("Dictation", cx);
         let height = bar_height(error_lines(&self.panel, cx));
         let shadows = vec![
@@ -770,7 +813,7 @@ impl Render for DictationBar {
         let card = if collapsed {
             let muted = colors.muted;
             card.id("dictation-starting")
-                .a11y_status(hint.clone(), false)
+                .a11y_status_language(hint.0.clone(), false, hint.1)
                 .w(px(COLLAPSED_WIDTH))
                 .h(px(height))
                 .justify_center()
@@ -814,7 +857,7 @@ impl Render for DictationBar {
         };
         crate::i18n::locale_scope(
             "dictation-locale-root",
-            crate::i18n::SOURCE_LOCALE,
+            crate::i18n::current_locale(cx),
             div()
                 .id("dictation-bar")
                 .a11y_group(gpui::Role::Toolbar, dictation_label.text)
@@ -868,6 +911,25 @@ mod tests {
                 ..recording()
             };
             assert_eq!(failed.hint(cx), "No speech detected. Please try again.");
+        });
+    }
+
+    #[gpui::test]
+    fn hint_follows_the_display_locale_and_tags_english_fallbacks(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::i18n::LocaleState::new("ru"));
+            let starting = Panel {
+                phase: Phase::Starting,
+                ..Panel::default()
+            };
+            assert_eq!(starting.localized_hint(cx), ("Запускаем…".into(), "ru"));
+            let access = super::super::insertion::SCOPED_ACCESS_FAILURE
+                .replace("{pane}", "System & App Protection Override");
+            let failed = Panel {
+                error: Some(access.clone()),
+                ..recording()
+            };
+            assert_eq!(failed.localized_hint(cx), (access, "en"));
         });
     }
 
