@@ -3418,9 +3418,7 @@ impl NoteView {
                             view.min_w(px(if summary_tab { 62. } else { 40. }))
                                 .max_w(px(if summary_tab { 224. } else { 160. }))
                                 .gap(px(6.))
-                                .bg(neutral(colors, 0xffffff, 0))
-                                .when(is_dark(colors), |view| view.bg(colors.accent))
-                                .shadow_xs()
+                                .map(|view| crate::ui::components::raised(view, colors))
                                 .text_color(colors.foreground)
                         },
                         |view| {

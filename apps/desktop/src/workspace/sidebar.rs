@@ -511,7 +511,7 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
             .text_color(colors.muted_foreground)
             .group_hover("back-home", |style| style.text_color(colors.foreground))
     };
-    div()
+    crate::ui::components::raised(div(), colors)
         .id("back-home")
         .group("back-home")
         .relative()
@@ -524,7 +524,7 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
         .items_center()
         .gap(px(2.))
         .cursor_pointer()
-        .hover(|style| style.bg(colors.accent))
+        .hover(move |style| style.bg(crate::ui::components::raised_fill(colors, true)))
         .a11y_button(home.text)
         .a11y_language(home.locale)
         .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
