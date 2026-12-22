@@ -374,12 +374,11 @@ impl WorkspaceView {
             Some(self.drawer_toggle(window, cx))
         };
         let upcoming = !open && self.library.read(cx).has_upcoming_meeting();
-        let controls = toggle.into_iter().chain(back_home);
         div()
             .flex()
             .items_center()
             .gap_1()
-            .children(controls.map(|control| {
+            .children(toggle.map(|control| {
                 control.when(upcoming, |control| {
                     control.child(
                         div()
@@ -401,6 +400,7 @@ impl WorkspaceView {
                     )
                 })
             }))
+            .children(back_home)
     }
 
     fn drawer_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -741,7 +741,6 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
     crate::ui::components::raised(div(), colors)
         .id("back-home")
         .group("back-home")
-        .relative()
         .h(px(28.))
         .px_2()
         .rounded(radius::FULL)
