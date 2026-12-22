@@ -18,6 +18,8 @@ extension NotificationManager {
       if notification.payload.showsStopCountdown {
         actionButton.configureDestructiveCountdownStyle()
       }
+    } else if notification.payload.isCallToAction {
+      actionButton.configureCallToAction(label: actionLabel)
     } else {
       actionButton.title = actionLabel
     }
@@ -52,14 +54,19 @@ extension NotificationManager {
       normal: NSColor.clear.cgColor,
       pressed: NSColor.black.withAlphaComponent(0.08).cgColor
     )
-    menuButton.contentTintColor = actionButton.contentTintColor
     menuButton.layer?.borderWidth = 0
     menuButton.layer?.shadowOpacity = 0
 
     let divider = NSView()
     divider.translatesAutoresizingMaskIntoConstraints = false
     divider.wantsLayer = true
-    divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+    if notification.payload.isCallToAction {
+      menuButton.contentTintColor = Colors.callToActionText.withAlphaComponent(0.72)
+      divider.layer?.backgroundColor = Colors.callToActionDivider
+    } else {
+      menuButton.contentTintColor = actionButton.contentTintColor
+      divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+    }
 
     surface.addSubview(actionButton)
     surface.addSubview(menuButton)

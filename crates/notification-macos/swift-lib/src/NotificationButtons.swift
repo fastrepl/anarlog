@@ -279,7 +279,7 @@ final class InsetButtonCell: NSButtonCell {
   }
 }
 
-class CompactActionButton: ActionButton {
+class CompactActionButton: ActionButton, TrackableButton {
   override class var cellClass: AnyClass? {
     get { InsetButtonCell.self }
     set {}
@@ -287,6 +287,9 @@ class CompactActionButton: ActionButton {
 
   let progressLayer = CALayer()
   private let gaugeView = NSView()
+  private let callToActionLayer = CAGradientLayer()
+  private var isCallToAction = false
+  var trackingArea: NSTrackingArea?
 
   var trailingContentInset: CGFloat = 0 {
     didSet {
@@ -380,8 +383,56 @@ class CompactActionButton: ActionButton {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     gaugeView.layer?.cornerRadius = layer?.cornerRadius ?? bounds.height / 2
+    callToActionLayer.frame = bounds
     syncProgressLayerFrame()
     CATransaction.commit()
+  }
+
+  func configureCallToAction(label: String) {
+    title = label
+    isCallToAction = true
+    contentTintColor = Colors.callToActionText
+    setBackgroundColors(normal: NSColor.clear.cgColor, pressed: NSColor.clear.cgColor)
+    layer?.borderColor = Colors.callToActionBorder
+
+    callToActionLayer.startPoint = CGPoint(x: 0.5, y: 1)
+    callToActionLayer.endPoint = CGPoint(x: 0.5, y: 0)
+    setCallToActionHovered(false)
+    gaugeView.layer?.insertSublayer(callToActionLayer, at: 0)
+    showGauge(baseColor: NSColor.clear.cgColor)
+    updateTrackingAreas()
+  }
+
+  private func setCallToActionHovered(_ hovered: Bool) {
+    let (top, bottom) =
+      hovered
+      ? (Colors.callToActionHoverTop, Colors.callToActionHoverBottom)
+      : (Colors.callToActionTop, Colors.callToActionBottom)
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(Timing.hoverFade)
+    callToActionLayer.colors = [top.cgColor, bottom.cgColor]
+    CATransaction.commit()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if isCallToAction {
+      setupTrackingArea()
+    }
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    if isCallToAction {
+      setCallToActionHovered(true)
+    }
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    if isCallToAction {
+      setCallToActionHovered(false)
+    }
   }
 
   override func animatePress() {
