@@ -24,7 +24,7 @@ use super::{
     contacts::{Contacts, ContactsEvent, Selection},
     folders_view::{FoldersEvent, FoldersView},
     library::{LibraryView, OpenNote},
-    navigation::{Navigation, Route, SidebarState, SlotId},
+    navigation::{Navigation, Route, SlotId},
     open_note::{NoteEvent, NoteView},
     picker::{NotePicker, PickerEvent},
     templates_view::{TemplatesEvent, TemplatesView},
@@ -47,7 +47,6 @@ pub enum WorkspaceAction {
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
-const SIDEBAR_EXPANDED: &str = "sidebar_expanded";
 
 gpui::actions!(
     workspace,
@@ -102,9 +101,7 @@ pub struct WorkspaceView {
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
-    pub(super) sidebar: SidebarState,
-    sidebar_choice: Option<bool>,
-    sidebar_load: Option<Task<()>>,
+    pub(super) drawer: super::sidebar::Drawer,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -118,8 +115,9 @@ pub struct WorkspaceView {
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
+    pub(super) drawer_focus: FocusHandle,
+    pub(super) drawer_press_inside: bool,
     pub(super) return_focus: Option<FocusHandle>,
-    pub(super) resizing: bool,
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
     dock_create: Option<Task<()>>,
@@ -263,67 +261,8 @@ impl WorkspaceView {
         });
     }
 
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.toggle();
-        let route = self.current_route();
-        if !route.custom_sidebar() && !route.note() {
-            self.sidebar_choice = Some(self.sidebar.expanded);
-            if self.ready {
-                self.save_sidebar(self.sidebar.expanded, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn restore_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.restore_after_layout() {
-            cx.notify();
-        }
-    }
-
-    fn save_sidebar(&self, expanded: bool, cx: &App) {
-        let setting = crate::product::local::data::setting(SIDEBAR_EXPANDED, expanded.into());
-        let write = self.runtime.submit(move |services| async move {
-            services
-                .executor
-                .execute_transaction(vec![setting])
-                .await
-                .map_err(super::mutations::failure)
-        });
-        cx.background_executor()
-            .spawn(async move {
-                crate::log_err!(async { write?.receive().await }.await);
-            })
-            .detach();
-    }
-
     fn watch_folders(&mut self, cx: &mut Context<Self>) {
-        if let Some(expanded) = self.sidebar_choice {
-            self.save_sidebar(expanded, cx);
-            self.folders.update(cx, |folders, cx| folders.watch(cx));
-            return;
-        }
-        let runtime = self.runtime.clone();
-        self.sidebar_load = Some(cx.spawn(async move |this, cx| {
-            let choice = crate::log_err!(
-                crate::product::local::data::setting_value(&runtime, SIDEBAR_EXPANDED.into()).await
-            )
-            .flatten();
-            let _ = this.update(cx, |this, cx| {
-                if this.sidebar_choice.is_none()
-                    && let Some(serde_json::Value::Bool(expanded)) = choice
-                {
-                    this.sidebar_choice = Some(expanded);
-                    this.sidebar.set_library_expanded(expanded);
-                    cx.notify();
-                }
-                this.folders.update(cx, |folders, cx| folders.watch(cx));
-            });
-        }));
-    }
-
-    pub fn sidebar_expanded(&self) -> bool {
-        self.sidebar.expanded
+        self.folders.update(cx, |folders, cx| folders.watch(cx));
     }
 
     pub fn run_automations(
@@ -458,18 +397,12 @@ impl WorkspaceView {
                 }
             });
         let folders_subscription = cx.subscribe(&folders, |this, _, event, cx| match event {
-            FoldersEvent::HasFolders(has_folders) => {
-                if this.sidebar_choice.is_none() {
-                    this.sidebar.set_library_expanded(*has_folders);
-                    cx.notify();
-                }
-            }
             FoldersEvent::Back => this.leave_overlay(cx),
             FoldersEvent::SignIn => cx.emit(WorkspaceEvent::Product(ProductRoute::Account)),
             FoldersEvent::Navigate(route) => {
                 this.navigate(Navigate::Open(route.clone(), false), cx)
             }
-            FoldersEvent::OpenNote(id) => this.open_folder_note(id.clone(), cx),
+            FoldersEvent::OpenNote(id) => this.open_session(id.clone(), cx),
             FoldersEvent::NewNote(folder) => this.create_note(false, None, folder.clone(), cx),
         });
         let workspace = cx.weak_entity();
@@ -668,9 +601,7 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            sidebar: SidebarState::empty(),
-            sidebar_choice: None,
-            sidebar_load: None,
+            drawer: Default::default(),
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -684,8 +615,9 @@ impl WorkspaceView {
             picker_open: false,
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
+            drawer_focus: cx.focus_handle(),
+            drawer_press_inside: false,
             return_focus: None,
-            resizing: false,
             pending: None,
             pending_create: None,
             dock_create: None,
@@ -1262,8 +1194,7 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        self.sidebar.set_route(&route);
-        self.keep_sidebar_for_folder_note(&route);
+        self.close_drawer(cx);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1743,7 +1674,11 @@ impl WorkspaceView {
         }
         self.return_focus = window.focused(cx);
         self.picker_open = true;
-        let offset = gpui::px(if self.sidebar.expanded { 2. } else { 0. });
+        let offset = gpui::px(if self.current_route().custom_sidebar() {
+            2.
+        } else {
+            0.
+        });
         let active = match self.current_route() {
             Route::Session(id) => Some(id),
             _ => None,
@@ -1825,7 +1760,9 @@ impl WorkspaceView {
             && !modifiers.alt
             && !modifiers.shift
         {
-            if self.chat.read(cx).is_open() {
+            if self.drawer.is_open() {
+                self.close_drawer(cx);
+            } else if self.chat.read(cx).is_open() {
                 self.chat
                     .update(cx, |chat, cx| chat.event(ChatEvent::Close, window, cx));
             } else {
@@ -2044,21 +1981,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn explicit_sidebar_choices_survive_relaunch_and_the_first_folder(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn the_folder_drawer_opens_only_on_request(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
         workspace.update(window, |view, cx| view.toggle_sidebar(cx));
+        assert!(workspace.read_with(window, |view, _| view.sidebar_expanded()));
         block_on(runtime.shutdown()).unwrap();
 
         let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
-        settle(window, |cx| {
-            workspace.read_with(cx, |view, _| view.sidebar_expanded())
-        });
-        workspace.update(window, |view, cx| view.toggle_sidebar(cx));
         block_on(
             crate::workspace::folders::create(&runtime, "Research".into())
                 .unwrap()
@@ -2067,11 +1999,6 @@ mod tests {
         .unwrap();
         let loaded =
             |view: &WorkspaceView, cx: &App| !view.folders.read(cx).library().paths.is_empty();
-        settle(window, |cx| workspace.read_with(cx, loaded));
-        assert!(!workspace.read_with(window, |view, _| view.sidebar_expanded()));
-        block_on(runtime.shutdown()).unwrap();
-
-        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
         settle(window, |cx| workspace.read_with(cx, loaded));
         assert!(!workspace.read_with(window, |view, _| view.sidebar_expanded()));
         block_on(runtime.shutdown()).unwrap();
