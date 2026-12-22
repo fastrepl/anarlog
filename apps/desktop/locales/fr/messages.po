@@ -496,7 +496,7 @@ msgstr "Ajouter une organisation"
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add payment method"
-msgstr "Ajouter un moyen de paiement"
+msgstr "Moyen de paiement"
 
 #: src/contacts/new-person-form.tsx
 msgid "Add person"
@@ -1835,7 +1835,7 @@ msgstr "Actuel"
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr "Actuellement par défaut"
+msgstr "Par défaut"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
@@ -3753,7 +3753,7 @@ msgstr "Ouvrir le dossier"
 #: src/session/components/outer-header/overflow/index.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Open in New Window"
-msgstr "Ouvrir dans une nouvelle fenêtre"
+msgstr "Nouvelle fenêtre"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Open in right panel"
@@ -4535,11 +4535,11 @@ msgstr "Rechercher"
 
 #: src/sidebar/automations.tsx
 msgid "Search automations..."
-msgstr "Rechercher des automatisations..."
+msgstr "Rechercher..."
 
 #: src/contacts/shared.tsx
 msgid "Search contacts..."
-msgstr "Rechercher des contacts..."
+msgstr "Rechercher..."
 
 #: src/templates/template-icon-picker.tsx
 msgid "Search emoji..."
@@ -4547,7 +4547,7 @@ msgstr "Rechercher des emoji..."
 
 #: src/folders/sidebar.tsx
 msgid "Search folders..."
-msgstr "Rechercher des dossiers..."
+msgstr "Rechercher..."
 
 #: src/templates/template-icon-picker.tsx
 msgid "Search icons..."
@@ -4567,7 +4567,7 @@ msgstr "Rechercher ou ajouter une entreprise"
 
 #: src/session/components/folder-picker.tsx
 msgid "Search or create folder"
-msgstr "Rechercher ou créer un dossier"
+msgstr "Chercher ou créer…"
 
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
@@ -4579,16 +4579,16 @@ msgstr "Rechercher des pages partagées avec Anarlog…"
 
 #: src/settings/ai/shared/provider-search.tsx
 msgid "Search providers..."
-msgstr "Rechercher des fournisseurs..."
+msgstr "Rechercher..."
 
 #: src/sidebar/settings.tsx
 msgid "Search settings..."
-msgstr "Rechercher dans les réglages..."
+msgstr "Rechercher..."
 
 #: src/session/components/note-input/template-picker.tsx
 #: src/templates/template-sidebar.tsx
 msgid "Search templates..."
-msgstr "Rechercher des modèles..."
+msgstr "Rechercher..."
 
 #: src/contacts/related-notes.tsx
 #: src/session/components/note-input/search/bar.tsx
@@ -5477,7 +5477,7 @@ msgstr "Cet enregistrement a commencé avec la transcription sur l'appareil."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
-msgstr "Cette fonctionnalité nécessite Anarlog Pro"
+msgstr "Nécessite Anarlog Pro"
 
 #: src/settings/sync/index.tsx
 msgid "This version can no longer sync. Your notes stay on this device, and changes made here will sync after you update."
@@ -5751,7 +5751,7 @@ msgstr ""
 
 #: src/settings/ai/stt/select.tsx
 msgid "Upgrade to use"
-msgstr "Forfait payant requis"
+msgstr "Nécessite Pro"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5769,7 +5769,7 @@ msgstr "Envoyer vers un dossier Google Drive"
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Upload transcript"
-msgstr "Importer une transcription"
+msgstr "Importer la transcription"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Uploads meeting content for remote access while Anarlog is closed."
@@ -6311,11 +6311,11 @@ msgstr "Modifier le résumé"
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
-msgstr "Appuyez sur {key} pour terminer"
+msgstr "Appuyez sur {key} pour finir"
 
 #: src/dictation/overlay.rs
 msgid "Release {key} to finish"
-msgstr "Relâchez {key} pour terminer"
+msgstr "Relâchez {key} pour finir"
 
 #: src/dictation/overlay.rs
 msgid "Finishing…"

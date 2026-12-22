@@ -1835,7 +1835,7 @@ msgstr "Actual"
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr "Predeterminado actual"
+msgstr "Predeterminado"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
@@ -3205,7 +3205,7 @@ msgstr "Historial de reuniones importado"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Meeting info"
-msgstr "Información de la reunión"
+msgstr "Info de la reunión"
 
 #: src/session-sharing/delivery-management.ts
 #: src/session-sharing/index.tsx
@@ -3753,7 +3753,7 @@ msgstr "Abrir carpeta"
 #: src/session/components/outer-header/overflow/index.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Open in New Window"
-msgstr "Abrir en una ventana nueva"
+msgstr "Abrir en ventana nueva"
 
 #: src/chat/components/toolbar-controls.tsx
 msgid "Open in right panel"
@@ -4535,7 +4535,7 @@ msgstr "Buscar"
 
 #: src/sidebar/automations.tsx
 msgid "Search automations..."
-msgstr "Buscar automatizaciones..."
+msgstr "Buscar..."
 
 #: src/contacts/shared.tsx
 msgid "Search contacts..."
@@ -4567,7 +4567,7 @@ msgstr "Busca o añade una empresa"
 
 #: src/session/components/folder-picker.tsx
 msgid "Search or create folder"
-msgstr "Busca o crea una carpeta"
+msgstr "Buscar o crear carpeta"
 
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
@@ -5751,7 +5751,7 @@ msgstr ""
 
 #: src/settings/ai/stt/select.tsx
 msgid "Upgrade to use"
-msgstr "Mejora tu plan para usarlo"
+msgstr "Requiere Pro"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
@@ -6315,7 +6315,7 @@ msgstr "Pulsa {key} para terminar"
 
 #: src/dictation/overlay.rs
 msgid "Release {key} to finish"
-msgstr "Suelta {key} para terminar"
+msgstr "Suelta {key} para parar"
 
 #: src/dictation/overlay.rs
 msgid "Finishing…"
