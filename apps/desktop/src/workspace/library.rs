@@ -625,12 +625,16 @@ impl LibraryView {
         });
         let number_size = gpui::rems(1.5).to_pixels(window.rem_size());
         let number_line = px(28.);
-        let ascent = text_system.ascent(number_font, number_size);
-        let descent = -text_system.descent(number_font, number_size);
-        let baseline = (number_line - ascent - descent) / 2. + ascent;
-        let centered = (number_line + text_system.cap_height(number_font, number_size)) / 2.;
-        let scale = window.scale_factor();
-        let digit_lift = ((baseline * scale).round() - (centered * scale).round()) / scale;
+        let cap_height = text_system.cap_height(number_font, number_size);
+        let digit_lift = if cap_height > px(0.) {
+            let line = window.pixel_snap(number_line);
+            let ascent = text_system.ascent(number_font, number_size);
+            let descent = -text_system.descent(number_font, number_size);
+            let baseline = (line - ascent - descent) / 2. + ascent;
+            window.pixel_snap(baseline) - window.pixel_snap((line + cap_height) / 2.)
+        } else {
+            px(0.)
+        };
         card.children(days.into_iter().enumerate().map(|(index, day)| {
             let date = day.date;
             let (name, caption) = upcoming_date(date, today);
