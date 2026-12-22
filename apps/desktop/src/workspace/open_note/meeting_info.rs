@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
@@ -109,6 +109,22 @@ impl Clock {
             Some(zone) => at.with_timezone(&zone).format(&pattern).to_string(),
             None => at.with_timezone(&Local).format(&pattern).to_string(),
         }
+    }
+
+    fn time(&self, at: DateTime<Utc>, locale: &str) -> String {
+        let at = match self.timezone {
+            Some(zone) => at.with_timezone(&zone).fixed_offset(),
+            None => at.with_timezone(&Local).fixed_offset(),
+        };
+        if self.use_24_hour_time {
+            return at.format("%H:%M").to_string();
+        }
+        let msgid = if at.hour() < 12 {
+            "{time} AM"
+        } else {
+            "{time} PM"
+        };
+        crate::i18n::tf_for(locale, msgid, &[("time", &at.format("%-I:%M").to_string())])
     }
 
     fn day(&self, at: DateTime<Utc>) -> chrono::NaiveDate {
@@ -356,24 +372,22 @@ impl Metadata {
     }
 
     pub fn date(&self, clock: Clock, cx: &gpui::App) -> Option<String> {
+        self.date_for(clock, crate::i18n::current_locale(cx))
+    }
+
+    fn date_for(&self, clock: Clock, locale: &str) -> Option<String> {
         let start = self.start?;
         let days = (clock.day(start) - clock.day(Utc::now())).num_days();
-        let label = match days {
-            0 => "Today",
-            1 => "Tomorrow",
-            -1 => "Yesterday",
-            _ => {
-                return Some(format!(
-                    "{}, {}",
-                    clock.day(start).format("%b %-d, %Y"),
-                    clock.format(start, false)
-                ));
-            }
+        let day = match days {
+            0 => crate::i18n::t_static(locale, "Today").to_owned(),
+            1 => crate::i18n::t_static(locale, "Tomorrow").to_owned(),
+            -1 => crate::i18n::t_static(locale, "Yesterday").to_owned(),
+            _ => clock.day(start).format("%b %-d, %Y").to_string(),
         };
-        Some(format!(
-            "{}, {}",
-            crate::i18n::t(label, cx),
-            clock.format(start, false)
+        Some(crate::i18n::tf_for(
+            locale,
+            "{day}, {time}",
+            &[("day", &day), ("time", &clock.time(start, locale))],
         ))
     }
 }
@@ -2200,6 +2214,34 @@ mod tests {
         assert_eq!(
             event_time("2026-11-16T15:00:00Z", "2026-11-17T09:00:00Z", clock),
             "Nov 16, 2026 3:00 PM to Nov 17, 2026 9:00 AM"
+        );
+        let morning = parse_time("2026-11-16T09:05:00Z").unwrap();
+        let evening = parse_time("2026-11-16T15:00:00Z").unwrap();
+        assert_eq!(clock.time(morning, "en"), "9:05 AM");
+        assert_eq!(clock.time(morning, "ko"), "오전 9:05");
+        assert_eq!(clock.time(evening, "ko"), "오후 3:00");
+        let midnight = parse_time("2026-11-16T00:05:00Z").unwrap();
+        let noon = parse_time("2026-11-16T12:00:00Z").unwrap();
+        assert_eq!(clock.time(midnight, "ko"), "오전 12:05");
+        assert_eq!(clock.time(noon, "ko"), "오후 12:00");
+        let use_24_hour_time = Clock {
+            use_24_hour_time: true,
+            ..clock
+        };
+        assert_eq!(use_24_hour_time.time(evening, "ko"), "15:00");
+        let now = Utc::now();
+        let today = Metadata {
+            event: None,
+            people: Vec::new(),
+            start: Some(now),
+        };
+        assert_eq!(
+            today.date_for(clock, "en").unwrap(),
+            format!("Today, {}", clock.time(now, "en"))
+        );
+        assert_eq!(
+            today.date_for(clock, "ko").unwrap(),
+            format!("오늘 {}", clock.time(now, "ko"))
         );
         assert_eq!(
             link_domain("https://www.zoom.us/j/1").as_deref(),

@@ -215,6 +215,10 @@ msgstr "{entryCount} selected"
 msgid "{months} months ago"
 msgstr "{months} months ago"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day}, {time}"
+
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
 msgstr "{name} (you)"
@@ -226,6 +230,14 @@ msgstr "{peakCount} of {total} conversations ({share}) started on this weekday i
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
 msgstr "{remaining} days left"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} AM"
+msgstr "{time} AM"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} PM"
+msgstr "{time} PM"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
@@ -3618,6 +3630,10 @@ msgstr "No transcript available"
 msgid "None"
 msgstr "None"
 
+#: src/workspace/open_note/summary.rs
+msgid "Not enough words recorded ({words}/{minimum} minimum)"
+msgstr "Not enough words recorded ({words}/{minimum} minimum)"
+
 #: src/settings/stats/insights.tsx
 msgid "Not available"
 msgstr "Not available"
@@ -5314,6 +5330,10 @@ msgstr "Summary generation failed"
 msgid "Summary ready"
 msgstr "Summary ready"
 
+#: src/workspace/open_note/summary.rs
+msgid "Summary wasn't generated"
+msgstr "Summary wasn't generated"
+
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
 msgstr "Sunday"
@@ -5572,6 +5592,10 @@ msgstr "Transcribing…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Transcript"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
