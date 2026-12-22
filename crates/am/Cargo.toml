@@ -9,6 +9,7 @@ tempfile = { workspace = true }
 [dependencies]
 anlg-download-interface = { workspace = true }
 anlg-file = { workspace = true }
+anlg-http = { workspace = true, features = ["client"] }
 anlg-language = { workspace = true }
 
 reqwest = { workspace = true, features = ["json", "query"] }

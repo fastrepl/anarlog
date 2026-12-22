@@ -466,7 +466,8 @@ impl Contacts {
             let self_toggle = self
                 .self_toggle(&human, is_self, colors, cx)
                 .into_any_element();
-            let enrich = (!own_card).then(|| self.enrich(&human, colors, cx).into_any_element());
+            let enrich = (!own_card && !crate::device_only::is_enforced())
+                .then(|| self.enrich(&human, colors, cx).into_any_element());
             div()
                 .flex()
                 .items_center()

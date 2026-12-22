@@ -733,7 +733,7 @@ pub async fn web_search(web: Option<&WebAccess>, body: Value) -> Result<Value> {
         return error("Sign in to use web search.".into());
     };
     let url = format!("{}/research/search", web.api_url.trim_end_matches('/'));
-    let response = reqwest::Client::builder()
+    let response = anlg_http::client_builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(failure)?

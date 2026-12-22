@@ -36,6 +36,9 @@ pub(crate) fn current_session() -> Result<Option<Session>> {
 }
 
 async fn login(store: &AuthStore, environment: Environment, json: bool) -> Result<()> {
+    if anlg_http::is_device_only() {
+        return Err(Error::operation("sign in", anlg_http::REFUSED));
+    }
     let request = LoginRequest::new();
     let login_url = login_url(environment.scheme, &request)?;
     if json {
@@ -238,7 +241,7 @@ struct SessionTokens {
 }
 
 async fn exchange_code(code: &str, verifier: &str) -> Result<SessionTokens> {
-    let client = reqwest::Client::builder()
+    let client = anlg_http::client_builder()
         .timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("anarlog-cli/{}", crate::VERSION))
@@ -275,7 +278,7 @@ async fn exchange_code(code: &str, verifier: &str) -> Result<SessionTokens> {
 
 async fn verify_and_build_session(tokens: SessionTokens) -> Result<Session> {
     let claims = decode_token_claims(&tokens.access_token)?;
-    let client = reqwest::Client::builder()
+    let client = anlg_http::client_builder()
         .timeout(Duration::from_secs(15))
         .user_agent(format!("anarlog-cli/{}", crate::VERSION))
         .build()

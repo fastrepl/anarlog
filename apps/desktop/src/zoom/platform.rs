@@ -492,7 +492,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        self.native.open_url(url)
+        if crate::device_only::permits_link(url) {
+            self.native.open_url(url)
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {

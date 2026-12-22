@@ -7,9 +7,10 @@ edition = "2024"
 default = []
 server = ["dep:reqwest", "dep:jsonwebtoken", "dep:tokio"]
 client = ["dep:anlg-storage"]
-refresh = ["dep:reqwest", "dep:backon", "dep:tokio"]
+refresh = ["dep:anlg-http", "dep:reqwest", "dep:backon", "dep:tokio"]
 
 [dependencies]
+anlg-http = { workspace = true, features = ["client"], optional = true }
 base64 = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

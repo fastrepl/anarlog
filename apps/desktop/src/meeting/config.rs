@@ -40,6 +40,7 @@ pub enum Setup {
     Plan,
     ApiKey,
     Model,
+    DeviceModel,
 }
 
 impl Setup {
@@ -56,6 +57,7 @@ impl Setup {
             Self::Model => {
                 "Your on-device transcription model isn't downloaded yet. Download it in Settings."
             }
+            Self::DeviceModel => crate::device_only::NO_TRANSCRIPTION_MODEL,
         }
     }
 
@@ -77,6 +79,7 @@ impl Setup {
             Self::Plan,
             Self::ApiKey,
             Self::Model,
+            Self::DeviceModel,
         ]
         .into_iter()
         .find(|setup| setup.message() == message.as_ref())
@@ -266,14 +269,29 @@ impl ProviderServices {
         if matches!(kind, ProviderKind::Stt) {
             model = crate::product::provider_catalog::stt_model(&provider, &model).into();
         }
-        if provider.is_empty() || model.is_empty() {
+        if provider.is_empty() || model.is_empty() && !anlg_http::is_device_only() {
             return Err(match kind {
                 ProviderKind::Stt => Setup::Provider.into(),
                 ProviderKind::Llm => failure(NO_PROVIDER),
             });
         }
+        if !anlg_http::is_device_only() {
+            return self
+                .connect(preferences, kind, provider, model, batch)
+                .await;
+        }
+        if !crate::device_only::is_installed(kind, &model) {
+            return Err(crate::device_only::missing(kind));
+        }
         self.connect(preferences, kind, provider, model, batch)
             .await
+            .map_err(|error| {
+                if matches!(error, ServiceError::Cancelled) {
+                    return error;
+                }
+                tracing::warn!(%error, "an installed model could not be started");
+                crate::device_only::missing(kind)
+            })
     }
 
     async fn connect(

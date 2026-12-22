@@ -287,7 +287,7 @@ pub fn model_status(
         let chosen = settings.value("intelligence_disabled") != &Value::Bool(true)
             && !provider.is_empty()
             && !settings.text("current_llm_model").is_empty();
-        if !chosen || hosted {
+        if !chosen || hosted || anlg_http::is_device_only() {
             return Ok((chosen, hosted));
         }
         let Some(info) = crate::product::provider_catalog::LLM

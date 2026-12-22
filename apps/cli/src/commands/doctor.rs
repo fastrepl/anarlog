@@ -9,6 +9,39 @@ struct DoctorReport {
     cli_version: &'static str,
     ready: bool,
     database: DatabaseReport,
+    network_access: NetworkAccessReport,
+}
+
+#[derive(Debug, Serialize)]
+struct NetworkAccessReport {
+    supported: bool,
+    effective: &'static str,
+    source: Option<&'static str>,
+    error: Option<String>,
+}
+
+impl NetworkAccessReport {
+    fn new(policy: Result<anlg_db_app::ManagedPolicy>) -> Self {
+        let (effective, source, error) = match policy {
+            Ok(policy) if policy.is_device_only() => (
+                "device_only",
+                Some(if policy.machine_dir.is_some() {
+                    "machine"
+                } else {
+                    "profile"
+                }),
+                None,
+            ),
+            Ok(_) => ("unrestricted", None, None),
+            Err(error) => ("blocked", None, Some(error.to_string())),
+        };
+        Self {
+            supported: anlg_db_app::SUPPORTS_DEVICE_ONLY,
+            effective,
+            source,
+            error,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -63,6 +96,7 @@ async fn inspect(args: &Args) -> Result<DoctorReport> {
         cli_version: crate::VERSION,
         ready: database.opened_read_only && database.schema_ready,
         database,
+        network_access: NetworkAccessReport::new(db::managed_policy(args)),
     })
 }
 
@@ -91,7 +125,11 @@ fn render(report: &DoctorReport) -> String {
             status(report.database.opened_read_only)
         ),
         format!("Schema ready: {}", status(report.database.schema_ready)),
+        format!("Network access: {}", report.network_access.effective),
     ];
+    if let Some(error) = &report.network_access.error {
+        lines.push(format!("Managed settings issue: {error}"));
+    }
     if let Some(error) = &report.database.error {
         lines.push(format!("Issue: {error}"));
     }
@@ -124,6 +162,29 @@ mod tests {
             report.database.error.as_deref(),
             Some("database file does not exist")
         );
+    }
+
+    #[tokio::test]
+    async fn reports_the_network_policy_before_the_first_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = args(dir.path().join("app.db"));
+        let policy = dir.path().join("managed_settings.json");
+        for (contents, effective) in [
+            (r#"{"schema_version":1,"settings":{}}"#, "unrestricted"),
+            (
+                r#"{"schema_version":1,"settings":{"network_access":"device_only"}}"#,
+                "device_only",
+            ),
+            (
+                r#"{"schema_version":1,"settings":{"network_access":"company"}}"#,
+                "blocked",
+            ),
+        ] {
+            std::fs::write(&policy, contents).unwrap();
+            let report = inspect(&args).await.unwrap().network_access;
+            assert_eq!(report.effective, effective);
+            assert_eq!(report.error.is_some(), effective == "blocked");
+        }
     }
 
     #[tokio::test]

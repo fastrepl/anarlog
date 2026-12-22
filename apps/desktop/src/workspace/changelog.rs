@@ -67,7 +67,10 @@ pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
             let Some(url) = url(&version) else {
                 return Ok(None);
             };
-            let response = reqwest::Client::new()
+            let client = anlg_http::client_builder()
+                .build()
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            let response = client
                 .get(url)
                 .header("User-Agent", ANARLOG_USER_AGENT)
                 .send()

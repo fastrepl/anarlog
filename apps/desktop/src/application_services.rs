@@ -213,7 +213,11 @@ impl NativeServices {
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
         anlg_host::set_first_party_api(&api);
-        let cloud_config = config(&runtime, &storage, &api).await;
+        let cloud_config = if crate::device_only::is_enforced() {
+            Err(failure(anlg_http::REFUSED))
+        } else {
+            config(&runtime, &storage, &api).await
+        };
         let shipping_store = storage.shipping_store();
         let profile = storage.root;
         let (identifier, store): (&str, Arc<dyn SecureStore>) = match storage.channel {
@@ -266,10 +270,11 @@ impl NativeServices {
         let languages_runtime = runtime.clone();
         let models = Arc::new(
             ModelService::new(
-                profile.join("models"),
+                crate::device_only::models_dir().unwrap_or_else(|| profile.join("models")),
                 EngineResources {
                     argmax: executable("argmax"),
-                    llama_server: executable("llama-server"),
+                    llama_server: crate::device_only::language_engine()
+                        .unwrap_or_else(|| executable("llama-server")),
                     argmax_api_key: std::env::var("ARGMAX_API_KEY").unwrap_or_default(),
                 },
             )
@@ -313,6 +318,11 @@ impl NativeServices {
                             if let Some(path) = request.file {
                                 return models.start_file(&path).await;
                             }
+                            if let Some(path) = crate::device_only::language_model(&request.model) {
+                                return models
+                                    .start_language_model(path, services.shutdown_requested.clone())
+                                    .await;
+                            }
                             let model = ModelService::resolve(&request.model)?;
                             let cancel = services.shutdown_requested.clone();
                             if request.batch {
@@ -350,7 +360,7 @@ impl NativeServices {
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
             secret_write: crate::meeting::subscription::keyring_writer(identifier.into()),
             subscription_coordinator: Default::default(),
-            antigravity: Some(antigravity.clone()),
+            antigravity: (!crate::device_only::is_enforced()).then(|| antigravity.clone()),
         };
         let stop_models = models.clone();
         runtime

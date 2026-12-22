@@ -14,6 +14,7 @@ pub(super) struct ProviderJob {
     pub(super) base_url: String,
     pub(super) api_key: String,
     pub(super) listen_params: owhisper_interface::ListenParams,
+    pub(super) response_timeout: std::time::Duration,
 }
 
 pub(super) async fn run_provider_task(
@@ -94,7 +95,15 @@ pub(super) async fn run_provider_task(
                     result = started => matches!(result, Ok(CallResult::Success(()))),
                 };
                 if accepted {
-                    process_provider_stream(stream, myself, shutdown_rx, provider, context).await;
+                    process_provider_stream(
+                        stream,
+                        myself,
+                        shutdown_rx,
+                        provider,
+                        context,
+                        job.response_timeout,
+                    )
+                    .await;
                 }
             }
             Err(err) => report_stream_start_failure(&myself, provider, &err, start_context),

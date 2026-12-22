@@ -39,6 +39,7 @@ async fn main() -> ExitCode {
         }
     };
 
+    anarlog_cli::apply_network_policy(&args);
     let command = args.analytics_command_name();
     let started_at = Instant::now();
     let _sentry_guard = error_reporting::init();

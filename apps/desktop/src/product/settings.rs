@@ -349,6 +349,7 @@ pub fn decode(rows: &[Value]) -> Result<Snapshot> {
             },
         );
     }
+    crate::device_only::confine(&mut snapshot);
     Ok(snapshot)
 }
 

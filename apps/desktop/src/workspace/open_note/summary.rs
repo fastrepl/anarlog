@@ -1732,13 +1732,25 @@ impl NoteView {
     }
 
     fn config_error(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let device_only = crate::device_only::is_enforced();
         let heading = crate::i18n::t_resolved("Set up AI summaries", cx);
         let description = crate::i18n::t_resolved(
-            "Start a Pro trial or add your own LLM API key to generate a summary from this transcript.",
+            if device_only {
+                crate::device_only::NO_LANGUAGE_MODEL
+            } else {
+                "Start a Pro trial or add your own LLM API key to generate a summary from this transcript."
+            },
             cx,
         );
         let get_pro = crate::i18n::t_resolved("Get Pro", cx);
-        let add_key = crate::i18n::t_resolved("Add API key", cx);
+        let add_key = crate::i18n::t_resolved(
+            if device_only {
+                "Open Settings"
+            } else {
+                "Add API key"
+            },
+            cx,
+        );
         centered()
             .min_h(px(504.))
             .flex()
@@ -1781,7 +1793,7 @@ impl NoteView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
+                    .children((!device_only).then(|| {
                         Button::new("summary-get-pro", ButtonVariant::Primary, &colors)
                             .large()
                             .label(get_pro.text)
@@ -1789,8 +1801,8 @@ impl NoteView {
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(WorkspaceEvent::Product(ProductRoute::Billing))
-                            })),
-                    )
+                            }))
+                    }))
                     .child(
                         Button::new("summary-api-key", ButtonVariant::Outline, &colors)
                             .text_color(colors.foreground)

@@ -816,6 +816,14 @@ impl ApplicationView {
             UpdateMenu::Downloading(..) => return,
             UpdateMenu::RestartToApply(_) => return self.apply_update(true, cx),
             _ if self.lifecycle.checking || self.closing => return,
+            _ if crate::device_only::is_enforced() => {
+                return notify(
+                    "Check for Updates",
+                    crate::i18n::t("Your IT administrator installs updates to Anarlog.", cx)
+                        .to_owned(),
+                    cx,
+                );
+            }
             _ => {}
         }
         let updater = match updater(cx) {

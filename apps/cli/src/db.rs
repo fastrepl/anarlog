@@ -25,6 +25,13 @@ pub async fn open_write(args: &Args) -> Result<anlg_db_core::Db> {
         .map_err(|error| Error::operation("open database for writes", error.to_string()))
 }
 
+pub(crate) fn managed_policy(args: &Args) -> Result<anlg_db_app::ManagedPolicy> {
+    let path = resolve_path(args)?;
+    let directory = path.parent().unwrap_or(Path::new(""));
+    anlg_db_app::managed_policy(directory)
+        .map_err(|error| Error::operation("read managed settings", error.to_string()))
+}
+
 pub(crate) fn resolve_path(args: &Args) -> Result<PathBuf> {
     if let Some(path) = &args.db_path {
         return Ok(path.clone());

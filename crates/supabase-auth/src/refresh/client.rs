@@ -72,7 +72,9 @@ struct RefreshSessionPayload<'a> {
 impl AuthClient {
     pub fn new(supabase_url: impl Into<String>, anon_key: impl Into<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: anlg_http::client_builder()
+                .build()
+                .expect("the default HTTP client"),
             supabase_url: supabase_url.into().trim_end_matches('/').to_string(),
             anon_key: anon_key.into(),
             in_flight_refresh: Arc::new(AsyncMutex::new(None)),

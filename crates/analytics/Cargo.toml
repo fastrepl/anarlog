@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anlg-http = { workspace = true }
 posthog-rs = { workspace = true }
 
 serde = { workspace = true, features = ["derive"] }

@@ -522,7 +522,8 @@ pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
         "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
-    )
+    ) && !(crate::device_only::is_enforced()
+        && matches!(page.id, "profile" | "plan" | "team" | "sync"))
 }
 
 pub fn former_labels(page: Page) -> &'static [&'static str] {

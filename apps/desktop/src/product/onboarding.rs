@@ -183,7 +183,13 @@ pub fn steps(macos: bool) -> &'static [Step] {
         Step::Imports,
         Step::Final,
     ];
-    if macos { MACOS } else { &MACOS[1..] }
+    if crate::device_only::is_enforced() {
+        &MACOS[4..]
+    } else if macos {
+        MACOS
+    } else {
+        &MACOS[1..]
+    }
 }
 
 pub fn next(steps: &[Step], step: Step) -> Option<Step> {

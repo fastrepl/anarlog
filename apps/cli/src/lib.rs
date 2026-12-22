@@ -17,6 +17,14 @@ pub const VERSION: &str = match option_env!("APP_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+pub fn apply_network_policy(args: &Args) {
+    let may_connect = !matches!(args.command, cli::Command::Doctor)
+        && db::managed_policy(args).is_ok_and(|policy| !policy.is_device_only());
+    if !may_connect {
+        anlg_http::restrict_to_this_device();
+    }
+}
+
 pub async fn run(mut args: Args) -> Result<u8> {
     if let cli::Command::Auth { command } = &args.command {
         commands::auth::run(command, args.json).await?;

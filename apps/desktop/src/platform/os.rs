@@ -85,6 +85,11 @@ pub fn open(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     if headless() {
         return Ok(());
     }
+    if let Some(url) = target.as_ref().to_str()
+        && !crate::device_only::permits_link(url)
+    {
+        return Err(std::io::Error::other(anlg_http::REFUSED));
+    }
     open::that(target)
 }
 

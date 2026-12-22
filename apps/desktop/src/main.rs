@@ -75,6 +75,10 @@ fn main() -> anyhow::Result<()> {
             (storage, locations.database(), root)
         }
     };
+    desktop_gpui::device_only::enforce(&storage);
+    let reporting_channel = storage
+        .channel
+        .filter(|_| !desktop_gpui::device_only::is_enforced());
     #[cfg(target_os = "macos")]
     let Some(_instance) =
         desktop_gpui::platform::macos_instance::claim(&storage.database_dir, package::channel())
@@ -96,7 +100,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
         desktop_gpui::telemetry::set_crash_reporting_enabled(crash);
     }
-    let sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
+    let sentry_guard = desktop_gpui::telemetry::init_sentry(reporting_channel);
     let fmt_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let sentry_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -109,7 +113,7 @@ fn main() -> anyhow::Result<()> {
         )
         .with(desktop_gpui::telemetry::sentry_tracing_layer().with_filter(sentry_filter))
         .init();
-    desktop_gpui::telemetry::init_analytics(storage.channel, storage.shipping_store());
+    desktop_gpui::telemetry::init_analytics(reporting_channel, storage.shipping_store());
     let events = NativeEvents::default();
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let Some(instance) = desktop_gpui::platform::single_instance::claim(&storage.root, &urls, {

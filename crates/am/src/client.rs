@@ -13,7 +13,9 @@ pub struct Client {
 impl Client {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: anlg_http::client_builder()
+                .build()
+                .expect("the default HTTP client"),
             base_url: base_url.into(),
         }
     }

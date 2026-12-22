@@ -23,6 +23,7 @@ use super::{
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+const DEVICE_ONLY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PLAN_ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRIES: u32 = 4;
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -37,7 +38,9 @@ pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
 }
 
 fn request_timeout(provider: &str, base_url: &str) -> Duration {
-    if is_local_provider(provider, base_url) {
+    if anlg_http::is_device_only() {
+        DEVICE_ONLY_TIMEOUT
+    } else if is_local_provider(provider, base_url) {
         LOCAL_TIMEOUT
     } else {
         CLOUD_TIMEOUT
@@ -154,7 +157,7 @@ impl HttpProvider {
             _ => Protocol::OpenAi,
         };
         let timeout = request_timeout(&connection.provider, &connection.base_url);
-        let mut client = reqwest::Client::builder()
+        let mut client = anlg_http::client_builder_for(connection.base_url.trim())
             .user_agent(ANARLOG_USER_AGENT)
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none());
@@ -179,6 +182,10 @@ impl HttpProvider {
 }
 
 impl ProviderAdapter for HttpProvider {
+    fn context_window(&self) -> Option<usize> {
+        anlg_http::is_device_only().then_some(crate::product::local::models::LLAMA_CONTEXT)
+    }
+
     fn stream(
         &self,
         request: Request,

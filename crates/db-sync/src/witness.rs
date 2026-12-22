@@ -1174,7 +1174,7 @@ async fn witness_cursor_cancellable(
 }
 
 fn http_client(read_idle_timeout: std::time::Duration) -> io::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    anlg_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(read_idle_timeout)

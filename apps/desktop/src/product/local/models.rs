@@ -27,6 +27,9 @@ pub(crate) const MODEL_NOT_DOWNLOADED: &str =
 pub(crate) const NEEDS_APPLE_SILICON: &str =
     "This model requires Apple Silicon; choose a cloud transcription provider on this platform";
 
+pub const LLAMA_CONTEXT: usize = 16384;
+const LLAMA_START_POLLS: usize = 240;
+
 struct DownloadRuntime {
     directory: PathBuf,
     progress: Mutex<HashMap<LocalModel, DownloadStatus>>,
@@ -48,6 +51,7 @@ pub struct ModelService {
     runtime: Arc<DownloadRuntime>,
     resources: EngineResources,
     running: tokio::sync::Mutex<[Option<RunningModel>; 2]>,
+    language_server: tokio::sync::Mutex<Option<LanguageServer>>,
     whisper: super::whisper::Engine,
     capture_active: Arc<dyn Fn() -> bool + Send + Sync>,
     meeting_languages: MeetingLanguages,
@@ -60,6 +64,14 @@ struct RunningModel {
     model: LocalModel,
     url: String,
     child: Child,
+    _own: anlg_http::OwnServer,
+}
+
+struct LanguageServer {
+    path: PathBuf,
+    url: String,
+    child: Child,
+    _own: anlg_http::OwnServer,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +95,7 @@ impl ModelService {
             runtime,
             resources,
             running: tokio::sync::Mutex::new([None, None]),
+            language_server: Default::default(),
             whisper: super::whisper::Engine::default(),
             capture_active: Arc::new(|| false),
             meeting_languages: Arc::new(|| Box::pin(async { Ok(Vec::new()) })),
@@ -393,7 +406,7 @@ impl ModelService {
             }
             return Err(failure("Stop the active model before starting another"));
         }
-        let (url, child) = match &model {
+        let (url, child, own) = match &model {
             LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_) | LocalModel::Whisper(_) => {
                 unreachable!("in-process engines return before child startup")
             }
@@ -411,8 +424,9 @@ impl ModelService {
                     .spawn()
                     .map_err(failure)?;
                 let url = format!("http://127.0.0.1:{port}/v1");
+                let own = anlg_http::own_server((std::net::Ipv4Addr::LOCALHOST, port).into());
                 let client = anlg_am::Client::with_client(
-                    reqwest::Client::builder()
+                    anlg_http::client_builder_for(&url)
                         .no_proxy()
                         .build()
                         .map_err(failure)?,
@@ -442,47 +456,11 @@ impl ModelService {
                 if !ready {
                     return Err(failure("Argmax engine did not become ready"));
                 }
-                (url, child)
+                (url, child, own)
             }
             LocalModel::GgufLlm(_) => {
-                let port = free_port()?;
-                let mut child =
-                    crate::platform::process::async_command(&self.resources.llama_server)
-                        .arg("--model")
-                        .arg(model.install_path(&self.runtime.directory))
-                        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .kill_on_drop(true)
-                        .spawn()
-                        .map_err(failure)?;
-                let base = format!("http://127.0.0.1:{port}");
-                let client = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(2))
-                    .no_proxy()
-                    .build()
-                    .map_err(failure)?;
-                let mut ready = false;
-                for _ in 0..120 {
-                    if cancel.is_cancelled() {
-                        return Err(ServiceError::Cancelled);
-                    }
-                    if child.try_wait().map_err(failure)?.is_some() {
-                        return Err(failure("LLM engine exited during startup"));
-                    }
-                    if let Ok(response) = client.get(format!("{base}/health")).send().await
-                        && response.status().is_success()
-                    {
-                        ready = true;
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-                if !ready {
-                    return Err(failure("LLM engine did not become ready"));
-                }
-                (format!("{base}/v1"), child)
+                self.spawn_llama(&model.install_path(&self.runtime.directory), &cancel)
+                    .await?
             }
         };
         if cancel.is_cancelled() {
@@ -492,6 +470,86 @@ impl ModelService {
             model,
             url: url.clone(),
             child,
+            _own: own,
+        });
+        Ok(url)
+    }
+
+    async fn spawn_llama(
+        &self,
+        path: &std::path::Path,
+        cancel: &CancellationToken,
+    ) -> Result<(String, Child, anlg_http::OwnServer)> {
+        let port = free_port()?;
+        let mut command = crate::platform::process::async_command(&self.resources.llama_server);
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("LLAMA_")
+            {
+                command.env_remove(name);
+            }
+        }
+        let mut child = command
+            .arg("--model")
+            .arg(path)
+            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(["--ctx-size", &LLAMA_CONTEXT.to_string(), "--parallel", "1"])
+            .args(["--offline", "--no-ui", "--no-slots"])
+            .args(["--cors-origins", "localhost", "--reasoning", "off"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(failure)?;
+        let base = format!("http://127.0.0.1:{port}");
+        let own = anlg_http::own_server((std::net::Ipv4Addr::LOCALHOST, port).into());
+        let client = anlg_http::client_builder_for(&base)
+            .timeout(Duration::from_secs(2))
+            .no_proxy()
+            .build()
+            .map_err(failure)?;
+        for _ in 0..LLAMA_START_POLLS {
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let healthy = client
+                .get(format!("{base}/health"))
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success());
+            if child.try_wait().map_err(failure)?.is_some() {
+                return Err(failure("LLM engine exited during startup"));
+            }
+            if healthy {
+                return Ok((format!("{base}/v1"), child, own));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Err(failure("LLM engine did not become ready"))
+    }
+
+    pub async fn start_language_model(
+        &self,
+        path: PathBuf,
+        cancel: CancellationToken,
+    ) -> Result<String> {
+        let mut server = self.language_server.lock().await;
+        if let Some(current) = server.as_mut()
+            && current.path == path
+            && current.child.try_wait().map_err(failure)?.is_none()
+        {
+            return Ok(current.url.clone());
+        }
+        *server = None;
+        let (url, child, own) = self.spawn_llama(&path, &cancel).await?;
+        *server = Some(LanguageServer {
+            path,
+            url: url.clone(),
+            child,
+            _own: own,
         });
         Ok(url)
     }
@@ -501,8 +559,13 @@ impl ModelService {
     }
 
     pub async fn stop(&self) -> Result<()> {
-        let mut running = self.running.lock().await;
         let mut errors = Vec::new();
+        if let Some(mut server) = self.language_server.lock().await.take()
+            && let Err(error) = server.child.kill().await
+        {
+            errors.push(error.to_string());
+        }
+        let mut running = self.running.lock().await;
         for current in running.iter_mut() {
             if let Err(error) = stop_running(current).await {
                 errors.push(error.to_string());

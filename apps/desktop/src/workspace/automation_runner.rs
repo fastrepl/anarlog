@@ -136,7 +136,7 @@ impl AutomationClient {
         {
             return Err(failure("Automation API requires HTTPS"));
         }
-        let client = Client::builder()
+        let client = anlg_http::client_builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()

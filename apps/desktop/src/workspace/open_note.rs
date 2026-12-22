@@ -1437,6 +1437,13 @@ impl NoteView {
         if let Some(jobs) = summary::SummaryJobs::try_global(cx) {
             jobs.update(cx, |jobs, cx| jobs.cancel_sessions(ids, cx));
         }
+        if crate::device_only::is_enforced() {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                for id in ids {
+                    uploads.stop(id, cx);
+                }
+            });
+        }
         if matches!(&self.load_phase, NoteLoadPhase::Opening { session, .. } if ids.contains(session))
         {
             self.cancel_open();
@@ -3588,8 +3595,10 @@ impl NoteView {
     }
 
     fn meeting_control(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        (self.mode != SessionMode::Finalizing && self.meeting_over())
-            .then(|| self.share_button(colors, cx))
+        (self.mode != SessionMode::Finalizing
+            && self.meeting_over()
+            && !crate::device_only::is_enforced())
+        .then(|| self.share_button(colors, cx))
     }
 
     fn share_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {

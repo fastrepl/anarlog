@@ -325,7 +325,7 @@ where
     Fut: Future<Output = Result<Vec<u8>>>,
 {
     let chunk_size = config.chunk_size.clamp(1, MAX_RANGE_BYTES);
-    let client = reqwest::Client::builder()
+    let client = anlg_http::client_builder()
         .timeout(UPLOAD_REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

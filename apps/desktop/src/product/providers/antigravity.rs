@@ -188,7 +188,7 @@ impl ProviderView {
         let received = Arc::new(AtomicU64::new(0));
         self.antigravity.received = received.clone();
         let reply = service(self, async move {
-            let client = reqwest::Client::builder()
+            let client = anlg_http::client_builder()
                 .connect_timeout(std::time::Duration::from_secs(30))
                 .build()
                 .map_err(|error| Error::Failed(error.to_string()))?;

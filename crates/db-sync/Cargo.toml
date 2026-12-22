@@ -7,6 +7,7 @@ edition = "2024"
 anlg-db-app = { workspace = true }
 anlg-db-core = { workspace = true }
 anlg-e2ee = { workspace = true }
+anlg-http = { workspace = true, features = ["client"] }
 
 futures-util = { workspace = true }
 serde = { workspace = true }

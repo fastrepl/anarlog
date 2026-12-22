@@ -36,7 +36,7 @@ fn make_client(api_base_url: &str, access_token: &str) -> Result<anlg_api_client
     let auth_value = format!("Bearer {access_token}").parse()?;
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(reqwest::header::AUTHORIZATION, auth_value);
-    let http = reqwest::Client::builder()
+    let http = anlg_http::client_builder()
         .default_headers(headers)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)

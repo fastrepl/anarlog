@@ -110,7 +110,7 @@ pub async fn download_to_path(
     create_new: bool,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<()> {
-    let client = reqwest::Client::builder()
+    let client = anlg_http::client_builder()
         .timeout(DOWNLOAD_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

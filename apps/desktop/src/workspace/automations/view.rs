@@ -1246,15 +1246,15 @@ impl AutomationsView {
             .flex()
             .items_center()
             .gap_2()
-            .child(
+            .children((!crate::device_only::is_enforced()).then(|| {
                 list::share_button("automation-share", colors, cx).on_click({
                     let (id, title): (Arc<str>, Arc<str>) = (
                         workflow.id.clone(),
                         workflow.localized_display_title(cx).into(),
                     );
                     cx.listener(move |this, _, _, cx| this.share(id.clone(), title.clone(), cx))
-                }),
-            )
+                })
+            }))
             .child(if enabled {
                 button(
                     "automation-disable",

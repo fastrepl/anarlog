@@ -323,7 +323,7 @@ pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -
 }
 
 fn managed_automatic_updates(path: &Path) -> Option<bool> {
-    let settings = anlg_db_app::read_managed_settings(path).ok()?;
+    let settings = anlg_db_app::managed_policy(path.parent()?).ok()?.settings;
     Some(settings.get("automatic_updates") != Some(&serde_json::Value::Bool(false)))
 }
 

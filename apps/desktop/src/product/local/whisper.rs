@@ -150,7 +150,8 @@ impl Engine {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(failure)?;
-        let url = format!("http://{}/v1", listener.local_addr().map_err(failure)?);
+        let address = listener.local_addr().map_err(failure)?;
+        let url = format!("http://{address}/v1");
         let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
         let task = tokio::spawn(async move {
             let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -166,6 +167,7 @@ impl Engine {
                 url: url.clone(),
                 shutdown: Some(shutdown),
                 task,
+                _own: anlg_http::own_server(address),
             },
         );
         Ok(url)
@@ -177,6 +179,7 @@ struct Server {
     url: String,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
+    _own: anlg_http::OwnServer,
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]

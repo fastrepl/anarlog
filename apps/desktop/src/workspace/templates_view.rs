@@ -1213,11 +1213,13 @@ impl TemplatesView {
                         div()
                             .flex()
                             .items_center()
-                            .child(list::share_button("template-share", colors, cx).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.share(cx);
-                                }),
-                            ))
+                            .children((!crate::device_only::is_enforced()).then(|| {
+                                list::share_button("template-share", colors, cx).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.share(cx);
+                                    }),
+                                )
+                            }))
                             .child(
                                 Self::header_button(
                                     "template-default",

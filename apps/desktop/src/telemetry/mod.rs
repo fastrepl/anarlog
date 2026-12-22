@@ -123,11 +123,8 @@ pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {
 }
 
 pub fn load_startup_consent(database: &Path) -> (bool, bool) {
-    let managed = match database
-        .parent()
-        .map(|dir| anlg_db_app::read_managed_settings(&dir.join("managed_settings.json")))
-    {
-        Some(Ok(settings)) => settings,
+    let managed = match database.parent().map(anlg_db_app::managed_policy) {
+        Some(Ok(policy)) => policy.settings,
         Some(Err(error)) => {
             tracing::warn!(%error, "failing closed: unreadable or invalid managed_settings.json");
             return (false, false);

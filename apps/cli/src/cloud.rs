@@ -43,7 +43,7 @@ impl CloudClient {
     }
 
     fn new(base_url: &str, access_token: String) -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = anlg_http::client_builder()
             .timeout(Duration::from_secs(30))
             .user_agent(format!("anarlog-cli/{}", crate::VERSION))
             .build()

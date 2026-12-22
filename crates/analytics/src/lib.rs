@@ -415,6 +415,7 @@ impl AnalyticsClientBuilder {
         let endpoint = self.posthog_endpoint;
         let posthog = self
             .posthog_key
+            .filter(|_| !anlg_http::is_device_only())
             .map(|key| Arc::new(LazyPosthogClient::new(key, endpoint)));
         AnalyticsClient {
             posthog,

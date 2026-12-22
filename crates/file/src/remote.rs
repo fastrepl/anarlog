@@ -15,7 +15,7 @@ pub async fn upload(
     let file = tokio::fs::File::open(&local_path).await?;
     let file_size = file.metadata().await?.len();
 
-    let client = reqwest::Client::new();
+    let client = anlg_http::client_builder().build()?;
     futures_util::stream::iter(presigned_urls.into_iter().enumerate().map(
         |(chunk_index, presigned_url)| {
             let local_path = local_path.clone();

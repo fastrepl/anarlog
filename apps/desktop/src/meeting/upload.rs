@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime};
 use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
@@ -177,12 +177,9 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     });
                     let output = tokio::select! {
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
-                            BatchFailureKind::Cancelled => ServiceError::Cancelled,
-                            failed => {
-                                kind = Some(failed);
-                                failure(error)
-                            }
+                        result = super::device_queue::transcribe(batch, params) => result.map_err(|failed| {
+                            kind = failed.kind;
+                            failed.error
                         })?,
                     };
                     Ok::<_, ServiceError>(Transcription {
@@ -252,6 +249,9 @@ impl BatchRuntime for Batch {
     }
     fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
+    }
+    fn response_timeout(&self) -> std::time::Duration {
+        super::device_queue::response_timeout()
     }
 }
 
@@ -1513,7 +1513,10 @@ impl Uploads {
             cx,
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
-                    let _lease = host.activities.acquire(session.clone())?;
+                    let _lease = host
+                        .activities
+                        .acquire(session.clone())
+                        .map_err(super::device_queue::still_working)?;
                     let source_metadata = read_source_metadata(source.clone()).await;
                     let progress = updates.clone();
                     let audio = import_audio(
@@ -1575,7 +1578,10 @@ impl Uploads {
                     cx,
                     move |host, session, updates, cancellation| {
                         Box::pin(async move {
-                            let _lease = host.activities.acquire(session.clone())?;
+                            let _lease = host
+                                .activities
+                                .acquire(session.clone())
+                                .map_err(super::device_queue::still_working)?;
                             transcribe_and_retain(&host, session, audio, updates, cancellation)
                                 .await
                         })

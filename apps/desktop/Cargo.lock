@@ -402,6 +402,7 @@ dependencies = [
 name = "am"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "download-interface",
  "file",
  "language",
@@ -417,6 +418,7 @@ dependencies = [
 name = "analytics"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "posthog-rs",
  "serde",
  "serde_json",
@@ -444,6 +446,11 @@ checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 [[package]]
 name = "anlg-http-utils"
 version = "0.1.0"
+dependencies = [
+ "reqwest 0.13.2",
+ "tower-layer",
+ "tower-service",
+]
 
 [[package]]
 name = "annotate-snippets"
@@ -1093,6 +1100,7 @@ dependencies = [
 name = "attachment-sync-core"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "base64 0.22.1",
  "chrono",
  "db-app",
@@ -1905,6 +1913,7 @@ dependencies = [
 name = "calendar"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "api-client",
  "apple-calendar",
  "calendar-interface",
@@ -2288,6 +2297,7 @@ dependencies = [
 name = "cloudsync"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "dirs 6.0.0",
  "futures-util",
  "libsqlite3-sys",
@@ -3165,6 +3175,7 @@ dependencies = [
  "tiptap",
  "url",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3231,6 +3242,7 @@ dependencies = [
 name = "db-sync"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "db-app",
  "db-core",
  "e2ee",
@@ -4220,6 +4232,7 @@ dependencies = [
 name = "file"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "base64 0.22.1",
  "crc32fast",
  "download-interface",
@@ -12260,6 +12273,7 @@ dependencies = [
 name = "supabase-auth"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "backon",
  "base64 0.22.1",
  "chrono",
@@ -14278,6 +14292,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "updater-core"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "base64 0.22.1",
  "futures-util",
  "http 1.4.0",
@@ -16061,6 +16076,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "ws-client"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "async-stream",
  "backon",
  "futures-util",

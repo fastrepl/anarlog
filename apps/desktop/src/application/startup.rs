@@ -18,6 +18,7 @@ use crate::{
 
 const DELAY: Duration = Duration::from_millis(400);
 const NEEDS_UPDATE: &str = "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up.";
+const POLICY_UNREADABLE: &str = "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json.";
 const SUPPORT_EMAIL: &str = "team@fastrepl.com";
 const SUPPORT_DISCORD_URL: &str = "https://anarlog.so/discord";
 
@@ -68,13 +69,14 @@ enum Notice {
     Loading(SharedString),
     NeedsUpdate(SharedString),
     UnfinishedMove(UnfinishedMove),
+    ManagedPolicy(&'static str),
 }
 
 struct Refusal {
     title: &'static str,
     detail: SharedString,
     paths: Option<(String, String)>,
-    email_url: &'static str,
+    email_url: Option<&'static str>,
     copy_text: String,
 }
 
@@ -139,6 +141,9 @@ fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
         {
             return Some(Notice::NeedsUpdate(error.to_string().into()));
         }
+        (RuntimeState::Closed(Err(_)), _) if crate::device_only::policy_error().is_some() => {
+            return crate::device_only::policy_error().map(Notice::ManagedPolicy);
+        }
         (RuntimeState::Closed(Err(_)), StartupStatus::UnfinishedMove(pending)) => {
             return Some(Notice::UnfinishedMove(pending.clone()));
         }
@@ -170,9 +175,18 @@ fn refusal_for(notice: &Notice) -> Option<Refusal> {
             title: "Anarlog needs an update",
             detail: NEEDS_UPDATE.into(),
             paths: None,
-            email_url: "mailto:team@fastrepl.com?subject=Anarlog%20update%20help",
+            email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20update%20help"),
             copy_text: format!(
                 "Issue: Database requires a newer version of Anarlog\nVersion: {version}\nOS: {os}\nError: {error}"
+            ),
+        }),
+        Notice::ManagedPolicy(error) => Some(Refusal {
+            title: "Anarlog can't open on this computer yet",
+            detail: POLICY_UNREADABLE.into(),
+            paths: None,
+            email_url: None,
+            copy_text: format!(
+                "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
             ),
         }),
         Notice::UnfinishedMove(pending) => {
@@ -188,7 +202,7 @@ fn refusal_for(notice: &Notice) -> Option<Refusal> {
                     "Issue: Unfinished storage move\nVersion: {version}\nOS: {os}\nPrevious folder: {from}\nCurrent folder: {to}"
                 ),
                 paths: Some((from, to)),
-                email_url: "mailto:team@fastrepl.com?subject=Anarlog%20storage%20move%20help",
+                email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20storage%20move%20help"),
             })
         }
     }
@@ -363,7 +377,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     .child(path_row("Current folder", to, mono.clone(), &colors)),
                             )
                         })
-                        .child(
+                        .children(refusal.email_url.map(|email_url| {
                             div()
                                 .flex()
                                 .flex_wrap()
@@ -378,7 +392,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     "startup-support-email",
                                     "Email team@fastrepl.com",
                                     SUPPORT_EMAIL,
-                                    refusal.email_url,
+                                    email_url,
                                     &focus.email,
                                     window,
                                     &colors,
@@ -391,8 +405,8 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     &focus.discord,
                                     window,
                                     &colors,
-                                )),
-                        )
+                                ))
+                        }))
                         .child(
                             div()
                                 .mt_2()

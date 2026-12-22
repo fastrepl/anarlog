@@ -5,6 +5,7 @@ pub mod catalog_remote;
 pub mod cloud;
 mod controls;
 pub mod crm;
+mod device_models;
 pub(crate) mod dictation_shortcut;
 mod insights;
 pub mod integrations;
@@ -76,6 +77,7 @@ pub struct ProductPane {
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Vec<Entity<providers::ProviderView>>,
+    device_models: Vec<Entity<device_models::DeviceModelsView>>,
     service: Option<Entity<SurfaceView>>,
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
@@ -176,6 +178,7 @@ impl ProductPane {
         ];
         let providers: Vec<_> = cx
             .try_global::<crate::meeting::config::ProviderServices>()
+            .filter(|_| !crate::device_only::is_enforced())
             .cloned()
             .map(|services| {
                 (0..2)
@@ -183,6 +186,14 @@ impl ProductPane {
                     .collect()
             })
             .unwrap_or_default();
+        let device_models = AI_KINDS
+            .into_iter()
+            .filter(|_| crate::device_only::is_enforced())
+            .map(|kind| {
+                let runtime = context.runtime.clone();
+                cx.new(|cx| device_models::DeviceModelsView::new(runtime, kind, cx))
+            })
+            .collect();
         let download_subscriptions = providers
             .iter()
             .map(|view| {
@@ -206,6 +217,7 @@ impl ProductPane {
             preferences: None,
             preferences_root: None,
             providers,
+            device_models,
             service: None,
             permissions: None,
             local_models: None,
@@ -415,11 +427,10 @@ impl ProductPane {
             self.service = Some(view);
         } else {
             if navigation::AiPage::of(self.active).is_some() {
-                let kinds = [
-                    crate::meeting::config::ProviderKind::Stt,
-                    crate::meeting::config::ProviderKind::Llm,
-                ];
-                for (providers, kind) in self.providers.iter().zip(kinds) {
+                for view in &self.device_models {
+                    view.update(cx, |view, cx| view.refresh(cx));
+                }
+                for (providers, kind) in self.providers.iter().zip(AI_KINDS) {
                     providers.update(cx, |view, cx| {
                         view.select_kind(kind, cx);
                         view.refresh(cx);
@@ -504,7 +515,8 @@ impl ProductPane {
     }
 
     fn show_local_models(&mut self, cx: &mut Context<Self>) {
-        let page = navigation::AiPage::of(self.active).filter(|_| self.service.is_none());
+        let page = navigation::AiPage::of(self.active)
+            .filter(|_| self.service.is_none() && !crate::device_only::is_enforced());
         let language = page == Some(navigation::AiPage::Intelligence);
         if page.is_some()
             && let Some((view, _)) = &self.local_models
@@ -711,6 +723,10 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
+const AI_KINDS: [crate::meeting::config::ProviderKind; 2] = [
+    crate::meeting::config::ProviderKind::Stt,
+    crate::meeting::config::ProviderKind::Llm,
+];
 const SIDEBAR_WIDTH: Pixels = px(224.);
 const CONTENT_TOP: Pixels = px(18.);
 
@@ -873,8 +889,9 @@ impl ProductPane {
             })
             .children(groups.into_iter().map(|(group, pages)| {
                 let group_label = crate::i18n::t_resolved(group, cx);
-                let identity = (group == "Account" && !searching)
-                    .then(|| self.identity_row(&account, colors, surface, cx));
+                let identity =
+                    (group == "Account" && !searching && !crate::device_only::is_enforced())
+                        .then(|| self.identity_row(&account, colors, surface, cx));
                 div()
                     .id(group)
                     .a11y_group(gpui::Role::List, group_label.text)
@@ -1064,7 +1081,10 @@ impl ProductPane {
     fn header(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
         let add = crate::i18n::t_resolved("Add model", cx);
-        let action = if navigation::AiPage::of(self.active).is_some() && self.service.is_none() {
+        let action = if navigation::AiPage::of(self.active).is_some()
+            && self.service.is_none()
+            && !crate::device_only::is_enforced()
+        {
             Some(
                 Button::new("add-model", ButtonVariant::Outline, colors)
                     .child(controls::icon(
@@ -1334,6 +1354,7 @@ impl ProductPane {
                                 .flex_col()
                                 .gap_10()
                                 .children(self.providers.first().cloned())
+                                .children(self.device_models.first().cloned())
                                 .children(local_models)
                                 .children(vocabulary)
                         }
@@ -1342,6 +1363,7 @@ impl ProductPane {
                             .flex_col()
                             .gap_10()
                             .children(self.providers.get(1).cloned())
+                            .children(self.device_models.get(1).cloned())
                             .children(local_models),
                     };
                     view.child(

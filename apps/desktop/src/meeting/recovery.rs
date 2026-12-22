@@ -11,7 +11,7 @@ use anlg_listener_core::actors::recorder::{
 };
 use anlg_listener2_core::{
     BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, CoverageCounts,
-    remove_derived_recovery_audio, run_batch,
+    remove_derived_recovery_audio,
 };
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
@@ -2332,6 +2332,9 @@ impl BatchRuntime for BatchAdapter {
     fn is_cancelled(&self) -> bool {
         self.0.is_cancelled()
     }
+    fn response_timeout(&self) -> Duration {
+        super::device_queue::response_timeout()
+    }
 }
 
 const REPAIR_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -2344,7 +2347,7 @@ pub struct Recovery {
     generation: Arc<AtomicU64>,
     serial: Arc<Mutex<()>>,
     coverage: Arc<std::sync::Mutex<CoverageCounts>>,
-    timeout: Duration,
+    timeout: Option<Duration>,
 }
 
 impl Default for Recovery {
@@ -2354,7 +2357,7 @@ impl Default for Recovery {
             generation: Arc::new(AtomicU64::new(0)),
             serial: Arc::new(Mutex::new(())),
             coverage: Arc::default(),
-            timeout: REPAIR_TIMEOUT,
+            timeout: (!crate::device_only::is_enforced()).then_some(REPAIR_TIMEOUT),
         }
     }
 }
@@ -2363,7 +2366,7 @@ impl Recovery {
     #[cfg(test)]
     pub(super) fn with_timeout(timeout: Duration) -> Self {
         Self {
-            timeout,
+            timeout: Some(timeout),
             ..Self::default()
         }
     }
@@ -2424,14 +2427,21 @@ impl Recovery {
             {
                 return Err(ServiceError::Conflict.into());
             }
-            Ok::<_, TranscriptionError>(run_batch(Arc::new(BatchAdapter(batch)), params).await?)
+            super::device_queue::transcribe(Arc::new(BatchAdapter(batch)), params).await
+        };
+        let timed_out = async {
+            match self.timeout {
+                Some(timeout) => tokio::time::sleep(timeout).await,
+                None => std::future::pending().await,
+            }
         };
         let output = tokio::select! {
             _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
-            result = tokio::time::timeout(self.timeout, transcribe) => result.map_err(|_| TranscriptionError {
+            result = transcribe => result?,
+            _ = timed_out => return Err(TranscriptionError {
                 error: failure(REPAIR_TIMED_OUT),
                 kind: Some(BatchFailureKind::Timeout),
-            })??,
+            }),
         };
         self.check(generation)?;
         let coverage = output.coverage;

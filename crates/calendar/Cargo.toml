@@ -8,6 +8,7 @@ anlg-api-client = { workspace = true }
 anlg-apple-calendar = { workspace = true }
 anlg-calendar-interface = { workspace = true }
 anlg-google-calendar = { workspace = true }
+anlg-http = { workspace = true, features = ["client"] }
 anlg-outlook-calendar = { workspace = true }
 
 chrono = { workspace = true, features = ["serde"] }

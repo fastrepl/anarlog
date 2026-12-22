@@ -31,6 +31,8 @@ pub enum Error {
     TransactionObserverRegistration(i32),
     #[error("failed to initialize the cloudsync extension: {0}")]
     ExtensionInitialization(String),
+    #[error("{}", anlg_http::REFUSED)]
+    DeviceOnly,
     #[error("CloudSync requires WAL journal mode for commit-safe change notifications")]
     WalRequired,
     #[error("cloudsync pending payload limits must be greater than zero")]

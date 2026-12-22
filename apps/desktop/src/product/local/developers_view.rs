@@ -1574,6 +1574,7 @@ fn date(timestamp: &str) -> &str {
 impl Render for DevelopersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let device_only = crate::device_only::is_enforced();
         let advanced = self.advanced.then(|| {
             div()
                 .debug_selector(|| "integrations-advanced".into())
@@ -1581,10 +1582,14 @@ impl Render for DevelopersView {
                 .flex_col()
                 .gap_8()
                 .child(self.cli_section(&colors, window, cx))
-                .child(self.webhooks_section(&colors, cx))
+                .when(!device_only, |view| {
+                    view.child(self.webhooks_section(&colors, cx))
+                })
         });
         div()
-            .child(self.cloud_section(&colors, cx))
+            .when(!device_only, |view| {
+                view.child(self.cloud_section(&colors, cx))
+            })
             .child(controls::disclosure_section(
                 self.advanced_toggle(&colors, cx),
                 advanced,
