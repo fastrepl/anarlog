@@ -294,6 +294,7 @@ impl Render for ResourceShareDialog {
         let colors = theme(window);
         let account = account::current(cx);
         let paid = account.is_paid(account::now());
+        let folder = self.kind == ResourceKind::Folder;
         let header = div()
             .flex()
             .flex_col()
@@ -304,24 +305,26 @@ impl Render for ResourceShareDialog {
                     .text_base()
                     .line_height(px(24.))
                     .font(crate::ui::theme::heading_font())
-                    .child(i18n::tf(
-                        "Share {title}",
-                        &[("title", self.title.as_ref())],
-                        cx,
-                    )),
+                    .child(if folder {
+                        i18n::t("Share this folder", cx).to_owned()
+                    } else {
+                        i18n::tf("Share {title}", &[("title", self.title.as_ref())], cx)
+                    }),
             )
-            .child(
-                div()
-                    .max_w(px(320.))
-                    .mx_auto()
-                    .text_sm()
-                    .line_height(px(20.))
-                    .text_color(colors.muted_foreground)
-                    .child(i18n::t(
-                        "Share one item with a guest, or add it to a Team for everyone.",
-                        cx,
-                    )),
-            );
+            .when(!folder, |header| {
+                header.child(
+                    div()
+                        .max_w(px(320.))
+                        .mx_auto()
+                        .text_sm()
+                        .line_height(px(20.))
+                        .text_color(colors.muted_foreground)
+                        .child(i18n::t(
+                            "Share one item with a guest, or add it to a Team for everyone.",
+                            cx,
+                        )),
+                )
+            });
         let body: AnyElement = if !account.signed_in() {
             let sign_in = i18n::t_resolved("Sign in", cx);
             gate(
