@@ -22,11 +22,11 @@ pub(super) fn gate(summary: Option<&SessionSummary>, window: &Window, cx: &App) 
             Some(div().size_full().child(lock::screen(
                 "note-lock",
                 if summary.title.is_empty() {
-                    crate::i18n::t_shared("Note is Locked", cx)
+                    gpui::SharedString::new_static("Note is Locked")
                 } else {
                     gpui::SharedString::from(summary.title.clone())
                 },
-                crate::i18n::t("View Note", cx),
+                "View Note",
                 lock::authenticating(cx),
                 colors,
                 move |_, _, cx| lock::reveal_note(id.clone(), cx).detach(),

@@ -2855,11 +2855,14 @@ fn finish_aborted_brief(job: ActiveBrief, rollback: bool, cx: &mut gpui::App) {
 fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| {
         editor.set_placeholder(Some(
-            if generating {
-                "Creating brief..."
-            } else {
-                "Start writing..."
-            }
+            crate::i18n::t(
+                if generating {
+                    "Creating brief..."
+                } else {
+                    "Start writing..."
+                },
+                cx,
+            )
             .into(),
         ));
         editor.set_read_only_reason(EditorReadOnlyReason::BriefGenerating, generating, cx);

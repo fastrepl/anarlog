@@ -459,7 +459,7 @@ impl MeetingInfo {
     ) -> Self {
         let participants_label = crate::i18n::t("Participants", cx);
         let input = cx.new(|cx| {
-            TextInput::new("Add participants", cx)
+            TextInput::new(crate::i18n::t("Add participants", cx), cx)
                 .inline()
                 .label(participants_label)
         });
@@ -1123,7 +1123,7 @@ impl MeetingInfo {
                     .font_weight(MEDIUM)
                     .text_color(colors.foreground)
                     .child(if event.title.is_empty() {
-                        "Untitled Event".to_owned()
+                        crate::i18n::t("Untitled Event", cx).to_owned()
                     } else {
                         event.title.clone()
                     }),
@@ -1143,7 +1143,9 @@ impl MeetingInfo {
                 )
             })
             .when_some(link, |view, link| {
-                let domain = link_domain(&link).unwrap_or_else(|| "Meeting link".into());
+                let domain =
+                    link_domain(&link).unwrap_or_else(|| crate::i18n::t("Meeting link", cx).into());
+                let join = crate::i18n::t("Join", cx);
                 view.child(
                     div()
                         .flex()
@@ -1165,7 +1167,7 @@ impl MeetingInfo {
                         .child(
                             div()
                                 .id("join-meeting")
-                                .a11y_link("Join")
+                                .a11y_link(join)
                                 .h(px(28.))
                                 .px_3()
                                 .rounded(radius::FULL)
@@ -1180,7 +1182,7 @@ impl MeetingInfo {
                                 .shadow_xs()
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                                .child("Join")
+                                .child(join)
                                 .on_click(move |_, _, cx| cx.open_url(&link)),
                         ),
                 )

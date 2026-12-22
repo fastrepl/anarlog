@@ -1113,7 +1113,7 @@ impl NoteView {
             } else {
                 div()
                     .id("version-history-list")
-                    .a11y_group(gpui::Role::List, "Versions")
+                    .a11y_group(gpui::Role::List, crate::i18n::t("Versions", cx))
                     .flex_1()
                     .min_h_0()
                     .flex()

@@ -2082,12 +2082,16 @@ impl NoteView {
         };
         let mut rows: Vec<AnyElement> = vec![row(&auto[0], 0, cx)];
         if searching {
-            rows.push(section_header("Create new template").into_any_element());
+            rows.push(section_header(crate::i18n::t("Create new template", cx)).into_any_element());
             let title: SharedString = query.trim().to_owned().into();
             rows.push(
                 div()
                     .id("summary-template-create")
-                    .a11y_menu_item(format!("Create new template {title}"))
+                    .a11y_menu_item(crate::i18n::tf(
+                        "Create new template {title}",
+                        &[("title", &title)],
+                        cx,
+                    ))
                     .h_8()
                     .flex_shrink_0()
                     .w_full()
