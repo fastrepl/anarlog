@@ -231,7 +231,7 @@ impl TemplatesView {
                     .unwrap_or_else(|| crate::i18n::t("Untitled template", cx).into());
                 (id.clone(), title.into())
             }
-            Selection::Auto => ("auto".into(), crate::i18n::t("Auto", cx).into()),
+            Selection::Auto => ("auto".into(), "Auto".into()),
         };
         let runtime = self.runtime.clone();
         let dialog = cx

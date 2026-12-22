@@ -952,13 +952,13 @@ impl Contacts {
             )
             .child(text_sm(div()).mb_3().text_color(red(800)).child(if many {
                 crate::i18n::tf(
-                    "{count} contacts exist with the same name or email. Merge to consolidate all related notes and information.",
+                    "{count} contacts with the same name or email exist. Merge to consolidate all related notes and information.",
                     &[("count", duplicates.len().to_string().as_str())],
                     cx,
                 )
             } else {
                 crate::i18n::t(
-                    "Another contact exists with the same name or email. Merge to consolidate all related notes and information.",
+                    "Another contact with the same name or email exists. Merge to consolidate all related notes and information.",
                     cx,
                 )
                 .to_owned()
