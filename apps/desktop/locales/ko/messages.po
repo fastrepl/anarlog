@@ -7002,7 +7002,7 @@ msgstr "회의 전 브리핑 준비"
 #: src/dictation/overlay.rs
 #: src/meeting/floating.rs
 msgid "Press {key} to finish"
-msgstr "끝내려면 {key} 키를 누르세요"
+msgstr "{key} 눌러 완료"
 
 #: src/workspace/automations/mod.rs
 msgid "Pull related past notes and connected CRM deals, notes, and contact info."
@@ -7047,7 +7047,7 @@ msgstr "릴리스 노트"
 #: src/dictation/overlay.rs
 #: src/editor/app_link.rs
 msgid "Release {key} to finish"
-msgstr "끝내려면 {key} 키를 떼세요"
+msgstr "{key} 떼면 완료"
 
 #: src/workspace/open_note/home.rs
 msgid "Remove this note's attachments from cloud backup first."
