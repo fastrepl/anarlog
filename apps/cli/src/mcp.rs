@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -9,7 +9,7 @@ use rmcp::{
 };
 use serde::Serialize;
 
-use crate::Error;
+use crate::{Error, policy};
 use anlg_agent_access as access;
 
 const DEFAULT_INSTRUCTIONS: &str = "Local access to Anarlog meeting data. Start with list_meetings to resolve a meeting_id; to scope work to a project or client, call list_folders and pass a returned path as folder_path. Then call get_meeting for notes, summaries, participants, and action items. Request transcript pages with get_meeting_transcript and continue with pagination.next_offset; each page is capped at 500 words. Use get_recurring_meeting_history for series context. Use export_meeting only when the task needs the complete record including transcripts. To persist an edit, call propose_summary_edit (which can also propose a meeting's first summary) or propose_memo_edit; the result stays pending until a human applies it in the desktop app. List or inspect staged work with list_proposals and get_proposal. decline_proposal discards a pending proposal without changing the meeting. Never invent meeting titles, dates, or ids. If list_meetings returns no meetings, say so. Never access SQLite directly, or claim a proposal was applied. Documentation: https://docs.anarlog.so";
@@ -18,6 +18,7 @@ const DEFAULT_INSTRUCTIONS: &str = "Local access to Anarlog meeting data. Start 
 struct AnarlogMcpServer {
     db: Arc<anlg_db_core::Db>,
     scope: Option<Arc<str>>,
+    is_device_only: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -49,6 +50,7 @@ impl AnarlogMcpServer {
         Self {
             db,
             scope: None,
+            is_device_only: false,
             tool_router: Self::tool_router(),
         }
     }
@@ -70,6 +72,7 @@ impl AnarlogMcpServer {
         Self {
             db,
             scope: Some(meeting_id.into()),
+            is_device_only: false,
             tool_router,
         }
     }
@@ -97,6 +100,9 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<access::ImportRecordingInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        if self.is_device_only && !policy::is_on_this_computer(Path::new(&input.file_path)) {
+            return Err(McpError::invalid_params(policy::RECORDING_ELSEWHERE, None));
+        }
         structured(
             &access::import_recording(self.db.pool(), input)
                 .await
@@ -620,8 +626,12 @@ impl ServerHandler for AnarlogMcpServer {
     }
 }
 
-pub async fn serve(db: Arc<anlg_db_core::Db>, meeting_id: Option<String>) -> crate::Result<()> {
-    let server = match meeting_id {
+pub async fn serve(
+    db: Arc<anlg_db_core::Db>,
+    meeting_id: Option<String>,
+    is_device_only: bool,
+) -> crate::Result<()> {
+    let mut server = match meeting_id {
         Some(meeting_id) => {
             access::get_meeting(
                 db.pool(),
@@ -634,6 +644,7 @@ pub async fn serve(db: Arc<anlg_db_core::Db>, meeting_id: Option<String>) -> cra
         }
         None => AnarlogMcpServer::new(db),
     };
+    server.is_device_only = is_device_only;
     let running = server
         .serve(rmcp::transport::stdio())
         .await
@@ -810,6 +821,38 @@ mod tests {
             }))
             .await;
         assert!(invalid.is_err());
+    }
+
+    #[tokio::test]
+    async fn device_only_imports_look_only_at_files_on_this_computer() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let mut server = AnarlogMcpServer::new(Arc::new(db));
+        server.is_device_only = true;
+        let refusal = |path: &str| {
+            let input = access::ImportRecordingInput {
+                file_path: path.to_owned(),
+                title: None,
+                folder_path: None,
+                request_key: None,
+            };
+            let server = &server;
+            async move {
+                server
+                    .import_recording(Parameters(input))
+                    .await
+                    .unwrap_err()
+                    .message
+            }
+        };
+        assert_eq!(
+            refusal("//server.invalid/share/a.wav").await,
+            policy::RECORDING_ELSEWHERE
+        );
+        let local = tempfile::tempdir().unwrap().path().join("a.wav");
+        for path in [local.to_str().unwrap(), "a.wav"] {
+            assert!(refusal(path).await.contains("Open the updated Anarlog"));
+        }
     }
 
     #[tokio::test]

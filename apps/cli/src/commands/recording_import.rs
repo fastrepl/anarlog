@@ -1,4 +1,4 @@
-use crate::{Args, Result, cli::MeetingCommand, db, output};
+use crate::{Args, Result, cli::MeetingCommand, db, output, policy};
 use anlg_agent_access::{ImportRecordingInput, get_recording_import, import_recording};
 
 pub async fn run(args: &Args, command: MeetingCommand, json: bool) -> Result<u8> {
@@ -16,6 +16,7 @@ pub async fn run(args: &Args, command: MeetingCommand, json: bool) -> Result<u8>
             wait,
             timeout,
         } => {
+            policy::check_recording(args, &file)?;
             let db = db::open_write(args).await?;
             let job = import_recording(
                 db.pool(),

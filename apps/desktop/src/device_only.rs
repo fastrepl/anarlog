@@ -9,6 +9,7 @@ use std::{
 };
 
 use anlg_local_model::{LocalModel, WhisperModel};
+use anlg_storage::local_path::{self, is_local_drive, is_local_path};
 use desktop_runtime::ServiceError;
 use gpui::{App, SharedString};
 use serde_json::Value;
@@ -232,7 +233,7 @@ pub fn take_refused_link() -> bool {
 }
 
 pub fn permits_folder(folder: &Path) -> bool {
-    !is_enforced() || is_local_path(&folder.to_string_lossy(), is_local_drive)
+    !is_enforced() || local_path::is_on_this_computer(folder)
 }
 
 pub fn check_export(path: &Path) -> Result<(), ServiceError> {
@@ -257,65 +258,6 @@ fn stays_on_device(target: &str, is_local_drive: impl Fn(char) -> bool) -> bool 
                 || cfg!(not(target_os = "windows")) && !path.contains(':'));
     }
     link.starts_with("ms-settings:") || is_local_path(target, is_local_drive)
-}
-
-fn is_local_path(path: &str, is_local_drive: impl Fn(char) -> bool) -> bool {
-    if path.contains(char::is_control) {
-        return false;
-    }
-    let path = path.replace('\\', "/");
-    if let Some(rest) = path.strip_prefix('/')
-        && !path.starts_with("//?/")
-    {
-        return cfg!(not(target_os = "windows")) && !rest.starts_with('/');
-    }
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
-    drive_letter(path).is_some_and(|drive| !path[3..].starts_with('/') && is_local_drive(drive))
-}
-
-fn drive_letter(path: &str) -> Option<char> {
-    let drive = path.chars().next().filter(char::is_ascii_alphabetic)?;
-    path[1..].starts_with(":/").then_some(drive)
-}
-
-#[cfg(target_os = "windows")]
-fn is_local_drive(drive: char) -> bool {
-    use windows::{Win32::Storage::FileSystem::QueryDosDeviceW, core::HSTRING};
-
-    is_local_volume(drive, |drive| {
-        let name = HSTRING::from(format!("{drive}:"));
-        let mut target = vec![0; 32_768];
-        // SAFETY: The name is a null-terminated string that outlives the call, and Windows writes at most the buffer's length.
-        let length = unsafe { QueryDosDeviceW(&name, Some(&mut target)) };
-        let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
-        String::from_utf16_lossy(&target[..length])
-            .split('\0')
-            .next()
-            .map(str::to_owned)
-    })
-}
-
-#[cfg(not(target_os = "windows"))]
-fn is_local_drive(_: char) -> bool {
-    true
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn is_local_volume(mut drive: char, target_of: impl Fn(char) -> Option<String>) -> bool {
-    for _ in 'a'..='z' {
-        let Some(target) = target_of(drive) else {
-            return false;
-        };
-        let target = target.replace('\\', "/").to_ascii_lowercase();
-        let Some(folder) = target.strip_prefix("/??/") else {
-            return target.starts_with("/device/harddisk");
-        };
-        let Some(next) = drive_letter(&format!("{folder}/")) else {
-            return false;
-        };
-        drive = next;
-    }
-    false
 }
 
 #[cfg(test)]
@@ -421,51 +363,8 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_letter_is_local_only_when_it_leads_to_a_disk_here() {
-        let target_of = |drive: char| {
-            let target = match drive.to_ascii_lowercase() {
-                'c' => r"\Device\HarddiskVolume3",
-                'e' => r"\Device\HarddiskDmVolumes\PhysicalDmVolumes\BlockVolume1",
-                's' => r"\??\C:\Projects",
-                'r' => r"\??\C:",
-                'z' => r"\Device\LanmanRedirector\;Z:000000000004a1b2\server\share",
-                'y' => r"\Device\Mup\;WebDavRedirector\;Y:0\server\share",
-                't' => r"\??\Z:\Team",
-                'u' => r"\??\UNC\server\share",
-                'v' => r"\??\W:\",
-                'w' => r"\??\V:\",
-                _ => return None,
-            };
-            Some(target.to_owned())
-        };
-        let is_local = |drive| is_local_volume(drive, target_of);
-        for path in [
-            r"C:\Users\me\Downloads",
-            r"c:/Users/me/Downloads",
-            r"\\?\C:\Users\me",
-            r"E:\Exports",
-            r"S:\Exports",
-            r"R:\Exports",
-        ] {
-            assert!(is_local_path(path, is_local), "{path}");
-        }
-        for path in [
-            r"Z:\Exports",
-            r"\\?\Z:\Exports",
-            r"Y:\Exports",
-            r"T:\Exports",
-            r"U:\Exports",
-            r"V:\Exports",
-            r"Q:\Exports",
-            r"C:Exports",
-            r"Exports",
-            r"\\server\share\Exports",
-            r"\\?\UNC\server\share\Exports",
-            r"\\.\C:\Exports",
-            "",
-        ] {
-            assert!(!is_local_path(path, is_local), "{path}");
-        }
+    fn links_to_files_follow_the_drive_they_name() {
+        let is_local = |drive: char| drive.eq_ignore_ascii_case(&'c');
         assert!(!stays_on_device("file:///Z:/Exports/note.md", is_local));
         assert!(!stays_on_device(r"Z:\Exports\note.md", is_local));
         assert!(stays_on_device("file:///C:/Exports/note.md", is_local));

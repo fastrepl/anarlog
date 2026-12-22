@@ -7,6 +7,7 @@ mod db;
 mod error;
 mod mcp;
 mod output;
+mod policy;
 
 pub use cli::Args;
 pub use error::{Error, Result};
@@ -18,9 +19,7 @@ pub const VERSION: &str = match option_env!("APP_VERSION") {
 };
 
 pub fn apply_network_policy(args: &Args) {
-    let may_connect = !matches!(args.command, cli::Command::Doctor)
-        && db::managed_policy(args).is_ok_and(|policy| !policy.is_device_only());
-    if !may_connect {
+    if matches!(args.command, cli::Command::Doctor) || policy::is_device_only(args) {
         anlg_http::restrict_to_this_device();
     }
 }
@@ -95,6 +94,12 @@ pub async fn run(mut args: Args) -> Result<u8> {
                 }
                 return commands::recording_import::run(&args, command, json).await;
             }
+            if let cli::MeetingCommand::Export {
+                output: Some(path), ..
+            } = &command
+            {
+                policy::check_output(&args, path)?;
+            }
             let source = commands::meetings::DataSource::open(&args, source).await?;
             commands::meetings::run(&source, command, json).await?
         }
@@ -104,7 +109,7 @@ pub async fn run(mut args: Args) -> Result<u8> {
         }
         cli::Command::Mcp { meeting_id } => {
             let db = std::sync::Arc::new(db::open_write(&args).await?);
-            mcp::serve(db, meeting_id).await?
+            mcp::serve(db, meeting_id, policy::is_device_only(&args)).await?
         }
     }
 
@@ -113,6 +118,8 @@ pub async fn run(mut args: Args) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[tokio::test]
@@ -169,6 +176,63 @@ mod tests {
         .unwrap();
         assert_eq!(status, 0);
         db.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn device_only_refuses_files_elsewhere_before_opening_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = |path: PathBuf| cli::MeetingCommand::Export {
+            id: "meeting-1".into(),
+            format: cli::ExportFormat::Markdown,
+            output: Some(path),
+            force: true,
+        };
+        let import = |file: PathBuf| cli::MeetingCommand::Import {
+            file,
+            title: None,
+            folder: None,
+            request_key: None,
+            wait: false,
+            timeout: 1,
+        };
+        let error = |command| {
+            run(Args {
+                base: Some(dir.path().into()),
+                db_path: None,
+                json: true,
+                command: cli::Command::Meetings {
+                    source: cli::MeetingSource::Local,
+                    command,
+                },
+            })
+        };
+        let share = PathBuf::from("//server.invalid/share/file.wav");
+        for path in [share.clone(), dir.path().join("a.wav"), "a.wav".into()] {
+            for command in [export(path.clone()), import(path)] {
+                let error = error(command).await.unwrap_err();
+                assert_eq!(error.code(), "database_not_found");
+            }
+        }
+
+        for (policy, reason) in [
+            (
+                r#"{"schema_version":1,"settings":{"network_access":"device_only"}}"#,
+                "applied",
+            ),
+            ("unreadable", "unreadable"),
+        ] {
+            std::fs::write(dir.path().join("managed_settings.json"), policy).unwrap();
+            for command in [export(share.clone()), import(share.clone())] {
+                let error = error(command).await.unwrap_err().to_string();
+                assert!(error.contains("own drives"), "{reason}: {error}");
+            }
+            for path in [dir.path().join("a.wav"), "a.wav".into()] {
+                for command in [export(path.clone()), import(path)] {
+                    let error = error(command).await.unwrap_err();
+                    assert_eq!(error.code(), "database_not_found", "{reason}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
