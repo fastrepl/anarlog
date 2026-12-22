@@ -227,7 +227,7 @@ wiremock = { workspace = true }
 atspi = { version = "0.25", default-features = false, features = ["async-std", "zbus"] }
 gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["x11", "wayland"] }
 ashpd = { version = "=0.11.1", default-features = false, features = ["async-std"] }
-x11rb = { version = "=0.13.2", features = ["shape"] }
+x11rb = { version = "=0.13.2", features = ["randr", "shape"] }
 gtk = "=0.19.0"
 nix = { version = "=0.30.1", features = ["user"] }
 libloading = "0.8.9"

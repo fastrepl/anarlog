@@ -717,6 +717,7 @@ mod linux {
         connection::Connection,
         properties::WmSizeHints,
         protocol::{
+            randr::ConnectionExt as _,
             shape::{ConnectionExt as _, SK, SO},
             xproto::{
                 AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt, EventMask, MapState,
@@ -871,6 +872,27 @@ mod linux {
             if !origin.same_screen || !pointer.same_screen {
                 return Ok(None);
             }
+            let center = (
+                i32::from(origin.dst_x) + i32::from(geometry.width) / 2,
+                i32::from(origin.dst_y) + i32::from(geometry.height) / 2,
+            );
+            let monitor = connection
+                .randr_get_monitors(geometry.root, true)
+                .ok()
+                .and_then(|monitors| monitors.reply().ok())
+                .and_then(|reply| {
+                    reply.monitors.into_iter().find(|monitor| {
+                        let (x, y) = (i32::from(monitor.x), i32::from(monitor.y));
+                        (x..x + i32::from(monitor.width)).contains(&center.0)
+                            && (y..y + i32::from(monitor.height)).contains(&center.1)
+                    })
+                })
+                .map(|monitor| super::FloatingFrame {
+                    x: f64::from(monitor.x),
+                    y: f64::from(monitor.y),
+                    width: f64::from(monitor.width),
+                    height: f64::from(monitor.height),
+                });
             Ok(Some(super::FloatingPlacement {
                 frame: super::FloatingFrame {
                     x: f64::from(origin.dst_x),
@@ -878,12 +900,12 @@ mod linux {
                     width: f64::from(geometry.width),
                     height: f64::from(geometry.height),
                 },
-                work_area: super::FloatingFrame {
+                work_area: monitor.unwrap_or(super::FloatingFrame {
                     x: 0.,
                     y: 0.,
                     width: f64::from(screen.width),
                     height: f64::from(screen.height),
-                },
+                }),
                 pointer: (f64::from(pointer.root_x), f64::from(pointer.root_y)),
                 scale: f64::from(window.scale_factor()),
             }))
