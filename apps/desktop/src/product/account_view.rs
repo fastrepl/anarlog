@@ -117,6 +117,14 @@ fn date(seconds: i64) -> String {
         .unwrap_or_default()
 }
 
+fn price_label(price: &'static str, cx: &gpui::App) -> &'static str {
+    if price.starts_with('$') {
+        price
+    } else {
+        crate::i18n::t(price, cx)
+    }
+}
+
 fn days_left(days: i64, cx: &gpui::App) -> String {
     if days == 1 {
         crate::i18n::t("1 day left", cx).into()
@@ -1098,7 +1106,7 @@ impl ProductPane {
         let busy = self.account_ui.busy;
         let label = match tier {
             Some(Tier::Pro) => crate::i18n::t("Pro", cx),
-            Some(Tier::Enterprise) => "Enterprise",
+            Some(Tier::Enterprise) => crate::i18n::t("Enterprise", cx),
             _ => crate::i18n::t("Free", cx),
         };
         let pro = tier == Some(Tier::Pro);
@@ -1113,10 +1121,14 @@ impl ProductPane {
                 ))
             }
             Some(Tier::Pro) if paid => None,
-            Some(tier) => PLAN_TIERS
-                .iter()
-                .find(|plan| plan.id == tier)
-                .map(|plan| format!("{}{}", plan.price, plan.period)),
+            Some(tier) => PLAN_TIERS.iter().find(|plan| plan.id == tier).map(|plan| {
+                let period = if plan.period.is_empty() {
+                    ""
+                } else {
+                    crate::i18n::t(plan.period, cx)
+                };
+                format!("{}{period}", price_label(plan.price, cx))
+            }),
             None => None,
         };
         let status: Option<AnyElement> = match tier {
@@ -1329,7 +1341,11 @@ impl ProductPane {
                                         .text_base()
                                         .line_height(px(24.))
                                         .font(crate::ui::theme::heading_font())
-                                        .child(format!("Anarlog {label}")),
+                                        .child(crate::i18n::tf(
+                                            "Anarlog {planLabel}",
+                                            &[("planLabel", label)],
+                                            cx,
+                                        )),
                                 )
                                 .child(
                                     text_sm(colors, true)
@@ -1716,7 +1732,7 @@ impl ProductPane {
                                 .text_xs()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .child(tier.description),
+                                .child(crate::i18n::t(tier.description, cx)),
                         )
                         .child(div().flex().flex_col().gap(px(6.)).children(
                             tier.features.iter().map(|feature| {
@@ -1738,7 +1754,7 @@ impl ProductPane {
                                             .min_h(px(16.))
                                             .text_xs()
                                             .line_height(px(16.))
-                                            .child(*feature),
+                                            .child(crate::i18n::t(feature, cx)),
                                     )
                             }),
                         ))
@@ -1785,14 +1801,19 @@ impl ProductPane {
                                 div()
                                     .flex()
                                     .items_baseline()
-                                    .child(div().text_xl().line_height(px(28.)).child(tier.price))
+                                    .child(
+                                        div()
+                                            .text_xl()
+                                            .line_height(px(28.))
+                                            .child(price_label(tier.price, cx)),
+                                    )
                                     .when(!tier.period.is_empty(), |view| {
                                         view.child(
                                             div()
                                                 .ml_1()
                                                 .text_sm()
                                                 .line_height(px(20.))
-                                                .child(tier.period),
+                                                .child(crate::i18n::t(tier.period, cx)),
                                         )
                                     }),
                             )
@@ -1802,7 +1823,7 @@ impl ProductPane {
                                         .mt(px(2.))
                                         .text_xs()
                                         .line_height(px(16.))
-                                        .child(subtitle),
+                                        .child(crate::i18n::t(subtitle, cx)),
                                 )
                             }),
                     )

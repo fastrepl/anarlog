@@ -714,7 +714,7 @@ impl PreferencesView {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.request_reminders(cx)),
                     ),
             )
-            .child("or")
+            .child(crate::i18n::t("or", cx))
             .child(
                 link("ticket-reminders-open", crate::i18n::t("Open", cx))
                     .on_click(|_: &ClickEvent, _, cx| open_reminders_settings(cx)),

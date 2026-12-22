@@ -89,7 +89,7 @@ pub struct ProductPane {
     )>,
     onboarding: Option<Entity<OnboardingView>>,
     onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
-    notice: String,
+    notice: &'static str,
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<(Entity<local::imports_view::ImportsView>, Subscription)>,
     crm: Option<Entity<crm::CrmView>>,
@@ -139,7 +139,7 @@ impl ProductPane {
         let search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search settings...", cx), cx)
                 .inline()
-                .label("Search settings")
+                .label(crate::i18n::t("Search settings", cx))
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
@@ -150,7 +150,7 @@ impl ProductPane {
         let shortcut_search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search shortcuts", cx), cx)
                 .inline()
-                .label("Search shortcuts")
+                .label(crate::i18n::t("Search shortcuts", cx))
         });
         let shortcut_search_subscriptions = [
             cx.subscribe(&shortcut_search, |this, input, _, cx| {
@@ -166,11 +166,16 @@ impl ProductPane {
             cx.observe_global::<account::Account>(|_, cx| cx.notify()),
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Search settings...", cx);
-                this.search
-                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                let label = crate::i18n::t("Search settings", cx);
+                this.search.update(cx, |input, _| {
+                    input.set_placeholder(placeholder);
+                    input.set_label(label);
+                });
                 let placeholder = crate::i18n::t("Search shortcuts", cx);
-                this.shortcut_search
-                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                this.shortcut_search.update(cx, |input, _| {
+                    input.set_placeholder(placeholder);
+                    input.set_label(placeholder);
+                });
                 cx.notify();
             }),
         ];
@@ -215,7 +220,7 @@ impl ProductPane {
             profile: None,
             onboarding: None,
             onboarding_root: None,
-            notice: String::new(),
+            notice: "",
             insights: None,
             imports: None,
             crm: None,
@@ -270,8 +275,7 @@ impl ProductPane {
                 .is_some_and(|view| view.read(cx).has_unsaved(cx))
             || self.surface_busy(cx)
         {
-            self.notice =
-                "Save or restore your edits and wait for pending work before leaving.".into();
+            self.notice = "Save or restore your edits and wait for pending work before leaving.";
             cx.notify();
             false
         } else {
@@ -477,7 +481,7 @@ impl ProductPane {
             }
         }
         self.show_local_models(cx);
-        self.notice.clear();
+        self.notice = "";
         cx.notify();
     }
 
@@ -611,13 +615,13 @@ impl ProductPane {
             self.drop_drafts(cx);
         }
         if page != self.active && self.show_unsaved_provider(cx) {
-            self.notice = "Save or restore provider edits before changing pages.".into();
+            self.notice = "Save or restore provider edits before changing pages.";
             cx.notify();
             return;
         }
         if self.surface_busy(cx) {
             self.notice =
-                "Finish the current operation or restore form edits before changing pages.".into();
+                "Finish the current operation or restore form edits before changing pages.";
             cx.notify();
             return;
         }
@@ -1264,15 +1268,16 @@ impl ProductPane {
         (field.into_any_element(), None)
     }
 
-    fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
+    fn notice(&self, colors: &Theme, cx: &gpui::App) -> Option<gpui::Stateful<Div>> {
         (!self.notice.is_empty()).then(|| {
+            let notice = crate::i18n::t_resolved(self.notice, cx);
             div()
                 .id("settings-notice")
                 .debug_selector(|| "settings-notice".into())
-                .a11y_status(self.notice.clone(), true)
+                .a11y_status_language(notice.text, true, notice.locale)
                 .text_sm()
                 .text_color(colors.destructive)
-                .child(self.notice.clone())
+                .child(notice.text)
         })
     }
 
@@ -1290,7 +1295,7 @@ impl ProductPane {
             );
         if preferences && let Some(view) = self.preferences.clone() {
             let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
-            let notice = self.notice(colors);
+            let notice = self.notice(colors, cx);
             let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
                 return page.child(localized).children(notice).children(permissions);
@@ -1309,7 +1314,7 @@ impl ProductPane {
             .flex()
             .flex_col()
             .gap_6()
-            .children(self.notice(colors))
+            .children(self.notice(colors, cx))
             .when_some(self.service.clone(), |view, service| view.child(service))
             .when_some(
                 navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
@@ -1368,6 +1373,7 @@ impl ProductPane {
             .map(|(view, _)| view.read(cx).addable_models())
             .unwrap_or_default();
         let title = crate::i18n::t_resolved("Add model", cx);
+        let cancel = crate::i18n::t_resolved("Cancel", cx);
         let group = |label: &'static str, cx: &mut Context<Self>| {
             div()
                 .px_2()
@@ -1451,14 +1457,16 @@ impl ProductPane {
                     .children(model_group)
                     .children(model_entries),
             )
-            .child(div().flex().justify_end().child(
-                workspace_list::dialog_button("dialog-cancel", "Cancel", false, *colors).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.add_model = false;
-                        cx.notify();
-                    }),
+            .child(
+                div().flex().justify_end().child(
+                    workspace_list::dialog_button("dialog-cancel", cancel.text, false, *colors)
+                        .a11y_language(cancel.locale)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.add_model = false;
+                            cx.notify();
+                        })),
                 ),
-            ));
+            );
         Some(workspace_list::modal(window, dialog.into_any_element()))
     }
 }
@@ -1654,7 +1662,7 @@ mod tests {
 
         pane.update(cx, |pane, cx| {
             pane.notice =
-                "Finish the current operation or restore form edits before changing pages.".into();
+                "Finish the current operation or restore form edits before changing pages.";
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));

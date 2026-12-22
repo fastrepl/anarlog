@@ -1184,8 +1184,9 @@ impl PreferencesView {
         let selected_option = options
             .iter()
             .find(|option| option.value.as_ref() == selected);
+        let select = crate::i18n::t_resolved("Select", cx);
         let trigger_locale = if placeholder.text.is_empty() {
-            crate::i18n::SOURCE_LOCALE
+            select.locale
         } else {
             placeholder.locale
         };
@@ -1197,7 +1198,7 @@ impl PreferencesView {
         let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(if placeholder.text.is_empty() {
-                "Select"
+                select.text
             } else {
                 placeholder.text
             })

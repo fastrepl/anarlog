@@ -125,7 +125,10 @@ pub fn spoken_matches(query: &str, main: &str, selected: &[String]) -> Vec<&'sta
         .filter(|(code, name)| {
             *code != main
                 && !selected.iter().any(|chosen| chosen == code)
-                && name.to_lowercase().contains(&query)
+                && (name.to_lowercase().contains(&query)
+                    || crate::i18n::t_static(crate::i18n::active_locale(), name)
+                        .to_lowercase()
+                        .contains(&query))
         })
         .map(|(code, _)| *code)
         .collect()
