@@ -58,7 +58,7 @@ pub async fn list_google_calendars(
     let response = client
         .google_list_calendars(&body)
         .await
-        .map_err(|e| Error::Api(e.to_string()))?;
+        .map_err(google_error)?;
 
     Ok(response.into_inner().items)
 }
@@ -88,7 +88,7 @@ pub async fn list_google_events(
         let response = client
             .google_list_events(&body)
             .await
-            .map_err(|e| Error::Api(e.to_string()))?
+            .map_err(google_error)?
             .into_inner();
         events.extend(response.items);
         let Some(token) = response.next_page_token.filter(|t| !t.is_empty()) else {
@@ -101,6 +101,16 @@ pub async fn list_google_events(
         }
         body.page_token = Some(token);
     }
+}
+
+fn google_error<E>(error: anlg_api_client::Error<E>) -> Error
+where
+    anlg_api_client::Error<E>: std::fmt::Display,
+{
+    if error.status() == Some(reqwest::StatusCode::FAILED_DEPENDENCY) {
+        return Error::ReconnectRequired;
+    }
+    Error::Api(error.to_string())
 }
 
 async fn post_outlook<T: serde::de::DeserializeOwned>(
@@ -195,6 +205,43 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(err.to_string(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn google_reports_reconnect_required_instead_of_a_retryable_failure() {
+        for (status, expected) in [(424, true), (502, false)] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                        "error": {"code": "reconnect_required", "message": "provider detail"}
+                    })),
+                )
+                .mount(&server)
+                .await;
+            let calendars = list_google_calendars(&server.uri(), "token", "account")
+                .await
+                .unwrap_err();
+            let events = list_google_events(
+                &server.uri(),
+                "token",
+                "account",
+                EventFilter {
+                    calendar_tracking_id: "work".into(),
+                    from: "2026-11-16T00:00:00Z".parse().unwrap(),
+                    to: "2026-11-17T00:00:00Z".parse().unwrap(),
+                },
+            )
+            .await
+            .unwrap_err();
+            for err in [calendars, events] {
+                assert_eq!(
+                    matches!(err, Error::ReconnectRequired),
+                    expected,
+                    "{status}"
+                );
+            }
         }
     }
 
