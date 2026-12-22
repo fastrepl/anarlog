@@ -113,7 +113,7 @@ fn build_preamble() -> String {
   radius: 3pt,
   inset: (x: 4pt),
   outset: (y: 2.5pt),
-  text(font: ("DejaVu Sans Mono", ..chinese), size: 8.5pt, fill: ink, it),
+  text(font: ("DejaVu Sans Mono", "Pretendard", ..chinese), size: 8.5pt, fill: ink, it),
 )
 
 #show raw.where(block: true): it => block(
@@ -121,7 +121,7 @@ fn build_preamble() -> String {
   fill: surface,
   radius: 6pt,
   inset: (x: 12pt, y: 10pt),
-  text(font: ("DejaVu Sans Mono", ..chinese), size: 8.5pt, fill: ink, it),
+  text(font: ("DejaVu Sans Mono", "Pretendard", ..chinese), size: 8.5pt, fill: ink, it),
 )
 
 "##
