@@ -233,7 +233,7 @@ pub fn build_schedule(
             Some(ScheduleEvent {
                 id: text("id").into(),
                 title: if title.is_empty() {
-                    "Untitled event".into()
+                    crate::i18n::t_for(locale, "Untitled event").into()
                 } else {
                     title.into()
                 },
