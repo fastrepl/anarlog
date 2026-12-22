@@ -1,11 +1,14 @@
 use std::{
     borrow::Cow,
+    cell::OnceCell,
     io::Read,
     sync::{
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
+
+use icu_plurals::{PluralCategory, PluralRules};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Element, ElementId, Entity, Global, GlobalElementId,
@@ -353,7 +356,10 @@ pub fn tf_resolved_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> (Str
         Some((translated, resolved_locale)) => (Cow::Borrowed(translated), resolved_locale),
         None => (Cow::Owned(msgid.to_owned()), SOURCE_LOCALE),
     };
-    (format_template(&template, args), resolved_locale)
+    (
+        format_template(&template, args, resolved_locale),
+        resolved_locale,
+    )
 }
 
 pub fn tf_resolved(msgid: &str, args: &[(&str, &str)], cx: &App) -> (String, &'static str) {
@@ -368,11 +374,27 @@ pub fn tf(msgid: &str, args: &[(&str, &str)], cx: &App) -> String {
     tf_for(current_locale(cx), msgid, args)
 }
 
-fn format_template(template: &str, args: &[(&str, &str)]) -> String {
-    if args.is_empty() || !template.contains('{') {
+fn format_template(template: &str, args: &[(&str, &str)], locale: &str) -> String {
+    if !template.contains('{') {
         return template.to_owned();
     }
     let mut out = String::with_capacity(template.len());
+    write_template(&mut out, template, args, locale, None);
+    out
+}
+
+fn write_template(
+    out: &mut String,
+    template: &str,
+    args: &[(&str, &str)],
+    locale: &str,
+    count: Option<&str>,
+) {
+    let specials: &[char] = if count.is_some() {
+        &['{', '}', '#']
+    } else {
+        &['{', '}']
+    };
     let mut rest = template;
     while !rest.is_empty() {
         if rest.starts_with("{{") {
@@ -385,7 +407,25 @@ fn format_template(template: &str, args: &[(&str, &str)]) -> String {
             rest = &rest[2..];
             continue;
         }
+        if let Some(count) = count
+            && let Some(after_pound) = rest.strip_prefix('#')
+        {
+            out.push_str(count);
+            rest = after_pound;
+            continue;
+        }
         if let Some(after_open) = rest.strip_prefix('{') {
+            if let Some((block, after_block)) = PluralBlock::parse(after_open) {
+                let value = args
+                    .iter()
+                    .find(|(candidate, _)| *candidate == block.arg)
+                    .map(|(_, value)| *value);
+                let unfilled = format!("{{{}}}", block.arg);
+                let body = block.select(value, locale);
+                write_template(out, body, args, locale, Some(value.unwrap_or(&unfilled)));
+                rest = after_block;
+                continue;
+            }
             let mut end = None;
             for (offset, ch) in after_open.char_indices() {
                 if ch == '}' {
@@ -408,19 +448,152 @@ fn format_template(template: &str, args: &[(&str, &str)]) -> String {
             rest = after_open;
             continue;
         }
-        let next_brace = rest.find(['{', '}']).unwrap_or(rest.len());
-        if next_brace == 0 {
+        let next_special = rest.find(specials).unwrap_or(rest.len());
+        if next_special == 0 {
             let mut chars = rest.chars();
             if let Some(ch) = chars.next() {
                 out.push(ch);
                 rest = chars.as_str();
             }
         } else {
-            out.push_str(&rest[..next_brace]);
-            rest = &rest[next_brace..];
+            out.push_str(&rest[..next_special]);
+            rest = &rest[next_special..];
         }
     }
-    out
+}
+
+const PLURAL_RULE_ALIASES: &[(&str, &str)] = &[
+    ("ff", "hy"),
+    ("lg", "xh"),
+    ("ln", "ak"),
+    ("mg", "ak"),
+    ("ny", "xh"),
+    ("sn", "xh"),
+    ("tl", "fil"),
+    ("yi", "de"),
+];
+
+thread_local! {
+    static PLURAL_RULES: [OnceCell<Option<PluralRules>>; SUPPORTED_DISPLAY_LOCALES.len()] =
+        const { [const { OnceCell::new() }; SUPPORTED_DISPLAY_LOCALES.len()] };
+}
+
+fn plural_category(locale: &str, count: i64) -> Option<PluralCategory> {
+    let index = SUPPORTED_DISPLAY_LOCALES
+        .binary_search(&locale)
+        .unwrap_or(EN_LOCALE_INDEX);
+    PLURAL_RULES.with(|rules| {
+        rules[index]
+            .get_or_init(|| {
+                let code = SUPPORTED_DISPLAY_LOCALES[index];
+                let code = PLURAL_RULE_ALIASES
+                    .iter()
+                    .find(|(from, _)| *from == code)
+                    .map_or(code, |(_, to)| *to);
+                let locale: icu_locale_core::Locale = code.parse().ok()?;
+                PluralRules::try_new_cardinal((&locale).into()).ok()
+            })
+            .as_ref()
+            .map(|rules| rules.category_for(count))
+    })
+}
+
+fn plural_category_key(category: PluralCategory) -> &'static str {
+    match category {
+        PluralCategory::Zero => "zero",
+        PluralCategory::One => "one",
+        PluralCategory::Two => "two",
+        PluralCategory::Few => "few",
+        PluralCategory::Many => "many",
+        PluralCategory::Other => "other",
+    }
+}
+
+struct PluralBlock<'a> {
+    arg: &'a str,
+    branches: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> PluralBlock<'a> {
+    fn parse(after_open: &'a str) -> Option<(Self, &'a str)> {
+        let (arg, rest) = after_open.split_once(',')?;
+        let arg = arg.trim();
+        if arg.is_empty()
+            || !arg
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return None;
+        }
+        let mut rest = rest
+            .trim_start()
+            .strip_prefix("plural")?
+            .trim_start()
+            .strip_prefix(',')?;
+        let mut branches = Vec::new();
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix('}') {
+                let block = Self { arg, branches };
+                return block
+                    .branches
+                    .iter()
+                    .any(|(key, _)| *key == "other")
+                    .then_some((block, after));
+            }
+            let key_end = rest.find(|ch: char| ch.is_whitespace() || ch == '{')?;
+            let key = &rest[..key_end];
+            let valid_key = match key.strip_prefix('=') {
+                Some(exact) => !exact.is_empty() && exact.bytes().all(|byte| byte.is_ascii_digit()),
+                None => matches!(key, "zero" | "one" | "two" | "few" | "many" | "other"),
+            };
+            if !valid_key {
+                return None;
+            }
+            let body = rest[key_end..].trim_start().strip_prefix('{')?;
+            let mut depth = 1usize;
+            let close = body.char_indices().find_map(|(offset, ch)| {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(offset);
+                        }
+                    }
+                    _ => {}
+                }
+                None
+            })?;
+            branches.push((key, &body[..close]));
+            rest = &body[close + 1..];
+        }
+    }
+
+    fn select(&self, value: Option<&str>, locale: &str) -> &'a str {
+        let value = value.map(str::trim);
+        let branch = |wanted: &str| {
+            self.branches
+                .iter()
+                .find(|(key, _)| *key == wanted)
+                .map(|(_, body)| *body)
+        };
+        let exact = value.and_then(|value| {
+            let number = value.parse::<f64>().ok()?;
+            self.branches.iter().find_map(|(key, body)| {
+                let exact = key.strip_prefix('=')?.parse::<f64>().ok()?;
+                (exact == number).then_some(*body)
+            })
+        });
+        let category = || {
+            let count = value?.parse::<i64>().ok()?;
+            branch(plural_category_key(plural_category(locale, count)?))
+        };
+        exact
+            .or_else(category)
+            .or_else(|| branch("other"))
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -595,7 +768,210 @@ impl Element for LocaleScopeElement {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    fn plural_shape(template: &str) -> Result<(BTreeSet<String>, Vec<PluralBlock<'_>>), String> {
+        let mut args = BTreeSet::new();
+        let mut blocks = Vec::new();
+        let mut pending = vec![template];
+        while let Some(text) = pending.pop() {
+            let mut rest = text;
+            while let Some(open) = rest.find('{') {
+                let after_open = &rest[open + 1..];
+                if let Some(after) = after_open.strip_prefix('{') {
+                    rest = after;
+                    continue;
+                }
+                if let Some((block, after_block)) = PluralBlock::parse(after_open) {
+                    args.insert(block.arg.to_owned());
+                    pending.extend(block.branches.iter().map(|(_, body)| *body));
+                    blocks.push(block);
+                    rest = after_block;
+                    continue;
+                }
+                let head = after_open.split('}').next().unwrap_or_default();
+                if head.contains("plural") {
+                    return Err(format!("malformed plural block in {template:?}"));
+                }
+                if let Some(name) = after_open.split_once('}').map(|(name, _)| name)
+                    && !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                {
+                    args.insert(name.to_owned());
+                }
+                rest = after_open;
+            }
+        }
+        Ok((args, blocks))
+    }
+
+    #[test]
+    fn plural_messages_select_the_cldr_category_of_the_template_locale() {
+        let template = "{n, plural, zero {zero #} one {one #} two {two #} few {few #} many {many #} other {other #}}";
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "en",
+                &[
+                    ("0", "other"),
+                    ("1", "one"),
+                    ("2", "other"),
+                    ("21", "other"),
+                ],
+            ),
+            (
+                "ru",
+                &[
+                    ("1", "one"),
+                    ("21", "one"),
+                    ("101", "one"),
+                    ("2", "few"),
+                    ("22", "few"),
+                    ("102", "few"),
+                    ("0", "many"),
+                    ("5", "many"),
+                    ("11", "many"),
+                    ("25", "many"),
+                    ("100", "many"),
+                ],
+            ),
+            (
+                "ar",
+                &[
+                    ("0", "zero"),
+                    ("1", "one"),
+                    ("2", "two"),
+                    ("3", "few"),
+                    ("10", "few"),
+                    ("11", "many"),
+                    ("25", "many"),
+                    ("99", "many"),
+                    ("100", "other"),
+                    ("102", "other"),
+                ],
+            ),
+            ("ko", &[("0", "other"), ("1", "other"), ("2", "other")]),
+            ("vi", &[("0", "one"), ("1", "one"), ("2", "other")]),
+            ("tl", &[("1", "one"), ("4", "other"), ("5", "one")]),
+            ("ff", &[("0", "one"), ("1", "one"), ("2", "other")]),
+            ("ln", &[("0", "one"), ("1", "one"), ("2", "other")]),
+            ("mg", &[("0", "one"), ("1", "one"), ("2", "other")]),
+            ("lg", &[("0", "other"), ("1", "one"), ("2", "other")]),
+            ("ny", &[("0", "other"), ("1", "one"), ("2", "other")]),
+            ("sn", &[("0", "other"), ("1", "one"), ("2", "other")]),
+            ("yi", &[("0", "other"), ("1", "one"), ("2", "other")]),
+            ("la", &[("1", "other")]),
+        ];
+        for &(locale, samples) in cases {
+            for &(count, category) in samples {
+                assert_eq!(
+                    format_template(template, &[("n", count)], locale),
+                    format!("{category} {count}"),
+                    "{locale} {count}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plural_messages_keep_the_flat_placeholder_contract() {
+        let deleted = "{count, plural, =0 {Nothing deleted} one {# note deleted from <0>{folder}</0>} other {# notes deleted from <0>{folder}</0>}}";
+        let format = |count: &str| {
+            format_template(
+                deleted,
+                &[("count", count), ("folder", "Q#4 {count}")],
+                "en",
+            )
+        };
+        assert_eq!(format("0"), "Nothing deleted");
+        assert_eq!(format("1"), "1 note deleted from <0>Q#4 {count}</0>");
+        assert_eq!(format("3"), "3 notes deleted from <0>Q#4 {count}</0>");
+        assert_eq!(format("many"), "many notes deleted from <0>Q#4 {count}</0>");
+        assert_eq!(
+            format_template(deleted, &[("folder", "Inbox")], "en"),
+            "{count} notes deleted from <0>Inbox</0>"
+        );
+
+        assert_eq!(
+            format_template(
+                "Ignore {app} and {others, plural, one {# other app} other {# other apps}}? #1",
+                &[("app", "Zoom"), ("others", "1")],
+                "en"
+            ),
+            "Ignore Zoom and 1 other app? #1"
+        );
+        assert_eq!(
+            format_template("{count}개 삭제됨", &[("count", "3")], "ko"),
+            "3개 삭제됨"
+        );
+
+        let missing_other = "{count, plural, one {# note}}";
+        assert_eq!(
+            format_template(missing_other, &[("count", "1")], "en"),
+            missing_other
+        );
+        let jinja = "{{ count }} {% if count, plural %}";
+        assert_eq!(format_template(jinja, &[("count", "1")], "en"), jinja);
+    }
+
+    #[test]
+    fn plural_messages_use_english_rules_when_the_template_falls_back_to_english() {
+        let template = "{n, plural, one {one} two {two} few {few} other {other}}";
+        assert_eq!(
+            tf_resolved_for("ar", template, &[("n", "2")]),
+            ("other".into(), "en")
+        );
+        assert_eq!(tf_for("en", template, &[("n", "1")]), "one");
+    }
+
+    #[test]
+    fn bundled_plural_messages_cover_every_category_their_locale_reaches() {
+        let bundled = catalog();
+        let mut failures = Vec::new();
+        for locale_catalog in &bundled.locales {
+            let locale = locale_catalog.code.as_str();
+            let reached: BTreeSet<&str> = (0..=1000)
+                .map(|count| {
+                    plural_category_key(
+                        plural_category(locale, count).expect("plural rules for bundled locale"),
+                    )
+                })
+                .collect();
+            for (msgid_index, text) in &locale_catalog.entries {
+                let msgid = bundled.msgids[*msgid_index as usize].as_str();
+                if !text.contains("plural") && !msgid.contains("plural") {
+                    continue;
+                }
+                let (text_args, blocks) = match plural_shape(text) {
+                    Ok(shape) => shape,
+                    Err(error) => {
+                        failures.push(format!("{locale}: {error}"));
+                        continue;
+                    }
+                };
+                match plural_shape(msgid) {
+                    Ok((msgid_args, _)) if msgid_args != text_args => failures.push(format!(
+                        "{locale}: {text:?} uses {text_args:?}, msgid {msgid:?} uses {msgid_args:?}"
+                    )),
+                    Err(error) => failures.push(format!("{locale}: {error}")),
+                    Ok(_) => {}
+                }
+                for block in blocks {
+                    let missing: Vec<_> = reached
+                        .iter()
+                        .filter(|category| !block.branches.iter().any(|(key, _)| key == *category))
+                        .collect();
+                    if !missing.is_empty() {
+                        failures.push(format!("{locale}: {text:?} has no {missing:?} branch"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     #[test]
     fn bundled_catalogs_cover_supported_locales_and_key_translations() {
