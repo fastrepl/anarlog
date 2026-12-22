@@ -118,6 +118,34 @@ fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
     assert!(!shown(), "escape dismisses it");
 
     show_sidebar(&app);
+    let row = center(bounds(Role::Button, "Research"));
+    app.pointer([
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: row,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: away,
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        }),
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: away,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+        }),
+    ]);
+    assert!(shown(), "a drag out of the drawer keeps it");
+    app.keys(&["secondary-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    assert!(!shown(), "a new note dismisses it");
+    app.open(Route::Home);
+
+    show_sidebar(&app);
     app.press(app.tree().find(Role::Button, "Settings").id);
     assert_eq!(current_route(&app), Route::settings("app"));
     app.press(app.tree().find(Role::Button, "Go home").id);

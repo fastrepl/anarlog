@@ -116,6 +116,7 @@ pub struct WorkspaceView {
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
     pub(super) drawer_focus: FocusHandle,
+    pub(super) drawer_press_inside: bool,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
@@ -612,6 +613,7 @@ impl WorkspaceView {
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
             drawer_focus: cx.focus_handle(),
+            drawer_press_inside: false,
             return_focus: None,
             pending: None,
             pending_create: None,
@@ -1119,7 +1121,6 @@ impl WorkspaceView {
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         self.pending_create = None;
-        self.close_drawer(cx);
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1190,6 +1191,7 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
+        self.close_drawer(cx);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {

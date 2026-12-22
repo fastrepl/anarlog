@@ -452,6 +452,8 @@ fn drawer(
 ) {
     let toggle = if cfg!(target_os = "macos") {
         (90., 23.)
+    } else if cfg!(target_os = "windows") {
+        (22., 63.)
     } else {
         (22., 23.)
     };

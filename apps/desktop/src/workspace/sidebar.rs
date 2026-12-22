@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gpui::{
     Animation, AnimationExt, AnyView, App, BoxShadow, Context, DispatchPhase, Entity, Focusable,
-    KeyDownEvent, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render,
-    ScrollHandle, Subscription, WeakEntity, Window, canvas, div, ease_out_quint, prelude::*, px,
-    svg,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Render, ScrollHandle, Subscription, WeakEntity, Window, canvas, div, ease_out_quint,
+    prelude::*, px, svg,
 };
 
 use super::{
@@ -572,12 +572,23 @@ impl WorkspaceView {
                         let _ = exited.update(cx, |this, cx| this.leave_drawer(cx));
                     }
                 });
+                let pressed = workspace.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let inside = bounds.contains(&event.position);
+                        let _ = pressed.update(cx, |this, _| this.drawer_press_inside = inside);
+                    }
+                });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture
                         && event.button == MouseButton::Left
                         && !bounds.contains(&event.position)
                     {
-                        let _ = workspace.update(cx, |this, cx| this.close_drawer(cx));
+                        let _ = workspace.update(cx, |this, cx| {
+                            if !std::mem::take(&mut this.drawer_press_inside) {
+                                this.close_drawer(cx);
+                            }
+                        });
                     }
                 });
             },
