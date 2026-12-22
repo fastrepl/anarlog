@@ -136,6 +136,7 @@ impl NoteView {
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
+                                    .min_w_0()
                                     .max_w_full()
                                     .children(segments.into_iter().filter_map(|segment| {
                                         match segment {
