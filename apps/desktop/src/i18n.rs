@@ -1097,9 +1097,12 @@ mod tests {
     fn service_errors_render_in_the_selected_locale_and_keep_raw_details() {
         use desktop_runtime::ServiceError;
         let known = ServiceError::Failed("This note is already recording.".into());
+        let translated = t_resolved_for("ko", "This note is already recording.");
+        assert_eq!(translated.locale, "ko");
+        assert_ne!(translated.text, "This note is already recording.");
         assert_eq!(
             service_error_for("ko", &known),
-            ("이 노트는 이미 녹음 중입니다.".to_owned(), "ko")
+            (translated.text.to_owned(), "ko")
         );
         assert_eq!(
             service_error_for("en", &known),
@@ -1114,10 +1117,17 @@ mod tests {
             service_error_for("en", &ServiceError::Conflict).0,
             ServiceError::Conflict.to_string()
         );
-        let unsupported =
-            ServiceError::Unsupported("Update deferred until the meeting ends".into());
+        let unsupported = ServiceError::Unsupported("provider error: HTTP 502".into());
         assert_eq!(
             service_error_for("ko", &unsupported),
+            tf_resolved_for(
+                "ko",
+                "Unsupported: {reason}",
+                &[("reason", "provider error: HTTP 502")]
+            )
+        );
+        assert_eq!(
+            service_error_for("en", &unsupported),
             (unsupported.to_string(), "en")
         );
     }
