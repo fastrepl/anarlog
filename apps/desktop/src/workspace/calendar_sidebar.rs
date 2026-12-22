@@ -597,8 +597,8 @@ impl CalendarSidebar {
             ))]
         } else if provider == Provider::Apple && self.apple_access == AppleAccess::Authorized {
             vec![
-                MenuItem::new(crate::i18n::t("Reconnect", cx)).disabled(self.apple_pending),
-                MenuItem::new(crate::i18n::t("Disconnect", cx)).disabled(self.apple_pending),
+                reconnect_item(cx).disabled(self.apple_pending),
+                disconnect_item(cx).disabled(self.apple_pending),
             ]
         } else {
             vec![]
@@ -692,10 +692,7 @@ impl CalendarSidebar {
     fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<MenuItem> {
         match menu {
             Menu::Provider(provider) => self.provider_menu(*provider, cx),
-            Menu::Account(..) => vec![
-                MenuItem::new(crate::i18n::t("Reconnect", cx)),
-                MenuItem::new(crate::i18n::t("Disconnect", cx)),
-            ],
+            Menu::Account(..) => vec![reconnect_item(cx), disconnect_item(cx)],
         }
     }
 
@@ -1456,6 +1453,16 @@ fn apple_authorized() -> bool {
     {
         false
     }
+}
+
+fn reconnect_item(cx: &App) -> MenuItem {
+    MenuItem::new(crate::i18n::t("Reconnect", cx)).icon("workspace/RefreshIcon.svg")
+}
+
+fn disconnect_item(cx: &App) -> MenuItem {
+    MenuItem::new(crate::i18n::t("Disconnect", cx))
+        .icon("workspace/Unlink02Icon.svg")
+        .destructive()
 }
 
 fn spinner(size: f32, color: Hsla) -> impl IntoElement {
