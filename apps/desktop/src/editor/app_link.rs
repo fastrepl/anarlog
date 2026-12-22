@@ -23,13 +23,13 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
     let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
     let tf = |msgid: &str, args: &[(&str, &str)]| crate::i18n::tf_for(locale, msgid, args);
     let text = |key: &str| attrs[key].as_str().filter(|value| !value.is_empty());
-    let titled = |label: &str| match text("resourceTitle") {
-        Some(title) => tf("{label}: {title}", &[("label", label), ("title", title)]),
-        None => label.into(),
+    let titled = |label: &'static str, template: &str| match text("resourceTitle") {
+        Some(title) => tf(template, &[("title", title)]),
+        None => tr(label).into(),
     };
-    let numbered = |label: &str| match text("resourceId") {
-        Some(id) => tf("{label} {id}", &[("label", label), ("id", id)]),
-        None => label.into(),
+    let numbered = |label: &'static str, template: &str| match text("resourceId") {
+        Some(id) => tf(template, &[("id", id)]),
+        None => tr(label).into(),
     };
     let workspace = |fallback: &str| text("workspace").unwrap_or(fallback).to_owned();
     let kind = text("kind").unwrap_or_default();
@@ -88,22 +88,22 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         "linear" => (
             workspace("Linear"),
             match kind {
-                "issue" => numbered(tr("Issue")),
+                "issue" => numbered("Issue", "Issue {id}"),
                 "workspace" => tr("Workspace").into(),
-                "document" => titled(tr("Document")),
-                "initiative" => titled(tr("Initiative")),
-                "project" => titled(tr("Project")),
-                "route" => titled(tr("Route")),
-                "team" => titled(tr("Team")),
-                _ => titled(tr("View")),
+                "document" => titled("Document", "Document: {title}"),
+                "initiative" => titled("Initiative", "Initiative: {title}"),
+                "project" => titled("Project", "Project: {title}"),
+                "route" => titled("Route", "Route: {title}"),
+                "team" => titled("Team", "Team: {title}"),
+                _ => titled("View", "View: {title}"),
             },
         ),
         "notion" => (
             workspace("Notion"),
             match kind {
                 "workspace" => tr("Workspace").into(),
-                "database" => titled(tr("Database")),
-                _ => titled(tr("Page")),
+                "database" => titled("Database", "Database: {title}"),
+                _ => titled("Page", "Page: {title}"),
             },
         ),
         "google" => {
@@ -119,12 +119,12 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         }
         "figma" => (
             "Figma".into(),
-            titled(match kind {
-                "board" => tr("FigJam board"),
-                "prototype" => tr("Prototype"),
-                "slides" => tr("Slides"),
-                _ => tr("Design file"),
-            }),
+            match kind {
+                "board" => titled("FigJam board", "FigJam board: {title}"),
+                "prototype" => titled("Prototype", "Prototype: {title}"),
+                "slides" => titled("Slides", "Slides: {title}"),
+                _ => titled("Design file", "Design file: {title}"),
+            },
         ),
         "atlassian" => match kind {
             "jira_issue" => (
@@ -159,17 +159,17 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
             };
             let subline = match kind {
                 "base" => tr("Base").into(),
-                "board" => titled(tr("Board")),
-                "card" => titled(tr("Card")),
-                "event" => titled(tr("Event")),
-                "file" => titled(tr("File")),
+                "board" => titled("Board", "Board: {title}"),
+                "card" => titled("Card", "Card: {title}"),
+                "event" => titled("Event", "Event: {title}"),
+                "file" => titled("File", "File: {title}"),
                 "folder" => tr("Folder").into(),
-                "meeting" => numbered(tr("Meeting")),
-                "project" => numbered(tr("Project")),
+                "meeting" => numbered("Meeting", "Meeting {id}"),
+                "project" => numbered("Project", "Project {id}"),
                 "recording" => tr("Recording").into(),
                 "share" => tr("Shared view").into(),
                 "table" => tr("Table").into(),
-                "task" => numbered(tr("Task")),
+                "task" => numbered("Task", "Task {id}"),
                 "video" => tr("Video").into(),
                 _ => tr("View").into(),
             };

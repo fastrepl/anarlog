@@ -33,7 +33,7 @@ mod pane_tests;
 #[cfg(test)]
 mod tests;
 
-const MESSAGE_TEMPLATES: [(&str, &str, &str, &str); 12] = [
+const MESSAGE_TEMPLATES: [(&str, &str, &str, &str); 13] = [
     (
         "Document watch stopped: ",
         "",
@@ -57,6 +57,12 @@ const MESSAGE_TEMPLATES: [(&str, &str, &str, &str); 12] = [
         " overlapping block conflicts require manual resolution. Both revisions retained.",
         "{count} overlapping block conflicts require manual resolution. Both revisions retained.",
         "count",
+    ),
+    (
+        "Unsupported stored format: ",
+        ". Original bytes retained read-only.",
+        "Unsupported stored format: {format}. Original bytes retained read-only.",
+        "format",
     ),
     (
         "Unsupported stored format: ",
@@ -117,7 +123,11 @@ fn display_message(message: &str, locale: &'static str) -> String {
                 !value.is_empty() && (name != "count" || value.bytes().all(|b| b.is_ascii_digit()))
             })
         {
-            let value = crate::i18n::t_for(locale, value);
+            let value = if name == "error" {
+                crate::i18n::t_for(locale, value)
+            } else {
+                value.into()
+            };
             return crate::i18n::tf_for(locale, msgid, &[(name, &value)]);
         }
     }

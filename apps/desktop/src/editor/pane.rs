@@ -633,6 +633,11 @@ impl EditorPane {
             .detach();
         cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            this.projection.clear();
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<crate::product::cloud::attachments::CloudSyncPreference>(|this, cx| {
             this.device_cloud_sync_enabled =
                 Some(crate::product::cloud::attachments::cloud_sync_enabled(cx));
