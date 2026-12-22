@@ -619,9 +619,9 @@ impl MeetingInfo {
         self.participants = people.participants;
         self.attended = people.attended;
         self.remove_focus.borrow_mut().retain(|id, _| {
-            self.participants
-                .iter()
-                .any(|participant| &participant.id == id)
+            self.participants.iter().any(|participant| {
+                &participant.id == id && !participant.is_me && participant.shown()
+            })
         });
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
@@ -1022,7 +1022,12 @@ impl MeetingInfo {
             "escape" if !empty || self.dropdown => self.reset_input(cx),
             "tab" if !empty => self.add_selected(cx),
             "backspace" if empty => {
-                if let Some(last) = self.participants.last().cloned() {
+                if let Some(last) = self
+                    .participants
+                    .iter()
+                    .rfind(|participant| !participant.is_me && participant.shown())
+                    .cloned()
+                {
                     self.remove(last, cx);
                 }
             }
@@ -1044,14 +1049,7 @@ impl MeetingInfo {
         if self.event.is_some() && !self.series_id.is_empty() {
             stops.push(self.template_focus.clone());
         }
-        let remove = self.remove_focus.borrow();
-        stops.extend(
-            self.participants
-                .iter()
-                .filter(|participant| participant.shown())
-                .filter_map(|participant| remove.get(&participant.id).cloned()),
-        );
-        drop(remove);
+        stops.extend(self.remove_stops().into_iter().map(|(_, focus)| focus));
         stops.push(input);
         let count = stops.len();
         let next = match (
@@ -1065,6 +1063,19 @@ impl MeetingInfo {
         };
         stops[next].focus(window, cx);
         cx.stop_propagation();
+    }
+
+    fn remove_stops(&self) -> Vec<(Arc<str>, FocusHandle)> {
+        let remove = self.remove_focus.borrow();
+        self.participants
+            .iter()
+            .filter(|participant| !participant.is_me && participant.shown())
+            .filter_map(|participant| {
+                remove
+                    .get(&participant.id)
+                    .map(|focus| (participant.id.clone(), focus.clone()))
+            })
+            .collect()
     }
 
     fn date_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1469,9 +1480,25 @@ impl MeetingInfo {
                             cx.stop_propagation();
                         }
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
+                        let stops = this.remove_stops();
+                        let next = stops
+                            .iter()
+                            .position(|(id, focus)| {
+                                *id == participant.id && focus.is_focused(window)
+                            })
+                            .map(|index| {
+                                stops
+                                    .get(index + 1)
+                                    .or(index.checked_sub(1).and_then(|before| stops.get(before)))
+                                    .map(|(_, focus)| focus.clone())
+                                    .unwrap_or_else(|| this.input.focus_handle(cx))
+                            });
                         this.remove(participant.clone(), cx);
+                        if let Some(next) = next {
+                            next.focus(window, cx);
+                        }
                     }))
                     .child(
                         div()
@@ -2379,6 +2406,89 @@ mod tests {
                 .collect::<Vec<_>>()
         });
         assert_eq!(ids, ["p-jordan", "p-maya"]);
+
+        let tree = window.draw_tree();
+        window.press(tree.find(gpui::Role::Button, "Remove Maya Chen").id);
+        window.draw_tree();
+        assert!(window.update_view(|view, window, _| {
+            view.participants.len() == 1
+                && view.remove_focus.borrow()["p-jordan"].is_focused(window)
+        }));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn backspace_in_the_empty_add_field_never_removes_the_user() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("meeting_info_backspace_self.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql("INSERT INTO humans (id,name,email) VALUES
+             ('h-ana','Ana Lima','ana@initech.example'),
+             ('h-zoe','Zoe Park','zoe@lumen.example')");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-zoe"')"#);
+        sql("INSERT INTO sessions (id,title) VALUES ('s','Pricing sync')");
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-ana','s','h-ana','Ana Lima','manual'),
+             ('p-zoe','s','h-zoe','Zoe Park','manual')",
+        );
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock::default(),
+                    window.window_handle(),
+                    cx,
+                )
+            },
+        );
+        crate::test_support::block_until("both participants", || {
+            window.draw_tree();
+            window.update_view(|view, _, _| view.participants.len() == 2)
+        });
+        window.update_view(|view, window, cx| cx.focus_view(&view.input, window));
+        window.draw_tree();
+        let handle: gpui::AnyWindowHandle = window.window.into();
+        for _ in 0..2 {
+            window.app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| {
+                    window.dispatch_keystroke(gpui::Keystroke::parse("backspace").unwrap(), cx);
+                })
+                .unwrap()
+            });
+            window.draw_tree();
+        }
+        let ids = window.update_view(|view, _, _| {
+            view.participants
+                .iter()
+                .map(|participant| participant.id.to_string())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ids, ["p-zoe"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

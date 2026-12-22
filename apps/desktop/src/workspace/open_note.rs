@@ -3896,7 +3896,12 @@ impl NoteView {
                 .size_full(),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let in_info = this
+                    .meeting_info
+                    .as_ref()
+                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx));
                 match event.keystroke.key.as_str() {
+                    "up" | "down" | "right" | "enter" if in_info => return,
                     "escape" => this.close_menu(window, cx),
                     "up" => this.step_menu(false, cx),
                     "down" => this.step_menu(true, cx),
@@ -5282,6 +5287,50 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn arrow_keys_inside_meeting_info_leave_the_menu_selection_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        cx.simulate_keystrokes("down right");
+        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
+        let selected = note.read_with(cx, |note, _| note.menu_index);
+        assert!(
+            cx.update(|window, cx| !note.read(cx).menu_focus.is_focused(window)),
+            "focus stayed on the menu"
+        );
+        cx.simulate_keystrokes("up enter");
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| note.menu
+            && note.menu_index == selected
+            && note.meeting_info.is_some()));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
