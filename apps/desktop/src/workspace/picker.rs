@@ -665,11 +665,29 @@ pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
     }
 }
 
+fn tracking_units(text: &str) -> Vec<SharedString> {
+    let joins_or_reorders = |letter| {
+        matches!(
+            letter,
+            '\u{590}'..='\u{109f}'
+                | '\u{1780}'..='\u{17ff}'
+                | '\u{fb1d}'..='\u{fdff}'
+                | '\u{fe70}'..='\u{fefc}'
+        )
+    };
+    if text.contains(joins_or_reorders) {
+        return vec![text.to_owned().into()];
+    }
+    text.chars()
+        .map(|letter| letter.to_string().into())
+        .collect()
+}
+
 fn tracked(text: &str, size: f32, window: &Window) -> Vec<gpui::Div> {
     let font = heading_font();
-    text.chars()
+    tracking_units(text)
+        .into_iter()
         .map(|letter| {
-            let letter = SharedString::from(letter.to_string());
             let run = TextRun {
                 len: letter.len(),
                 font: font.clone(),
@@ -910,5 +928,19 @@ impl Render for NotePicker {
                             }),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tracking_units;
+
+    #[test]
+    fn tracking_keeps_joined_and_right_to_left_scripts_whole() {
+        for text in ["الانتقال إلى", "מעבר אל", "Anarlog الآن 2", "यहाँ जाएँ", "ไปที่"]
+        {
+            assert_eq!(tracking_units(text), [text]);
+        }
+        assert_eq!(tracking_units("GO É가"), ["G", "O", " ", "É", "가"]);
     }
 }

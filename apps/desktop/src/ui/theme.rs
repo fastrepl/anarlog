@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use gpui::{
     App, FontStyle, FontWeight, Global, SharedString, TextSystem, Window, WindowAppearance, font,
 };
@@ -55,6 +57,8 @@ pub struct UiFonts {
 
 impl Global for UiFonts {}
 
+static SANS: OnceLock<SharedString> = OnceLock::new();
+
 impl UiFonts {
     pub fn init(cx: &mut App) {
         let text_system = cx.text_system();
@@ -94,6 +98,7 @@ impl UiFonts {
                 ),
             }
         };
+        SANS.get_or_init(|| fonts.sans.clone());
         cx.set_global(fonts);
     }
 }
@@ -138,8 +143,18 @@ pub fn monospace_font(cx: &App) -> SharedString {
 
 pub fn heading_font() -> gpui::Font {
     gpui::Font {
-        weight: FontWeight::MEDIUM,
-        ..font("Geist Mono")
+        weight: MEDIUM,
+        ..font(heading_family(crate::i18n::active_locale()))
+    }
+}
+
+fn heading_family(locale: &str) -> SharedString {
+    if crate::i18n::is_rtl(locale) {
+        SANS.get()
+            .cloned()
+            .unwrap_or_else(|| ".SystemUIFont".into())
+    } else {
+        "Geist Mono".into()
     }
 }
 
@@ -170,7 +185,17 @@ pub fn theme(window: &Window) -> Theme {
 mod tests {
     use gpui::{Bounds, point, px, rgb, size};
 
-    use super::radius;
+    use super::{heading_family, radius};
+
+    #[test]
+    fn right_to_left_headings_leave_the_latin_monospace_face() {
+        for locale in ["ar", "he", "fa", "ur"] {
+            assert_ne!(heading_family(locale), "Geist Mono", "{locale}");
+        }
+        for locale in ["en", "ko", "ru", "hi"] {
+            assert_eq!(heading_family(locale), "Geist Mono", "{locale}");
+        }
+    }
 
     #[test]
     fn quad_corner_radii_clamp_to_half_the_shortest_side() {
