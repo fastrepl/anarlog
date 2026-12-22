@@ -49,12 +49,7 @@ $controlTargets = [ordered]@{
 $productNames = 'anarlog.so', 'hyprnote.com', 'char.com', 'posthog.com', 'sentry.io', 'crabnebula.cloud', 'crabnebula.app', 'huggingface.co', 'hf.co', 'github.com', 'githubusercontent.com'
 $windowsNames = 'microsoft.com', 'microsoft.net', 'windows.com', 'windowsupdate.com', 'msftconnecttest.com', 'msftncsi.com', 'live.com', 'msn.com', 'bing.com', 'msedge.net', 'office.com', 'office.net', 'skype.com', 'digicert.com', 'onedrive.com', 'microsoftonline.com', 'msauth.net', 'msftauth.net', 's-microsoft.com'
 
-function Get-Prop($object, [string]$name) {
-  if ($null -eq $object) { return $null }
-  $property = $object.PSObject.Properties[$name]
-  if ($property) { return $property.Value }
-  return $null
-}
+. (Join-Path $PSScriptRoot 'storage.ps1')
 function ConvertTo-Utc($value) {
   if ($value -is [datetime]) { return $value.ToUniversalTime() }
   return [DateTimeOffset]::Parse([string]$value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal).UtcDateTime
@@ -293,9 +288,13 @@ foreach ($flow in $flows) {
   }
   if ($flow.Direction -ne 'out' -or $remoteClass -eq 'loopback') { continue }
   if ($flow.Origin -eq 'unknown') { Add-Gap "Traffic from $($flow.Path) to $remote during '$(Get-PhaseName $flow.Time)' could not be attributed to Anarlog or Windows."; continue }
-  $broadcast = $flow.RemoteAddress -eq ($flow.LocalAddress -replace '\.\d+$', '.255')
+  $broadcast = $flow.Protocol -eq '17' -and $flow.RemoteAddress -eq ($flow.LocalAddress -replace '\.\d+$', '.255')
   $newTarget = $remoteClass -ne 'multicast' -and -not $broadcast -and -not $baselineTargets.ContainsKey("$($flow.Protocol)|$($flow.RemoteAddress)|$($flow.RemotePort)")
   $newProgram = -not (Test-WindowsPath $flow.Path) -and -not $baselinePaths.ContainsKey((ConvertTo-PathKey $flow.Path))
+  if ((ConvertTo-PathKey $flow.Path) -eq 'system' -and $remoteClass -ne 'multicast' -and -not $broadcast -and ($flow.Protocol -eq '6' -or $flow.RemotePort -eq '443')) {
+    Add-Gap "$($flow.Path) contacted $remote during '$(Get-PhaseName $flow.Time)'. Windows opens file shares under that name for any program, so it could have acted for Anarlog."
+    continue
+  }
   if ($flow.Time -gt $baselineEnd -and ($newTarget -or $newProgram)) {
     Add-Gap "$($flow.Path) contacted $remote during '$(Get-PhaseName $flow.Time)' and never did so during the baseline. Review whether it acted for Anarlog."
     continue
@@ -324,6 +323,9 @@ foreach ($lookup in $lookups) {
       continue
     }
     $newWindowsNames[$lookup.Name] = $true
+  } elseif ($lookup.Time -gt $baselineEnd -and -not (Test-NameUnder $lookup.Name $windowsNames) -and $lookup.Name -notin 'wpad', "$(Get-Prop $run 'computer')") {
+    Add-Gap "$($lookup.Path) looked up $($lookup.Name) during '$(Get-PhaseName $lookup.Time)'. It also did so during the baseline, but the name is not Microsoft's, so it could be a file server Windows contacted for Anarlog."
+    continue
   }
   Add-Count $background "$($lookup.Path): DNS lookups"
 }
@@ -355,6 +357,19 @@ foreach ($prerequisite in $run.prerequisites) {
   if ($prerequisite.preinstalled) { $notCovered += "$($prerequisite.path) did not run. The operator said what it installs was already there, so it was not observed." }
   else { $gaps.Add("$($prerequisite.path) is part of the deployment but never ran, so it was not observed.") }
 }
+$storageChecks = [ordered]@{}
+$storageProblems = [ordered]@{}
+foreach ($name in @('start') + @($phases | ForEach-Object { "after-$($_.Name)" }) + 'end') {
+  $check = @(Get-Prop $run 'storage') | Where-Object { (Get-Prop $_ 'name') -eq $name } | Select-Object -First 1
+  $findings = @(Get-StorageFindings $check ($name -in 'start', 'end'))
+  $storageChecks[$name] = if (-not $findings.Count) { 'local only' } elseif (@($findings | Where-Object state -eq 'found').Count) { 'not local only' } else { 'unknown' }
+  foreach ($finding in $findings) {
+    $key = "$(if ($finding.state -eq 'found') { 'Storage was not local only' } else { 'Storage could not be confirmed as local' }): $($finding.text)"
+    if (-not $storageProblems.Contains($key)) { $storageProblems[$key] = @() }
+    $storageProblems[$key] += $name
+  }
+}
+foreach ($key in $storageProblems.Keys) { $gaps.Add("$key. Checks: $($storageProblems[$key] -join ', ').") }
 $stopped = Get-Prop $run 'stopped'
 if ($stopped) { $gaps.Insert(0, "The run stopped early: $stopped.") }
 $phaseNames = @($phases | ForEach-Object { $_.Name })
@@ -427,12 +442,13 @@ $limits = @(
   'Work Windows itself does at an application''s request appears under the Windows process. New Windows names are listed for review.'
   'Traffic that bypasses the Windows Filtering Platform, such as a kernel driver''s, is outside this method.'
   'The network connection is sampled about every two seconds; a shorter interruption may go unnoticed.'
+  'Storage is checked before the run, after each phase and at the end. Other programs that copy files elsewhere are not detected.'
   'Tasks that run less often than the idle phase are seen only when they also run at launch.'
 )
 [ordered]@{
   verdict = $verdict; network = $network; run = $run.id; observedOn = $run.os; start = $run.start; end = $run.end
   installer = $run.installer; policy = $run.policy; attempts = $found; workflow = $workflow; workflowFailures = $workflowFailures
-  notCovered = $notCovered
+  notCovered = $notCovered; storage = $storageChecks
   gaps = @($gaps); loopback = $loopback; background = $background; newWindowsNames = @($newWindowsNames.Keys | Sort-Object)
   limits = $limits; evidence = $evidenceFiles
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $reportJson -Encoding UTF8
@@ -452,7 +468,7 @@ $lines += @(
   "- Installer: $($run.installer.path) (SHA-256 $($run.installer.sha256), signature $($run.installer.signature))"
   "- Observed as part of the deployment: everything run from $($run.roots -join ', ')"
   "- Policy: $($run.policy.path) (SHA-256 $($run.policy.sha256))"
-  "- Test scripts: run.ps1 $($run.scripts.run), analyze.ps1 $($run.scripts.analyze)"
+  "- Test scripts: run.ps1 $($run.scripts.run), analyze.ps1 $($run.scripts.analyze), storage.ps1 $(Get-Prop $run.scripts 'storage')"
   "- Events read: $($security.Count) security, $($dns.Count) DNS"
 )
 if ($found.Count) {
@@ -460,6 +476,9 @@ if ($found.Count) {
   $lines += $found | ForEach-Object { "| $($_.phase) | $($_.kind) | $(Format-Cell $_.process) | $(Format-Cell $_.target) | $($_.outcome) | $($_.count) |" }
 }
 if ($gaps.Count) { $lines += '', '## Observation gaps', ''; $lines += $gaps | ForEach-Object { "- $_" } }
+$startAccount = Get-Prop (@(Get-Prop $run 'storage') | Select-Object -First 1) 'administrator'
+$lines += '', '## Storage', '', "Account $(Get-Prop $startAccount 'account'), Windows session $(Get-Prop $startAccount 'session'). The first and last checks cover the administrator window and the ordinary window Anarlog runs from; the others cover the administrator window.", ''
+$lines += $storageChecks.Keys | ForEach-Object { "- ${_}: $($storageChecks[$_])" }
 $lines += '', '## Workflow (confirmed by the operator)', ''
 $lines += $requiredSteps.Keys | ForEach-Object { "- $($requiredSteps[$_]): $($workflow[$_])" }
 $lines += $workflowFailures | ForEach-Object { "- Failed: $_" }

@@ -141,7 +141,7 @@ function syntheticRun() {
     control(`after-${name}`);
   }
 
-  run.lookup(800, started.baseline + 30, "time.contoso.example");
+  run.lookup(800, started.baseline + 30, "wpad");
   run.flow(800, svchost, started.baseline + 31, "10.77.0.1:53", {
     protocol: 17,
   });
@@ -163,7 +163,7 @@ function syntheticRun() {
     52001,
   );
   run.lookup(800, started.idle + 60, "settings-win.data.microsoft.com");
-  run.lookup(800, started.idle + 90, "time.contoso.example");
+  run.lookup(800, started.idle + 90, "wpad");
   run.lookup(600, started.install + 6, "wdcp.microsoft.com");
   run.flow(4, "System", started.idle + 95, "10.77.0.255:138", { protocol: 17 });
   run.stop(3010, started.exit + 10);
@@ -178,8 +178,37 @@ function syntheticRun() {
     run.network.push({ time, routed: 1, isolated: 1 });
   }
 
+  const windowFacts = (elevated) => {
+    const source = (...items) => ({ error: null, items });
+    const folder = (name, value) => ({ name, value, link: null });
+    const sources = {
+      drives: source({ name: "C:", value: "\\Device\\HarddiskVolume3" }),
+      remembered: source(),
+      connected: source(),
+      oneDrive: source({ name: "OneDrive", value: "C:\\Users\\t\\OneDrive" }),
+      roaming: source(),
+      folders: source(
+        folder("application data", "C:\\Users\\t\\AppData\\Roaming"),
+        folder("user folder Personal", "C:\\Users\\t\\Documents"),
+      ),
+    };
+    if (elevated) {
+      sources.paths = source(folder("-Out", "C:\\AnarlogEvidence\\run-1"));
+      sources.shares = source();
+    }
+    return { account: "S-1-5-21-1", session: 1, elevated, sources };
+  };
+  const checks = ["start", ...phases.map(({ name }) => `after-${name}`), "end"];
+  const storage = checks.map((name) => ({
+    name,
+    administrator: windowFacts(true),
+    ordinary: name === "start" || name === "end" ? windowFacts(false) : null,
+  }));
+  run.storage = (name) => storage.find((check) => check.name === name);
+
   run.document = {
     schema: 1,
+    storage,
     id: "synthetic",
     os: "Synthetic fixture, not Windows",
     installer: { path: installer, sha256: "synthetic", signature: "NotSigned" },
@@ -448,6 +477,88 @@ const gaps = {
     (run) => run.flow(4, "System", run.started.meeting + 5, "10.77.0.1:445"),
     /System contacted TCP 10\.77\.0\.1 port 445/i,
   ],
+  "a drive mapped only in the window Anarlog runs from": [
+    (run) =>
+      run.storage("start").ordinary.sources.drives.items.push({
+        name: "Z:",
+        value: "\\Device\\LanmanRedirector\\;Z:000000000003e7\\server\\share",
+      }),
+    /not local only: Z: is a network drive .*ordinary window/,
+  ],
+  "a drive letter that leads somewhere unfamiliar": [
+    (run) =>
+      run.storage("start").ordinary.sources.drives.items.push({
+        name: "Y:",
+        value: "\\??\\C:\\Data",
+      }),
+    /could not be confirmed as local: Y: leads to/,
+  ],
+  "a mapped drive that is not connected": [
+    (run) =>
+      run.storage("start").administrator.sources.remembered.items.push({
+        name: "Z:",
+        value: "\\\\server\\share",
+      }),
+    /Z: is mapped to \\\\server\\share at sign-in/,
+  ],
+  "a file share opened while Anarlog was idle": [
+    (run) =>
+      run.storage("after-idle").administrator.sources.shares.items.push({
+        name: "tester",
+        value: "\\\\server\\share",
+      }),
+    /Windows has \\\\server\\share open.*Checks: after-idle/,
+  ],
+  "application data redirected to a file server": [
+    (run) =>
+      (run.storage("start").ordinary.sources.folders.items[0].value =
+        "\\\\server\\profiles\\t\\AppData"),
+    /application data is on a file share/,
+  ],
+  "documents kept in OneDrive": [
+    (run) =>
+      (run.storage("start").ordinary.sources.folders.items[1].value =
+        "C:\\Users\\t\\OneDrive\\Documents"),
+    /Personal is inside OneDrive/,
+  ],
+  "an output folder behind a link": [
+    (run) =>
+      (run.storage("start").administrator.sources.paths.items[0].link =
+        "C:\\AnarlogEvidence"),
+    /could not be confirmed as local: -Out passes through a link/,
+  ],
+  "a roaming profile": [
+    (run) =>
+      run.storage("start").administrator.sources.roaming.items.push({
+        name: "profile",
+        value: "\\\\server\\profiles\\t",
+      }),
+    /roaming profile at/,
+  ],
+  "a profile type Windows would not reveal": [
+    (run) =>
+      (run.storage("start").ordinary.sources.roaming = {
+        error: "Access is denied.",
+        items: [],
+      }),
+    /could not be confirmed as local: the profile type could not be read: Access is denied/,
+  ],
+  "a storage source that was not recorded": [
+    (run) => delete run.storage("end").administrator.sources.shares,
+    /no record of open file share connections.*Checks: end/,
+  ],
+  "an ordinary window that was never checked": [
+    (run) => (run.storage("end").ordinary = null),
+    /storage was not checked \(ordinary window\)/,
+  ],
+  "an ordinary window opened as administrator": [
+    (run) => (run.storage("start").ordinary.elevated = true),
+    /ran with the wrong rights/,
+  ],
+  "an ordinary window of another account": [
+    (run) => (run.storage("start").ordinary.account = "S-1-5-21-2"),
+    /different accounts or sign-ins/,
+  ],
   "a short break in network sampling": [
     (run) => {
       run.network = run.network.filter(
@@ -494,6 +605,32 @@ for (const [name, [change, expected]] of Object.entries(gaps)) {
     assert.match(report.gaps[0], expected);
   });
 }
+
+test("a file share Windows already used during the baseline is not background noise", (t) => {
+  const report = analyze(t, (run) => {
+    for (const phase of ["baseline", "meeting"]) {
+      run.flow(4, "System", run.started[phase] + 5, "10.77.0.1:445");
+    }
+  });
+  assert.equal(report.verdict, "INCONCLUSIVE");
+  assert.equal(report.gaps.length, 2);
+});
+
+test("a server name Windows already looked up during the baseline is not background noise", (t) => {
+  const report = analyze(t, (run) => {
+    for (const phase of ["baseline", "meeting"]) {
+      run.lookup(800, run.started[phase] + 5, "files.contoso.example");
+    }
+  });
+  assert.equal(report.verdict, "INCONCLUSIVE");
+  assert.equal(report.gaps.length, 1);
+});
+
+test("evidence without storage checks is inconclusive", (t) => {
+  const report = analyze(t, (run) => delete run.document.storage);
+  assert.equal(report.verdict, "INCONCLUSIVE");
+  assert.equal(report.storage.start, "unknown");
+});
 
 test("a failed workflow step fails the run", (t) => {
   const report = analyze(t, (run) => (run.document.steps.exported = "fail"));

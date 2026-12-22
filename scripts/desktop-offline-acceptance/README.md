@@ -21,7 +21,7 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
 1. Install Windows 10 or 11 x64. Give it speakers and a microphone; a Hyper-V machine gets them through an enhanced session with audio playback and recording turned on. Turn off sleep and hibernation.
 2. Copy this folder and, in a separate folder of its own, the Anarlog installer with the rest of the deployment files. If the deployment verifies its files first, do that now. Do not install anything yet.
 3. Have IT set up trust the way your company approves it, before the snapshot:
-   - **Scripts.** Review `run.ps1` and `analyze.ps1`, sign both if your policy requires it, and use the approved execution policy. Do not override the policy to run them.
+   - **Scripts.** Review the three `.ps1` files, sign them all if your policy requires it, and use the approved execution policy. Do not override the policy to run them.
    - **Certificates.** If the installer's signature does not verify, IT decides whether to trust its root certificate and installs only that one. The report records the signature status.
 4. Move the machine to a network with nothing else on it. On a Hyper-V host:
 
@@ -42,8 +42,17 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
 
    **It is not the same as unplugging the machine.** An unplugged machine has no route, so Windows can refuse a connection without logging it, and the app can tell that it is offline. Silence there proves nothing. Where the IT guide says to disconnect, use this network instead. The script does not start without a route, and a route seen missing during the run, or more than 10 seconds without a check, makes the run INCONCLUSIVE.
 
-6. Remove outbound firewall blocks, hosts file entries and third-party security software. They can hide or change what Anarlog tries.
-7. Take a snapshot. Every run starts from it.
+6. Keep everything on local disks, for the account that will use Anarlog. Windows opens file shares itself, so that traffic appears as `System` and cannot be traced back to Anarlog.
+   - Remove mapped drives, open shares, roaming profiles and folders redirected to a server or OneDrive.
+   - Bring files in on a virtual disk or ISO image, not over a share. In a Hyper-V enhanced session, leave every drive unticked under Local Resources.
+   - The script cannot detect three kinds of storage. Check them by hand and write down what you found:
+     - **Sync or backup tools** other than OneDrive: none is installed.
+     - **Network disks that look local:** `Get-Disk | Select-Object Number, FriendlyName, BusType` lists no `iSCSI` disk.
+     - **Drives shared by the host:** File Explorer shows none under **This PC**.
+
+     If you find one, remove it. If you cannot tell, treat the result as INCONCLUSIVE, whatever the report says.
+7. Remove outbound firewall blocks, hosts file entries and third-party security software. They can hide or change what Anarlog tries.
+8. Take a snapshot. Every run starts from it.
 
 ## 2. Run the test
 
@@ -56,7 +65,16 @@ powershell -NoProfile -File .\run.ps1 -Installer C:\AnarlogKit\setup\anarlog-win
 
 `-KitRoot` is the top folder of the deployment files. Everything run from it is observed as part of the deployment. Leave off the trailing backslash. The script refuses packages that Windows itself installs, such as `.msi`, because their traffic would look like Windows'.
 
-The script checks the machine first and changes nothing if it is not ready. It then tells you what to do in each phase. Allow about an hour of observation plus the steps you do by hand.
+The script checks the machine first and changes nothing if it is not ready.
+
+**Storage check.** An administrator window and an ordinary window can have different mapped drives, and Anarlog runs from the ordinary one. The script therefore asks you to run `storage.ps1` in an ordinary window at the start and again at the end. It reads local settings and does not open the folders it finds elsewhere. The script stops if either window has storage that is:
+
+- **found** to be elsewhere: a mapped drive, connected share, redirected folder, OneDrive folder or roaming profile
+- **unknown**: something could not be read, a drive is not a known local disk, a folder passes through a link, or the two windows belong to different accounts or sign-ins
+
+The administrator window is checked again after every phase. A problem found during the run makes it INCONCLUSIVE.
+
+The script then tells you what to do in each phase. Allow about an hour of observation plus the steps you do by hand.
 
 | Phase         | What happens                                                                                               | Observed after the last step |
 | ------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -88,9 +106,11 @@ powershell -NoProfile -File .\run.ps1 -Restore -Out C:\AnarlogEvidence\run-1
 
 ## 3. Read the report
 
-`report.md` in the output folder has the verdict, each attempt (phase, process, target, allowed or blocked, count), anything not observed, the operator's workflow answers, on-device IPC and Windows' background activity.
+`report.md` in the output folder has the verdict, each attempt (phase, process, target, allowed or blocked, count), anything not observed, the storage checks, the operator's workflow answers, on-device IPC and Windows' background activity.
 
 - **A gap names a Windows process and a new destination.** Windows did something it had not done during the baseline. Run again from the snapshot. If it returns in the same phase, treat it as Anarlog's doing until explained.
+- **A gap says storage was not local, or that `System` contacted something.** Fix the storage, go back to the snapshot and run again. This applies even if Windows did the same during the baseline.
+- **A gap names a server Windows also looked up during the baseline.** Only Microsoft's names, this computer's own name and `wpad` count as background, because any other name could be a file server. If a clean machine also repeats that name without Anarlog, the rule is too strict for it; report the name.
 - **An attempt names a prerequisite installer** such as `vc_redist.x64.exe`. Everything in the deployment folder counts as part of the deployment. If the prerequisite needs the network or a Windows restart, install it before the snapshot.
 - **"Not covered by this result"** lists prerequisites that were on the machine before the run. A PASS says nothing about them. A deployment program that never ran, and was not there before, makes the run INCONCLUSIVE.
 - **Names under "first seen after the baseline"** belong to Microsoft. They do not change the verdict; review them.
@@ -102,11 +122,11 @@ A claim that a build makes no outbound attempts needs all of these for that exac
 
 - Two PASS runs from the clean snapshot on each supported Windows version, using the real installer, policy, models and engine.
 - For each run, the whole output folder: `security.evtx` and `dns.evtx` (the original Windows logs), their XML copies, `network.csv`, `run.json`, `report.md` and `report.json`. The report lists the SHA-256 of each evidence file.
-- What was set up before the snapshot: prerequisites, trusted certificates, the execution policy and any script signing.
+- What was set up before the snapshot: the storage checks done by hand, prerequisites, trusted certificates, the execution policy and any script signing.
 - The installer version and SHA-256, the policy file, and the models and engine used.
 - The name of the person who ran it, and how the network was isolated.
 
-The evidence holds process paths, account and computer names, addresses and looked-up names. It holds no audio, transcript, summary or packet contents. The operator's answers are the only proof of the workflow steps.
+The evidence holds process paths, folder and share paths, account and computer names, addresses and looked-up names. It holds no audio, transcript, summary or packet contents. The operator's answers are the only proof of the workflow steps.
 
 ## Limits
 
@@ -115,9 +135,10 @@ The evidence holds process paths, account and computer names, addresses and look
 - Work that a Windows service does because an application asked appears under the Windows service. A destination Windows did not use during the baseline makes the run INCONCLUSIVE; Microsoft's own names are only listed.
 - Software that bypasses the Windows Filtering Platform, such as a kernel driver, is outside this method.
 - The connection is sampled about every two seconds. A shorter interruption may go unnoticed.
+- Storage is checked at the start, after each phase and at the end. A share opened and closed in between shows up only if Windows logs a connection. Backup or sync programs other than OneDrive, and network disks that look local, such as iSCSI, are not detected; section 1 has the checks to do by hand.
 - Checks that run less than once every 35 minutes are observed only if they also run at launch.
 - It covers closing and reopening Anarlog, not restarting Windows or uninstalling Anarlog.
 
 ## Test the analyzer
 
-`node --test scripts/desktop-offline-acceptance/analyze.test.mjs` needs `pwsh`. It uses synthetic events and proves only that the analyzer reaches the right verdict from them. It is not evidence about Windows or Anarlog.
+`node --test scripts/desktop-offline-acceptance/analyze.test.mjs` needs `pwsh`. It uses synthetic events and proves only that the analyzer and the storage rules reach the right verdict from them. It is not evidence about Windows or Anarlog.

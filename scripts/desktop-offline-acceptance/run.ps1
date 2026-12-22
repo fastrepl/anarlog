@@ -3,8 +3,8 @@ param(
   [Parameter(Mandatory, ParameterSetName = 'Run')][string]$Installer,
   [Parameter(Mandatory, ParameterSetName = 'Run')][Parameter(Mandatory, ParameterSetName = 'Restore')][string]$Out,
   [Parameter(Mandatory, ParameterSetName = 'Run')][string]$KitRoot,
-  [Parameter(ParameterSetName = 'Run')][string]$InstallRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Anarlog'),
-  [Parameter(ParameterSetName = 'Run')][string]$MachineRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Anarlog'),
+  [Parameter(ParameterSetName = 'Run')][string]$InstallRoot = ([IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'), 'Anarlog')),
+  [Parameter(ParameterSetName = 'Run')][string]$MachineRoot = ([IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), 'Anarlog')),
   [Parameter(Mandatory, ParameterSetName = 'Restore')][switch]$Restore,
   [Parameter(Mandatory, ParameterSetName = 'Control')][string]$Control,
   [Parameter(Mandatory, ParameterSetName = 'Control')][string]$Result,
@@ -13,6 +13,7 @@ param(
 )
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 trap { Write-Host "INCONCLUSIVE: the run stopped: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))"; exit 2 }
 
 $tcp4 = '192.0.2.1'
@@ -154,6 +155,32 @@ function Test-CommandLinesOff {
   return -not ($key -and $key.PSObject.Properties['ProcessCreationIncludeCmdLine_Enabled'] -and $key.ProcessCreationIncludeCmdLine_Enabled -eq 1)
 }
 
+. (Join-Path $PSScriptRoot 'storage.ps1')
+$deployment = [ordered]@{ '-Installer' = $Installer; '-KitRoot' = $KitRoot; '-Out' = $Out; '-InstallRoot' = $InstallRoot; '-MachineRoot' = $MachineRoot; 'the test scripts' = $PSScriptRoot }
+$roaming = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
+$dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ }) + (Join-Path ([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')) 'com.hyprnote.stable')
+foreach ($path in $dataPaths) { $deployment["the data folder $path"] = $path }
+foreach ($name in @($deployment.Keys)) { $deployment[$name] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($deployment[$name]) }
+function Get-StorageCheck([string]$name) { return [pscustomobject]@{ name = $name; administrator = Get-StorageFacts $deployment; ordinary = $null } }
+function Add-OrdinaryStorage($check) {
+  $file = Join-Path $env:TEMP "anarlog-storage-$([guid]::NewGuid().ToString('N')).json"
+  [void](Read-Host "Open an ordinary PowerShell window, not as administrator, and run:`n  powershell -NoProfile -File `"$(Join-Path $PSScriptRoot 'storage.ps1')`" -StorageResult `"$file`"`nIt checks this account's drives and folders. Press Enter when done")
+  if (-not (Test-Path -LiteralPath $file)) { return }
+  try { $check.ordinary = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+  Remove-Item -LiteralPath $file
+}
+function Assert-LocalStorage($check, [bool]$bothWindows) {
+  $findings = @(Get-StorageFindings $check $bothWindows)
+  if (-not $findings.Count) { return }
+  Write-Host 'INCONCLUSIVE: this machine is not confirmed to keep everything on local disks. Nothing was changed.'
+  $findings | ForEach-Object { Write-Host "  - $($_.state): $($_.text)" }
+  exit 2
+}
+$startStorage = Get-StorageCheck 'start'
+Assert-LocalStorage $startStorage $false
+Add-OrdinaryStorage $startStorage
+Assert-LocalStorage $startStorage $true
+
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $KitRoot = (Resolve-Path -LiteralPath $KitRoot).ProviderPath.TrimEnd('\', '/')
 if (-not $Installer.StartsWith("$KitRoot$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)) { throw 'the installer must be inside the folder given as -KitRoot' }
@@ -162,8 +189,6 @@ if ("$KitRoot\" -eq [IO.Path]::GetPathRoot($Installer) -or $KitRoot -eq $PSScrip
 $untracked = @(Get-ChildItem -LiteralPath $KitRoot -Recurse -File | Where-Object { $_.Extension -in '.msi', '.msp', '.msu', '.msix', '.msixbundle', '.appx', '.appxbundle', '.cab' })
 if ($untracked.Count) { throw "Windows itself installs $($untracked.Name -join ', '), so that traffic could not be told apart from its own. Install it before the snapshot and take it out of the deployment files" }
 if ("$(Get-ExecutionPolicy)" -eq 'AllSigned' -and "$((Get-AuthenticodeSignature -LiteralPath (Join-Path $PSScriptRoot 'analyze.ps1')).Status)" -ne 'Valid') { throw 'the execution policy needs signed scripts, and analyze.ps1 has no valid signature' }
-$roaming = [Environment]::GetFolderPath('ApplicationData')
-$dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ }) + (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'com.hyprnote.stable')
 $present = @(@($InstallRoot, $MachineRoot) + $dataPaths | Where-Object { Test-Path -LiteralPath $_ })
 $conditions = [ordered]@{
   administrator = $true
@@ -208,6 +233,7 @@ $run = [ordered]@{
   schema = 1
   id = [guid]::NewGuid().ToString()
   os = "$($system.Caption) $($system.Version)"
+  computer = [Net.Dns]::GetHostName()
   installer = [ordered]@{ path = $Installer; sha256 = Get-Sha256 $Installer; signature = "$((Get-AuthenticodeSignature -LiteralPath $Installer).Status)" }
   mainExe = $mainExe
   roots = @($InstallRoot, $MachineRoot, $KitRoot)
@@ -217,8 +243,9 @@ $run = [ordered]@{
   prerequisites = @()
   runtimeBefore = Get-RuntimeVersion
   runtimeAfter = $null
-  scripts = [ordered]@{ run = Get-Sha256 $PSCommandPath; analyze = Get-Sha256 (Join-Path $PSScriptRoot 'analyze.ps1') }
+  scripts = [ordered]@{ run = Get-Sha256 $PSCommandPath; analyze = Get-Sha256 (Join-Path $PSScriptRoot 'analyze.ps1'); storage = Get-Sha256 (Join-Path $PSScriptRoot 'storage.ps1') }
   conditions = $conditions
+  storage = @($startStorage)
   phases = @()
   controls = @()
   steps = [ordered]@{}
@@ -247,6 +274,7 @@ function Stop-Watcher {
 function Invoke-Control([string]$name) {
   if ($watcher.HasExited) { throw 'the network sampler stopped, so a lost connection could go unnoticed' }
   Update-NetworkConditions
+  if ($name -ne 'start') { $run.storage += Get-StorageCheck $name }
   $lookup = "$([guid]::NewGuid().ToString('N')).anarlog-control.invalid"
   $file = Join-Path $Out 'control.json'
   $entry = [ordered]@{ name = $name; pid = 0; start = Get-Now; end = $null; dns = $lookup; tcp4 = $tcp4; tcp6 = $tcp6; udp4 = $udp4; loopbackPort = 0; reached = $false }
@@ -414,6 +442,9 @@ try {
       Confirm-Step 'setup-guidance' 'Did Anarlog say how to add the missing models without going online?'
     }
     Wait-Operator "`nQuit Anarlog."
+    $endStorage = Get-StorageCheck 'end'
+    Add-OrdinaryStorage $endStorage
+    $run.storage += $endStorage
   } catch { $run.stopped = $_.Exception.Message }
   Start-Sleep -Seconds 5
   $run.end = Get-Now
@@ -427,10 +458,10 @@ try {
     security = Export-Log 'Security' @(4688, 4689, 4719, 1101, 1102, 1104, 5154, 5155, 5156, 5157) 'security'
     dns = Export-Log $dnsChannel @(3006, 3008) 'dns'
   }
-  $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
+  $run | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
   if (-not $run.stopped) {
     Confirm-Step 'pdf-readable' 'Recording of network activity is over. Open the exported PDF. Does it show a ticked box on the first task, an empty box on the second, and the same Chinese text as the README?'
-    $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
+    $run | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
   }
 } finally {
   try { if ($watcher -and -not $watcher.HasExited) { Stop-Watcher } } catch { Write-Host "The network sampler did not stop cleanly: $($_.Exception.Message)" }
