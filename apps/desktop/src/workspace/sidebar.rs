@@ -211,7 +211,7 @@ impl WorkspaceView {
         };
         if submitted && let Some(error) = error {
             draft.name.update(cx, |input, cx| input.select_all(cx));
-            self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+            self.set_status(crate::i18n::t_resolved(error, cx), cx);
             return;
         }
         self.sidebar_folders.draft = None;
@@ -221,7 +221,7 @@ impl WorkspaceView {
         cx.notify();
         if let Some(error) = error {
             if !name.is_empty() {
-                self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+                self.set_status(crate::i18n::t_resolved(error, cx), cx);
             }
             return;
         }
@@ -243,7 +243,7 @@ impl WorkspaceView {
                     } else {
                         "Could not save the folder."
                     };
-                    this.set_status(crate::i18n::t(message, cx).to_owned(), cx);
+                    this.set_status(crate::i18n::t_resolved(message, cx), cx);
                 }
             });
         })

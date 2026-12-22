@@ -576,7 +576,8 @@ impl AutomationsView {
                     if crate::product::integrations::is_pro_required(&error) {
                         this.notify_pro(cx);
                     } else {
-                        let message = crate::product::integrations::setup_error_message(&error, cx);
+                        let message =
+                            crate::product::integrations::setup_error_resolved(&error, cx);
                         this.toast(Tone::Error, message, cx);
                     }
                 }

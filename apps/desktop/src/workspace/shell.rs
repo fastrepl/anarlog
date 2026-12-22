@@ -655,10 +655,7 @@ impl WorkspaceView {
                     this.set_status(
                         crate::i18n::tf_resolved(
                             "Could not open the isolated library: {error}",
-                            &[(
-                                "error",
-                                &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                            )],
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
                             cx,
                         ),
                         cx,
@@ -793,10 +790,7 @@ impl WorkspaceView {
                             Err(error) => this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not open event: {error}",
-                                    &[(
-                                        "error",
-                                        &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                                    )],
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -819,10 +813,7 @@ impl WorkspaceView {
                             this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not delete event: {error}",
-                                    &[(
-                                        "error",
-                                        &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                                    )],
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -844,10 +835,7 @@ impl WorkspaceView {
                             this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not show note folder: {error}",
-                                    &[(
-                                        "error",
-                                        &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                                    )],
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -930,10 +918,7 @@ impl WorkspaceView {
                     Err(error) => this.set_status(
                         crate::i18n::tf_resolved(
                             "Could not move the note: {error}",
-                            &[(
-                                "error",
-                                &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                            )],
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
                             cx,
                         ),
                         cx,
@@ -1472,7 +1457,7 @@ impl WorkspaceView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(crate::i18n::message_resolved(&error.to_string(), cx), cx);
+                        this.set_status(crate::i18n::service_error(&error, cx), cx);
                         this.reload(cx);
                     });
                     return;
@@ -1492,10 +1477,7 @@ impl WorkspaceView {
                             this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Library watch failed: {error}",
-                                    &[(
-                                        "error",
-                                        &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                                    )],
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -1545,10 +1527,7 @@ impl WorkspaceView {
                 Err(error) => this.set_status(
                     crate::i18n::tf_resolved(
                         "Calendar events failed: {error}",
-                        &[(
-                            "error",
-                            &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                        )],
+                        &[("error", &crate::i18n::service_error(&error, cx).0)],
                         cx,
                     ),
                     cx,
@@ -1572,17 +1551,14 @@ impl WorkspaceView {
                     Ok(watch) => watch,
                     Err(error) => {
                         let _ = this.update(cx, |this, cx| {
-                            this.set_status(
-                                crate::i18n::message_resolved(&error.to_string(), cx),
-                                cx,
-                            )
+                            this.set_status(crate::i18n::service_error(&error, cx), cx)
                         });
                         return;
                     }
                 },
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(crate::i18n::message_resolved(&error.to_string(), cx), cx)
+                        this.set_status(crate::i18n::service_error(&error, cx), cx)
                     });
                     return;
                 }
@@ -1675,10 +1651,7 @@ impl WorkspaceView {
                         this.set_status(
                             crate::i18n::tf_resolved(
                                 "Library refresh failed: {error}. Previous notes retained.",
-                                &[(
-                                    "error",
-                                    &crate::i18n::message_resolved(&error.to_string(), cx).0,
-                                )],
+                                &[("error", &crate::i18n::service_error(&error, cx).0)],
                                 cx,
                             ),
                             cx,
@@ -1837,11 +1810,14 @@ impl WorkspaceView {
                             this.set_status(crate::i18n::t_resolved("The new note was created and is available in the library. Save current edits before opening it.", cx), cx);
                         }
                     }
-                    Err(error) => this.set_status(crate::i18n::tf_resolved(
-"Note not created: {error}",
-&[("error", &crate::i18n::message_resolved(&error.to_string(), cx).0)],
-cx,
-), cx),
+                    Err(error) => this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Note not created: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });

@@ -19,16 +19,22 @@ pub fn setup_error_message(error: &ServiceError, cx: &App) -> String {
 }
 
 pub fn setup_error_for(error: &ServiceError, locale: &str) -> String {
+    setup_error_resolved_for(error, locale).0
+}
+
+pub fn setup_error_resolved(error: &ServiceError, cx: &App) -> (String, &'static str) {
+    setup_error_resolved_for(error, crate::i18n::current_locale(cx))
+}
+
+fn setup_error_resolved_for(error: &ServiceError, locale: &str) -> (String, &'static str) {
     match error {
-        ServiceError::Failed(message) => {
-            let trimmed = message.trim();
-            if is_actionable_setup_error(trimmed) {
-                crate::i18n::t_for(locale, trimmed).into_owned()
-            } else {
-                crate::i18n::t_static(locale, SETUP_ERROR).to_owned()
-            }
+        ServiceError::Failed(message) if is_actionable_setup_error(message.trim()) => {
+            crate::i18n::message_resolved_for(locale, message.trim())
         }
-        _ => crate::i18n::t_static(locale, SETUP_ERROR).to_owned(),
+        _ => {
+            let text = crate::i18n::t_resolved_for(locale, SETUP_ERROR);
+            (text.text.to_owned(), text.locale)
+        }
     }
 }
 

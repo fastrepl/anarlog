@@ -668,7 +668,7 @@ impl ApplicationView {
                         this.status(
                             crate::i18n::tf_resolved(
                                 "Interrupted recording recovery failed: {error}",
-                                &[("error", &error.to_string())],
+                                &[("error", &crate::i18n::service_error(&error, cx).0)],
                                 cx,
                             ),
                             cx,

@@ -170,7 +170,7 @@ impl Pending {
         format!("undo-delete:{key}")
     }
 
-    fn label(&self, cx: &App) -> String {
+    fn label(&self, cx: &App) -> (String, &'static str) {
         if self.batch {
             let count = self.notes.len();
             let count_str = count.to_string();
@@ -179,19 +179,19 @@ impl Pending {
             } else {
                 crate::i18n::t("notes", cx)
             };
-            crate::i18n::tf(
+            crate::i18n::tf_resolved(
                 "{0} {noteLabel} deleted",
                 &[("0", count_str.as_str()), ("noteLabel", note_label)],
                 cx,
             )
         } else if self.title.trim().is_empty() {
-            crate::i18n::tf(
+            crate::i18n::tf_resolved(
                 "{title} deleted",
                 &[("title", crate::i18n::t("Untitled", cx))],
                 cx,
             )
         } else {
-            crate::i18n::tf("{title} deleted", &[("title", self.title.as_ref())], cx)
+            crate::i18n::tf_resolved("{title} deleted", &[("title", self.title.as_ref())], cx)
         }
     }
 }
@@ -449,8 +449,10 @@ impl WorkspaceView {
             _timeout: timeout,
         };
         let view = cx.entity().downgrade();
+        let (label, locale) = pending.label(cx);
         toasts::show(
-            toasts::Toast::info(pending.label(cx))
+            toasts::Toast::info(label)
+                .locale(locale)
                 .id(toast_id)
                 .duration(UNDO_TIMEOUT)
                 .dismissible(false)

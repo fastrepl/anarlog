@@ -1399,7 +1399,7 @@ impl Uploads {
                         let message = SharedString::from(message(&error));
                         if run.retranscribe {
                             let title = crate::i18n::t_resolved("Re-transcription failed", cx);
-                            let (detail, _) = crate::i18n::message_resolved(&message, cx);
+                            let (detail, _) = crate::i18n::service_error(&error, cx);
                             toasts::show(
                                 toasts::Toast::error(title.text)
                                     .locale(title.locale)

@@ -352,23 +352,26 @@ impl DevelopersView {
                                 }
                             }
                         } else {
-                            let base = status.details.clone().unwrap_or_else(|| {
-                                i18n::tf(
+                            let base = match status.details.clone() {
+                                Some(details) => (details, i18n::SOURCE_LOCALE),
+                                None => i18n::tf_resolved(
                                     "{0} could not be installed",
                                     &[("0", status.command_name.as_str())],
                                     cx,
-                                )
-                                .to_string()
-                            });
-                            let message = match outcome.backup_path {
-                                Some(backup) => i18n::tf(
+                                ),
+                            };
+                            let (message, locale) = match outcome.backup_path {
+                                Some(backup) => i18n::tf_resolved(
                                     "{message} Previous file kept at {path}.",
-                                    &[("message", &base), ("path", &backup.display().to_string())],
+                                    &[
+                                        ("message", &base.0),
+                                        ("path", &backup.display().to_string()),
+                                    ],
                                     cx,
                                 ),
                                 None => base,
                             };
-                            this.toast(Tone::Error, message, cx);
+                            this.toast_resolved(Tone::Error, message, locale, cx);
                         }
                         this.cli = Load::Ready(status);
                     }

@@ -398,15 +398,6 @@ impl From<crate::i18n::LocalizedText> for Localized {
     }
 }
 
-impl From<String> for Localized {
-    fn from(text: String) -> Self {
-        Self {
-            text: text.into(),
-            locale: crate::i18n::SOURCE_LOCALE,
-        }
-    }
-}
-
 impl From<(String, &'static str)> for Localized {
     fn from((text, locale): (String, &'static str)) -> Self {
         Self {
