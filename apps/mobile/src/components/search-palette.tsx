@@ -15,7 +15,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
-import { SessionCard } from "@/components/session-card";
+import { SessionCard, type SessionActions } from "@/components/session-card";
 import { useGlass } from "@/components/ui/glass";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
@@ -58,12 +58,15 @@ export function SearchPalette({
   onClose,
   onOpenSession,
   onOpenSettings,
-  onDeleteSession,
+  onSessionAction,
 }: {
   onClose: () => void;
   onOpenSession: (session: TimelineSession) => void;
   onOpenSettings: () => void;
-  onDeleteSession: (session: TimelineSession) => void;
+  onSessionAction: (
+    session: TimelineSession,
+    action: keyof SessionActions,
+  ) => void;
 }) {
   const styles = useStyles();
   const Colors = useColors();
@@ -290,7 +293,12 @@ export function SearchPalette({
                         }
                         onOpenSession(item.session);
                       }}
-                      onDelete={() => onDeleteSession(item.session)}
+                      actions={{
+                        rename: () => onSessionAction(item.session, "rename"),
+                        moveToFolder: () =>
+                          onSessionAction(item.session, "moveToFolder"),
+                        delete: () => onSessionAction(item.session, "delete"),
+                      }}
                       plain
                     />
                   );

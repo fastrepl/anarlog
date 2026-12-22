@@ -1,11 +1,20 @@
-import MenuView, { type MenuAction } from "@expo/ui/community/menu";
+import MenuView, {
+  type MenuAction,
+  type MenuComponentRef,
+} from "@expo/ui/community/menu";
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import ReanimatedSwipeable, {
-  type SwipeableMethods,
-} from "react-native-gesture-handler/ReanimatedSwipeable";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
+import { fullSwipeAction } from "@/components/full-swipe";
 import {
   ControlSize,
   CornerCurve,
@@ -16,7 +25,15 @@ import {
 import { relativeLabel, type TimelineSession } from "@/data/timeline";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
-const DELETE_ACTIONS: MenuAction[] = [
+export type SessionActions = {
+  rename: () => void;
+  moveToFolder: () => void;
+  delete: () => void;
+};
+
+const MENU_ACTIONS: MenuAction[] = [
+  { id: "rename", title: "Rename", image: "pencil" },
+  { id: "moveToFolder", title: "Move to folder", image: "folder" },
   {
     id: "delete",
     title: "Delete",
@@ -25,27 +42,35 @@ const DELETE_ACTIONS: MenuAction[] = [
   },
 ];
 
-const SWIPE_ACTION_WIDTH = 88;
+const ACCESSIBILITY_ACTIONS = MENU_ACTIONS.map(({ id, title }) => ({
+  name: id as keyof SessionActions,
+  label: title,
+}));
+
+const SWIPE_TAP_GUARD_MS = 300;
 
 export function SessionCard({
   session,
   showFolder,
   showTags,
   onPress,
-  onDelete,
+  actions,
   plain = false,
 }: {
   session: TimelineSession;
   showFolder: boolean;
   showTags: boolean;
   onPress: () => void;
-  onDelete?: () => void;
+  actions?: SessionActions;
   plain?: boolean;
 }) {
   const styles = useStyles();
   const Colors = useColors();
   const [width, setWidth] = useState<number>();
-  const swipeableRef = useRef<SwipeableMethods>(null);
+  const menuRef = useRef<MenuComponentRef>(null);
+  const translateX = useSharedValue(0);
+  const swiping = useSharedValue(false);
+  const swipeRef = useRef({ active: false, endedAt: 0 });
   const title = session.title || "Untitled";
   const folder = showFolder ? session.folderPath : "";
   const tags = showTags ? session.tags.map((tag) => `#${tag}`).join(" ") : "";
@@ -60,12 +85,32 @@ export function SessionCard({
 
   const content = (
     <Pressable
+      accessibilityActions={actions && ACCESSIBILITY_ACTIONS}
       accessibilityHint={
-        onDelete ? "Long press or swipe left for actions" : undefined
+        actions
+          ? "Long press for actions. Swipe left to delete or right to move."
+          : undefined
       }
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
-      onPress={onPress}
+      onAccessibilityAction={({ nativeEvent }) => {
+        const action =
+          actions?.[nativeEvent.actionName as keyof SessionActions];
+        action?.();
+      }}
+      onLongPress={
+        actions
+          ? () => {
+              if (Platform.OS === "android") menuRef.current?.show();
+            }
+          : undefined
+      }
+      onPress={() => {
+        const swipe = swipeRef.current;
+        if (swipe.active || Date.now() - swipe.endedAt < SWIPE_TAP_GUARD_MS)
+          return;
+        onPress();
+      }}
       testID="note-card"
       style={({ pressed }) => [
         styles.card,
@@ -105,12 +150,13 @@ export function SessionCard({
       }}
       style={styles.row}
     >
-      {onDelete && width != null ? (
+      {actions && width != null ? (
         <MenuView
           key={width}
-          actions={DELETE_ACTIONS}
+          ref={menuRef}
+          actions={MENU_ACTIONS}
           onPressAction={({ nativeEvent }) => {
-            if (nativeEvent.event === "delete") onDelete();
+            actions[nativeEvent.event as keyof SessionActions]?.();
           }}
           shouldOpenOnLongPress
         >
@@ -122,38 +168,114 @@ export function SessionCard({
     </View>
   );
 
-  if (!onDelete) return row;
+  const startSwipe = () => {
+    swipeRef.current.active = true;
+  };
+  const finishSwipe = () => {
+    swipeRef.current = { active: false, endedAt: Date.now() };
+  };
+  const completeSwipe = (travel: number) => {
+    const action = fullSwipeAction(travel, width ?? 0);
+    if (action) actions?.[action]();
+  };
+  const pan = Gesture.Pan()
+    .enabled(width != null)
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-10, 10])
+    .onStart(() => {
+      swiping.set(true);
+      scheduleOnRN(startSwipe);
+    })
+    .onUpdate((event) => {
+      const limit = width ?? 0;
+      translateX.set(Math.max(-limit, Math.min(limit, event.translationX)));
+    })
+    .onEnd((event, success) => {
+      if (success) scheduleOnRN(completeSwipe, event.translationX);
+    })
+    .onFinalize(() => {
+      translateX.set(withTiming(0, { duration: 200 }));
+      if (!swiping.get()) return;
+      swiping.set(false);
+      scheduleOnRN(finishSwipe);
+    });
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.get() }],
+  }));
+
+  if (!actions) return row;
 
   return (
-    <ReanimatedSwipeable
-      ref={swipeableRef}
-      friction={2}
-      overshootRight={false}
-      rightThreshold={SWIPE_ACTION_WIDTH / 2}
-      renderRightActions={() => (
-        <Pressable
-          accessibilityLabel={`Delete ${title}`}
-          accessibilityRole="button"
-          onPress={() => {
-            swipeableRef.current?.close();
-            onDelete();
-          }}
-          style={({ pressed }) => [
-            styles.swipeAction,
-            pressed && styles.swipeActionPressed,
-          ]}
-        >
-          <Ionicons
-            name="trash-outline"
-            size={20}
-            color={Colors.destructiveForeground}
-          />
-          <Text style={styles.swipeActionLabel}>Delete</Text>
-        </Pressable>
-      )}
+    <GestureDetector gesture={pan}>
+      <View style={styles.swipeContainer}>
+        <SwipeAction
+          side="left"
+          translation={translateX}
+          icon="folder-outline"
+          label="Move"
+        />
+        <SwipeAction
+          side="right"
+          translation={translateX}
+          icon="trash-outline"
+          label="Delete"
+        />
+        <Animated.View style={rowStyle}>{row}</Animated.View>
+      </View>
+    </GestureDetector>
+  );
+}
+
+function SwipeAction({
+  side,
+  translation,
+  icon,
+  label,
+}: {
+  side: "left" | "right";
+  translation: SharedValue<number>;
+  icon: "folder-outline" | "trash-outline";
+  label: string;
+}) {
+  const styles = useStyles();
+  const Colors = useColors();
+  const destructive = side === "right";
+  const fill = useAnimatedStyle(() => {
+    const travel = side === "left" ? translation.get() : -translation.get();
+    return {
+      opacity: travel > 0 ? 1 : 0,
+      width: Math.max(0, travel - Spacing.sm),
+    };
+  });
+  const foreground = destructive
+    ? Colors.destructiveForeground
+    : Colors.primaryForeground;
+  return (
+    <View
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+      style={[
+        styles.swipeTrack,
+        side === "left" ? styles.swipeTrackLeft : styles.swipeTrackRight,
+      ]}
     >
-      {row}
-    </ReanimatedSwipeable>
+      <Animated.View
+        style={[
+          styles.swipeAction,
+          destructive ? styles.swipeActionDelete : styles.swipeActionMove,
+          side === "left" ? styles.swipeActionLeft : styles.swipeActionRight,
+          fill,
+        ]}
+      >
+        <Ionicons name={icon} size={20} color={foreground} />
+        <Text
+          numberOfLines={1}
+          style={[styles.swipeActionLabel, { color: foreground }]}
+        >
+          {label}
+        </Text>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -177,22 +299,42 @@ const useStyles = createStyleHook((Colors) => ({
   cardPressed: {
     backgroundColor: Colors.accentSurface,
   },
+  swipeContainer: {
+    overflow: "hidden",
+  },
+  swipeTrack: {
+    ...StyleSheet.absoluteFill,
+    flexDirection: "row",
+  },
+  swipeTrackLeft: {
+    justifyContent: "flex-start",
+  },
+  swipeTrackRight: {
+    justifyContent: "flex-end",
+  },
   swipeAction: {
-    width: SWIPE_ACTION_WIDTH,
-    marginLeft: Spacing.sm,
     alignItems: "center",
-    justifyContent: "center",
+    flexDirection: "row",
     gap: Spacing.xs,
+    overflow: "hidden",
+    paddingHorizontal: Spacing.compact,
     borderRadius: Radius.row,
     borderCurve: CornerCurve.squircle,
+  },
+  swipeActionLeft: {
+    justifyContent: "flex-start",
+  },
+  swipeActionRight: {
+    justifyContent: "flex-end",
+  },
+  swipeActionDelete: {
     backgroundColor: Colors.destructive,
   },
-  swipeActionPressed: {
-    opacity: 0.9,
+  swipeActionMove: {
+    backgroundColor: Colors.primary,
   },
   swipeActionLabel: {
     ...Typography.caption,
-    color: Colors.destructiveForeground,
   },
   title: {
     ...Typography.body,

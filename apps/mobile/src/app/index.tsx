@@ -22,7 +22,11 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useAuth } from "@/auth/context";
 import { ActionButtonCard } from "@/components/action-button-card";
 import { SearchPalette } from "@/components/search-palette";
-import { SessionCard } from "@/components/session-card";
+import {
+  SessionActionSheets,
+  type SessionSheet,
+} from "@/components/session-action-sheets";
+import { SessionCard, type SessionActions } from "@/components/session-card";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -48,6 +52,8 @@ import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
 
+const MODAL_SETTLE_MS = 700;
+
 export default function HomeScreen() {
   const styles = useStyles();
   const Colors = useColors();
@@ -60,6 +66,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const [searching, setSearching] = useState(false);
+  const [sessionSheet, setSessionSheet] = useState<SessionSheet>(null);
   const refresh = useMutation({ mutationFn: syncMobileNow });
   const actionButtonSetup = useActionButtonSetup();
   const showActionButtonCard =
@@ -121,20 +128,41 @@ export default function HomeScreen() {
     ],
   }));
   const busyRef = useRef(false);
+  const modalAtRef = useRef(0);
+
+  const markModal = () => {
+    modalAtRef.current = Date.now();
+  };
+
+  const runSessionAction = (
+    session: TimelineSession,
+    action: keyof SessionActions,
+  ) => {
+    if (Date.now() - modalAtRef.current < MODAL_SETTLE_MS) return;
+    markModal();
+    if (action === "delete") void handleDelete(session);
+    else
+      setSessionSheet({
+        kind: action === "rename" ? "rename" : "folder",
+        session,
+      });
+  };
 
   const handleDelete = async (session: TimelineSession) => {
-    const confirmed = await confirmDestructive(
-      `Delete "${session.title || "Untitled"}"?`,
-      "Delete",
-    );
-    if (!confirmed) return;
     try {
+      const confirmed = await confirmDestructive(
+        `Delete "${session.title || "Untitled"}"?`,
+        "Delete",
+      );
+      if (!confirmed) return;
       await deleteSession(session.id);
     } catch (error) {
       captureOperationalError(error, {
         operation: "session_delete",
         tags: { entry_point: "mobile_home" },
       });
+    } finally {
+      markModal();
     }
   };
 
@@ -288,7 +316,12 @@ export default function HomeScreen() {
                 showFolder={sidebarPreferences.showFolder}
                 showTags={sidebarPreferences.showTags}
                 onPress={() => router.push(`/note/${item.session.id}`)}
-                onDelete={() => void handleDelete(item.session)}
+                actions={{
+                  rename: () => runSessionAction(item.session, "rename"),
+                  moveToFolder: () =>
+                    runSessionAction(item.session, "moveToFolder"),
+                  delete: () => runSessionAction(item.session, "delete"),
+                }}
               />
             );
           }}
@@ -306,6 +339,15 @@ export default function HomeScreen() {
           <StartListeningButton onPress={() => void createAndOpen(true)} />
         </Animated.View>
       </View>
+      <SessionActionSheets
+        sheet={sessionSheet}
+        onClose={(kind) => {
+          markModal();
+          setSessionSheet((current) =>
+            current?.kind === kind ? null : current,
+          );
+        }}
+      />
       {searching && (
         <SearchPalette
           onClose={() => setSearching(false)}
@@ -317,10 +359,10 @@ export default function HomeScreen() {
             setSearching(false);
             router.push("/settings");
           }}
-          onDeleteSession={(session) => {
+          onSessionAction={(session, action) => {
             setSearching(false);
             requestAnimationFrame(() => {
-              void handleDelete(session);
+              runSessionAction(session, action);
             });
           }}
         />
