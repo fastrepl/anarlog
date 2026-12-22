@@ -33,7 +33,6 @@ use crate::{
 pub enum FoldersEvent {
     Back,
     SignIn,
-    HasFolders(bool),
     Navigate(crate::workspace::navigation::Route),
     OpenNote(desktop_runtime::SessionId),
     NewNote(Arc<str>),
@@ -331,9 +330,6 @@ impl FoldersView {
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
-        if library.paths.is_empty() != self.library.paths.is_empty() {
-            cx.emit(FoldersEvent::HasFolders(!library.paths.is_empty()));
-        }
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
@@ -1304,7 +1300,9 @@ impl FoldersView {
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
-        let name_width = title_bar.map(|_| {
+        let share = crate::i18n::t_resolved("Share", cx);
+        let more = crate::i18n::t_resolved("More", cx);
+        let name_width = {
             let font = crate::ui::theme::heading_font();
             let measure = |text: &str| {
                 let run = gpui::TextRun {
@@ -1322,7 +1320,7 @@ impl FoldersView {
             };
             let name = editor.name.read(cx).buffer.text.clone();
             measure(&name).max(measure(crate::i18n::t("Folder name", cx))) + px(2.)
-        });
+        };
         div()
             .size_full()
             .flex()
@@ -1332,17 +1330,18 @@ impl FoldersView {
                     .when_else(
                         title_bar.is_some(),
                         |header| header.flex_1().min_w_0().h_full(),
-                        |header| header.h(px(48.)).flex_shrink_0().pl_3(),
+                        |header| header.h(list::header_height(cx)).flex_shrink_0().pl_3(),
                     )
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
+                    .pr(px(8.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .h_full()
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1368,10 +1367,7 @@ impl FoldersView {
                             )
                             .child(
                                 div()
-                                    .map(|name| match name_width {
-                                        Some(width) => name.w(width),
-                                        None => name.flex_1(),
-                                    })
+                                    .w(name_width)
                                     .min_w_0()
                                     .text_sm()
                                     .font(crate::ui::theme::heading_font())
@@ -1398,22 +1394,25 @@ impl FoldersView {
                                     })
                                     .child(editor.name.clone()),
                             )
-                            .when(title_bar.is_some(), |group| {
-                                group.h_full().child(crate::platform::windows::title_area())
-                            }),
+                            .child(crate::platform::windows::title_area()),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.))
-                            .child(list::share_button("folder-share", colors, cx).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.share(cx);
-                                }),
-                            ))
+                            .child(
+                                ghost_icon_button("folder-share", "Share08Icon", colors)
+                                    .a11y_button(share.text)
+                                    .a11y_language(share.locale)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.share(cx);
+                                    })),
+                            )
                             .child(
                                 ghost_icon_button("folder-actions", "MoreHorizontalIcon", colors)
+                                    .a11y_button(more.text)
+                                    .a11y_language(more.locale)
+                                    .aria_expanded(self.actions_open)
                                     .when(self.actions_open, |button| button.bg(colors.muted))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if !this.busy {
@@ -1632,6 +1631,16 @@ impl FoldersView {
 
     pub(super) fn creating(&self) -> bool {
         matches!(self.dialog, Some(Dialog::Create { .. }))
+    }
+
+    pub(super) fn modal_open(&self, on_page: bool) -> bool {
+        self.dialog.is_some() || on_page && self.sharing.is_some()
+    }
+
+    pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) {
+        if self.folder_menu.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn render_dialog(

@@ -1,4 +1,3 @@
-import { GlassView } from "expo-glass-effect";
 import { useRef, useState } from "react";
 import {
   FlatList,
@@ -16,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
 import { SessionCard, type SessionActions } from "@/components/session-card";
-import { useGlass } from "@/components/ui/glass";
+import { GlassSurface } from "@/components/ui/glass-surface";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
 import {
@@ -32,11 +31,7 @@ import { useSidebarItemPreferences } from "@/data/sidebar-preferences";
 import type { TimelineSession } from "@/data/timeline";
 import { captureAnalytics } from "@/lib/analytics";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import {
-  createStyleHook,
-  useAppColorScheme,
-  useColors,
-} from "@/settings/theme-provider";
+import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 type PaletteRow =
   | { key: string; type: "heading"; label: string; separator: boolean }
@@ -70,7 +65,6 @@ export function SearchPalette({
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  const colorScheme = useAppColorScheme();
   const insets = useSafeAreaInsets();
   const sidebarPreferences = useSidebarItemPreferences();
   const [query, setQuery] = useState("");
@@ -83,7 +77,6 @@ export function SearchPalette({
   const inputRef = useRef<TextInput>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasQuery = query.trim() !== "";
-  const hasGlass = useGlass();
   const recent = suggestions.data?.recent ?? [];
   const notes = suggestions.data?.notes ?? [];
   const sessionRows = (sessions: TimelineSession[], prefix: string) =>
@@ -167,19 +160,12 @@ export function SearchPalette({
               },
             ]}
           >
-            <View
+            <GlassSurface
               accessibilityViewIsModal
               onAccessibilityEscape={onClose}
-              style={[styles.palette, !hasGlass && styles.fallback]}
+              radius={Radius.panel}
+              style={styles.palette}
             >
-              {hasGlass && (
-                <GlassView
-                  colorScheme={colorScheme}
-                  glassEffectStyle="regular"
-                  pointerEvents="none"
-                  style={StyleSheet.absoluteFill}
-                />
-              )}
               <View style={styles.searchBar}>
                 <NativeIcon name="search" size={16} color={Colors.muted} />
                 <TextInput
@@ -304,7 +290,7 @@ export function SearchPalette({
                   );
                 }}
               />
-            </View>
+            </GlassSurface>
           </View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
@@ -333,14 +319,7 @@ const useStyles = createStyleHook((Colors) => ({
     maxHeight: "100%",
     alignSelf: "center",
     flexShrink: 1,
-    borderRadius: Radius.panel,
-    borderCurve: CornerCurve.squircle,
     overflow: "hidden",
-  },
-  fallback: {
-    backgroundColor: Colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
   },
   searchBar: {
     flexDirection: "row",
