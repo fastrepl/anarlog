@@ -93,6 +93,10 @@ msgstr "Search models"
 msgid "Set up"
 msgstr "Set up"
 
+#: src/product/sharing/resource_dialog.rs
+msgid "Share this folder"
+msgstr "Share this folder"
+
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
