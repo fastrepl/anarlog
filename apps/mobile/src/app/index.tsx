@@ -128,23 +128,18 @@ export default function HomeScreen() {
     ],
   }));
   const busyRef = useRef(false);
-  const deletingRef = useRef(false);
-  const modalClosedAtRef = useRef(0);
+  const modalAtRef = useRef(0);
 
-  const markModalClosed = () => {
-    modalClosedAtRef.current = Date.now();
+  const markModal = () => {
+    modalAtRef.current = Date.now();
   };
 
   const runSessionAction = (
     session: TimelineSession,
     action: keyof SessionActions,
   ) => {
-    if (
-      sessionSheet ||
-      deletingRef.current ||
-      Date.now() - modalClosedAtRef.current < MODAL_SETTLE_MS
-    )
-      return;
+    if (Date.now() - modalAtRef.current < MODAL_SETTLE_MS) return;
+    markModal();
     if (action === "delete") void handleDelete(session);
     else
       setSessionSheet({
@@ -154,7 +149,6 @@ export default function HomeScreen() {
   };
 
   const handleDelete = async (session: TimelineSession) => {
-    deletingRef.current = true;
     try {
       const confirmed = await confirmDestructive(
         `Delete "${session.title || "Untitled"}"?`,
@@ -168,8 +162,7 @@ export default function HomeScreen() {
         tags: { entry_point: "mobile_home" },
       });
     } finally {
-      deletingRef.current = false;
-      markModalClosed();
+      markModal();
     }
   };
 
@@ -349,7 +342,7 @@ export default function HomeScreen() {
       <SessionActionSheets
         sheet={sessionSheet}
         onClose={(kind) => {
-          markModalClosed();
+          markModal();
           setSessionSheet((current) =>
             current?.kind === kind ? null : current,
           );
