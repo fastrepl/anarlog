@@ -2265,7 +2265,7 @@ impl NoteView {
         } else if let Some(template) = template {
             template.icon.render(16.)
         } else {
-            icon("editor/SparkleIcon.svg", 16., color).into_any_element()
+            icon("editor/SparklesIcon.svg", 16., color).into_any_element()
         }
     }
 

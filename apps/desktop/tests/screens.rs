@@ -2342,7 +2342,7 @@ fn note_header(
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
@@ -2350,7 +2350,7 @@ fn note_header(
     click(cx, window, 888., 23.);
     click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 138.);
+    click(cx, window, 520., 163.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
@@ -2381,7 +2381,7 @@ fn note_menu(
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
@@ -2416,7 +2416,7 @@ fn note_menu(
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
         click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 97.);
+        click(cx, window, width - 110., 243.);
         capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
@@ -4008,7 +4008,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 127.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
