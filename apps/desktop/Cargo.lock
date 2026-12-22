@@ -4091,12 +4091,12 @@ name = "export-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fontdb",
  "pulldown-cmark",
  "serde",
  "thiserror 2.0.18",
  "typst",
  "typst-assets",
- "typst-kit",
  "typst-pdf",
 ]
 
@@ -13840,23 +13840,6 @@ dependencies = [
  "typst-library",
  "typst-macros",
  "typst-svg",
- "typst-syntax",
- "typst-timing",
- "typst-utils",
-]
-
-[[package]]
-name = "typst-kit"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31476ec753e080ffdd543a0e74b6d319355449ff3eca3f216634f31cfd09a92a"
-dependencies = [
- "ecow",
- "fontdb",
- "once_cell",
- "serde",
- "serde_json",
- "typst-library",
  "typst-syntax",
  "typst-timing",
  "typst-utils",
