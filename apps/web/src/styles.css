@@ -361,7 +361,7 @@
     width: 1rem;
     height: 1rem;
     min-width: 1rem;
-    border: 1.5px solid var(--color-fg-subtle);
+    border: 1.5px solid var(--color-border);
     border-radius: 0.25rem;
     background-color: transparent;
     cursor: pointer;
