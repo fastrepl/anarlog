@@ -1065,7 +1065,18 @@ impl ProviderView {
                     input.set_label(label);
                 });
             }
-            let code_ph = crate::i18n::t("Paste the authorization code", cx);
+            let code_ph = crate::i18n::t(
+                if this
+                    .subscription_connect
+                    .as_ref()
+                    .is_some_and(|active| active.provider_id == "chatgpt")
+                {
+                    "Paste the 127.0.0.1 redirect URL"
+                } else {
+                    "Paste the authorization code"
+                },
+                cx,
+            );
             this.subscription_input
                 .update(cx, |input, _| input.set_placeholder(code_ph));
             let kimi_ph = crate::i18n::t("Kimi Code API key", cx);
