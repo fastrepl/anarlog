@@ -495,6 +495,8 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     NOTE_FOLDER_UNAVAILABLE,
     NATIVE_STARTUP_TIMED_OUT,
     CLOUD_API_REQUEST_FAILED,
+    "{provider} transcription timed out after {seconds} seconds.",
+    "Local transcription supports at most {max} audio channels; the recording declares {count}.",
     desktop_runtime::PROFILE_IN_USE,
     desktop_antigravity::REMOVE_FAILED,
     desktop_antigravity::MODEL_LIST_SAVE_FAILED,
@@ -1153,6 +1155,28 @@ mod tests {
             message_resolved_for("ko", foreign),
             (foreign.to_owned(), "en")
         );
+    }
+
+    #[test]
+    fn a_batch_timeout_keeps_its_provider_id_and_translates_only_the_sentence() {
+        let emitted =
+            crate::meeting::model::TranscriptionError::from(anlg_listener2_core::Error::from(
+                anlg_listener2_core::BatchFailure::DirectRequestTimedOut {
+                    provider: "openai".into(),
+                    timeout_seconds: 600,
+                },
+            ))
+            .error
+            .to_string();
+        assert_eq!(emitted, "openai transcription timed out after 600 seconds.");
+        assert_eq!(
+            match_template(&emitted),
+            Some((
+                "{provider} transcription timed out after {seconds} seconds.",
+                vec![("provider", "openai"), ("seconds", "600")]
+            ))
+        );
+        assert_eq!(message_resolved_for("en", &emitted).0, emitted);
     }
 
     #[test]
