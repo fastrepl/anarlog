@@ -207,7 +207,36 @@ async fn check_eligible(runtime: &RuntimeHandle, session: SessionId, brief: bool
 pub(super) enum AutoSummary {
     Generate,
     Skip,
-    TooShort(String),
+    TooShort(Shortfall),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Shortfall {
+    Words(usize),
+    Characters(usize),
+}
+
+impl Shortfall {
+    fn description(self, locale: &str) -> String {
+        match self {
+            Self::Words(words) => crate::i18n::tf_for(
+                locale,
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                &[
+                    ("words", &words.to_string()),
+                    ("minimum", &MIN_WORDS.to_string()),
+                ],
+            ),
+            Self::Characters(characters) => crate::i18n::tf_for(
+                locale,
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                &[
+                    ("characters", &characters.to_string()),
+                    ("minimum", &MIN_CHARACTERS.to_string()),
+                ],
+            ),
+        }
+    }
 }
 
 pub(super) async fn auto_summary(
@@ -270,13 +299,9 @@ pub(super) async fn auto_summary(
     Ok(if transcripts == 0 || words == 0 || characters == 0 {
         AutoSummary::Skip
     } else if words < MIN_WORDS {
-        AutoSummary::TooShort(format!(
-            "Not enough words recorded ({words}/{MIN_WORDS} minimum)"
-        ))
+        AutoSummary::TooShort(Shortfall::Words(words))
     } else if characters < MIN_CHARACTERS {
-        AutoSummary::TooShort(format!(
-            "Transcript too short to summarize ({characters}/{MIN_CHARACTERS} characters minimum)"
-        ))
+        AutoSummary::TooShort(Shortfall::Characters(characters))
     } else {
         AutoSummary::Generate
     })
@@ -620,7 +645,7 @@ enum Effect {
     AutoGenerate(SessionId, RuntimeHandle, bool),
     Retry(Option<DocumentId>, SummaryTrigger),
     Emit(SummaryEvent),
-    Toast(SessionId, String),
+    Toast(SessionId, Shortfall),
 }
 
 #[derive(Default)]
@@ -769,9 +794,9 @@ impl SummaryJobs {
                 match decision {
                     _ if NoteHolds::held(cx, &session) => Vec::new(),
                     AutoSummary::Generate => vec![Effect::AutoGenerate(session, runtime, if_empty)],
-                    AutoSummary::TooShort(reason) => {
+                    AutoSummary::TooShort(shortfall) => {
                         self.slots.insert(session.clone(), Slot::TooShort);
-                        vec![Effect::Toast(session, reason)]
+                        vec![Effect::Toast(session, shortfall)]
                     }
                     AutoSummary::Skip => Vec::new(),
                 }
@@ -1103,12 +1128,17 @@ impl SummaryJobs {
                 }
                 Effect::Retry(..) => {}
                 Effect::Emit(event) => cx.emit(event),
-                Effect::Toast(session, reason) => crate::application::toasts::show(
-                    crate::application::toasts::Toast::warning("Summary wasn't generated")
-                        .id(format!("auto-summary-too-short-{}", session.0))
-                        .description(reason),
-                    cx,
-                ),
+                Effect::Toast(session, shortfall) => {
+                    let locale = crate::i18n::current_locale(cx);
+                    let title = crate::i18n::t_resolved_for(locale, "Summary wasn't generated");
+                    crate::application::toasts::show(
+                        crate::application::toasts::Toast::warning(title.text)
+                            .id(format!("auto-summary-too-short-{}", session.0))
+                            .locale(title.locale)
+                            .description(shortfall.description(locale)),
+                        cx,
+                    )
+                }
             }
         }
         self.sync_poll(cx);
@@ -2409,8 +2439,39 @@ mod tests {
         );
         assert_eq!(
             decide(SessionId("short".into()), true).await.unwrap(),
-            AutoSummary::TooShort("Not enough words recorded (3/5 minimum)".into())
+            AutoSummary::TooShort(Shortfall::Words(3))
         );
+        assert_eq!(
+            Shortfall::Words(3).description("en"),
+            "Not enough words recorded (3/5 minimum)"
+        );
+        assert_eq!(
+            Shortfall::Words(3).description("ko"),
+            "녹음된 단어가 부족해요 (현재 3개, 최소 5개)"
+        );
+        assert_eq!(
+            Shortfall::Characters(40).description("ko"),
+            "요약하기에는 전사 내용이 너무 짧아요 (현재 40자, 최소 160자)"
+        );
+        for locale in [
+            "ko", "ja", "es", "fr", "de", "zh", "pt", "it", "ru", "ar", "nl", "pl", "tr", "vi",
+            "sv", "uk", "id", "th", "hi",
+        ] {
+            let title = crate::i18n::t_resolved_for(locale, "Summary wasn't generated");
+            assert_eq!(title.locale, locale);
+            for (description, numbers) in [
+                (Shortfall::Words(3).description(locale), ["3", "5"]),
+                (Shortfall::Characters(40).description(locale), ["40", "160"]),
+            ] {
+                assert!(
+                    !description.contains('{')
+                        && numbers.iter().all(|number| description.contains(number))
+                        && !description.starts_with("Not enough")
+                        && !description.starts_with("Transcript too"),
+                    "{locale}: {description}"
+                );
+            }
+        }
         assert_eq!(
             decide(SessionId("blank".into()), true).await.unwrap(),
             AutoSummary::Skip
@@ -5220,14 +5281,14 @@ mod tests {
             (
                 "a short transcript warns and is remembered",
                 vec![Claim],
-                Decide(AutoSummary::TooShort("short".into())),
+                Decide(AutoSummary::TooShort(Shortfall::Words(3))),
                 "too short",
                 vec![],
                 vec!["toast"],
             ),
             (
                 "summarizing a short transcript anyway runs",
-                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                vec![Claim, Decide(AutoSummary::TooShort(Shortfall::Words(3)))],
                 Generate(SummaryTrigger::Brief),
                 "running",
                 vec![],
@@ -5237,7 +5298,7 @@ mod tests {
                 "a failed template run on a short note keeps the notice",
                 vec![
                     Claim,
-                    Decide(AutoSummary::TooShort("short".into())),
+                    Decide(AutoSummary::TooShort(Shortfall::Words(3))),
                     Generate(manual),
                 ],
                 Finish(failed()),
@@ -5249,7 +5310,7 @@ mod tests {
                 "a failed brief run is kept for retry",
                 vec![
                     Claim,
-                    Decide(AutoSummary::TooShort("short".into())),
+                    Decide(AutoSummary::TooShort(Shortfall::Words(3))),
                     Generate(SummaryTrigger::Brief),
                 ],
                 Finish(failed()),
@@ -5259,7 +5320,7 @@ mod tests {
             ),
             (
                 "a new transcript rechecks a short note",
-                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                vec![Claim, Decide(AutoSummary::TooShort(Shortfall::Words(3)))],
                 Claim,
                 "claiming",
                 vec![],
@@ -5267,7 +5328,7 @@ mod tests {
             ),
             (
                 "a short note stays short through a pause",
-                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                vec![Claim, Decide(AutoSummary::TooShort(Shortfall::Words(3)))],
                 Pause,
                 "too short",
                 vec![],
@@ -5275,7 +5336,7 @@ mod tests {
             ),
             (
                 "cancel forgets a short note",
-                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                vec![Claim, Decide(AutoSummary::TooShort(Shortfall::Words(3)))],
                 Cancel,
                 "idle",
                 vec![],

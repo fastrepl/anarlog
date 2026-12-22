@@ -7,6 +7,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "회의가 짧아 자동 요약을 건너뛰었어요.",
             ),
             ("Summarize anyway", "그래도 요약하기"),
+            ("Summary wasn't generated", "요약이 생성되지 않았어요"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "녹음된 단어가 부족해요 (현재 {words}개, 최소 {minimum}개)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "요약하기에는 전사 내용이 너무 짧아요 (현재 {characters}자, 최소 {minimum}자)",
+            ),
             ("Download updates automatically", "업데이트 자동 다운로드"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -215,6 +224,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "会議が短かったため、自動要約は作成しませんでした。",
             ),
             ("Summarize anyway", "それでも要約する"),
+            ("Summary wasn't generated", "要約は作成されませんでした"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "録音された単語が足りません（{words}語、最低{minimum}語）",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "要約するには文字起こしが短すぎます（{characters}文字、最低{minimum}文字）",
+            ),
             (
                 "Download updates automatically",
                 "アップデートを自動的にダウンロード",
@@ -435,6 +453,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "La reunión fue demasiado corta para un resumen automático.",
             ),
             ("Summarize anyway", "Resumir de todos modos"),
+            ("Summary wasn't generated", "No se generó el resumen"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "No se grabaron suficientes palabras ({words} de {minimum} como mínimo)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "La transcripción es demasiado corta para resumirla ({characters} de {minimum} caracteres como mínimo)",
+            ),
             (
                 "Download updates automatically",
                 "Descargar actualizaciones automáticamente",
@@ -661,6 +688,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "La réunion était trop courte pour un résumé automatique.",
             ),
             ("Summarize anyway", "Résumer quand même"),
+            ("Summary wasn't generated", "Le résumé n'a pas été généré"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Pas assez de mots enregistrés ({words} sur {minimum} minimum)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transcription trop courte pour être résumée ({characters} sur {minimum} caractères minimum)",
+            ),
             (
                 "Download updates automatically",
                 "Télécharger les mises à jour automatiquement",
@@ -890,6 +926,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Das Meeting war zu kurz für eine automatische Zusammenfassung.",
             ),
             ("Summarize anyway", "Trotzdem zusammenfassen"),
+            ("Summary wasn't generated", "Keine Zusammenfassung erstellt"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Zu wenige Wörter aufgenommen ({words} von mindestens {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkript zu kurz für eine Zusammenfassung ({characters} von mindestens {minimum} Zeichen)",
+            ),
             (
                 "Download updates automatically",
                 "Updates automatisch herunterladen",
@@ -1110,6 +1155,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "会议太短，未自动生成摘要。",
             ),
             ("Summarize anyway", "仍然生成摘要"),
+            ("Summary wasn't generated", "未生成摘要"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "录到的词数不足（当前 {words} 个，至少需要 {minimum} 个）",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "转录文本太短，不足以生成摘要（当前 {characters} 个字符，至少需要 {minimum} 个）",
+            ),
             ("Download updates automatically", "自动下载更新"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -1315,6 +1369,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "A reunião foi curta demais para um resumo automático.",
             ),
             ("Summarize anyway", "Resumir mesmo assim"),
+            ("Summary wasn't generated", "O resumo não foi gerado"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Poucas palavras gravadas ({words} de no mínimo {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "A transcrição é curta demais para resumir ({characters} de no mínimo {minimum} caracteres)",
+            ),
             (
                 "Download updates automatically",
                 "Baixar atualizações automaticamente",
@@ -1538,6 +1601,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "La riunione era troppo breve per un riepilogo automatico.",
             ),
             ("Summarize anyway", "Riepiloga comunque"),
+            (
+                "Summary wasn't generated",
+                "Il riepilogo non è stato generato",
+            ),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Parole registrate insufficienti ({words} su un minimo di {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Trascrizione troppo breve per un riepilogo ({characters} caratteri su un minimo di {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Scarica automaticamente gli aggiornamenti",
@@ -1767,6 +1842,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Встреча была слишком короткой для автоматического конспекта.",
             ),
             ("Summarize anyway", "Всё равно создать конспект"),
+            ("Summary wasn't generated", "Конспект не создан"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Записано слишком мало слов ({words}, нужно не меньше {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Расшифровка слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Скачивать обновления автоматически",
@@ -2207,6 +2291,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "كان الاجتماع قصيرًا جدًا لإنشاء ملخص تلقائي.",
             ),
             ("Summarize anyway", "التلخيص على أي حال"),
+            ("Summary wasn't generated", "لم يتم إنشاء الملخص"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "عدد الكلمات المسجّلة غير كافٍ ({words} من {minimum} على الأقل)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "النص المنسوخ أقصر من أن يُلخَّص ({characters} من {minimum} حرفًا على الأقل)",
+            ),
             ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -2418,6 +2511,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "De vergadering was te kort voor een automatische samenvatting.",
             ),
             ("Summarize anyway", "Toch samenvatten"),
+            (
+                "Summary wasn't generated",
+                "Er is geen samenvatting gemaakt",
+            ),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Te weinig woorden opgenomen ({words} van minimaal {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transcript te kort om samen te vatten ({characters} van minimaal {minimum} tekens)",
+            ),
             (
                 "Download updates automatically",
                 "Updates automatisch downloaden",
@@ -2638,6 +2743,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Spotkanie było za krótkie na automatyczne podsumowanie.",
             ),
             ("Summarize anyway", "Podsumuj mimo to"),
+            ("Summary wasn't generated", "Nie utworzono podsumowania"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Nagrano za mało słów ({words} z wymaganych co najmniej {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkrypcja jest za krótka do podsumowania ({characters} z wymaganych co najmniej {minimum} znaków)",
+            ),
             (
                 "Download updates automatically",
                 "Pobieraj aktualizacje automatycznie",
@@ -2861,6 +2975,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Toplantı otomatik özet için çok kısaydı.",
             ),
             ("Summarize anyway", "Yine de özetle"),
+            ("Summary wasn't generated", "Özet oluşturulmadı"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Kaydedilen kelime sayısı yetersiz ({words}, en az {minimum} gerekli)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Metin dökümü özetlenemeyecek kadar kısa ({characters} karakter, en az {minimum} gerekli)",
+            ),
             (
                 "Download updates automatically",
                 "Güncellemeleri otomatik olarak indir",
@@ -3087,6 +3210,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Cuộc họp quá ngắn để tự động tóm tắt.",
             ),
             ("Summarize anyway", "Vẫn tóm tắt"),
+            ("Summary wasn't generated", "Bản tóm tắt chưa được tạo"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Số từ ghi được chưa đủ ({words}/{minimum} từ tối thiểu)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Bản chép lời quá ngắn để tóm tắt ({characters}/{minimum} ký tự tối thiểu)",
+            ),
             (
                 "Download updates automatically",
                 "Tự động tải xuống bản cập nhật",
@@ -3313,6 +3445,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Mötet var för kort för en automatisk sammanfattning.",
             ),
             ("Summarize anyway", "Sammanfatta ändå"),
+            ("Summary wasn't generated", "Ingen sammanfattning skapades"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "För få ord spelades in ({words} av minst {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkriptionen är för kort för att sammanfattas ({characters} av minst {minimum} tecken)",
+            ),
             (
                 "Download updates automatically",
                 "Ladda ned uppdateringar automatiskt",
@@ -3536,6 +3677,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Зустріч була надто короткою для автоматичного підсумку.",
             ),
             ("Summarize anyway", "Все одно підсумувати"),
+            ("Summary wasn't generated", "Підсумок не створено"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Записано замало слів ({words}, потрібно щонайменше {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Розшифровка закоротка для підсумку ({characters} симв., потрібно щонайменше {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
@@ -3750,6 +3900,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Rapat terlalu singkat untuk ringkasan otomatis.",
             ),
             ("Summarize anyway", "Tetap ringkas"),
+            ("Summary wasn't generated", "Ringkasan tidak dibuat"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Kata yang terekam belum cukup ({words} dari minimal {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkrip terlalu pendek untuk diringkas ({characters} dari minimal {minimum} karakter)",
+            ),
             (
                 "Download updates automatically",
                 "Unduh pembaruan secara otomatis",
@@ -3967,6 +4126,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
             ),
             ("Summarize anyway", "สรุปเลย"),
+            ("Summary wasn't generated", "ไม่ได้สร้างสรุป"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "บันทึกคำได้ไม่เพียงพอ ({words} จากขั้นต่ำ {minimum} คำ)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "ข้อความถอดเสียงสั้นเกินกว่าจะสรุปได้ ({characters} จากขั้นต่ำ {minimum} อักขระ)",
+            ),
             ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -4178,6 +4346,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "मीटिंग स्वचालित सारांश के लिए बहुत छोटी थी।",
             ),
             ("Summarize anyway", "फिर भी सारांश बनाएं"),
+            ("Summary wasn't generated", "सारांश नहीं बनाया गया"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "पर्याप्त शब्द रिकॉर्ड नहीं हुए ({words}, कम से कम {minimum} चाहिए)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "सारांश के लिए ट्रांसक्रिप्ट बहुत छोटा है ({characters} वर्ण, कम से कम {minimum} चाहिए)",
+            ),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
