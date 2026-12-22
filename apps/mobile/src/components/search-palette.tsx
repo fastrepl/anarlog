@@ -2,7 +2,6 @@ import { GlassView } from "expo-glass-effect";
 import { useRef, useState } from "react";
 import {
   FlatList,
-  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,11 +15,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
-import {
-  SessionActionSheets,
-  type SessionSheet,
-} from "@/components/session-action-sheets";
-import { SessionCard } from "@/components/session-card";
+import { SessionCard, type SessionActions } from "@/components/session-card";
 import { useGlass } from "@/components/ui/glass";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
@@ -63,12 +58,15 @@ export function SearchPalette({
   onClose,
   onOpenSession,
   onOpenSettings,
-  onDeleteSession,
+  onSessionAction,
 }: {
   onClose: () => void;
   onOpenSession: (session: TimelineSession) => void;
   onOpenSettings: () => void;
-  onDeleteSession: (session: TimelineSession) => void;
+  onSessionAction: (
+    session: TimelineSession,
+    action: keyof SessionActions,
+  ) => void;
 }) {
   const styles = useStyles();
   const Colors = useColors();
@@ -77,7 +75,6 @@ export function SearchPalette({
   const sidebarPreferences = useSidebarItemPreferences();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
-  const [sessionSheet, setSessionSheet] = useState<SessionSheet>(null);
   const isSettled = settledQuery === query.trim();
   const auth = useAuth();
   const accountUserId = auth.session?.user.id ?? null;
@@ -297,21 +294,10 @@ export function SearchPalette({
                         onOpenSession(item.session);
                       }}
                       actions={{
-                        rename: () => {
-                          Keyboard.dismiss();
-                          setSessionSheet({
-                            kind: "rename",
-                            session: item.session,
-                          });
-                        },
-                        moveToFolder: () => {
-                          Keyboard.dismiss();
-                          setSessionSheet({
-                            kind: "folder",
-                            session: item.session,
-                          });
-                        },
-                        delete: () => onDeleteSession(item.session),
+                        rename: () => onSessionAction(item.session, "rename"),
+                        moveToFolder: () =>
+                          onSessionAction(item.session, "moveToFolder"),
+                        delete: () => onSessionAction(item.session, "delete"),
                       }}
                       plain
                     />
@@ -321,14 +307,6 @@ export function SearchPalette({
             </View>
           </View>
         </KeyboardAvoidingView>
-        <SessionActionSheets
-          sheet={sessionSheet}
-          onClose={(kind) =>
-            setSessionSheet((current) =>
-              current?.kind === kind ? null : current,
-            )
-          }
-        />
       </GestureHandlerRootView>
     </Modal>
   );

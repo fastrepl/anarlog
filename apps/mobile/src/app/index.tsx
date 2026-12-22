@@ -26,7 +26,7 @@ import {
   SessionActionSheets,
   type SessionSheet,
 } from "@/components/session-action-sheets";
-import { SessionCard } from "@/components/session-card";
+import { SessionCard, type SessionActions } from "@/components/session-card";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -51,6 +51,8 @@ import {
 import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
+
+const MODAL_SETTLE_MS = 700;
 
 export default function HomeScreen() {
   const styles = useStyles();
@@ -127,9 +129,31 @@ export default function HomeScreen() {
   }));
   const busyRef = useRef(false);
   const deletingRef = useRef(false);
+  const modalClosedAtRef = useRef(0);
+
+  const markModalClosed = () => {
+    modalClosedAtRef.current = Date.now();
+  };
+
+  const runSessionAction = (
+    session: TimelineSession,
+    action: keyof SessionActions,
+  ) => {
+    if (
+      sessionSheet ||
+      deletingRef.current ||
+      Date.now() - modalClosedAtRef.current < MODAL_SETTLE_MS
+    )
+      return;
+    if (action === "delete") void handleDelete(session);
+    else
+      setSessionSheet({
+        kind: action === "rename" ? "rename" : "folder",
+        session,
+      });
+  };
 
   const handleDelete = async (session: TimelineSession) => {
-    if (deletingRef.current) return;
     deletingRef.current = true;
     try {
       const confirmed = await confirmDestructive(
@@ -145,6 +169,7 @@ export default function HomeScreen() {
       });
     } finally {
       deletingRef.current = false;
+      markModalClosed();
     }
   };
 
@@ -299,11 +324,10 @@ export default function HomeScreen() {
                 showTags={sidebarPreferences.showTags}
                 onPress={() => router.push(`/note/${item.session.id}`)}
                 actions={{
-                  rename: () =>
-                    setSessionSheet({ kind: "rename", session: item.session }),
+                  rename: () => runSessionAction(item.session, "rename"),
                   moveToFolder: () =>
-                    setSessionSheet({ kind: "folder", session: item.session }),
-                  delete: () => void handleDelete(item.session),
+                    runSessionAction(item.session, "moveToFolder"),
+                  delete: () => runSessionAction(item.session, "delete"),
                 }}
               />
             );
@@ -324,11 +348,12 @@ export default function HomeScreen() {
       </View>
       <SessionActionSheets
         sheet={sessionSheet}
-        onClose={(kind) =>
+        onClose={(kind) => {
+          markModalClosed();
           setSessionSheet((current) =>
             current?.kind === kind ? null : current,
-          )
-        }
+          );
+        }}
       />
       {searching && (
         <SearchPalette
@@ -341,10 +366,10 @@ export default function HomeScreen() {
             setSearching(false);
             router.push("/settings");
           }}
-          onDeleteSession={(session) => {
+          onSessionAction={(session, action) => {
             setSearching(false);
             requestAnimationFrame(() => {
-              void handleDelete(session);
+              runSessionAction(session, action);
             });
           }}
         />
