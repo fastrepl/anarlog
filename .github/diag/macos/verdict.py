@@ -78,6 +78,11 @@ INFO = set()
 
 
 CONTROL_INFO = set()
+# 2.0.21's drawer covers the note title, so these don't apply with the sidebar shown.
+CANDIDATE_INFO = {
+    "sidebar-note-title-drag-select-unfocused",
+    "sidebar-note-title-drag-select",
+}
 # Window drags from title-bar space, which main's move trails by one step.
 DRAGS = {
     "drag",
@@ -98,7 +103,8 @@ DRAGS = {
 
 
 def expected(target, name):
-    if name in INFO or (target == "control" and name in CONTROL_INFO):
+    info = CONTROL_INFO if target == "control" else CANDIDATE_INFO
+    if name in INFO or name in info:
         return "INFO"
     return "PASS"
 

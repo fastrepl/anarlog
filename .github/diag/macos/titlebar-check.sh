@@ -632,11 +632,15 @@ ls -la "$support" "$(dirname "$db")" >"$out/data-dir.txt" 2>&1
 python3 -I "$here/seed_home.py" "$db" "$fixtures" | tee "$out/seed.txt"
 
 launch second
-if ! wait_for 'Hide sidebar' 45 home; then
+if ! wait_for '[ew] sidebar' 45 home; then
   screencapture -x "$out/home-failed-screen.png" || true
-  echo "::error::Home with the sidebar did not render"
+  echo "::error::Home did not render"
   finish
 fi
+# From 2.0.21 the sidebar is a drawer over the page: closed on Home, dismissed by a press outside it.
+drawer=
+has 'Hide sidebar' || drawer=1
+note "sidebar: $([[ -n "$drawer" ]] && echo drawer || echo column)"
 sleep 3
 frontmost
 sw=$((vw - 190 < 1200 ? vw - 190 : 1200))
@@ -738,7 +742,8 @@ if wait_for 'Hide sidebar' 3 note-sidebar; then
   drag_check sidebar-note-drag main_point
   show_sidebar
   ax_dump before-widen full
-  read -r edge mid < <(awk -F '\t' '$5 == "Workspace" { print $7+$9+2, $8+80; exit }' "$out/ax-before-widen.tsv")
+  edge=
+  [[ -z "$drawer" ]] && read -r edge mid < <(awk -F '\t' '$5 == "Workspace" { print $7+$9+2, $8+80; exit }' "$out/ax-before-widen.tsv")
   if [[ -n "$edge" ]]; then
     pointer drag "$edge" "$mid" "$((edge+80))" "$mid" "$steps"
     sleep 1
@@ -752,12 +757,16 @@ if wait_for 'Hide sidebar' 3 note-sidebar; then
   fi
   show_sidebar
   drag_check sidebar-gutter-drag gutter_point
-  show_sidebar
-  blur
-  select_check sidebar-note-title-drag-select-unfocused title_field
-  show_sidebar
-  click_title sidebar-title-click
-  select_check sidebar-note-title-drag-select title_field
+  if [[ -n "$drawer" ]]; then
+    skip_all "the drawer covers the title" sidebar-note-title-drag-select-unfocused sidebar-note-title-drag-select
+  else
+    show_sidebar
+    blur
+    select_check sidebar-note-title-drag-select-unfocused title_field
+    show_sidebar
+    click_title sidebar-title-click
+    select_check sidebar-note-title-drag-select title_field
+  fi
   show_sidebar
   zoom_check sidebar-note-zoom main_point
 else
@@ -839,9 +848,9 @@ read -r bx by bw bh < <(frame)
 if ! title_field breadcrumb-note >/dev/null; then
   shot breadcrumb-click-no-note
   check breadcrumb-click SKIP "the main window does not show the note"
-elif ! element breadcrumb-click-before "$folder_name" || ((ex_y > by + 60)); then
+elif ! element breadcrumb-click-before "$folder_name" || ((ex_y > by + ${drawer:+1}60)); then
   shot breadcrumb-click-no-link
-  check breadcrumb-click SKIP "no '$folder_name' element in the title-bar row"
+  check breadcrumb-click SKIP "no '$folder_name' element in the note's header"
 else
   cx=$((ex_x + ex_w / 2))
   cy=$((ex_y + ex_h / 2))
@@ -885,11 +894,16 @@ shot folder-open
 if [[ -n "$opened" ]]; then
   drag_check folder-drag main_point
   zoom_check folder-zoom main_point
+  if [[ -n "$drawer" ]] && has 'Hide sidebar'; then
+    note "AX press 'Hide sidebar': $(ax_press 'Hide sidebar')"
+    sleep 1
+  fi
   select_check folder-name-drag-select folder_field
+  [[ -n "$drawer" ]] && toggle_check sidebar-toggle-show 'Show sidebar' 'Hide sidebar'
   toggle_check sidebar-toggle-hide 'Hide sidebar' 'Show sidebar'
   ax_dump folder-sidebar-hidden full
   shot_themes folder-sidebar-hidden
-  toggle_check sidebar-toggle-show 'Show sidebar' 'Hide sidebar'
+  [[ -z "$drawer" ]] && toggle_check sidebar-toggle-show 'Show sidebar' 'Hide sidebar'
 else
   skip_all "the $folder_name folder page did not open (no '$folder_name' text field)" "${folder_checks[@]}"
 fi
@@ -960,7 +974,7 @@ if has 'Search settings'; then
   # A press on a control in the band must not move the window.
   button_check settings-button-no-drag 'Go home'
   # AI's tabs (or Intelligence in the nav) still click and show the reasoning effort row.
-  shows_check settings-tab-click "$ai_tab" 'Reasoning effort' shown
+  shows_check settings-tab-click "$ai_tab" "$([[ -n "$drawer" ]] && echo ChatGPT || echo 'Reasoning effort')" shown
   # The back arrow still clicks: Settings closes.
   shows_check settings-back-click 'Go home' 'Search settings' gone
   if has 'Search settings'; then

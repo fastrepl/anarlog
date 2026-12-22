@@ -22,7 +22,7 @@ jobs:
             screens: apps/desktop-gpui/tests/screens
           - side: candidate
             run: "CANDIDATE_RUN_ID"
-            artifact: anarlog-gpui-stable-macos-silicon
+            artifact: anarlog-gpui-staging-macos-silicon
             sha: CANDIDATE_SHA
             screens: apps/desktop/tests/screens
     runs-on: macos-26
