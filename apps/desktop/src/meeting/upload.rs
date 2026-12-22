@@ -1399,11 +1399,12 @@ impl Uploads {
                         let message = SharedString::from(message(&error));
                         if run.retranscribe {
                             let title = crate::i18n::t_resolved("Re-transcription failed", cx);
+                            let (detail, _) = crate::i18n::message_resolved(&message, cx);
                             toasts::show(
                                 toasts::Toast::error(title.text)
                                     .locale(title.locale)
                                     .id(format!("transcript-regenerate-failed-{}", session.0))
-                                    .description(message.clone()),
+                                    .description(detail),
                                 cx,
                             );
                         }

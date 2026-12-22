@@ -295,7 +295,7 @@ fn update_notice(
                 let resolved = crate::i18n::t_resolved_for(locale, "The update download failed");
                 (resolved.text.to_owned(), resolved.locale)
             } else {
-                (message.to_string(), crate::i18n::SOURCE_LOCALE)
+                crate::i18n::message_resolved_for(locale, message)
             };
             Notice {
                 action: (!installing)
