@@ -2479,6 +2479,67 @@ mod tests {
         }
     }
 
+    fn ready_dictation(
+        cx: &mut gpui::TestAppContext,
+        insertion: Arc<dyn Insertion>,
+        transcribe: TranscribeAudio,
+        overlay_opener: OverlayOpener,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<DictationStatus>,
+        Entity<Dictation>,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion,
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe,
+        });
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(ReadyShortcuts),
+                overlay_opener,
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+        (directory, runtime, status, dictation)
+    }
+
     #[gpui::test]
     fn failed_overlay_open_cancels_controller_without_spawning_capture_work(
         cx: &mut gpui::TestAppContext,
@@ -2500,59 +2561,16 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
-        save_setting(
-            &runtime,
-            "dictation_shortcut",
-            serde_json::json!("Control+Alt+Space"),
-        );
-
         let captures = Arc::new(AtomicUsize::new(0));
         let allow_open = Arc::new(AtomicBool::new(false));
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let services = Arc::new(Services {
-            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
-            releasing: Arc::new(tokio::sync::watch::channel(0).0),
-            runtime: tokio,
-            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
-            insertion: Arc::new(CountingInsertion {
+        let (_directory, runtime, status, dictation) = ready_dictation(
+            cx,
+            Arc::new(CountingInsertion {
                 captures: captures.clone(),
             }),
-            authorize_microphone: Arc::new(|| Ok(())),
-            transcribe: default_transcribe(),
-        });
-
-        let status = cx.update(|cx| {
-            crate::product::account::set(pro_account(), cx);
-            cx.set_global(test_providers(runtime.clone()));
-            DictationStatus::install(cx)
-        });
-        let dictation = cx.new(|cx| {
-            Dictation::new_with_overlay(
-                runtime.clone(),
-                services,
-                Box::new(ReadyShortcuts),
-                test_overlay_opener(allow_open.clone()),
-                None,
-                None,
-                status.clone(),
-                cx,
-            )
-        });
-        settle_until(cx, "dictation did not become ready", |cx| {
-            status.read_with(cx, |status, _| status.ready)
-        });
+            default_transcribe(),
+            test_overlay_opener(allow_open.clone()),
+        );
 
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
         cx.run_until_parked();
@@ -3205,53 +3223,12 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
-        save_setting(
-            &runtime,
-            "dictation_shortcut",
-            serde_json::json!("Control+Alt+Space"),
+        let (_directory, runtime, status, dictation) = ready_dictation(
+            cx,
+            Arc::new(PlatformInsertion),
+            Arc::new(|_, _, _, _, _| Box::pin(async { Ok(String::new()) })),
+            test_overlay_opener(Arc::new(AtomicBool::new(true))),
         );
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let services = Arc::new(Services {
-            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
-            releasing: Arc::new(tokio::sync::watch::channel(0).0),
-            runtime: tokio,
-            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
-            insertion: Arc::new(PlatformInsertion),
-            authorize_microphone: Arc::new(|| Ok(())),
-            transcribe: Arc::new(|_, _, _, _, _| Box::pin(async { Ok(String::new()) })),
-        });
-        let status = cx.update(|cx| {
-            crate::product::account::set(pro_account(), cx);
-            cx.set_global(test_providers(runtime.clone()));
-            DictationStatus::install(cx)
-        });
-        let dictation = cx.new(|cx| {
-            Dictation::new_with_overlay(
-                runtime.clone(),
-                services,
-                Box::new(ReadyShortcuts),
-                test_overlay_opener(Arc::new(AtomicBool::new(true))),
-                None,
-                None,
-                status.clone(),
-                cx,
-            )
-        });
-        settle_until(cx, "dictation did not become ready", |cx| {
-            status.read_with(cx, |status, _| status.ready)
-        });
         let shown = |cx: &mut gpui::TestAppContext| {
             dictation.read_with(cx, |this, _| match &this.overlay {
                 OverlayState::Open { panel, .. } => {
