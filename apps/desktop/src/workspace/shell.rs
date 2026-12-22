@@ -860,6 +860,10 @@ impl WorkspaceView {
         self.navigation.visited()
     }
 
+    pub fn clock(&self, cx: &App) -> super::open_note::Clock {
+        self.note.read(cx).clock()
+    }
+
     pub fn current_route(&self) -> Route {
         self.navigation
             .current()

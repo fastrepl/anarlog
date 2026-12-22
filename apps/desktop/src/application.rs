@@ -977,8 +977,12 @@ impl ApplicationView {
             return;
         }
         let runtime = self.runtime.clone();
+        let clock = self.workspace.read(cx).clock(cx);
         let view = cx.new(|cx| {
-            crate::product::sharing::shared_note::SharedNoteView::new(runtime, id, preview, cx)
+            let mut view =
+                crate::product::sharing::shared_note::SharedNoteView::new(runtime, id, preview, cx);
+            view.set_clock(clock.use_24_hour_time, clock.timezone);
+            view
         });
         self.workspace.update(cx, |workspace, cx| {
             workspace.set_route_content(route, view.into(), cx)

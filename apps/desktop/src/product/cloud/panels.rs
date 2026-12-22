@@ -73,7 +73,15 @@ impl Core {
                     },
                 ));
                 if let Some(end) = claims.trial_end {
-                    rows.push(row("trial-end", "Trial ends", &end.to_rfc3339()));
+                    rows.push(row(
+                        "trial-end",
+                        "Trial ends",
+                        &crate::i18n::date::date(
+                            locale,
+                            end.with_timezone(&chrono::Local).date_naive(),
+                            crate::i18n::date::Style::Date,
+                        ),
+                    ));
                 }
                 if claims.has_payment_method == Some(false) && claims.has_active_trial() {
                     rows.push(row(
