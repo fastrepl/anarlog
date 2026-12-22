@@ -44,6 +44,7 @@ pub(super) struct ActiveSummaryJob {
     cancellation: CancellationToken,
     reservation: InFlightReservation,
     recheck: Option<bool>,
+    short: bool,
 }
 
 impl ActiveSummaryJob {
@@ -266,7 +267,7 @@ pub(super) async fn auto_summary(
         }
     }
     let (transcripts, words, characters) = transcript_counts(runtime, session).await?;
-    Ok(if transcripts == 0 || words == 0 {
+    Ok(if transcripts == 0 || words == 0 || characters == 0 {
         AutoSummary::Skip
     } else if words < MIN_WORDS {
         AutoSummary::TooShort(format!(
@@ -714,6 +715,8 @@ impl SummaryJobs {
                 if let Some(outcome) = refused {
                     return vec![Effect::Refused(outcome)];
                 }
+                let short = trigger != SummaryTrigger::Brief
+                    && matches!(self.slots.get(&session), Some(Slot::TooShort));
                 let job = ActiveSummaryJob {
                     generation: self.next(),
                     document: target,
@@ -725,6 +728,7 @@ impl SummaryJobs {
                     cancellation: CancellationToken::new(),
                     reservation: InFlightReservation::new(self.in_flight.enter()),
                     recheck: None,
+                    short,
                 };
                 self.slots.insert(session.clone(), Slot::Running(job));
                 vec![Effect::Run(session, template)]
@@ -789,6 +793,10 @@ impl SummaryJobs {
                             title,
                             named_title,
                         })),
+                        Ok(SummaryOutcome::Skipped) | Err(_) if job.short && recheck.is_none() => {
+                            self.slots.insert(session, Slot::TooShort);
+                            return Vec::new();
+                        }
                         Ok(SummaryOutcome::Skipped)
                         | Err(desktop_runtime::ServiceError::Cancelled) => {}
                         Err(_) if recheck == Some(false) => {}
@@ -1203,8 +1211,8 @@ impl SummaryJobs {
             .cloned()
             .ok_or_else(|| failure("Summary generation is not ready yet."))?;
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
-        let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
         let brief = matches!(trigger, SummaryTrigger::Brief);
+        let if_empty = brief || matches!(trigger, SummaryTrigger::Auto { if_empty: true });
         let if_unwritten = matches!(
             trigger,
             SummaryTrigger::ManualIfUnwritten | SummaryTrigger::Brief
@@ -2368,7 +2376,12 @@ mod tests {
             .to_string()
         };
         sql(
-            "INSERT INTO sessions(id,title) VALUES ('s','Sync'),('short','Short')",
+            "INSERT INTO sessions(id,title) VALUES ('s','Sync'),('short','Short'),('blank','Blank')",
+            vec![],
+        )
+        .await;
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('b','blank','[{\"text\":\" \"}]')",
             vec![],
         )
         .await;
@@ -2397,6 +2410,10 @@ mod tests {
         assert_eq!(
             decide(SessionId("short".into()), true).await.unwrap(),
             AutoSummary::TooShort("Not enough words recorded (3/5 minimum)".into())
+        );
+        assert_eq!(
+            decide(SessionId("blank".into()), true).await.unwrap(),
+            AutoSummary::Skip
         );
         sql("INSERT INTO session_documents(id,session_id,kind,body) VALUES ('d','s','summary','Shipped')", vec![]).await;
         assert_eq!(
@@ -4836,6 +4853,30 @@ mod tests {
         assert!(!prompts[0].contains("at least 3 detailed bullet points"));
         assert!(prompts[0].contains("Ship pricing Friday"));
 
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            r#"UPDATE transcripts SET words_json = '[{"id":"w-0","text":" ","start_ms":0,"end_ms":80,"channel":0}]' WHERE id = 't1'"#.into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(generate(SummaryTrigger::Brief, cx).is_started());
+        settle(cx, |cx| failure_text(cx).is_some());
+        assert!(
+            failure_text(cx)
+                .unwrap()
+                .contains("Not enough transcript recorded")
+        );
+
         set_words("");
         assert!(generate(SummaryTrigger::Brief, cx).is_started());
         settle(cx, |cx| failure_text(cx).is_some());
@@ -5191,6 +5232,30 @@ mod tests {
                 "running",
                 vec![],
                 vec!["run"],
+            ),
+            (
+                "a failed template run on a short note keeps the notice",
+                vec![
+                    Claim,
+                    Decide(AutoSummary::TooShort("short".into())),
+                    Generate(manual),
+                ],
+                Finish(failed()),
+                "too short",
+                vec![],
+                vec![],
+            ),
+            (
+                "a failed brief run is kept for retry",
+                vec![
+                    Claim,
+                    Decide(AutoSummary::TooShort("short".into())),
+                    Generate(SummaryTrigger::Brief),
+                ],
+                Finish(failed()),
+                "failed",
+                vec![],
+                vec![],
             ),
             (
                 "a new transcript rechecks a short note",
