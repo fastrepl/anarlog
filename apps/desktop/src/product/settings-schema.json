@@ -285,6 +285,14 @@
     "default": false,
     "synced": true
   },
+  "home_upcoming_meetings_only": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "home_upcoming_meetings_only"
+    ],
+    "default": true
+  },
   "save_recordings": {
     "type": "boolean",
     "path": [

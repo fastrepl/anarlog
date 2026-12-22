@@ -49,6 +49,7 @@ pub struct LibraryView {
     timezone: Option<Tz>,
     show_folder: bool,
     show_tags: bool,
+    meetings_only: bool,
     centring: Option<(usize, f32, bool)>,
     reveal_active: bool,
     _locale_subscription: gpui::Subscription,
@@ -234,6 +235,7 @@ impl LibraryView {
             timezone: None,
             show_folder: true,
             show_tags: false,
+            meetings_only: true,
             centring: None,
             reveal_active: false,
             _locale_subscription: locale_subscription,
@@ -259,6 +261,13 @@ impl LibraryView {
             self.show_tags = show_tags;
             self.scroll.remeasure_items(0..self.keys.len());
             cx.notify();
+        }
+    }
+
+    pub fn set_meetings_only(&mut self, meetings_only: bool, cx: &mut Context<Self>) {
+        if self.meetings_only != meetings_only {
+            self.meetings_only = meetings_only;
+            self.rebuild(false, cx);
         }
     }
 
@@ -328,6 +337,7 @@ impl LibraryView {
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
+            self.meetings_only,
             |id| active == Some(id) || recording.contains(id),
         );
         let keys = row_keys(&timeline, &self.page, &events);
@@ -584,7 +594,14 @@ impl LibraryView {
             .border_color(colors.border)
             .bg(if dark { colors.muted } else { colors.card });
         if days.is_empty() {
-            let none = crate::i18n::t_resolved("No upcoming events", cx);
+            let none = crate::i18n::t_resolved(
+                if self.meetings_only {
+                    "No upcoming meetings"
+                } else {
+                    "No upcoming events"
+                },
+                cx,
+            );
             return card
                 .child(
                     div()
@@ -1934,6 +1951,7 @@ mod tests {
                 tracking: "".into(),
                 series: "".into(),
                 color: "".into(),
+                meeting: true,
             }]),
             connected: false,
         };
@@ -2006,6 +2024,7 @@ mod tests {
                 tracking: "".into(),
                 series: "".into(),
                 color: "".into(),
+                meeting: true,
             }]),
             connected,
         }

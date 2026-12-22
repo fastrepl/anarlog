@@ -219,10 +219,12 @@ impl WorkspaceView {
         &mut self,
         show_folder: bool,
         show_tags: bool,
+        upcoming_meetings_only: bool,
         cx: &mut Context<Self>,
     ) {
         self.library.update(cx, |library, cx| {
-            library.set_metadata(show_folder, show_tags, cx)
+            library.set_metadata(show_folder, show_tags, cx);
+            library.set_meetings_only(upcoming_meetings_only, cx);
         });
     }
 
@@ -612,6 +614,7 @@ impl WorkspaceView {
                     if let Some(timeline) = timeline {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
                         library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
+                        library.set_meetings_only(timeline.upcoming_meetings_only, cx);
                     }
                     library.set_page(page.clone(), cx)
                 });
@@ -1981,7 +1984,7 @@ mod tests {
             .with_timezone(&chrono_tz::Pacific::Pago_Pago)
             .date_naive();
         execute(format!(
-            "INSERT INTO events(id,title,started_at,ended_at,is_all_day) VALUES ('offsite','Offsite','{today}','{}',1)",
+            r#"INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES ('offsite','Offsite','{today}','{}',1,'[{{"email":"team@example.com"}}]')"#,
             today + chrono::Days::new(1)
         ));
         set_timezone(chrono_tz::Pacific::Pago_Pago, cx);

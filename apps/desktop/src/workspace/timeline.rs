@@ -35,7 +35,8 @@ const EVENT_QUERY: &str = concat!(
         e.* FROM (SELECT 1) LEFT JOIN (
     SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
-        COALESCE(c.color,'') AS color
+        COALESCE(c.color,'') AS color, e.meeting_link <> '' AS has_link,
+        e.participants_json AS participants
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
     " AND NOT EXISTS(SELECT 1 FROM sessions s LEFT JOIN events linked ON linked.id = s.event_id
@@ -67,6 +68,7 @@ pub struct TimelineEvent {
     pub tracking: Arc<str>,
     pub series: Arc<str>,
     pub color: Arc<str>,
+    pub meeting: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +124,8 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
         tracking: text("tracking").into(),
         series: text("series").into(),
         color: text("color").into(),
+        meeting: row.get("has_link").and_then(Value::as_i64) == Some(1)
+            || crate::meeting::schedule::brief_schedule::has_other_attendees(text("participants")),
     })
 }
 
@@ -529,6 +533,7 @@ pub fn build(
         now,
         timezone,
         crate::i18n::SOURCE_LOCALE,
+        false,
         |_| false,
     )
 }
@@ -539,6 +544,7 @@ pub fn build_for_locale(
     now: DateTime<Utc>,
     timezone: Option<Tz>,
     locale: &str,
+    meetings_only: bool,
     keep_empty: impl Fn(&SessionId) -> bool,
 ) -> Timeline {
     let today = local_time(now, timezone).date_naive();
@@ -605,7 +611,9 @@ pub fn build_for_locale(
             precision: Precision::Time,
         };
         if ahead(&item, event.all_day) && soon(&item, event.all_day) {
-            upcoming.push(items.len());
+            if event.meeting || !meetings_only {
+                upcoming.push(items.len());
+            }
             items.push(item);
         }
     }
@@ -792,6 +800,7 @@ mod tests {
             tracking: "".into(),
             series: "".into(),
             color: "".into(),
+            meeting: true,
         }
     }
 
@@ -1016,6 +1025,14 @@ mod tests {
     }
 
     fn events_on(today: NaiveDate, statements: &[&'static str]) -> Vec<String> {
+        window_on(today, statements)
+            .events
+            .iter()
+            .map(|event| event.title.to_string())
+            .collect()
+    }
+
+    fn window_on(today: NaiveDate, statements: &[&'static str]) -> EventWindow {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
@@ -1042,10 +1059,93 @@ mod tests {
         .unwrap();
         block_on(runtime.shutdown()).unwrap();
         events
-            .events
-            .iter()
-            .map(|event| event.title.to_string())
-            .collect()
+    }
+
+    #[test]
+    fn meetings_only_upcoming_hides_personal_events_without_leaving_empty_days() {
+        let now = Utc::now();
+        let events = window_on(
+            now.date_naive(),
+            &[
+                "INSERT INTO calendars (id, tracking_id_calendar, enabled, provider)
+                 VALUES ('cal', 'me@example.com', 1, 'google')",
+                r#"INSERT INTO events (id, tracking_id_event, calendar_id, provider, title, started_at, ended_at, is_all_day, meeting_link, participants_json)
+                 VALUES
+                    ('in-person', 'a', 'cal', 'google', 'Design review',
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'), 0, '',
+                        '[{"name":"Me","email":"me@example.com","is_current_user":true},{"name":"Ana","email":"ana@example.com","is_current_user":false}]'),
+                    ('call', 'b', 'cal', 'google', 'Focus call',
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+3 hours'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 hours'), 0,
+                        'https://meet.google.com/abc-defg-hij',
+                        '[{"name":"Me","email":"me@example.com","is_current_user":true}]'),
+                    ('flight', 'c', 'cal', 'google', 'Flight',
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+5 hours'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+7 hours'), 0, '',
+                        '[{"name":"Me","email":"me@example.com","is_organizer":true,"is_current_user":true}]'),
+                    ('gym', 'd', 'cal', 'google', 'Gym',
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 days'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 days', '+1 hour'), 0, '', NULL),
+                    ('holiday', 'e', 'cal', 'google', 'Holiday',
+                        date('now', '+3 days'), date('now', '+4 days'), 1, '', '[]'),
+                    ('offsite', 'f', 'cal', 'google', 'Offsite',
+                        date('now', '+3 days'), date('now', '+4 days'), 1, '',
+                        '[{"email":"team@example.com"}]')"#,
+            ],
+        );
+        let upcoming = |meetings_only: bool| {
+            let timeline = build_for_locale(
+                &[],
+                &events,
+                now,
+                UTC,
+                crate::i18n::SOURCE_LOCALE,
+                meetings_only,
+                |_| false,
+            );
+            let days = timeline.upcoming.clone().unwrap();
+            assert!(days.iter().all(|day| !day.items.is_empty()));
+            days.iter()
+                .flat_map(|day| &day.items)
+                .map(|&item| match timeline.items[item].source {
+                    Source::Event(index) => events.events[index].title.to_string(),
+                    Source::Session(_) => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(upcoming(true), ["Design review", "Focus call", "Offsite"]);
+        assert_eq!(
+            upcoming(false),
+            [
+                "Design review",
+                "Focus call",
+                "Flight",
+                "Gym",
+                "Holiday",
+                "Offsite"
+            ]
+        );
+
+        let personal = EventWindow {
+            events: events
+                .events
+                .iter()
+                .filter(|event| !event.meeting)
+                .cloned()
+                .collect(),
+            connected: true,
+        };
+        let timeline = build_for_locale(
+            &[],
+            &personal,
+            now,
+            UTC,
+            crate::i18n::SOURCE_LOCALE,
+            true,
+            |_| false,
+        );
+        assert_eq!(timeline.upcoming, Some(Vec::new()));
     }
 
     #[test]
@@ -1340,7 +1440,7 @@ mod tests {
         for (locale, upcoming, today) in
             [("ko", "## 예정", "# 오늘"), ("es", "## Próximos", "# Hoy")]
         {
-            let timeline = build_for_locale(&sessions, &events, now, UTC, locale, |_| false);
+            let timeline = build_for_locale(&sessions, &events, now, UTC, locale, false, |_| false);
             assert_eq!(
                 labels(&timeline, &sessions, &events),
                 [
@@ -1410,6 +1510,7 @@ mod tests {
             now,
             UTC,
             crate::i18n::SOURCE_LOCALE,
+            false,
             |id| id == &active_id,
         );
         assert_eq!(
