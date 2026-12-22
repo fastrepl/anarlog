@@ -186,23 +186,9 @@ pub fn machine_dir() -> Result<Option<PathBuf>, sqlx::Error> {
     }
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::{
-            System::Com::CoTaskMemFree,
-            UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
-        };
-
-        let failed = |error: &dyn std::fmt::Display| {
-            sqlx::Error::Protocol(format!("Program Files folder is unavailable: {error}"))
-        };
-        // SAFETY: Windows allocates the returned string, which is read before it is freed once.
-        let folder = unsafe {
-            let folder = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)
-                .map_err(|error| failed(&error))?;
-            let path = folder.to_string();
-            CoTaskMemFree(Some(folder.as_ptr().cast()));
-            path.map_err(|error| failed(&error))?
-        };
-        Ok(Some(PathBuf::from(folder).join("Anarlog")))
+        anlg_storage::global::machine_dir()
+            .map(Some)
+            .map_err(sqlx::Error::Io)
     }
     #[cfg(not(target_os = "windows"))]
     Ok(None)

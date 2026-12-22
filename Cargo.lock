@@ -3457,13 +3457,13 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "sqlx",
+ "storage",
  "tempfile",
  "thiserror 2.0.18",
  "tiptap",
  "tokio",
  "url",
  "uuid",
- "windows",
 ]
 
 [[package]]

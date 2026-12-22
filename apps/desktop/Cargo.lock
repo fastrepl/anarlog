@@ -3171,11 +3171,11 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "sqlx",
+ "storage",
  "thiserror 2.0.18",
  "tiptap",
  "url",
  "uuid",
- "windows 0.62.2",
 ]
 
 [[package]]

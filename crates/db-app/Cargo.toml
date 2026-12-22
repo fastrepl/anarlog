@@ -20,7 +20,7 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell"] }
+anlg-storage = { workspace = true }
 
 [features]
 default = []
