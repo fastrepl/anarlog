@@ -58,6 +58,8 @@ pub struct Startup {
     pub vault: Option<PathBuf>,
     pub channel: Option<String>,
     pub takeover: Option<anlg_desktop_identity::takeover::Takeover>,
+    pub refusal: Option<String>,
+    pub extra_service_jobs: usize,
 }
 
 impl Startup {
@@ -68,6 +70,8 @@ impl Startup {
             vault: Some(vault),
             channel: Some(identifier.to_owned()),
             takeover: None,
+            refusal: None,
+            extra_service_jobs: 0,
         }
     }
 }
@@ -414,7 +418,11 @@ impl RuntimeHandle {
                     }
                 };
                 runtime.block_on(async move {
+                    let service_jobs = queue::SERVICE_JOBS + startup.extra_service_jobs;
                     let startup = async {
+                        if let Some(refusal) = &startup.refusal {
+                            return Err(types::failure(refusal));
+                        }
                         let lease = tokio::select! {
                             biased;
                             () = shutdown_requested.cancelled() => return Ok(None),
@@ -481,6 +489,7 @@ impl RuntimeHandle {
                                 service_receiver,
                                 services,
                                 &state_tx,
+                                service_jobs,
                                 shutdown_limits,
                             )
                             .await;

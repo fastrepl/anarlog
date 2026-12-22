@@ -870,3 +870,60 @@ async fn service_backpressure_is_independent_and_accepted_jobs_drain_after_shutd
     assert_eq!(runtime.metrics().queued, 0);
     assert!(runtime.metrics().busy >= 1);
 }
+
+#[tokio::test]
+async fn a_refused_start_leaves_the_library_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("app.db");
+    std::fs::write(&database, "existing library").unwrap();
+    std::fs::write(dir.path().join("app.db.reset-requested"), "").unwrap();
+    let (_runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: database.clone(),
+        },
+        Startup {
+            refusal: Some("invalid managed settings file".into()),
+            ..Startup::shipping(dir.path().to_path_buf(), "com.hyprnote.stable")
+        },
+    )
+    .unwrap();
+    let error = ready.receive().await.unwrap_err();
+    assert!(error.to_string().contains("invalid managed settings file"));
+    assert_eq!(std::fs::read(&database).unwrap(), b"existing library");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn waiting_jobs_leave_room_for_the_jobs_they_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: dir.path().join("library.sqlite"),
+        },
+        Startup {
+            extra_service_jobs: 1,
+            ..Startup::default()
+        },
+    )
+    .unwrap();
+    ready.receive().await.unwrap();
+    let all_running = std::sync::Arc::new(tokio::sync::Barrier::new(4));
+    let jobs: Vec<_> = (0..4)
+        .map(|_| {
+            let (nested, all_running) = (runtime.clone(), all_running.clone());
+            runtime
+                .service(move |_| async move {
+                    all_running.wait().await;
+                    nested.service(|_| async { Ok(()) })?.receive().await
+                })
+                .unwrap()
+        })
+        .collect();
+    for job in jobs {
+        tokio::time::timeout(Duration::from_secs(5), job.receive())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    runtime.shutdown().await.unwrap();
+}

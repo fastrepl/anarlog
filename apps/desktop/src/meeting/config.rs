@@ -563,6 +563,9 @@ impl ProviderServices {
         preferences: &Preferences,
         batch: bool,
     ) -> Option<Connection> {
+        if crate::device_only::is_enforced() {
+            return None;
+        }
         let installed = (self.on_device)().await.installed_stt_models;
         let live_only = !batch
             && Retention::from_setting(preferences.value("audio_retention"))

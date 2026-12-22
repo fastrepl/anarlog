@@ -609,6 +609,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn reveal_path(&self, path: &Path) {
+        if !crate::device_only::permits_link(&path.to_string_lossy()) {
+            return;
+        }
         #[cfg(target_os = "linux")]
         crate::platform::os::reveal_path(path);
         #[cfg(not(target_os = "linux"))]
@@ -616,7 +619,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn open_with_system(&self, path: &Path) {
-        self.native.open_with_system(path)
+        if crate::device_only::permits_link(&path.to_string_lossy()) {
+            self.native.open_with_system(path)
+        }
     }
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {

@@ -205,9 +205,10 @@ pub fn take_refused_link() -> bool {
 }
 
 fn stays_on_device(target: &str) -> bool {
-    let path = target.replace('\\', "/");
+    let path = target.trim().replace('\\', "/");
     if let Some(path) = path.strip_prefix("//?/") {
-        return !path.to_ascii_lowercase().starts_with("unc/");
+        return path.starts_with(|drive: char| drive.is_ascii_alphabetic())
+            && path[1..].starts_with(":/");
     }
     if path.starts_with("//") {
         return false;
@@ -222,7 +223,7 @@ fn stays_on_device(target: &str) -> bool {
                 && !encoded.contains("%5c")
         }
         Ok(url) => url.scheme().len() == 1 || url.scheme() == "ms-settings",
-        Err(_) => true,
+        Err(_) => path.starts_with('/'),
     }
 }
 
@@ -282,7 +283,11 @@ mod tests {
             "mailto:me@example.com",
             "zoommtg://zoom.us/join",
             r"\\server\share\note.md",
+            r"  \\server\share\note.md",
             r"\\?\UNC\server\share\note.md",
+            r"\\?\GLOBAL\UNC\server\share\note.md",
+            r"\\?\GLOBALROOT\Device\Mup\server\share\note.md",
+            "www.example.com",
             "file://server/share/note.md",
             "file:////server/share/note.md",
             "file:///%5C%5Cserver/share/note.md",

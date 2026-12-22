@@ -722,7 +722,7 @@ struct Library {
 impl Library {
     async fn current(services: &Services) -> Result<Self> {
         let rows = services.executor.execute(
-            "SELECT COALESCE((SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), '') AS workspace, COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1), NULLIF((SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), ''), '') AS owner".into(),
+            "SELECT COALESCE((SELECT json_extract(value_json, '$') FROM app_settings WHERE id = 'device_home_workspace_id' AND EXISTS (SELECT 1 FROM managed_app_settings WHERE id = 'network_access')), (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), '') AS workspace, COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1), NULLIF((SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), ''), '') AS owner".into(),
             vec![],
         ).await.map_err(failure)?;
         let row = rows

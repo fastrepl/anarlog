@@ -12,6 +12,7 @@ use crate::{
     shutdown::Participant, types::failure,
 };
 
+pub(crate) const SERVICE_JOBS: usize = 4;
 const SERVICE_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
 const SERVICE_FINALIZE_GRACE: Duration = Duration::from_secs(1);
 const ABORT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -57,12 +58,14 @@ pub(crate) async fn run_with_limits(
     service_receiver: mpsc::Receiver<Work>,
     services: Services,
     state: &watch::Sender<RuntimeState>,
+    service_jobs: usize,
     limits: ShutdownLimits,
 ) -> Result<()> {
     let services_ended = CancellationToken::new();
     let service_task = tokio::spawn(service_queue(
         service_receiver,
         services.clone(),
+        service_jobs,
         limits.service_grace,
         limits.service_finalize_grace,
         limits.abort_drain_timeout,
@@ -273,6 +276,7 @@ enum ServiceDrainStage {
 async fn service_queue(
     mut receiver: mpsc::Receiver<Work>,
     services: Services,
+    max_jobs: usize,
     grace: Duration,
     finalize_grace: Duration,
     abort_drain_timeout: Duration,
@@ -347,7 +351,7 @@ async fn service_queue(
             result = jobs.join_next(), if !jobs.is_empty() => {
                 if let Some(Err(error)) = result { errors.push(error.to_string()); }
             }
-            work = receiver.recv(), if !ended && jobs.len() < 4 => {
+            work = receiver.recv(), if !ended && jobs.len() < max_jobs => {
                 match work {
                     Some(work) => { jobs.spawn(work(services.clone())); }
                     None => ended = true,

@@ -90,9 +90,7 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             | "auto_start_scheduled_meetings"
             | "auto_pre_meeting_brief"
             | "save_recordings" => value.is_boolean(),
-            "current_llm_provider" if is_device_only => {
-                matches!(value.as_str(), Some("" | "local"))
-            }
+            "current_llm_provider" if is_device_only => value == "local",
             "current_stt_provider" if is_device_only => value == "local_file",
             "current_llm_provider" => value.as_str().is_some_and(|s| {
                 matches!(
@@ -214,15 +212,17 @@ fn managed_policy_in(
         });
     }
     Ok(ManagedPolicy {
-        settings: with_implied_settings(read_managed_settings(&database_dir.join(POLICY_FILE))?),
+        settings: with_implied_settings(
+            read_managed_settings(&database_dir.join(POLICY_FILE))?.unwrap_or_default(),
+        ),
         machine_dir: None,
     })
 }
 
 fn read_machine_settings(dir: &Path) -> Result<Option<BTreeMap<String, Value>>, sqlx::Error> {
     let file = dir.join(POLICY_FILE);
-    if file.try_exists()? {
-        return read_managed_settings(&file).map(Some);
+    if let Some(settings) = read_managed_settings(&file)? {
+        return Ok(Some(settings));
     }
     for assets in MACHINE_ASSETS {
         if dir.join(assets).try_exists()? {
@@ -244,10 +244,10 @@ fn with_implied_settings(mut settings: BTreeMap<String, Value>) -> BTreeMap<Stri
     settings
 }
 
-fn read_managed_settings(path: &Path) -> Result<BTreeMap<String, Value>, sqlx::Error> {
+fn read_managed_settings(path: &Path) -> Result<Option<BTreeMap<String, Value>>, sqlx::Error> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(validate(&bytes)?.settings),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Ok(bytes) => Ok(Some(validate(&bytes)?.settings)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(sqlx::Error::Io(e)),
     }
 }
@@ -525,6 +525,7 @@ mod tests {
             r#""network_access":"company""#,
             r#""network_access":null"#,
             r#""network_access":"device_only","current_llm_provider":"ollama""#,
+            r#""network_access":"device_only","current_llm_provider":"""#,
             r#""network_access":"device_only","current_stt_provider":"custom""#,
             r#""network_access":"device_only","current_stt_provider":"apple_speech""#,
             r#""network_access":"device_only","audio_retention":"none""#,

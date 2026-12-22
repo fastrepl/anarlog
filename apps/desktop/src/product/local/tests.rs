@@ -2373,7 +2373,7 @@ async fn onboarding_is_durable_and_reuses_the_welcome_session() {
 }
 
 #[tokio::test]
-async fn the_welcome_note_stays_on_a_device_only_computer() {
+async fn welcome_imported_and_screen_records_stay_on_a_device_only_computer() {
     for managed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let runtime = runtime(root.path()).await;
@@ -2394,10 +2394,41 @@ async fn the_welcome_note_stays_on_a_device_only_computer() {
             .await
             .unwrap();
         let welcome = data::complete_onboarding(&runtime).await.unwrap();
-        let meeting = data::snapshot(&runtime, welcome).await.unwrap();
-        let expected = json!(if managed { "home" } else { "" });
-        assert_eq!(meeting.session["workspace_id"], expected);
-        assert_eq!(meeting.documents[0]["workspace_id"], expected);
+        let parsed = data::parse("md", "Imported", "# Hello").unwrap();
+        let imported = data::import_meetings(&runtime, parsed, CancellationToken::new())
+            .await
+            .unwrap()
+            .remove(0);
+        let screen = crate::meeting::schedule::records::screen_statement(
+            &imported.0,
+            "shot",
+            None,
+            1,
+            1,
+            "2026-12-22T00:00:00.000Z",
+            1,
+        );
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute_transaction(vec![screen])
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        for (session, documents) in [(welcome, 1), (imported, 2)] {
+            let meeting = data::snapshot(&runtime, session).await.unwrap();
+            assert_eq!(meeting.documents.len(), documents);
+            assert_eq!(meeting.session["workspace_id"] == "home", managed);
+            for document in &meeting.documents {
+                assert_eq!(document["workspace_id"] == "home", managed);
+            }
+        }
         runtime.shutdown().await.unwrap();
     }
 }

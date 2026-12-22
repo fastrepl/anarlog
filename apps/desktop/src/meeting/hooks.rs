@@ -21,11 +21,12 @@ pub fn enabled() -> bool {
     enabled_for(
         is_app_store_build(),
         crate::platform::package::channel().map(Channel::identifier),
+        crate::device_only::is_enforced(),
     )
 }
 
-fn enabled_for(app_store_build: bool, identifier: Option<&str>) -> bool {
-    !app_store_build && identifier != Some(APP_STORE_IDENTIFIER)
+fn enabled_for(app_store_build: bool, identifier: Option<&str>, device_only: bool) -> bool {
+    !device_only && !app_store_build && identifier != Some(APP_STORE_IDENTIFIER)
 }
 
 fn app_identifier() -> String {
@@ -146,11 +147,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn app_store_builds_disable_hooks() {
-        assert!(!enabled_for(true, Some("com.hyprnote.stable")));
-        assert!(!enabled_for(false, Some("com.hyprnote.desktop")));
-        assert!(enabled_for(false, Some("com.hyprnote.stable")));
-        assert!(enabled_for(false, None));
+    fn app_store_builds_and_device_only_disable_hooks() {
+        assert!(!enabled_for(true, Some("com.hyprnote.stable"), false));
+        assert!(!enabled_for(false, Some("com.hyprnote.desktop"), false));
+        assert!(!enabled_for(false, Some("com.hyprnote.stable"), true));
+        assert!(enabled_for(false, Some("com.hyprnote.stable"), false));
+        assert!(enabled_for(false, None, false));
     }
 
     #[test]

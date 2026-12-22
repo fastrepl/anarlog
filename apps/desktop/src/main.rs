@@ -146,7 +146,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     events.open_urls(urls);
-    let startup = match storage.channel {
+    let mut startup = match storage.channel {
         Some(channel) => Startup {
             takeover: Some(anlg_desktop_identity::takeover::Takeover {
                 version: package::VERSION.into(),
@@ -157,6 +157,10 @@ fn main() -> anyhow::Result<()> {
         },
         None => Startup::default(),
     };
+    if desktop_gpui::device_only::is_enforced() {
+        startup.refusal = desktop_gpui::device_only::policy_error().map(str::to_owned);
+        startup.extra_service_jobs = desktop_gpui::meeting::device_queue::PLACES;
+    }
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
     let lock = desktop_gpui::application::lock::StartupLock::request(&runtime);
     let note_list = desktop_gpui::workspace::StartupNoteList::request(&runtime);
