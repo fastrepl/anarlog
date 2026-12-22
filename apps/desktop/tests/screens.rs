@@ -2286,7 +2286,7 @@ fn note_header(
     click(cx, window, 888., 23.);
     click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 138.);
+    click(cx, window, 520., 163.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
