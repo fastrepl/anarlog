@@ -81,12 +81,8 @@ export function SiteFooter({
         {client === "ios" ? (
           <AnarlogLogo className="h-auto w-full opacity-15" />
         ) : (
-          <Link
-            to="/"
-            aria-label="Anarlog home"
-            className="block opacity-15 transition-opacity hover:opacity-25"
-          >
-            <AnarlogLogo className="h-auto w-full" />
+          <Link to="/" aria-label="Anarlog home" className="group block">
+            <AnarlogLogo className="h-auto w-full opacity-15 transition-opacity group-hover:opacity-25 group-focus-visible:opacity-25" />
           </Link>
         )}
       </div>
