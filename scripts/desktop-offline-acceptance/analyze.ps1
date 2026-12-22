@@ -442,7 +442,7 @@ $limits = @(
   'Work Windows itself does at an application''s request appears under the Windows process. New Windows names are listed for review.'
   'Traffic that bypasses the Windows Filtering Platform, such as a kernel driver''s, is outside this method.'
   'The network connection is sampled about every two seconds; a shorter interruption may go unnoticed.'
-  'Storage is checked before the run, after each phase and at the end. Other programs that copy files elsewhere are not detected.'
+  'Storage is checked before the run, after each phase and at the end. Other programs that copy files elsewhere, network disks that look local and drives shared by a virtual machine host are not detected; check them by hand.'
   'Tasks that run less often than the idle phase are seen only when they also run at launch.'
 )
 [ordered]@{
