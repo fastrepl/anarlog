@@ -317,6 +317,56 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
 
+#[test]
+fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let bounds = |tree: &crate::tree::Tree, name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let tree = app.tree();
+    let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+
+    app.press(tree.find(Role::Button, "Record").id);
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(_)));
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Record").is_none(),
+        "{}",
+        tree.outline()
+    );
+    let full = bounds(&tree, "Ask anything");
+    assert_eq!((full.x0, full.x1), (record.x0, ask.x1));
+    let notes = crate::scenarios::note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-shift-n"
+    } else {
+        "ctrl-shift-n"
+    }]);
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+
+    app.open(Route::Home);
+    app.press(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .find(Role::Button, "Stop listening")
+            .id,
+    );
+    app.until("Record back on Home", |tree| {
+        tree.try_find(Role::Button, "Record").map(|_| ())
+    });
+    let tree = app.tree();
+    assert_eq!(bounds(&tree, "Ask anything"), ask);
+}
+
 fn use_model(app: &Harness, model: Arc<FakeModel>) {
     assert!(
         (0..50).any(|_| {

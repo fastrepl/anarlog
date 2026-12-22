@@ -388,6 +388,8 @@ impl Render for WorkspaceView {
         let dock_button = if matches!(route, Route::Session(_)) {
             self.note
                 .update(cx, |note, cx| note.dock_record(window, cx))
+        } else if !self.recording.is_empty() {
+            None
         } else {
             let label = crate::i18n::t_resolved("Record", cx);
             let shortcut = super::shortcut_hint(&StartMeeting, window);
