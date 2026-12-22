@@ -1334,12 +1334,7 @@ impl FoldersView {
                     .when_else(
                         title_bar.is_some(),
                         |header| header.flex_1().min_w_0().h_full(),
-                        |header| {
-                            header
-                                .h(super::sidebar::title_bar_height(cx))
-                                .flex_shrink_0()
-                                .pl_3()
-                        },
+                        |header| header.h(list::header_height(cx)).flex_shrink_0().pl_3(),
                     )
                     .flex()
                     .items_center()

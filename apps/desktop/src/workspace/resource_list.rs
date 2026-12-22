@@ -202,6 +202,14 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
+pub fn header_height(cx: &gpui::App) -> gpui::Pixels {
+    if cfg!(target_os = "macos") {
+        crate::zoom::title_bar_height(cx)
+    } else {
+        px(46.)
+    }
+}
+
 pub fn sidebar_header(
     id: &'static str,
     colors: Theme,
@@ -210,13 +218,8 @@ pub fn sidebar_header(
     cx: &gpui::App,
 ) -> gpui::Div {
     let go_home = crate::i18n::t_resolved("Go home", cx);
-    let height = if cfg!(target_os = "macos") {
-        crate::zoom::title_bar_height(cx)
-    } else {
-        px(46.)
-    };
     div()
-        .h(height)
+        .h(header_height(cx))
         .flex_shrink_0()
         .flex()
         .items_center()
