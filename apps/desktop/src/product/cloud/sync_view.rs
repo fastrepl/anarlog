@@ -1359,11 +1359,7 @@ impl SyncView {
                     variant: Variant,
                     icon: Option<&'static str>,
                     enabled: bool| {
-            button(id, label, variant, true, icon, enabled, colors)
-                .h(px(32.))
-                .px_4()
-                .w_full()
-                .rounded(radius::FULL)
+            button(id, label, variant, true, icon, enabled, colors).w_full()
         };
         let body = if let Some(key) = &setup.key {
             div()

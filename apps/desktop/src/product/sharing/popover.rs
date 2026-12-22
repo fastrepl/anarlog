@@ -1663,8 +1663,6 @@ impl SharePopover {
                 .disabled(!enabled)
                 .a11y_button(resolved.text)
                 .a11y_disabled_language(!enabled, resolved.locale)
-                .h(px(32.))
-                .px_3()
                 .when(enabled, |b| b.on_click(on_submit))
                 .when(pending, |b| {
                     b.child(spinner(
@@ -1874,25 +1872,19 @@ impl SharePopover {
                         .items_center()
                         .gap_1()
                         .child(
-                            div()
-                                .id(SharedString::from(format!("share-deny-{id}")))
-                                .h(px(28.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .text_xs()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.accent))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.run(
-                                        Pending::Entry(deny.id.clone()),
-                                        ShareCommand::Review(deny.clone(), false),
-                                        cx,
-                                    )
-                                }))
-                                .child(i18n::t("Deny", cx)),
+                            Button::new(
+                                SharedString::from(format!("share-deny-{id}")),
+                                ButtonVariant::Ghost,
+                                &colors,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run(
+                                    Pending::Entry(deny.id.clone()),
+                                    ShareCommand::Review(deny.clone(), false),
+                                    cx,
+                                )
+                            }))
+                            .child(i18n::t("Deny", cx)),
                         )
                         .child(
                             Button::new(

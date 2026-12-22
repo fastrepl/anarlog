@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::find::FindOptions;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     application::lock,
     meeting::{
@@ -1829,50 +1830,22 @@ fn button(
     label: &'static str,
     icon: Option<(&'static str, f32)>,
     primary: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let color = if primary {
-        colors.primary_foreground
+) -> Button {
+    let variant = if primary {
+        ButtonVariant::Primary
     } else {
-        colors.foreground
+        ButtonVariant::Outline
     };
-    div()
-        .id(id)
-        .a11y_button(label)
-        .h_7()
-        .px_3()
-        .rounded(crate::ui::theme::radius::FULL)
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .shadow_xs()
-        .text_color(color)
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .hover(move |style| style.bg(colors.accent))
-            }
-        })
-        .when_some(icon, |button, (path, size)| {
-            button.child(svg().path(path).size(px(size)).text_color(color))
-        })
-        .child(label)
+    Button::new(id, variant, &colors)
+        .when_some(icon, |button, (path, size)| button.icon(path, size))
+        .label(label)
 }
 
 fn batching(
     colors: Theme,
     phase: Phase,
     percentage: f64,
-    stop: Option<gpui::Stateful<gpui::Div>>,
+    stop: Option<Button>,
     cx: &App,
 ) -> gpui::Div {
     div()

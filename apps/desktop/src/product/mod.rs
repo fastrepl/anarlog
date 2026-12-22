@@ -1115,7 +1115,7 @@ impl ProductPane {
                     .pt(inset)
                     .pl_3()
                     .pr_5()
-                    .child(action)
+                    .child(div().h(px(28.)).flex().items_center().child(action))
             }));
         div()
             .flex_shrink_0()

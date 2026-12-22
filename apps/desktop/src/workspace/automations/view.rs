@@ -25,7 +25,7 @@ use crate::{
         },
     },
     ui::{
-        components::floating,
+        components::{Button, ButtonVariant as Variant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -3329,13 +3329,6 @@ fn starter_icon(id: StarterId, size: f32, header: bool, colors: Theme) -> AnyEle
         .into_any_element()
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Variant {
-    Primary,
-    Outline,
-    Link,
-}
-
 fn button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
@@ -3343,58 +3336,11 @@ fn button(
     variant: Variant,
     enabled: bool,
     colors: Theme,
-) -> Stateful<Div> {
-    let foreground = match variant {
-        Variant::Primary => colors.primary_foreground,
-        Variant::Outline => colors.foreground,
-        Variant::Link => colors.primary,
-    };
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .rounded(radius::FULL)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .whitespace_nowrap()
-        .text_color(foreground)
-        .map(|button| match variant {
-            Variant::Primary => button.bg(colors.primary).shadow_xs(),
-            Variant::Outline => button
-                .when(enabled, |button| button.px(px(11.)))
-                .border_1()
-                .border_color(colors.input)
-                .bg(colors.background)
-                .shadow_xs(),
-            Variant::Link => button,
-        })
-        .when_some(icon, |button, icon| {
-            button.child(
-                svg()
-                    .path(icon)
-                    .size(px(14.))
-                    .flex_shrink_0()
-                    .text_color(foreground),
-            )
-        })
+) -> Button {
+    Button::new(id, variant, &colors)
+        .when_some(icon, |button, icon| button.icon(icon, 14.))
         .child(label.into())
-        .map(|button| {
-            if !enabled {
-                button.opacity(0.5).cursor_not_allowed()
-            } else {
-                button.cursor_pointer().hover(move |style| match variant {
-                    Variant::Primary => style.bg(colors.primary.opacity(0.9)),
-                    Variant::Outline => style.bg(colors.accent),
-                    Variant::Link => style.underline(),
-                })
-            }
-        })
+        .disabled(!enabled)
 }
 
 fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {

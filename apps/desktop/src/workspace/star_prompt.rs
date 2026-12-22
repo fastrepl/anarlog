@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::shell::WorkspaceView;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::BUTTON_HEIGHT;
 use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
@@ -295,7 +296,7 @@ impl WorkspaceView {
                                 .track_focus(&self.star_prompt.star)
                                 .a11y_button(star.text)
                                 .a11y_language(star.locale)
-                                .h(px(28.))
+                                .h(BUTTON_HEIGHT)
                                 .px_3()
                                 .rounded(radius::FULL)
                                 .flex()

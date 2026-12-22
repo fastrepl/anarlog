@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::floating,
+    components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::TextInput,
     theme::{Theme, inset, is_dark, radius},
 };
@@ -669,38 +669,13 @@ pub fn dialog_button(
     label: &'static str,
     destructive: bool,
     colors: Theme,
-) -> Stateful<gpui::Div> {
-    let button = div()
-        .id(id)
-        .h(px(32.))
-        .px_4()
-        .rounded(radius::FULL)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .shadow_sm()
-        .a11y_button(label)
-        .child(label);
-    match (id, destructive) {
-        ("dialog-cancel", _) => button
-            .border_1()
-            .border_color(colors.border.opacity(0.7))
-            .bg(colors.background.opacity(0.5))
-            .text_color(colors.foreground)
-            .hover(|style| style.bg(colors.background.opacity(0.8))),
-        (_, true) => button
-            .bg(colors.destructive)
-            .text_color(colors.destructive_foreground)
-            .hover(|style| style.bg(colors.destructive.opacity(0.9))),
-        _ => button
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .hover(|style| style.bg(colors.primary.opacity(0.9))),
-    }
+) -> Button {
+    let variant = match (id, destructive) {
+        ("dialog-cancel", _) => ButtonVariant::Outline,
+        (_, true) => ButtonVariant::Destructive,
+        _ => ButtonVariant::Primary,
+    };
+    Button::new(id, variant, &colors).label(label)
 }
 
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
@@ -710,7 +685,7 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
         .a11y_button(share.text)
         .a11y_language(share.locale)
         .group(id)
-        .h(px(28.))
+        .h(BUTTON_HEIGHT)
         .px_3()
         .rounded(radius::FULL)
         .flex_shrink_0()

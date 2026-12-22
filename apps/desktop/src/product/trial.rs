@@ -5,7 +5,7 @@ use anlg_desktop_identity::webview_storage::{
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, KeyDownEvent, Render, SharedString, Window, div,
+    Context, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString, Window, div,
     prelude::*, px,
 };
 use serde_json::json;
@@ -18,6 +18,7 @@ use super::{
     processing::{self, ProcessingRegion},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
@@ -343,40 +344,15 @@ fn button(
     label: crate::i18n::LocalizedText,
     primary: bool,
     colors: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let base = div()
-        .id(id)
-        .a11y_button(label.text)
-        .a11y_language(label.locale)
-        .h(px(32.))
-        .px_4()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius::FULL)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .child(label.text);
-    if primary {
-        let dark = colors.background.l < 0.5;
-        let (bg, fg): (Hsla, Hsla) = if dark {
-            (gpui::white(), gpui::black())
-        } else {
-            (colors.primary, colors.primary_foreground)
-        };
-        base.bg(bg)
-            .text_color(fg)
-            .shadow_sm()
-            .hover(move |style| style.bg(bg.opacity(0.9)))
+) -> Button {
+    let variant = if primary {
+        ButtonVariant::Primary
     } else {
-        let hover = colors.background.opacity(0.8);
-        base.border_1()
-            .border_color(colors.border.opacity(0.7))
-            .bg(colors.background.opacity(0.5))
-            .shadow_xs()
-            .hover(move |style| style.bg(hover))
-    }
+        ButtonVariant::Outline
+    };
+    Button::new(id, variant, colors)
+        .label(label.text)
+        .a11y_language(label.locale)
 }
 
 fn choice(

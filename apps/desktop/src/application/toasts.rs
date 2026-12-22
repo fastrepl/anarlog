@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::components::floating;
+use crate::ui::components::{BUTTON_HEIGHT, floating};
 use crate::ui::theme::{MEDIUM, Theme, radius, system_font, theme};
 
 const SUCCESS: Duration = Duration::from_millis(3_000);
@@ -30,7 +30,6 @@ const EDGE: Pixels = px(16.);
 const PADDING: Pixels = px(8.);
 const GAP: Pixels = px(8.);
 const ICON: Pixels = px(16.);
-const BUTTON_HEIGHT: Pixels = px(28.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
