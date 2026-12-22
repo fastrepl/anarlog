@@ -135,7 +135,13 @@ fn localized_error(locale: &str, error: &str) -> (String, &'static str) {
             .and_then(|rest| rest.strip_suffix(suffix))
             .filter(|value| !value.is_empty())
         {
-            return crate::i18n::tf_resolved_for(locale, template, &[(key, value)]);
+            let resolved = crate::i18n::t_resolved_for(locale, template).locale;
+            let value = if key == "pane" {
+                crate::i18n::t_for(resolved, value)
+            } else {
+                value.into()
+            };
+            return crate::i18n::tf_resolved_for(resolved, template, &[(key, &value)]);
         }
     }
     crate::i18n::tf_resolved_for(locale, error, &[])
