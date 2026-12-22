@@ -1473,15 +1473,7 @@ fn merge(
                 .map(|row| (row.label.clone(), false, false))
                 .unwrap_or_else(|| {
                     (
-                        crate::i18n::tf_for(
-                            crate::i18n::active_locale(),
-                            "Speaker {number}",
-                            &[(
-                                "number",
-                                &labeler.unknown_speaker_number(&segment.key).to_string(),
-                            )],
-                        )
-                        .into(),
+                        format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into(),
                         false,
                         false,
                     )
@@ -2041,6 +2033,12 @@ impl TranscriptView {
     fn row_label(&self, row: &Row, cx: &App) -> SharedString {
         if row.is_self {
             speaker::self_display_label(self.self_identity.name.as_deref(), cx).into()
+        } else if row.key.speaker_human_id.is_none()
+            && let Some(number) = row.label.strip_prefix("Speaker ").filter(|number| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+        {
+            crate::i18n::tf("Speaker {number}", &[("number", number)], cx).into()
         } else {
             row.label.clone()
         }
