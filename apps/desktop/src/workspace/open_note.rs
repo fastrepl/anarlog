@@ -3689,6 +3689,7 @@ impl NoteView {
                 recording || finalizing,
                 !finalizing,
                 None,
+                None,
                 window,
                 cx,
             )

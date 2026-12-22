@@ -1,14 +1,7 @@
 use std::sync::Arc;
 
 use desktop_gpui::{
-    meeting::{
-        MeetingServices, ai,
-        ai_view::AiViewServices,
-        automation::apps::MicApp,
-        config, context,
-        schedule::apps::{self, Reply},
-        tools,
-    },
+    meeting::{MeetingServices, ai, ai_view::AiViewServices, config, context, tools},
     product::{
         account::{self, Account, Claims, User},
         processing::{self, ProcessingRegion},
@@ -118,13 +111,8 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
     use_local_providers(&app, &stt, &exports);
 
-    app.app.update(|cx| {
-        cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
-            Arc::new(InCall(None)),
-        ))
-    });
     app.press(tree.find(Role::Button, "Go home").id);
-    app.press(app.tree().find(Role::Button, "New").id);
+    app.press(app.tree().find(Role::Button, "Record").id);
     until_transcribed(&app);
 
     app.press(app.tree().find(Role::Button, "Stop").id);
@@ -248,6 +236,137 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
     assert_eq!(route(&app), opened);
 }
 
+#[test]
+fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let notes = crate::scenarios::note_count(&app);
+
+    let (release, held) = oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    let record = app.tree().find(Role::Button, "Record").id;
+    app.press(record);
+    app.press(record);
+    assert_eq!(route(&app), Route::Home);
+    let tree = app.tree();
+    for role in [Role::Alert, Role::Status] {
+        assert!(
+            tree.try_find(
+                role,
+                "Save or restore unsaved edits before closing or changing tabs."
+            )
+            .is_none(),
+            "{}",
+            tree.outline()
+        );
+    }
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(_)));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+}
+
+#[test]
+fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let (new_note, record) = if cfg!(target_os = "macos") {
+        ("cmd-n", "cmd-shift-n")
+    } else {
+        ("ctrl-n", "ctrl-shift-n")
+    };
+    app.keys(&[new_note]);
+    let Route::Session(first) = route(&app) else {
+        panic!("New note opened no note");
+    };
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    let notes = crate::scenarios::note_count(&app);
+
+    let (release, held) = oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.keys(&[record]);
+    app.keys(&[new_note]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(id) if id != first));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+}
+
+#[test]
+fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let bounds = |tree: &crate::tree::Tree, name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let tree = app.tree();
+    let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+
+    app.press(tree.find(Role::Button, "Record").id);
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(_)));
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Record").is_none(),
+        "{}",
+        tree.outline()
+    );
+    let full = bounds(&tree, "Ask anything");
+    assert_eq!((full.x0, full.x1), (record.x0, ask.x1));
+    let notes = crate::scenarios::note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-shift-n"
+    } else {
+        "ctrl-shift-n"
+    }]);
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+
+    app.open(Route::Home);
+    app.press(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .find(Role::Button, "Stop listening")
+            .id,
+    );
+    app.until("Record back on Home", |tree| {
+        tree.try_find(Role::Button, "Record").map(|_| ())
+    });
+    let tree = app.tree();
+    assert_eq!(bounds(&tree, "Ask anything"), ask);
+}
+
 fn use_model(app: &Harness, model: Arc<FakeModel>) {
     assert!(
         (0..50).any(|_| {
@@ -316,49 +435,6 @@ fn until_transcribed(app: &Harness) {
             .any(|segment| segment.label() == format!("You: {SPOKEN}"))
             .then_some(())
     });
-}
-
-pub(crate) struct InCall(pub(crate) Option<Shared<oneshot::Receiver<()>>>);
-
-impl desktop_gpui::meeting::schedule::apps::MeetingApps for InCall {
-    fn mic_apps(&self) -> Reply<Vec<MicApp>> {
-        let gate = self.0.clone();
-        async move {
-            if let Some(gate) = gate {
-                let _ = gate.await;
-            }
-            Ok(vec![MicApp::new("com.microsoft.teams2", "Microsoft Teams")])
-        }
-        .boxed()
-    }
-
-    fn calls(&self) -> Reply<Vec<String>> {
-        futures::future::ready(Ok(Vec::new())).boxed()
-    }
-
-    fn inspect(&self) -> Reply<Vec<apps::Inspection>> {
-        futures::future::ready(Ok(Vec::new())).boxed()
-    }
-
-    fn send_chat(&self, _: String, _: Vec<String>) -> apps::ChatSendReply {
-        futures::future::ready(Err(apps::ChatSendError::BeforeSend("no call".into()))).boxed()
-    }
-
-    fn capture_chat(&self) -> Reply<apps::ChatCapture> {
-        futures::future::ready(Err("no call".into())).boxed()
-    }
-
-    fn capture_screen(&self, _: bool) -> Reply<apps::ScreenShare> {
-        futures::future::ready(Err("no call".into())).boxed()
-    }
-
-    fn screen_recording_denied(&self) -> bool {
-        false
-    }
-
-    fn open_url(&self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 fn route(app: &Harness) -> Route {

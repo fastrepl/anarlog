@@ -15,6 +15,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use pages::binding_label;
 pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;

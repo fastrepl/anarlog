@@ -488,7 +488,7 @@ impl Render for NoteWindow {
             let record = self
                 .note
                 .update(cx, |note, cx| note.dock_record(window, cx));
-            let overlay = crate::chat::overlay(&self.chat, &route, record, window, cx);
+            let overlay = crate::chat::overlay(&self.chat, &route, record, None, window, cx);
             let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
