@@ -2904,6 +2904,10 @@ msgstr "После выхода вы потеряете доступ к общи
 msgid "Less"
 msgstr "Меньше"
 
+#: src/product/insights.rs
+msgid "Less activity"
+msgstr "Меньше"
+
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
 msgstr "Разрешить людям с доступом воспроизводить запись."
@@ -3243,6 +3247,10 @@ msgstr "Ежемесячно · ${monthlyPrice}/мес."
 
 #: src/settings/stats/index.tsx
 msgid "More"
+msgstr "Ещё"
+
+#: src/product/insights.rs
+msgid "More activity"
 msgstr "Ещё"
 
 #: src/imports/screen.tsx

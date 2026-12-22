@@ -2825,6 +2825,10 @@ msgstr "离开后，你将无法再访问这里的共享笔记。"
 msgid "Less"
 msgstr "少"
 
+#: src/product/insights.rs
+msgid "Less activity"
+msgstr "少"
+
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
 msgstr "允许有访问权限的用户播放录音。"
@@ -3156,6 +3160,10 @@ msgstr "按月 · ${monthlyPrice}/月"
 
 #: src/settings/stats/index.tsx
 msgid "More"
+msgstr "更多"
+
+#: src/product/insights.rs
+msgid "More activity"
 msgstr "更多"
 
 #: src/imports/screen.tsx

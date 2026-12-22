@@ -1154,7 +1154,7 @@ impl Render for InsightsView {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(i18n::t("Less", cx))
+                                .child(i18n::t("Less activity", cx))
                                 .children([0., 0.2, 0.4, 0.6, 0.8].into_iter().map(|alpha| {
                                     div().size(px(10.)).rounded(radius::XS).bg(if alpha == 0. {
                                         colors.muted
@@ -1162,7 +1162,7 @@ impl Render for InsightsView {
                                         colors.foreground.opacity(alpha)
                                     })
                                 }))
-                                .child(i18n::t("More", cx)),
+                                .child(i18n::t("More activity", cx)),
                         ),
                 ),
         )

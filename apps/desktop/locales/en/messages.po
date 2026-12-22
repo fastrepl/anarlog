@@ -3016,6 +3016,10 @@ msgstr "Leaving gives up your access to shared notes here."
 msgid "Less"
 msgstr "Less"
 
+#: src/product/insights.rs
+msgid "Less activity"
+msgstr "Less"
+
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
 msgstr "Let people with access play the recording."
@@ -3355,6 +3359,10 @@ msgstr "Monthly · ${monthlyPrice}/mo"
 
 #: src/settings/stats/index.tsx
 msgid "More"
+msgstr "More"
+
+#: src/product/insights.rs
+msgid "More activity"
 msgstr "More"
 
 #: src/imports/screen.tsx
