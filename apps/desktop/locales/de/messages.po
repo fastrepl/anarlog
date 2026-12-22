@@ -213,6 +213,10 @@ msgstr "{entryCount} ausgewählt"
 msgid "{months} months ago"
 msgstr "vor {months} Monaten"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day}, {time}"
+
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
 msgstr "{name} (Sie)"
@@ -520,7 +524,7 @@ msgstr "Organisation hinzufügen"
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add payment method"
-msgstr "Zahlungsart hinzufügen"
+msgstr "Zahlung einrichten"
 
 #: src/contacts/new-person-form.tsx
 msgid "Add person"
@@ -2242,7 +2246,7 @@ msgstr "endet am {formattedTrialEnd}"
 
 #: src/session/components/outer-header/metadata/participants/chip.tsx
 msgid "Enhance contact {label}"
-msgstr "Kontakt {label} ergänzen"
+msgstr ""
 
 #: src/crm/enrich-contact.tsx
 msgid "Enrich"
@@ -2788,7 +2792,7 @@ msgstr "Intelligenz"
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr "Einladung ausstehend"
+msgstr "Eingeladen"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
@@ -3607,6 +3611,10 @@ msgstr "Kein Transkript verfügbar"
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
 msgstr "Ohne"
+
+#: src/workspace/open_note/summary.rs
+msgid "Not enough words recorded ({words}/{minimum} minimum)"
+msgstr "Nicht genug Wörter aufgenommen ({words} von mindestens {minimum})"
 
 #: src/settings/stats/insights.tsx
 msgid "Not available"
@@ -5189,7 +5197,7 @@ msgstr "Stein"
 #: src/composer/index.tsx
 #: src/session/components/outer-header/index.tsx
 msgid "Stop"
-msgstr "Stopp"
+msgstr "Stoppen"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Stop auto-add"
@@ -5295,6 +5303,10 @@ msgstr "Zusammenfassung konnte nicht erstellt werden"
 #: src/services/enhancer/summary-notification.ts
 msgid "Summary ready"
 msgstr "Zusammenfassung bereit"
+
+#: src/workspace/open_note/summary.rs
+msgid "Summary wasn't generated"
+msgstr "Zusammenfassung wurde nicht erstellt"
 
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
@@ -5550,6 +5562,10 @@ msgstr "Wird transkribiert…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Transkript"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr "Transkript zu kurz zum Zusammenfassen ({characters} von mindestens {minimum} Zeichen)"
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -8966,22 +8982,6 @@ msgstr "Die zugehörigen Aufnahmen und Dateien werden zuerst aus dem Cloud-Backu
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
 msgstr "Wenn die Cloud-API aktiviert ist, kann eine von ihr bereits erstellte Kopie auf dem Server von Anarlog verbleiben, bis Sie die Notiz löschen oder die Cloud-API deaktivieren."
 
-#: src/workspace/open_note/meeting_info.rs
-msgid "{day}, {time}"
-msgstr "{day}, {time}"
-
-#: src/workspace/open_note/summary.rs
-msgid "Not enough words recorded ({words}/{minimum} minimum)"
-msgstr "Nicht genug Wörter aufgenommen ({words} von mindestens {minimum})"
-
-#: src/workspace/open_note/summary.rs
-msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
-msgstr "Transkript zu kurz zum Zusammenfassen ({characters} von mindestens {minimum} Zeichen)"
-
-#: src/workspace/open_note/summary.rs
-msgid "Summary wasn't generated"
-msgstr "Zusammenfassung wurde nicht erstellt"
-
 #: src/workspace/open_note/summary.rs
 msgid "Summarize anyway"
 msgstr "Trotzdem zusammenfassen"
@@ -9030,10 +9030,6 @@ msgstr "Anarlog versucht es nach einem Update erneut, oder Sie können das nicht
 #: src/application.rs
 msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
 msgstr "Anarlog versucht es beim nächsten Start erneut, oder Sie können das nicht wiederhergestellte Audio verwerfen."
-
-#: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog stoppt die Aufnahme in {seconds} Sekunden."
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"

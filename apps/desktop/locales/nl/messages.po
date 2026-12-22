@@ -213,6 +213,10 @@ msgstr "{entryCount} geselecteerd"
 msgid "{months} months ago"
 msgstr "{months} maanden geleden"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day} om {time}"
+
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
 msgstr "{name} (jij)"
@@ -520,7 +524,7 @@ msgstr "Organisatie toevoegen"
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add payment method"
-msgstr "Betaalmethode toevoegen"
+msgstr "Betaling instellen"
 
 #: src/contacts/new-person-form.tsx
 msgid "Add person"
@@ -2242,7 +2246,7 @@ msgstr "eindigt op {formattedTrialEnd}"
 
 #: src/session/components/outer-header/metadata/participants/chip.tsx
 msgid "Enhance contact {label}"
-msgstr "Contact {label} aanvullen"
+msgstr ""
 
 #: src/crm/enrich-contact.tsx
 msgid "Enrich"
@@ -2788,7 +2792,7 @@ msgstr "Intelligentie"
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr "Openstaande uitnodiging"
+msgstr "Uitgenodigd"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
@@ -3607,6 +3611,10 @@ msgstr "Geen transcript beschikbaar"
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
 msgstr "Geen"
+
+#: src/workspace/open_note/summary.rs
+msgid "Not enough words recorded ({words}/{minimum} minimum)"
+msgstr "Te weinig woorden opgenomen ({words} van minimaal {minimum})"
 
 #: src/settings/stats/insights.tsx
 msgid "Not available"
@@ -5296,6 +5304,10 @@ msgstr "Samenvatting genereren is mislukt"
 msgid "Summary ready"
 msgstr "Samenvatting klaar"
 
+#: src/workspace/open_note/summary.rs
+msgid "Summary wasn't generated"
+msgstr "Samenvatting niet gegenereerd"
+
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
 msgstr "zondag"
@@ -5550,6 +5562,10 @@ msgstr "Transcriberen…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Transcript"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr "Transcript te kort om samen te vatten ({characters} van minimaal {minimum} tekens)"
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -8966,22 +8982,6 @@ msgstr "De opnames en bestanden worden eerst uit de cloudback-up verwijderd. Dat
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
 msgstr "Als de cloud-API aanstaat, kan een kopie die daarmee al is gemaakt op de server van Anarlog blijven staan totdat je de notitie verwijdert of de cloud-API uitschakelt."
 
-#: src/workspace/open_note/meeting_info.rs
-msgid "{day}, {time}"
-msgstr "{day} om {time}"
-
-#: src/workspace/open_note/summary.rs
-msgid "Not enough words recorded ({words}/{minimum} minimum)"
-msgstr "Te weinig woorden opgenomen ({words} van minimaal {minimum})"
-
-#: src/workspace/open_note/summary.rs
-msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
-msgstr "Transcript te kort om samen te vatten ({characters} van minimaal {minimum} tekens)"
-
-#: src/workspace/open_note/summary.rs
-msgid "Summary wasn't generated"
-msgstr "Samenvatting niet gegenereerd"
-
 #: src/workspace/open_note/summary.rs
 msgid "Summarize anyway"
 msgstr "Toch samenvatten"
@@ -9030,10 +9030,6 @@ msgstr "Anarlog probeert het opnieuw na een update, of je kunt de niet-herstelde
 #: src/application.rs
 msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
 msgstr "Anarlog probeert het opnieuw bij de volgende start, of je kunt de niet-herstelde audio weggooien."
-
-#: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog stopt over {seconds} seconden met luisteren."
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"
