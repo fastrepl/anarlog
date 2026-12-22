@@ -191,8 +191,17 @@ impl MeetingHost {
                 });
                 let (bounds, display_id) = match saved_placement {
                     Some(saved) => {
-                        let stop = surface.stop_in_window().map(|length| length * zoom);
-                        (Bounds::new(saved.stop - stop, size), saved.display_id)
+                        let work_area = if saved.surface.fits(cx) {
+                            None
+                        } else {
+                            saved
+                                .display_id
+                                .and_then(|id| cx.find_display(id))
+                                .or_else(|| cx.primary_display())
+                                .map(|display| display.visible_bounds())
+                        };
+                        let origin = surface.window_origin(saved.stop, work_area);
+                        (Bounds::new(origin, size), saved.display_id)
                     }
                     None => {
                         let primary = cx.primary_display();

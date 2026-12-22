@@ -381,6 +381,25 @@ impl Surface {
         self.origin() + self.stop
     }
 
+    pub(crate) fn window_origin(
+        &self,
+        stop: Point<Pixels>,
+        work_area: Option<Bounds<Pixels>>,
+    ) -> Point<Pixels> {
+        let mut origin = stop - self.stop.map(|length| length * self.zoom);
+        if let Some(area) = work_area {
+            origin.x = origin
+                .x
+                .min(area.right() - self.size.width * self.zoom)
+                .max(area.left());
+            origin.y = origin
+                .y
+                .min(area.bottom() - self.size.height * self.zoom)
+                .max(area.top());
+        }
+        origin - self.origin().map(|length| length * self.zoom)
+    }
+
     fn same_shape(&self, other: &Self) -> bool {
         self.expanded == other.expanded
             && self.shows_expand == other.shows_expand
@@ -2275,6 +2294,27 @@ mod tests {
             let (closed, _) = compact.place(&open, &FloatingPlacement { frame, ..native });
             near((x, y), (closed.x, closed.y));
         }
+    }
+
+    #[test]
+    fn a_bar_reopened_at_a_larger_zoom_keeps_stop_on_screen() {
+        let work_area = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
+        let surface = Surface {
+            clipped: true,
+            ..Surface::new(false, true, 2.)
+        };
+        let reopened = |stop: Point<Pixels>| {
+            let origin = surface.window_origin(stop, Some(work_area));
+            let visible = Bounds::new(
+                origin + surface.origin().map(|length| length * 2.),
+                surface.size().map(|length| length * 2.),
+            );
+            assert_eq!(visible.intersect(&work_area), visible);
+            origin + surface.stop_in_window().map(|length| length * 2.)
+        };
+        reopened(stop_center(true));
+        reopened(work_area.bottom_right() - stop_center(true));
+        assert_eq!(reopened(work_area.center()), work_area.center());
     }
 
     #[gpui::test]
