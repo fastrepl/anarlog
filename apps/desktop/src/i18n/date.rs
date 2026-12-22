@@ -62,7 +62,7 @@ pub fn format(locale: &str, at: NaiveDateTime, style: Style, use_24_hour_time: b
         .format(&input)
         .to_string()
         .replace('\u{202f}', " ");
-    if text.chars().any(is_right_to_left) {
+    if !text.starts_with('\u{200f}') && text.chars().any(is_right_to_left) {
         format!("\u{200f}{text}")
     } else {
         text
@@ -72,7 +72,7 @@ pub fn format(locale: &str, at: NaiveDateTime, style: Style, use_24_hour_time: b
 fn is_right_to_left(character: char) -> bool {
     matches!(
         u32::from(character),
-        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF
+        0x0590..=0x08FF | 0x200F | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF
     )
 }
 
@@ -278,6 +278,16 @@ mod tests {
             assert_eq!(date(locale, day, Style::MonthYear), month_year, "{locale}");
             assert_eq!(date(locale, day, Style::Weekday), weekday_name, "{locale}");
         }
+    }
+
+    #[test]
+    fn numeric_right_to_left_dates_start_with_a_direction_mark() {
+        let day = at(0, 0).date();
+        assert_eq!(
+            date("ar", day, Style::Date),
+            "\u{200f}22\u{200f}/12\u{200f}/2026"
+        );
+        assert_eq!(date("en", day, Style::Date), "Dec 22, 2026");
     }
 
     #[test]

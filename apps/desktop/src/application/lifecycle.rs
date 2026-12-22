@@ -729,6 +729,12 @@ impl ApplicationView {
                         .get("timezone")
                         .and_then(|setting| setting.value.as_str())
                         .and_then(|timezone| timezone.parse::<Tz>().ok());
+                    let locale = crate::i18n::resolve_display_locale(
+                        snapshot
+                            .get("ai_language")
+                            .and_then(|setting| setting.value.as_str())
+                            .unwrap_or_default(),
+                    );
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
                         services
                             .executor
@@ -743,7 +749,7 @@ impl ApplicationView {
                                 Utc::now(),
                                 timezone,
                                 use_24_hour_time,
-                                crate::i18n::active_locale(),
+                                locale,
                             );
                             if this
                                 .update(cx, |this, _| this.lifecycle.schedule = schedule)
