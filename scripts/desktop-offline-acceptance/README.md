@@ -19,7 +19,7 @@ A blocked call is a FAIL, not a zero. Traffic between Anarlog and the engine it 
 Use a disposable virtual machine or a spare test computer. Never use a real meeting, a real account or a machine someone works on.
 
 1. Install Windows 10 or 11 x64. Give it speakers and a microphone; a Hyper-V machine gets them through an enhanced session with audio playback and recording turned on. Turn off sleep and hibernation.
-2. Copy this folder and, in a separate folder of its own, the Anarlog installer with the rest of the deployment files. Do not install anything yet.
+2. Copy this folder and, in a separate folder of its own, the Anarlog installer with the rest of the deployment files. If the deployment needs a root certificate or verifies its files first, do that now. Do not install anything yet.
 3. Move the machine to a network with nothing else on it. On a Hyper-V host:
 
    ```powershell
@@ -35,19 +35,21 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
    Set-DnsClientServerAddress -InterfaceAlias Ethernet -ServerAddresses 10.77.0.1, fd77::1
    ```
 
-   Do not just disconnect the adapter. Without a route Windows refuses a connection before it is logged, and the app can tell that it is offline.
+   Use this isolated network wherever the IT guide says to disconnect. An unplugged machine still logs DNS lookups, but Windows refuses connections to numeric addresses before it logs them, and the app can tell that it is offline.
 
 5. Remove outbound firewall blocks, hosts file entries and third-party security software. They can hide or change what Anarlog tries.
 6. Take a snapshot. Every run starts from it.
 
 ## 2. Run the test
 
-Sign in as the account that will use Anarlog; it must be an administrator on this test machine. Open Windows PowerShell with **Run as administrator** and go to this folder first:
+Sign in as the account that will use Anarlog. On this test machine it must be an administrator with User Account Control on, so that steps meant for a normal user run in an ordinary window. Open Windows PowerShell with **Run as administrator** and go to this folder first:
 
 ```powershell
 cd C:\AnarlogTest
 powershell -ExecutionPolicy Bypass -File .\run.ps1 -Installer C:\AnarlogKit\anarlog-windows-x86_64-setup.exe -Out C:\AnarlogEvidence\run-1
 ```
+
+If the installer sits deeper inside the deployment files, add `-KitRoot` with their top folder, so that everything in it is observed as part of the deployment.
 
 The script checks the machine first and changes nothing if it is not ready. It then tells you what to do in each phase. Allow about an hour of observation plus the steps you do by hand.
 
@@ -75,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1 -Restore -Out C:\AnarlogEvide
 `report.md` in the output folder has the verdict, each attempt (phase, process, target, allowed or blocked, count), anything not observed, the operator's workflow answers, on-device IPC and Windows' background activity.
 
 - **A gap names a Windows process and a new destination.** Windows did something it had not done during the baseline. Run again from the snapshot. If it returns in the same phase, treat it as Anarlog's doing until explained.
-- **An attempt names a prerequisite installer** such as `vc_redist.x64.exe`. Everything in the deployment folder counts as part of the deployment. If the prerequisite needs the network, install it before the snapshot and record that with the evidence.
+- **An attempt names a prerequisite installer** such as `vc_redist.x64.exe`. Everything in the deployment folder counts as part of the deployment. If the prerequisite needs the network or a Windows restart, install it before the snapshot and record that with the evidence.
 - **Names under "first seen after the baseline"** belong to Microsoft. They do not change the verdict; review them.
 - **Analyze again** without repeating the run: `powershell -ExecutionPolicy Bypass -File .\analyze.ps1 -Evidence <folder>`.
 

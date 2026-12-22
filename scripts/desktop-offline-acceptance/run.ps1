@@ -2,6 +2,7 @@
 param(
   [Parameter(Mandatory, ParameterSetName = 'Run')][string]$Installer,
   [Parameter(Mandatory, ParameterSetName = 'Run')][Parameter(Mandatory, ParameterSetName = 'Restore')][string]$Out,
+  [Parameter(ParameterSetName = 'Run')][string]$KitRoot,
   [Parameter(ParameterSetName = 'Run')][string]$InstallRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Anarlog'),
   [Parameter(ParameterSetName = 'Run')][string]$MachineRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Anarlog'),
   [Parameter(Mandatory, ParameterSetName = 'Restore')][switch]$Restore,
@@ -144,9 +145,11 @@ function Test-CommandLinesOff {
 }
 
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
-$kitRoot = Split-Path -Parent $Installer
+if (-not $KitRoot) { $KitRoot = Split-Path -Parent $Installer }
+$KitRoot = (Resolve-Path -LiteralPath $KitRoot).ProviderPath.TrimEnd('\', '/')
+if (-not $Installer.StartsWith("$KitRoot$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)) { throw 'the installer must be inside the folder given as -KitRoot' }
 if ([IO.Path]::GetExtension($Installer) -ne '.exe') { throw 'the supported Windows installer is an .exe' }
-if ($kitRoot -eq [IO.Path]::GetPathRoot($Installer) -or $kitRoot -eq $PSScriptRoot) { throw 'put the installer and the other deployment files in a folder of their own' }
+if ("$KitRoot\" -eq [IO.Path]::GetPathRoot($Installer) -or $KitRoot -eq $PSScriptRoot) { throw 'put the installer and the other deployment files in a folder of their own' }
 $roaming = [Environment]::GetFolderPath('ApplicationData')
 $dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ }) + (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'com.hyprnote.stable')
 $present = @(@($InstallRoot, $MachineRoot) + $dataPaths | Where-Object { Test-Path -LiteralPath $_ })
@@ -189,7 +192,7 @@ $run = [ordered]@{
   os = "$($system.Caption) $($system.Version)"
   installer = [ordered]@{ path = $Installer; sha256 = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant(); signature = "$((Get-AuthenticodeSignature -LiteralPath $Installer).Status)" }
   mainExe = $mainExe
-  roots = @($InstallRoot, $MachineRoot, $kitRoot)
+  roots = @($InstallRoot, $MachineRoot, $KitRoot)
   policy = [ordered]@{ path = $policyPath; sha256 = $null; verified = $null; deviceOnly = $false; unchanged = $false }
   support = $null
   helpers = @()
