@@ -6156,7 +6156,7 @@ msgstr "Облако"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Couldn't load where notes are kept."
-msgstr "Не удалось загрузить, где хранятся заметки."
+msgstr "Не удалось загрузить настройки хранения заметок."
 
 #: src/workspace/open_note/home.rs
 msgid "Couldn't move this note."
@@ -6184,7 +6184,7 @@ msgstr "Изменить в контактах"
 
 #: src/chat/tools_view.rs
 msgid "Edit summary"
-msgstr "Изменение конспекта"
+msgstr "Изменить конспект"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
@@ -6396,7 +6396,7 @@ msgstr "· {time}"
 
 #: src/workspace/open_note/header.rs
 msgid "with"
-msgstr "с"
+msgstr "участники:"
 
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -6579,7 +6579,7 @@ msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in 
 msgstr "В Pro входят распознавание речи и конспекты в Anarlog Cloud, который работает в США. Туда ничего не отправляется, если вы сами этого не выберете."
 
 msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
-msgstr "Распознавание речи и создание конспектов выполняются на этом Mac, поэтому ничего не отправляется на обработку. Далее вы выберете и скачаете модели для устройства."
+msgstr "Распознавание речи и создание конспектов выполняются на этом Mac, поэтому ничего не отправляется на обработку. Далее вы выберете и скачаете локальные модели."
 
 #: src/product/account_view.rs
 msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
@@ -6587,7 +6587,7 @@ msgstr "Также удалить ключ восстановления с эт�
 
 #: src/product/trial.rs
 msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
-msgstr "Аудио и транскрипции обрабатываются на серверах Anarlog в США и его ИИ-провайдерами."
+msgstr "Аудио и транскрипции обрабатываются на серверах Anarlog в США, а также ИИ-провайдерами Anarlog."
 
 #: src/workspace/navigation.rs
 msgid "Note"

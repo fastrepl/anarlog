@@ -7807,7 +7807,7 @@ msgstr "邮箱域名"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "启用后，会另外上传一份服务器可读取的副本，内容包括会议标题、笔记、摘要、参会者、待办事项和转录文本。仅保存在此设备上的笔记不会上传或更新；笔记移到此设备前已上传的副本会一直保留，直到你删除该笔记或关闭此功能。你的常规云同步仍保持端到端加密。关闭此功能会删除这些服务器可读取的副本。"
+msgstr "启用后，会另外上传一份服务器可读取的副本，内容包括会议标题、笔记、摘要、参会者、待办事项和转录文本。仅保存在此设备上的笔记不会上传或更新；笔记移到此设备前已上传的副本可能会保留，直到你删除该笔记或关闭此功能。你的常规云同步仍保持端到端加密。关闭此功能会删除这些服务器可读取的副本。"
 
 #: src/product/sharing/popover.rs
 msgid "Ends the email with \"Made with Anarlog\" and a download link."
@@ -7967,7 +7967,7 @@ msgstr "未授权"
 
 #: src/product/providers.rs
 msgid "Not listed for your key"
-msgstr "你的密钥未列出"
+msgstr "不在此密钥的模型列表中"
 
 #: src/workspace/contacts/list.rs
 msgid "Not me"
@@ -8023,7 +8023,7 @@ msgstr "个人"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
-msgstr "开启同步后，“个人”中的笔记会以端到端加密的方式同步到你的设备。仅保存在{device}上的笔记不会同步或备份，但你已开启的 AI、转录和集成功能仍会使用它们。更改这些设置不会移动现有笔记。"
+msgstr "开启同步后，“个人”中的笔记会以端到端加密的方式同步到你的设备。仅保存在“{device}”上的笔记不会同步或备份，但你已开启的 AI、转录和集成功能仍会使用它们。更改这些设置不会移动现有笔记。"
 
 #: src/product/sharing/comments.rs
 msgid "Posting…"
@@ -8139,7 +8139,7 @@ msgstr "登录以继续"
 
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "使用你已付费的订阅登录。调用次数会计入该订阅的额度。"
+msgstr "使用你已付费的订阅登录。请求会计入该订阅的用量限制。"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
@@ -8275,7 +8275,7 @@ msgstr "写入空白笔记"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
-msgstr "你的订阅方案不包含同步功能。仅保存在{device}上的笔记不会同步或备份。你可以将新笔记重新设为保存在“个人”中；这不会开启同步，也不会移动现有笔记。"
+msgstr "你的订阅方案不包含同步功能。仅保存在“{device}”上的笔记不会同步或备份。你可以将新笔记重新设为保存在“个人”中；这不会开启同步，也不会移动现有笔记。"
 
 #: src/workspace/open_note/header.rs
 msgid "and {count} more"
@@ -8359,7 +8359,7 @@ msgstr "自动摘要"
 
 #: src/product/sharing/popover.rs
 msgid "Could not update shared audio."
-msgstr "无法更新共享的音频。"
+msgstr "无法更新音频共享设置。"
 
 #: src/product/cloud/sharing.rs
 msgid "Could not invite everyone, so the meeting notes were not sent."
@@ -8419,7 +8419,7 @@ msgstr "正在等待其文件从云端备份中移除。"
 
 #: src/workspace/open_note/home.rs
 msgid "Synced to your devices, end-to-end encrypted."
-msgstr "已同步到你的设备，端到端加密。"
+msgstr "会以端到端加密的方式同步到你的设备。"
 
 #: src/workspace/open_note/home.rs
 msgid "Syncs to your devices when Cloud Sync is on."
@@ -8469,7 +8469,7 @@ msgstr "使用 Anarlog 转录需要有效的订阅方案或试用。请在设置
 
 #: src/product/pages.rs
 msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
-msgstr "你的桌面未分配键盘取消快捷键。请使用“取消”按钮取消听写。"
+msgstr "你的桌面环境未分配键盘取消快捷键。请使用“取消”按钮取消听写。"
 
 #: src/product/trial.rs
 msgid "Where should your meetings be processed?"
