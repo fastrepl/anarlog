@@ -6311,7 +6311,7 @@ msgstr "Modifier le résumé"
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
-msgstr "Appuyez sur {key} pour finir"
+msgstr "Terminer : {key}"
 
 #: src/dictation/overlay.rs
 msgid "Release {key} to finish"
