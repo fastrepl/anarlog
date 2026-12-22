@@ -841,6 +841,12 @@ mod tests {
             service_error_for("en", &ServiceError::Conflict).0,
             ServiceError::Conflict.to_string()
         );
+        let unsupported =
+            ServiceError::Unsupported("Update deferred until the meeting ends".into());
+        assert_eq!(
+            service_error_for("ko", &unsupported),
+            (unsupported.to_string(), "en")
+        );
     }
 
     #[test]

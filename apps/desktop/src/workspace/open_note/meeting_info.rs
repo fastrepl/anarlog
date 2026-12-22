@@ -782,7 +782,7 @@ impl MeetingInfo {
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let error = result.as_ref().err().map(ToString::to_string);
+            let error = result.as_ref().err().cloned();
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
@@ -803,7 +803,7 @@ impl MeetingInfo {
             });
             if let Some(error) = error {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::message_resolved(&error, cx);
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         ADD_FAILED,

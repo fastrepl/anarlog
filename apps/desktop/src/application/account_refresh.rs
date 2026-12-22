@@ -249,7 +249,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                         }
                         Err(error) => {
                             let outcome = state.record_failure(&error);
-                            if let Some(message) = outcome.surface_error {
+                            if outcome.surface_error.is_some() {
                                 if classify_refresh_error(&error) == RefreshErrorKind::AuthExpired {
                                     expired_generation = Some(identity.generation);
                                     let cloud = cloud.clone();
@@ -261,10 +261,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                                                 "Account refresh: {error}",
                                                 &[(
                                                     "error",
-                                                    &crate::i18n::t_for(
-                                                        crate::i18n::current_locale(cx),
-                                                        &message,
-                                                    ),
+                                                    &crate::i18n::service_error(&error, cx).0,
                                                 )],
                                                 cx,
                                             ),
