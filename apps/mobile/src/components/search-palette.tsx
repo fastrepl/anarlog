@@ -347,7 +347,7 @@ const useStyles = createStyleHook((Colors) => ({
   input: {
     flex: 1,
     minHeight: 44,
-    paddingHorizontal: 0,
+    padding: 0,
     ...Typography.body,
     lineHeight: undefined,
     color: Colors.ink,
