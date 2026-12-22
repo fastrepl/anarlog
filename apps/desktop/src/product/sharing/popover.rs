@@ -132,6 +132,8 @@ pub struct SharePopover {
     recap_footer: Option<Setting>,
     recap_footer_saving: bool,
     _recap_footer_watch: Task<()>,
+    more_open: bool,
+    more_transition: Option<(std::time::Instant, f32)>,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -215,6 +217,8 @@ impl SharePopover {
             recap_footer: None,
             recap_footer_saving: false,
             _recap_footer_watch: recap_footer_watch,
+            more_open: false,
+            more_transition: None,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -1114,6 +1118,31 @@ impl SharePopover {
         cx.notify();
     }
 
+    fn more_progress(&mut self, open: bool, cx: &App) -> f32 {
+        if self.more_open != open {
+            let animate =
+                !cx.reduce_motion() && !cx.is_test() && !crate::platform::os::reduce_motion();
+            let from = self.more_eased(cx);
+            self.more_transition = animate.then(|| (cx.background_executor().now(), from));
+            self.more_open = open;
+        }
+        self.more_eased(cx)
+    }
+
+    fn more_eased(&self, cx: &App) -> f32 {
+        let target = if self.more_open { 1. } else { 0. };
+        let Some((start, from)) = self.more_transition else {
+            return target;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(start);
+        let duration = if self.more_open { 0.19 } else { 0.15 };
+        let t = (elapsed.as_secs_f32() / duration).min(1.);
+        target + (from - target) * (1. - t).powi(3)
+    }
+
     fn upgrade(&mut self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (chrome, panel) = (
             floating::ring(colors).w(px(440.)).overflow_hidden(),
@@ -1253,7 +1282,7 @@ impl SharePopover {
                     cx,
                 )),
             });
-        let footer = self.footer(share.as_ref(), gated, can_publish, paid, colors, cx);
+        let footer = self.footer(share.as_ref(), gated, can_publish, paid, colors, window, cx);
         let content = div()
             .flex()
             .flex_col()
@@ -2191,8 +2220,10 @@ impl SharePopover {
         can_publish: bool,
         paid: bool,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        const ROW: f32 = 28.;
         let workspaces = self.workspaces.clone();
         let value = match (&self.optimistic, share) {
             (Some(value), _) => value.clone(),
@@ -2211,9 +2242,23 @@ impl SharePopover {
         let select_enabled = !disabled && !access_pending;
         let open_access = self.menu == Some(Menu::Access);
         let open_more = self.menu == Some(Menu::More);
+        let progress = self.more_progress(open_more, cx);
+        if progress > 0. && progress < 1. {
+            window.request_animation_frame();
+        }
         let general_access = i18n::t_resolved("General access", cx);
         let copy_link = i18n::t_resolved("Copy link", cx);
         let more_options = i18n::t_resolved("More options", cx);
+        let email = i18n::t_resolved("Email", cx);
+        let surface = || {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(ROW + (ROW + 1.) * progress))
+                .rounded(px(ROW / 2.))
+        };
         div()
             .p_3()
             .flex()
@@ -2277,98 +2322,148 @@ impl SharePopover {
                 ),
             )
             .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(28.))
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .rounded(radius::FULL)
-                            .bg(colors.background)
-                            .shadow_xs()
-                            .child(
-                                div()
-                                    .id("share-copy-link")
-                                    .a11y_button(copy_link.text)
-                                    .a11y_disabled_language(!copy_enabled, copy_link.locale)
-                                    .h_full()
-                                    .pl_3()
-                                    .pr(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .rounded_l(radius::FULL)
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .when_else(
-                                        copy_enabled,
-                                        |b| {
-                                            b.cursor_pointer()
-                                                .hover(|s| s.bg(colors.accent))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.run(
-                                                        Pending::CopyLink,
-                                                        ShareCommand::CopyLink,
-                                                        cx,
-                                                    )
-                                                }))
-                                        },
-                                        |b| b.opacity(0.5),
+                div().relative().flex_shrink_0().child(
+                    div()
+                        .relative()
+                        .h(px(ROW))
+                        .flex()
+                        .items_center()
+                        .child(
+                            surface()
+                                .id("share-link-surface")
+                                .bg(colors.background)
+                                .shadow_xs()
+                                .when(progress > 0., |view| {
+                                    view.occlude().overflow_hidden().child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .bottom(px(ROW))
+                                            .opacity(((progress - 0.35) / 0.65).clamp(0., 1.))
+                                            .child(
+                                                div()
+                                                    .id("share-recap-email")
+                                                    .a11y_menu_item(email.text)
+                                                    .a11y_language(email.locale)
+                                                    .h(px(ROW))
+                                                    .pl_3()
+                                                    .pr(px(10.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .rounded_t(px(ROW / 2.))
+                                                    .text_xs()
+                                                    .line_height(px(16.))
+                                                    .font_weight(crate::ui::theme::MEDIUM)
+                                                    .when(open_more, |row| {
+                                                        row.cursor_pointer()
+                                                            .hover(|s| s.bg(colors.accent))
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.mode = Mode::Email;
+                                                                    this.menu = None;
+                                                                    this.forget_recap_lookup();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                    })
+                                                    .child(icon(
+                                                        "sharing/Mail02Icon.svg",
+                                                        16.,
+                                                        colors.foreground,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .child(email.text),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .mx_3()
+                                                    .h(px(1.))
+                                                    .bg(colors.border.opacity(0.6)),
+                                            ),
                                     )
-                                    .child(if copy_pending {
-                                        spinner("share-copy-spin", 16., colors.foreground)
-                                    } else {
-                                        icon("sharing/CopyIcon.svg", 16., colors.foreground)
-                                            .into_any_element()
-                                    })
-                                    .child(copy_link.text),
-                            )
-                            .child(
-                                div()
-                                    .id("share-more-options")
-                                    .a11y_button(more_options.text)
-                                    .a11y_language(more_options.locale)
-                                    .group("share-more-options")
-                                    .h_full()
-                                    .w(px(28.))
-                                    .pr(px(2.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_r(radius::FULL)
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(colors.accent))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_menu(Menu::More, cx)
-                                    }))
-                                    .child(
-                                        icon(
-                                            "sharing/ArrowDown01Icon.svg",
-                                            12.,
-                                            colors.muted_foreground,
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("share-copy-link")
+                                .a11y_button(copy_link.text)
+                                .a11y_disabled_language(!copy_enabled, copy_link.locale)
+                                .h_full()
+                                .pl_3()
+                                .pr(px(10.))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .rounded_bl(px(ROW / 2.))
+                                .when(progress == 0., |b| b.rounded_tl(px(ROW / 2.)))
+                                .text_xs()
+                                .line_height(px(16.))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .when_else(
+                                    copy_enabled,
+                                    |b| {
+                                        b.cursor_pointer().hover(|s| s.bg(colors.accent)).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.run(
+                                                    Pending::CopyLink,
+                                                    ShareCommand::CopyLink,
+                                                    cx,
+                                                )
+                                            }),
                                         )
-                                        .group_hover("share-more-options", |s| {
-                                            s.text_color(colors.foreground)
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .rounded(radius::FULL)
-                                    .border_1()
-                                    .border_color(colors.input),
-                            ),
-                    )
-                    .when(open_more, |view| {
-                        view.child(self.menu_layer(self.more_menu(colors, cx), true, cx))
-                    }),
+                                    },
+                                    |b| b.opacity(0.5),
+                                )
+                                .child(if copy_pending {
+                                    spinner("share-copy-spin", 16., colors.foreground)
+                                } else {
+                                    icon("sharing/CopyIcon.svg", 16., colors.foreground)
+                                        .into_any_element()
+                                })
+                                .child(copy_link.text),
+                        )
+                        .child(
+                            div()
+                                .id("share-more-options")
+                                .a11y_button(more_options.text)
+                                .a11y_language(more_options.locale)
+                                .aria_expanded(open_more)
+                                .group("share-more-options")
+                                .h_full()
+                                .w(px(28.))
+                                .pr(px(2.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_br(px(ROW / 2.))
+                                .when(progress == 0., |b| b.rounded_tr(px(ROW / 2.)))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.accent))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)),
+                                )
+                                .child(
+                                    icon(
+                                        "sharing/ArrowDown01Icon.svg",
+                                        12.,
+                                        colors.muted_foreground,
+                                    )
+                                    .with_transformation(Transformation::rotate(percentage(
+                                        0.5 * progress,
+                                    )))
+                                    .group_hover("share-more-options", |s| {
+                                        s.text_color(colors.foreground)
+                                    }),
+                                ),
+                        )
+                        .child(surface().border_1().border_color(colors.input)),
+                ),
             )
     }
 
@@ -2440,41 +2535,6 @@ impl SharePopover {
                     colors,
                 ))
             })
-    }
-
-    fn more_menu(&self, colors: Theme, cx: &mut Context<Self>) -> Div {
-        let item = |id: &'static str, label: SharedString, glyph: AnyElement| {
-            div()
-                .id(id)
-                .px_3()
-                .py(px(6.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(floating::inner_radius(floating::MENU_PADDING))
-                .text_sm()
-                .line_height(px(20.))
-                .cursor_pointer()
-                .hover(|s| s.bg(colors.accent))
-                .child(glyph)
-                .child(label)
-        };
-        floating::ring(colors).min_w(px(128.)).child(
-            floating::menu(colors).child(
-                item(
-                    "share-recap-email",
-                    i18n::t_shared("Email", cx),
-                    icon("sharing/Mail02Icon.svg", 16., colors.popover_foreground)
-                        .into_any_element(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.mode = Mode::Email;
-                    this.menu = None;
-                    this.forget_recap_lookup();
-                    cx.notify();
-                })),
-            ),
-        )
     }
 }
 
