@@ -10,9 +10,9 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, Hsla, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, SharedString, Subscription, Transformation, Window, div, img,
-    percentage, prelude::*, px, radians, rgb, svg,
+    Animation, AnimationExt, AnyElement, App, Context, Entity, EventEmitter, Focusable, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
+    Transformation, Window, div, img, percentage, prelude::*, px, radians, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +28,7 @@ use super::{
 };
 use crate::product::local::calendar::CalendarSyncIssue;
 use crate::ui::a11y::Accessible;
+use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
 pub enum CalendarSidebarEvent {
@@ -273,10 +274,117 @@ pub fn set_enabled(runtime: &RuntimeHandle, id: Arc<str>, enabled: bool) -> Resu
     })
 }
 
+const LABEL_PREFIX: &str = "calendar_account_label";
+const MAX_LABEL_CHARS: usize = 64;
+
+fn label_prefix(viewer: &str) -> String {
+    format!("{LABEL_PREFIX}:{viewer}:")
+}
+
+fn clean_label(text: &str) -> Option<String> {
+    let label = text
+        .trim()
+        .chars()
+        .take(MAX_LABEL_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned();
+    (!label.is_empty()).then_some(label)
+}
+
+fn read_labels(
+    runtime: &RuntimeHandle,
+    viewer: &str,
+) -> Result<Reply<HashMap<Arc<str>, SharedString>>> {
+    let prefix = label_prefix(viewer);
+    runtime.submit(move |services| async move {
+        let rows = services
+            .executor
+            .execute(
+                "SELECT id, value_json FROM app_settings WHERE instr(id, ?1) = 1".into(),
+                vec![json!(prefix)],
+            )
+            .await
+            .map_err(super::mutations::failure)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let key = row["id"].as_str()?.strip_prefix(prefix.as_str())?;
+                let label = serde_json::from_str::<String>(row["value_json"].as_str()?).ok()?;
+                Some((Arc::from(key), SharedString::from(label)))
+            })
+            .collect())
+    })
+}
+
+fn store_label(
+    runtime: &RuntimeHandle,
+    viewer: &str,
+    key: &str,
+    label: Option<String>,
+) -> Result<Reply<()>> {
+    let id = format!("{}{key}", label_prefix(viewer));
+    runtime.submit(move |services| async move {
+        let (sql, params) = match label {
+            Some(label) => (
+                "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                vec![json!(id), json!(json!(label).to_string())],
+            ),
+            None => ("DELETE FROM app_settings WHERE id = ?1", vec![json!(id)]),
+        };
+        services
+            .executor
+            .execute(sql.into(), params)
+            .await
+            .map(|_| ())
+            .map_err(super::mutations::failure)
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LabelTarget {
+    key: Arc<str>,
+    identity: SharedString,
+}
+
+fn label_target(
+    provider: Provider,
+    connection: &Connection,
+    group: &CalendarGroup,
+    sole: bool,
+) -> Option<LabelTarget> {
+    let identity = connection
+        .account_identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|identity| !identity.is_empty());
+    if !sole && !identity.is_some_and(|identity| identity.eq_ignore_ascii_case(&group.source)) {
+        return None;
+    }
+    let key = match identity {
+        Some(identity) => format!("{}:{}", provider.id(), identity.to_lowercase()),
+        None => format!("{}:connection:{}", provider.id(), connection.id),
+    };
+    Some(LabelTarget {
+        key: key.into(),
+        identity: identity.unwrap_or(&group.source).to_owned().into(),
+    })
+}
+
+struct LabelDialog {
+    provider: Provider,
+    target: LabelTarget,
+    input: Entity<TextInput>,
+    editing: bool,
+    busy: bool,
+    failed: bool,
+    _subscription: Subscription,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Menu {
     Provider(Provider),
-    Account(Provider, Arc<str>),
+    Account(Provider, Arc<str>, Option<LabelTarget>),
 }
 
 pub struct CalendarSidebar {
@@ -290,6 +398,9 @@ pub struct CalendarSidebar {
     opening: Option<(Provider, Flow)>,
     menu: Option<(Point<Pixels>, Menu)>,
     permission_dialog: bool,
+    label_dialog: Option<LabelDialog>,
+    labels: HashMap<Arc<str>, SharedString>,
+    viewer: Option<Arc<str>>,
     signed_in: bool,
     sync: Entity<CalendarSync>,
     watch_cancel: CancellationToken,
@@ -316,6 +427,9 @@ impl CalendarSidebar {
             opening: None,
             menu: None,
             permission_dialog: false,
+            label_dialog: None,
+            labels: HashMap::new(),
+            viewer: None,
             signed_in: false,
             sync,
             watch_cancel: CancellationToken::new(),
@@ -324,7 +438,14 @@ impl CalendarSidebar {
         }
     }
 
-    pub fn set_signed_in(&mut self, signed_in: bool, cx: &mut Context<Self>) {
+    pub fn set_viewer(&mut self, viewer: Option<Arc<str>>, cx: &mut Context<Self>) {
+        if self.viewer != viewer {
+            self.viewer = viewer;
+            self.labels.clear();
+            self.label_dialog = None;
+            self.load_labels(cx);
+        }
+        let signed_in = self.viewer.is_some();
         if self.signed_in != signed_in {
             self.signed_in = signed_in;
             self.refresh_accounts(cx);
@@ -336,11 +457,13 @@ impl CalendarSidebar {
     pub fn suspend(&mut self) {
         self.watch_cancel.cancel();
         self.menu = None;
+        self.label_dialog = None;
     }
 
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         self.refresh_apple(cx);
         self.refresh_accounts(cx);
+        self.load_labels(cx);
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
@@ -392,6 +515,122 @@ impl CalendarSidebar {
             let _ = watch.unsubscribe().await;
         })
         .detach();
+    }
+
+    fn load_labels(&mut self, cx: &mut Context<Self>) {
+        let Some(viewer) = self.viewer.clone() else {
+            return;
+        };
+        let reply = read_labels(&self.runtime, &viewer);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.viewer.as_deref() == Some(&*viewer)
+                    && let Some(labels) = crate::log_err!(result)
+                {
+                    this.labels = labels;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_label_dialog(
+        &mut self,
+        provider: Provider,
+        target: LabelTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.labels.get(&target.key).cloned();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(crate::i18n::t("e.g. Work or Personal", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Label", cx));
+            if let Some(current) = &current {
+                input.set_text(current.to_string(), cx);
+                input.select_all(cx);
+            }
+            input
+        });
+        let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
+            InputEvent::Submitted => this.save_label(cx),
+            InputEvent::Changed => {
+                if let Some(dialog) = &mut this.label_dialog {
+                    dialog.failed = false;
+                }
+                cx.notify();
+            }
+            InputEvent::Rejected => {}
+        });
+        input.focus_handle(cx).focus(window, cx);
+        self.label_dialog = Some(LabelDialog {
+            provider,
+            target,
+            input,
+            editing: current.is_some(),
+            busy: false,
+            failed: false,
+            _subscription: subscription,
+        });
+    }
+
+    fn close_label_dialog(&mut self, cx: &mut Context<Self>) {
+        self.label_dialog = None;
+        cx.notify();
+    }
+
+    fn save_label(&mut self, cx: &mut Context<Self>) {
+        let (Some(viewer), Some(dialog)) = (self.viewer.clone(), &mut self.label_dialog) else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        dialog.busy = true;
+        let label = clean_label(&dialog.input.read(cx).buffer.text);
+        let key = dialog.target.key.clone();
+        let submitted = dialog.input.entity_id();
+        let reply = store_label(&self.runtime, &viewer, &key, label.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.viewer.as_deref() == Some(&*viewer) {
+                    let saved = crate::log_err!(result).is_some();
+                    this.finish_label_save(submitted, key, label, saved, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_label_save(
+        &mut self,
+        submitted: gpui::EntityId,
+        key: Arc<str>,
+        label: Option<String>,
+        saved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .label_dialog
+            .as_mut()
+            .filter(|dialog| dialog.input.entity_id() == submitted);
+        if saved {
+            match label {
+                Some(label) => self.labels.insert(key, label.into()),
+                None => self.labels.remove(&key),
+            };
+            if current.is_some() {
+                self.label_dialog = None;
+            }
+        } else if let Some(dialog) = current {
+            dialog.busy = false;
+            dialog.failed = true;
+        }
+        cx.notify();
     }
 
     fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
@@ -597,15 +836,15 @@ impl CalendarSidebar {
             ))]
         } else if provider == Provider::Apple && self.apple_access == AppleAccess::Authorized {
             vec![
-                MenuItem::new(crate::i18n::t("Reconnect", cx)).disabled(self.apple_pending),
-                MenuItem::new(crate::i18n::t("Disconnect", cx)).disabled(self.apple_pending),
+                reconnect_item(cx).disabled(self.apple_pending),
+                disconnect_item(cx).disabled(self.apple_pending),
             ]
         } else {
             vec![]
         }
     }
 
-    fn choose(&mut self, menu: Menu, index: usize, cx: &mut Context<Self>) {
+    fn choose(&mut self, menu: Menu, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         match menu {
             Menu::Provider(provider) if provider.cloud() => {
@@ -613,9 +852,12 @@ impl CalendarSidebar {
             }
             Menu::Provider(_) if index == 0 => self.connect_apple(cx),
             Menu::Provider(_) => self.disconnect_apple(cx),
-            Menu::Account(provider, connection) => self.start_flow(
+            Menu::Account(provider, _, Some(target)) if index == 0 => {
+                self.open_label_dialog(provider, target, window, cx)
+            }
+            Menu::Account(provider, connection, target) => self.start_flow(
                 provider,
-                if index == 0 {
+                if index == usize::from(target.is_some()) {
                     Flow::Reconnect
                 } else {
                     Flow::Disconnect
@@ -681,9 +923,13 @@ impl CalendarSidebar {
         cx.stop_propagation();
         let items = self.menu_items(&menu, cx);
         let chosen = menu.clone();
-        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
-            this.choose(chosen, index, cx)
-        }) {
+        if !native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, window, cx| this.choose(chosen, index, window, cx),
+        ) {
             self.menu = Some((position, menu));
         }
         cx.notify();
@@ -692,10 +938,18 @@ impl CalendarSidebar {
     fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<MenuItem> {
         match menu {
             Menu::Provider(provider) => self.provider_menu(*provider, cx),
-            Menu::Account(..) => vec![
-                MenuItem::new(crate::i18n::t("Reconnect", cx)),
-                MenuItem::new(crate::i18n::t("Disconnect", cx)),
-            ],
+            Menu::Account(_, _, target) => target
+                .iter()
+                .map(|target| {
+                    let label = if self.labels.contains_key(&target.key) {
+                        "Edit label"
+                    } else {
+                        "Add label"
+                    };
+                    MenuItem::new(crate::i18n::t(label, cx)).icon("workspace/Tag01Icon.svg")
+                })
+                .chain([reconnect_item(cx), disconnect_item(cx)])
+                .collect(),
         }
     }
 
@@ -1152,6 +1406,20 @@ impl CalendarSidebar {
         }
         let loading = self.sync.read(cx).status() == SyncStatus::Syncing;
         let multiple = groups.len() > 1;
+        let targets = groups
+            .iter()
+            .map(|group| {
+                let connection = connections
+                    .iter()
+                    .find(|connection| connection.id == group.connection)?;
+                let sole = groups
+                    .iter()
+                    .filter(|other| other.connection == group.connection)
+                    .count()
+                    == 1;
+                label_target(provider, connection, group, sole)
+            })
+            .collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
@@ -1161,13 +1429,16 @@ impl CalendarSidebar {
                     .iter()
                     .find(|connection| connection.id == group.connection)
                     .map(|connection| connection.id.clone());
+                let target = targets[index].clone();
                 let issue = group.issue;
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .when(issue.is_some() || multiple || account.is_some(), |view| {
-                        view.child(self.group_header(provider, index, &group, account, colors, cx))
+                        view.child(
+                            self.group_header(provider, index, &group, account, target, colors, cx),
+                        )
                     })
                     .when_some(issue, |view, issue| {
                         let refresh = crate::i18n::t_resolved("Refresh calendars", cx);
@@ -1234,10 +1505,16 @@ impl CalendarSidebar {
         index: usize,
         group: &CalendarGroup,
         account: Option<Arc<str>>,
+        target: Option<LabelTarget>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let name = SharedString::from(format!("calendar-group:{}:{index}", provider.id()));
+        let labeled = target.as_ref().and_then(|target| {
+            self.labels
+                .get(&target.key)
+                .map(|label| (label.clone(), target.identity.clone()))
+        });
         div()
             .id(name.clone())
             .group(name.clone())
@@ -1248,15 +1525,26 @@ impl CalendarSidebar {
             .py_1()
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "calendar-group-title:{}:{index}",
+                        provider.id()
+                    )))
                     .truncate()
                     .text_xs()
                     .line_height(px(16.))
                     .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
-                    .child(SharedString::from(group.source.clone())),
+                    .map(|title| match labeled {
+                        Some((label, identity)) => title
+                            .a11y_text(SharedString::from(format!("{label}, {identity}")))
+                            .tooltip(crate::ui::components::tooltip(identity))
+                            .child(label),
+                        None => title.child(SharedString::from(group.source.clone())),
+                    }),
             )
             .when_some(account, |header, account| {
                 let right_click = account.clone();
+                let right_target = target.clone();
                 header
                     .mx(px(-12.))
                     .px_3()
@@ -1267,7 +1555,7 @@ impl CalendarSidebar {
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.open_menu(
                                 event.position,
-                                Menu::Account(provider, right_click.clone()),
+                                Menu::Account(provider, right_click.clone(), right_target.clone()),
                                 window,
                                 cx,
                             )
@@ -1290,7 +1578,7 @@ impl CalendarSidebar {
                                 move |this, event: &gpui::ClickEvent, window, cx| {
                                     this.open_menu(
                                         event.position(),
-                                        Menu::Account(provider, account.clone()),
+                                        Menu::Account(provider, account.clone(), target.clone()),
                                         window,
                                         cx,
                                     )
@@ -1353,6 +1641,136 @@ impl CalendarSidebar {
                     .text_color(colors.foreground)
                     .child(row_name),
             )
+    }
+
+    fn render_label_dialog(
+        &self,
+        dialog: &LabelDialog,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = theme(window);
+        let title = crate::i18n::t_resolved(
+            if dialog.editing {
+                "Edit label"
+            } else {
+                "Add label"
+            },
+            cx,
+        );
+        let hint = if dialog.failed {
+            crate::i18n::t("Could not save the label.", cx)
+        } else {
+            crate::i18n::t("Leave blank to show the original name.", cx)
+        };
+        modal(
+            window,
+            crate::i18n::locale_scope(
+                "calendar-label-dialog-locale",
+                title.locale,
+                glass_dialog(colors)
+                    .a11y_dialog(title.text)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close_label_dialog(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_label_dialog(cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_center()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .font(crate::ui::theme::heading_font())
+                                    .child(title.text),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(SharedString::from(format!(
+                                        "{} · {}",
+                                        dialog.provider.name(),
+                                        dialog.target.identity
+                                    ))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h(px(36.))
+                                    .px_3()
+                                    .flex()
+                                    .items_center()
+                                    .rounded(radius::FULL)
+                                    .border_1()
+                                    .border_color(
+                                        if dialog.input.focus_handle(cx).is_focused(window) {
+                                            colors.ring
+                                        } else {
+                                            colors.input
+                                        },
+                                    )
+                                    .shadow_xs()
+                                    .text_sm()
+                                    .child(dialog.input.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_center()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .text_color(if dialog.failed {
+                                        colors.destructive
+                                    } else {
+                                        colors.muted_foreground
+                                    })
+                                    .child(hint),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                dialog_button(
+                                    "dialog-cancel",
+                                    crate::i18n::t("Cancel", cx),
+                                    false,
+                                    colors,
+                                )
+                                .flex_1()
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.close_label_dialog(cx)),
+                                ),
+                            )
+                            .child(
+                                dialog_button(
+                                    "dialog-save-label",
+                                    crate::i18n::t("Save", cx),
+                                    false,
+                                    colors,
+                                )
+                                .flex_1()
+                                .when(dialog.busy, |button| button.opacity(0.5))
+                                .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
+                            ),
+                    ),
+            )
+            .into_any_element(),
+        )
     }
 
     fn permission_dialog(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1458,6 +1876,16 @@ fn apple_authorized() -> bool {
     }
 }
 
+fn reconnect_item(cx: &App) -> MenuItem {
+    MenuItem::new(crate::i18n::t("Reconnect", cx)).icon("workspace/RefreshIcon.svg")
+}
+
+fn disconnect_item(cx: &App) -> MenuItem {
+    MenuItem::new(crate::i18n::t("Disconnect", cx))
+        .icon("workspace/Unlink02Icon.svg")
+        .destructive()
+}
+
 fn spinner(size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path("chat/LoaderCircleIcon.svg")
@@ -1493,8 +1921,8 @@ impl Render for CalendarSidebar {
                 position,
                 items,
                 colors,
-                cx.listener(move |this, index: &usize, _, cx| {
-                    this.choose(menu.clone(), *index, cx)
+                cx.listener(move |this, index: &usize, window, cx| {
+                    this.choose(menu.clone(), *index, window, cx)
                 }),
                 cx.listener(|this, _: &(), _, cx| {
                     this.menu = None;
@@ -1572,12 +2000,172 @@ impl Render for CalendarSidebar {
             .when(self.permission_dialog, |view| {
                 view.child(self.permission_dialog(window, cx))
             })
+            .children(
+                self.label_dialog
+                    .as_ref()
+                    .map(|dialog| self.render_label_dialog(dialog, window, cx)),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_labels_stay_scoped_to_their_user_and_account_across_restarts() {
+        use desktop_runtime::Profile;
+        use futures::executor::block_on;
+
+        fn start(directory: &std::path::Path) -> RuntimeHandle {
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.join("library.sqlite"),
+            })
+            .unwrap();
+            block_on(ready.receive()).unwrap();
+            runtime
+        }
+        let store = |runtime: &RuntimeHandle, viewer: &str, key: &str, text: &str| {
+            block_on(
+                store_label(runtime, viewer, key, clean_label(text))
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let read = |runtime: &RuntimeHandle, viewer: &str| {
+            let mut labels = block_on(read_labels(runtime, viewer).unwrap().receive())
+                .unwrap()
+                .into_iter()
+                .map(|(key, label)| (key.to_string(), label.to_string()))
+                .collect::<Vec<_>>();
+            labels.sort();
+            labels
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = start(directory.path());
+        store(&runtime, "user-a", "google:work@example.com", "  Work  ");
+        store(&runtime, "user-a", "google:me@example.com", "개인 일정 📅");
+        store(&runtime, "user-a", "google:old@example.com", "Old");
+        store(&runtime, "user-a", "google:old@example.com", "   ");
+        store(
+            &runtime,
+            "user-b",
+            "google:work@example.com",
+            &"x".repeat(80),
+        );
+        block_on(runtime.shutdown()).unwrap();
+
+        let runtime = start(directory.path());
+        assert_eq!(
+            read(&runtime, "user-a"),
+            [
+                ("google:me@example.com".into(), "개인 일정 📅".into()),
+                ("google:work@example.com".into(), "Work".into()),
+            ]
+        );
+        assert_eq!(
+            read(&runtime, "user-b"),
+            [(
+                "google:work@example.com".into(),
+                "x".repeat(MAX_LABEL_CHARS)
+            )]
+        );
+        assert!(read(&runtime, "user").is_empty());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_late_label_save_leaves_a_reopened_dialog_alone(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let sync = cx.new(|_| CalendarSync::new());
+        let (sidebar, cx) =
+            cx.add_window_view(|_, cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        let target = LabelTarget {
+            key: "google:me@example.com".into(),
+            identity: "me@example.com".into(),
+        };
+        sidebar.update_in(cx, |this, window, cx| {
+            this.viewer = Some("user".into());
+            this.open_label_dialog(Provider::Google, target.clone(), window, cx);
+            let first = this.label_dialog.as_ref().unwrap().input.entity_id();
+            this.close_label_dialog(cx);
+            this.open_label_dialog(Provider::Google, target.clone(), window, cx);
+
+            this.finish_label_save(first, target.key.clone(), None, false, cx);
+            assert!(!this.label_dialog.as_ref().unwrap().failed);
+
+            this.finish_label_save(first, target.key.clone(), Some("Work".into()), true, cx);
+            assert!(this.label_dialog.is_some());
+            assert_eq!(
+                this.labels.get(&target.key).map(|label| &**label),
+                Some("Work")
+            );
+        });
+    }
+
+    #[test]
+    fn label_targets_distinguish_accounts_and_skip_shared_calendar_owners() {
+        let connection = |id: &str, identity: Option<&str>| Connection {
+            provider: Provider::Google,
+            id: id.into(),
+            account_identity: identity.map(Into::into),
+            reconnect_required: false,
+            error: None,
+        };
+        let group = |source: &str, connection: &str| CalendarGroup {
+            source: source.into(),
+            connection: connection.into(),
+            calendars: vec![],
+            issue: None,
+        };
+        let key = |target: Option<LabelTarget>| target.map(|target| target.key.to_string());
+
+        let work = connection("c1", Some(" Work@Example.com "));
+        let personal = connection("c2", Some("me@example.com"));
+        assert_eq!(
+            key(label_target(
+                Provider::Google,
+                &work,
+                &group("work@example.com", "c1"),
+                true
+            )),
+            Some("google:work@example.com".into())
+        );
+        assert_eq!(
+            key(label_target(
+                Provider::Google,
+                &personal,
+                &group("me@example.com", "c2"),
+                true
+            )),
+            Some("google:me@example.com".into())
+        );
+        assert_eq!(
+            key(label_target(
+                Provider::Google,
+                &work,
+                &group("Jordan Lee", "c1"),
+                false
+            )),
+            None
+        );
+        assert_eq!(
+            key(label_target(
+                Provider::Google,
+                &connection("c3", None),
+                &group("Google", "c3"),
+                true
+            )),
+            Some("google:connection:c3".into())
+        );
+    }
 
     fn row(id: &str, provider: &str, source: &str, connection: &str) -> CalendarRow {
         CalendarRow {

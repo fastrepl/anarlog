@@ -2417,7 +2417,7 @@ impl CalendarView {
             } else if let Some(template) = active {
                 template.icon.render(14.)
             } else {
-                icon("editor/SparkleIcon.svg", 14., colors.secondary_foreground).into_any_element()
+                icon("editor/SparklesIcon.svg", 14., colors.secondary_foreground).into_any_element()
             })
             .child(div().flex_1().min_w_0().truncate().child(match active {
                 Some(template) => {

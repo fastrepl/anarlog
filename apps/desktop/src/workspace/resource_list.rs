@@ -462,9 +462,12 @@ pub fn native_context_menu<T: 'static>(
     on_select: impl FnOnce(&mut T, usize, &mut Window, &mut Context<T>) + 'static,
 ) -> bool {
     let factor = crate::zoom::factor(cx);
-    let Some(chosen) =
-        crate::platform::context_menu::show(window, position.map(|value| value * factor), items)
-    else {
+    let Some(chosen) = crate::platform::context_menu::show(
+        window,
+        position.map(|value| value * factor),
+        items,
+        cx,
+    ) else {
         return false;
     };
     let menu = crate::platform::context_menu::NativeMenu::begin(cx);
@@ -492,6 +495,9 @@ pub fn drawn_context_menu(
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let on_select = std::rc::Rc::new(on_select);
+    let dark = colors.background.l < 0.5;
+    let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
+    let red_hover: Hsla = rgb(if dark { 0x450a0a } else { 0xfef2f2 }).into();
     gpui::deferred(
         gpui::anchored().position(position).snap_to_window().child(
             div()
@@ -523,13 +529,32 @@ pub fn drawn_context_menu(
                                 .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
+                                .gap_2()
                                 .text_sm()
+                                .when(item.destructive, |row| row.text_color(red))
+                                .when_some(item.icon, |row, path| {
+                                    row.child(
+                                        svg().path(path).size(px(16.)).flex_shrink_0().text_color(
+                                            if item.destructive {
+                                                red
+                                            } else {
+                                                colors.popover_foreground
+                                            },
+                                        ),
+                                    )
+                                })
                                 .map(|row| {
                                     if item.disabled {
                                         row.opacity(0.5)
                                     } else {
                                         row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
+                                            .hover(move |style| {
+                                                style.bg(if item.destructive {
+                                                    red_hover
+                                                } else {
+                                                    colors.accent
+                                                })
+                                            })
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_select(&index, window, cx)
