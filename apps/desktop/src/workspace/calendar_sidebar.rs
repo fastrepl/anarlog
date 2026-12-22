@@ -591,6 +591,7 @@ impl CalendarSidebar {
         dialog.busy = true;
         let label = clean_label(&dialog.input.read(cx).buffer.text);
         let key = dialog.target.key.clone();
+        let submitted = dialog.input.entity_id();
         let reply = store_label(&self.runtime, &viewer, &key, label.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -599,13 +600,19 @@ impl CalendarSidebar {
                 if this.viewer.as_deref() != Some(&*viewer) {
                     return;
                 }
+                let current = this
+                    .label_dialog
+                    .as_mut()
+                    .filter(|dialog| dialog.input.entity_id() == submitted);
                 if crate::log_err!(result).is_some() {
                     match label {
                         Some(label) => this.labels.insert(key, label.into()),
                         None => this.labels.remove(&key),
                     };
-                    this.label_dialog = None;
-                } else if let Some(dialog) = &mut this.label_dialog {
+                    if current.is_some() {
+                        this.label_dialog = None;
+                    }
+                } else if let Some(dialog) = current {
                     dialog.busy = false;
                     dialog.failed = true;
                 }
