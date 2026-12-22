@@ -900,13 +900,21 @@ mod tests {
             dock_top(cx, 1100) >= px(500.),
             "each edit restarts the pause"
         );
-        dock_top(cx, 200);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("notes".into()));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_text_in_range(None, "\u{d55c}", window, cx);
+        });
+        dock_top(cx, 900);
+        cx.simulate_keystrokes("secondary-v");
+        assert!(dock_top(cx, 900) >= px(500.), "a paste restarts the pause");
+        compose(cx, "\u{ae00}");
+        dock_top(cx, 1300);
         assert_eq!(dock_top(cx, 800), rest);
         assert!(editor.update_in(cx, |editor, window, cx| {
             editor.marked_text_range(window, cx).is_some()
         }));
 
-        compose(cx, "\u{d55c}\u{ae00}");
+        compose(cx, "\u{ae00}\u{c790}");
         assert!(dock_top(cx, 800) >= px(500.));
         cx.simulate_mouse_move(
             gpui::point(px(300.), px(470.)),
@@ -915,6 +923,11 @@ mod tests {
         );
         assert_eq!(dock_top(cx, 800), rest, "the pointer brings the dock back");
 
+        let saved = editor.update_in(cx, |editor, window, cx| {
+            editor.unmark_text(window, cx);
+            editor.flush()
+        });
+        block_on(saved).unwrap().unwrap();
         drop((editor, note_window));
         block_on(runtime.shutdown()).unwrap();
     }

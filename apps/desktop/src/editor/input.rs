@@ -17,6 +17,22 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.revision();
+        self.apply_key(event, window, cx);
+        self.typed(before, cx);
+    }
+
+    fn revision(&self) -> Option<u64> {
+        self.model.as_ref().map(|model| model.revision)
+    }
+
+    pub(super) fn typed(&self, before: Option<u64>, cx: &mut Context<Self>) {
+        if self.revision() != before {
+            cx.emit(EditorEvent::Typed);
+        }
+    }
+
+    fn apply_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
@@ -663,21 +679,10 @@ impl EditorPane {
             _ => return,
         };
         self.edited(before, result, cx);
-        self.typed(before, cx);
         self.reveal_caret();
         self.update_slash();
         self.update_mention(cx);
         cx.stop_propagation();
-    }
-
-    fn typed(&self, before: u64, cx: &mut Context<Self>) {
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|model| model.revision != before)
-        {
-            cx.emit(EditorEvent::Typed);
-        }
     }
 }
 
@@ -814,7 +819,7 @@ impl EntityInputHandler for EditorPane {
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
         self.edited(before, result, cx);
-        self.typed(before, cx);
+        self.typed(Some(before), cx);
     }
     fn bounds_for_range(
         &mut self,
