@@ -210,7 +210,7 @@ mod tests {
 
     #[tokio::test]
     async fn google_reports_reconnect_required_instead_of_a_retryable_failure() {
-        for (status, expected) in [(424, true), (502, false)] {
+        for (status, reconnect) in [(424, true), (502, false)] {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .respond_with(
@@ -236,11 +236,14 @@ mod tests {
             .await
             .unwrap_err();
             for err in [calendars, events] {
-                assert_eq!(
-                    matches!(err, Error::ReconnectRequired),
-                    expected,
-                    "{status}"
-                );
+                if reconnect {
+                    assert!(matches!(err, Error::ReconnectRequired), "{err}");
+                } else {
+                    assert!(
+                        matches!(&err, Error::Api(message) if message.contains("502")),
+                        "{err}"
+                    );
+                }
             }
         }
     }
