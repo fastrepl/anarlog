@@ -1581,7 +1581,7 @@ impl WorkspaceView {
         folder: Arc<str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.ready || self.creating {
+        if !self.ready || self.creating || self.pending_create.is_some() {
             return;
         }
         if let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx)) {

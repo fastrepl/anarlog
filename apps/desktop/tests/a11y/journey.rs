@@ -277,6 +277,46 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
 
+#[test]
+fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let (new_note, record) = if cfg!(target_os = "macos") {
+        ("cmd-n", "cmd-shift-n")
+    } else {
+        ("ctrl-n", "ctrl-shift-n")
+    };
+    app.keys(&[new_note]);
+    let Route::Session(first) = route(&app) else {
+        panic!("New note opened no note");
+    };
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    let notes = crate::scenarios::note_count(&app);
+
+    let (release, held) = oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.keys(&[record]);
+    app.keys(&[new_note]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(id) if id != first));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+}
+
 fn use_model(app: &Harness, model: Arc<FakeModel>) {
     assert!(
         (0..50).any(|_| {
