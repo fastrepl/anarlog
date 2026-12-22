@@ -821,5 +821,5 @@ pub fn image_accessible_label(node: &NodeRef) -> String {
     {
         return file.to_owned();
     }
-    "Image".to_owned()
+    crate::i18n::t_static(crate::i18n::active_locale(), "Image").to_owned()
 }

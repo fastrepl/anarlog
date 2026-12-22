@@ -314,7 +314,12 @@ impl ProjectedBlock {
                 let text: SharedString = if node.kind() == "horizontalRule" {
                     "────────────".into()
                 } else if !node.known() {
-                    format!("[Unsupported {} — preserved read-only]", node.kind()).into()
+                    crate::i18n::tf_for(
+                        crate::i18n::active_locale(),
+                        "[Unsupported {kind} — preserved read-only]",
+                        &[("kind", node.kind())],
+                    )
+                    .into()
                 } else {
                     format!("[{label}]").into()
                 };
@@ -976,7 +981,7 @@ pub fn render_row(
         "codeBlock" => div()
             .id(("editor-code", row.id))
             .role(gpui::Role::Code)
-            .aria_label(semantic_label("Code block"))
+            .aria_label(semantic_label(crate::i18n::t("Code block", cx)))
             .relative()
             .w_full()
             .min_w_0()
@@ -989,7 +994,7 @@ pub fn render_row(
         "heading" => div()
             .id(("editor-heading", row.id))
             .a11y_heading(
-                semantic_label("Heading"),
+                semantic_label(crate::i18n::t("Heading", cx)),
                 usize::from(row.level.clamp(1, 6)),
             )
             .relative()
@@ -1064,7 +1069,7 @@ pub fn render_row(
                         .id(("task", row.id))
                         .a11y_checkbox(
                             if row.text.is_empty() {
-                                SharedString::from("Task")
+                                crate::i18n::t_shared("Task", cx)
                             } else {
                                 row.text.clone()
                             },
