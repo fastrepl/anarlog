@@ -940,9 +940,8 @@ impl WorkspaceView {
             .update(cx, |picker, cx| picker.set_viewer(viewer.clone(), cx));
         self.calendar
             .update(cx, |calendar, _| calendar.viewer = viewer.clone());
-        self.calendar_sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_signed_in(viewer.is_some(), cx)
-        });
+        self.calendar_sidebar
+            .update(cx, |sidebar, cx| sidebar.set_viewer(viewer.clone(), cx));
         self.templates.update(cx, |templates, cx| {
             templates.set_signed_in(viewer.is_some(), cx)
         });

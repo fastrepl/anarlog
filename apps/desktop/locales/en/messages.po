@@ -25,6 +25,30 @@ msgstr "(default)"
 msgid "(Unavailable — using current default)"
 msgstr "(Unavailable — using current default)"
 
+#: src/workspace/calendar_sidebar.rs
+msgid "Add label"
+msgstr "Add label"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Could not save the label."
+msgstr "Could not save the label."
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Edit label"
+msgstr "Edit label"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Label"
+msgstr "Label"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Leave blank to show the original name."
+msgstr "Leave blank to show the original name."
+
+#: src/workspace/calendar_sidebar.rs
+msgid "e.g. Work or Personal"
+msgstr "e.g. Work or Personal"
+
 #: src/product/providers.rs
 msgid "API key"
 msgstr "API key"
