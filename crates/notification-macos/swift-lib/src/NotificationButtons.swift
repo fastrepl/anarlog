@@ -395,10 +395,15 @@ class CompactActionButton: ActionButton, TrackableButton {
     setBackgroundColors(normal: NSColor.clear.cgColor, pressed: NSColor.clear.cgColor)
     layer?.borderColor = Colors.callToActionBorder
 
+    showsProgress = false
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     callToActionLayer.startPoint = CGPoint(x: 0.5, y: 1)
     callToActionLayer.endPoint = CGPoint(x: 0.5, y: 0)
-    setCallToActionHovered(false)
+    callToActionLayer.colors = [Colors.callToActionTop.cgColor, Colors.callToActionBottom.cgColor]
     gaugeView.layer?.insertSublayer(callToActionLayer, at: 0)
+    CATransaction.commit()
     showGauge(baseColor: NSColor.clear.cgColor)
     updateTrackingAreas()
   }
@@ -422,17 +427,19 @@ class CompactActionButton: ActionButton, TrackableButton {
   }
 
   override func mouseEntered(with event: NSEvent) {
-    super.mouseEntered(with: event)
-    if isCallToAction {
-      setCallToActionHovered(true)
+    guard isCallToAction, event.trackingArea === trackingArea else {
+      super.mouseEntered(with: event)
+      return
     }
+    setCallToActionHovered(true)
   }
 
   override func mouseExited(with event: NSEvent) {
-    super.mouseExited(with: event)
-    if isCallToAction {
-      setCallToActionHovered(false)
+    guard isCallToAction, event.trackingArea === trackingArea else {
+      super.mouseExited(with: event)
+      return
     }
+    setCallToActionHovered(false)
   }
 
   override func animatePress() {
