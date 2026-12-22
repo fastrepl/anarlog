@@ -512,6 +512,11 @@ impl EditorPane {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            this.projection.clear();
+            cx.notify();
+        })
+        .detach();
         let caret = Caret::new(&focus, window, cx);
         let list_count = document.root.children.render_blocks();
         let list = ListState::new(list_count, ListAlignment::Top, px(400.));
