@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { SymbolView } from "expo-symbols";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 
+import { GlassSurface } from "@/components/ui/glass-surface";
 import { ControlSize, CornerCurve, Radius, Spacing } from "@/constants/theme";
 import type { EditorFormat } from "@/lib/editor-format";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
@@ -55,7 +56,10 @@ export function EditorAccessory({
   const Colors = useColors();
   return (
     <View style={styles.toolbar}>
-      <View style={[styles.formatting, styles.floatingControl]}>
+      <GlassSurface
+        radius={ControlSize.editorAccessory / 2}
+        style={styles.formatting}
+      >
         <ScrollView
           horizontal
           style={styles.formattingScroll}
@@ -118,31 +122,32 @@ export function EditorAccessory({
             <Ionicons name="checkbox-outline" size={22} color={Colors.ink} />
           </FormatButton>
         </ScrollView>
-      </View>
-      <Pressable
-        accessibilityLabel="Hide keyboard"
-        accessibilityRole="button"
-        hitSlop={2}
-        onPress={onDismiss}
-        style={({ pressed }) => [
-          styles.dismissButton,
-          styles.floatingControl,
-          pressed && styles.buttonPressed,
-        ]}
-      >
-        <SymbolView
-          name={{
-            ios: "keyboard.chevron.compact.down",
-            android: "keyboard_hide",
-            web: "keyboard_hide",
-          }}
-          size={26}
-          tintColor={Colors.ink}
-          fallback={
-            <Ionicons name="chevron-down" size={24} color={Colors.ink} />
-          }
-        />
-      </Pressable>
+      </GlassSurface>
+      <GlassSurface radius={ControlSize.editorAccessory / 2}>
+        <Pressable
+          accessibilityLabel="Hide keyboard"
+          accessibilityRole="button"
+          hitSlop={2}
+          onPress={onDismiss}
+          style={({ pressed }) => [
+            styles.dismissButton,
+            pressed && styles.buttonPressed,
+          ]}
+        >
+          <SymbolView
+            name={{
+              ios: "keyboard.chevron.compact.down",
+              android: "keyboard_hide",
+              web: "keyboard_hide",
+            }}
+            size={26}
+            tintColor={Colors.ink}
+            fallback={
+              <Ionicons name="chevron-down" size={24} color={Colors.ink} />
+            }
+          />
+        </Pressable>
+      </GlassSurface>
     </View>
   );
 }
@@ -153,16 +158,12 @@ const useStyles = createStyleHook((Colors) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.sm,
-    backgroundColor: Colors.background,
     paddingHorizontal: Spacing.sm,
     paddingVertical: Spacing.xs,
   },
   formatting: {
     flex: 1,
     height: ControlSize.editorAccessory,
-    borderRadius: Radius.pill,
-    borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.surface,
   },
   formattingScroll: {
     borderRadius: Radius.pill,
@@ -203,15 +204,6 @@ const useStyles = createStyleHook((Colors) => ({
     fontWeight: "600",
     color: Colors.ink,
   },
-  floatingControl: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    shadowColor: Colors.ink,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
   dismissButton: {
     width: ControlSize.editorAccessory,
     height: ControlSize.editorAccessory,
@@ -219,6 +211,5 @@ const useStyles = createStyleHook((Colors) => ({
     justifyContent: "center",
     borderRadius: Radius.pill,
     borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.surface,
   },
 }));

@@ -13,8 +13,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "@/components/ui/button";
+import { GlassSurface } from "@/components/ui/glass-surface";
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
 import { saveSessionTitle } from "@/data/session";
+import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 import { renamedTitle } from "@/note/rename-title";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
@@ -28,6 +30,7 @@ export function RenameNoteSheet({
   const styles = useStyles();
   const Colors = useColors();
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const rename = useMutation({
     mutationFn: (title: string) => saveSessionTitle(session.id, title),
     onSuccess: onClose,
@@ -65,11 +68,16 @@ export function RenameNoteSheet({
           onPress={close}
           style={styles.scrim}
         />
-        <View
+        <GlassSurface
           accessibilityViewIsModal
+          radius={Radius.sheet}
           style={[
             styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, Spacing.md) },
+            {
+              marginBottom: keyboardVisible
+                ? Spacing.sm
+                : Math.max(insets.bottom, Spacing.sm),
+            },
           ]}
         >
           <Text accessibilityRole="header" style={styles.title}>
@@ -121,7 +129,7 @@ export function RenameNoteSheet({
               )}
             </form.Subscribe>
           </View>
-        </View>
+        </GlassSurface>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -138,15 +146,8 @@ const useStyles = createStyleHook((Colors) => ({
   },
   sheet: {
     gap: Spacing.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
-    borderColor: Colors.border,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.background,
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
+    marginHorizontal: Spacing.sm,
+    padding: Spacing.lg,
   },
   title: {
     ...Typography.section,
