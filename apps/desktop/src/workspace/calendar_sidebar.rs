@@ -597,29 +597,40 @@ impl CalendarSidebar {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
-                if this.viewer.as_deref() != Some(&*viewer) {
-                    return;
+                if this.viewer.as_deref() == Some(&*viewer) {
+                    let saved = crate::log_err!(result).is_some();
+                    this.finish_label_save(submitted, key, label, saved, cx);
                 }
-                let current = this
-                    .label_dialog
-                    .as_mut()
-                    .filter(|dialog| dialog.input.entity_id() == submitted);
-                if crate::log_err!(result).is_some() {
-                    match label {
-                        Some(label) => this.labels.insert(key, label.into()),
-                        None => this.labels.remove(&key),
-                    };
-                    if current.is_some() {
-                        this.label_dialog = None;
-                    }
-                } else if let Some(dialog) = current {
-                    dialog.busy = false;
-                    dialog.failed = true;
-                }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    fn finish_label_save(
+        &mut self,
+        submitted: gpui::EntityId,
+        key: Arc<str>,
+        label: Option<String>,
+        saved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .label_dialog
+            .as_mut()
+            .filter(|dialog| dialog.input.entity_id() == submitted);
+        if saved {
+            match label {
+                Some(label) => self.labels.insert(key, label.into()),
+                None => self.labels.remove(&key),
+            };
+            if current.is_some() {
+                self.label_dialog = None;
+            }
+        } else if let Some(dialog) = current {
+            dialog.busy = false;
+            dialog.failed = true;
+        }
+        cx.notify();
     }
 
     fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
@@ -2063,6 +2074,40 @@ mod tests {
         );
         assert!(read(&runtime, "user").is_empty());
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_late_label_save_leaves_a_reopened_dialog_alone(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let sync = cx.new(|_| CalendarSync::new());
+        let (sidebar, cx) =
+            cx.add_window_view(|_, cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        let target = LabelTarget {
+            key: "google:me@example.com".into(),
+            identity: "me@example.com".into(),
+        };
+        sidebar.update_in(cx, |this, window, cx| {
+            this.viewer = Some("user".into());
+            this.open_label_dialog(Provider::Google, target.clone(), window, cx);
+            let first = this.label_dialog.as_ref().unwrap().input.entity_id();
+            this.close_label_dialog(cx);
+            this.open_label_dialog(Provider::Google, target.clone(), window, cx);
+
+            this.finish_label_save(first, target.key.clone(), None, false, cx);
+            assert!(!this.label_dialog.as_ref().unwrap().failed);
+
+            this.finish_label_save(first, target.key.clone(), Some("Work".into()), true, cx);
+            assert!(this.label_dialog.is_some());
+            assert_eq!(
+                this.labels.get(&target.key).map(|label| &**label),
+                Some("Work")
+            );
+        });
     }
 
     #[test]
