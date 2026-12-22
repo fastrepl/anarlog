@@ -714,7 +714,7 @@ msgstr "Применить ко всему"
 
 #: src/edit/tab-content.tsx
 msgid "Apply to memo"
-msgstr "Применить к заметкам"
+msgstr "Применить к моим заметкам"
 
 #: src/edit/tab-content.tsx
 msgid "Apply to summary"
@@ -1032,12 +1032,12 @@ msgstr "Записывайте разговоры в течение 4 разны
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture meeting chat in Memos"
-msgstr "Сохранять чат встречи в заметках"
+msgstr "Сохранять чат встречи в «Мои заметки»"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture shared screens in Memos"
-msgstr "Сохранять демонстрацию экрана в заметках"
+msgstr "Сохранять демонстрацию экрана в «Мои заметки»"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
@@ -3177,7 +3177,7 @@ msgstr "Участники"
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Memo"
-msgstr "Заметка"
+msgstr "Мои заметки"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Memory Keeper"
@@ -3185,7 +3185,7 @@ msgstr "Хранитель воспоминаний"
 
 #: src/session/components/note-input/header-raw.tsx
 msgid "Memos"
-msgstr "Заметки"
+msgstr "Мои заметки"
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Merge"
@@ -4353,7 +4353,7 @@ msgstr "Проверить"
 
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review memo"
-msgstr "Проверить изменения заметок"
+msgstr "Проверить изменения в моих заметках"
 
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review summary"
@@ -4423,7 +4423,7 @@ msgstr "Сохранить токен SCIM"
 
 #: src/product/pages.rs
 msgid "Save shared screens to Memos"
-msgstr "Сохранять снимки демонстрации экрана в заметках"
+msgstr "Сохранять снимки демонстрации экрана в «Мои заметки»"
 
 #: src/settings/team/index.tsx
 msgid "Save subdomain"
@@ -4431,7 +4431,7 @@ msgstr "Сохранить поддомен"
 
 #: src/product/pages.rs
 msgid "Save the meeting chat to Memos"
-msgstr "Сохранять чат встречи в заметках"
+msgstr "Сохранять чат встречи в «Мои заметки»"
 
 #: src/automations/starters.tsx
 msgid "Save the summary and transcript to the selected folder."
@@ -6855,7 +6855,7 @@ msgstr "Не удалось начать встречу: {error}"
 
 #: src/workspace/open_note.rs
 msgid "Memo copied to clipboard"
-msgstr "Заметка скопирована в буфер обмена"
+msgstr "Мои заметки скопированы в буфер обмена"
 
 #: src/application.rs
 msgid "Native services failed to start: {error}"
