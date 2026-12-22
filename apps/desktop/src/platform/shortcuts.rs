@@ -150,8 +150,9 @@ pub fn portal_trigger(key: HotKey) -> Result<String> {
         }
         _ => {
             return Err(ServiceError::Failed(
-                format!(
-                    "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+                crate::i18n::source_message(
+                    crate::i18n::WAYLAND_KEY_UNSUPPORTED,
+                    &[("code", &code)],
                 )
                 .into(),
             ));

@@ -403,10 +403,15 @@ pub const SHORTCUT_SESSION_CREATE_FAILED: &str =
     "Could not create desktop shortcut session: {error}";
 pub const SHORTCUT_SESSION_WATCH_FAILED: &str = "Could not watch desktop shortcut session: {error}";
 pub const WAYLAND_SHORTCUT_SETUP_FAILED: &str = "Wayland global shortcut setup failed: {error}";
+pub const INVALID_DICTATION_SHORTCUT: &str = "Invalid dictation shortcut: {error}";
+pub const WAYLAND_KEY_UNSUPPORTED: &str =
+    "The {code} key is not supported for Wayland global shortcuts. Choose another key.";
+pub const MICROPHONE_CAPTURE_FAILED: &str = "microphone capture failed: {error}";
+pub const VOICE_RECORDING_FAILED: &str = "voice recording failed: {error}";
 pub const UPDATE_INSTALL_FAILED: &str = "The update failed to install: {reason}";
 pub const UPDATE_DEPENDENCIES_UNAVAILABLE: &str = "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again.";
 
-const MESSAGE_TEMPLATES: [&str; 10] = [
+const MESSAGE_TEMPLATES: [&str; 14] = [
     "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
     INVALID_RECORDING_SHORTCUT,
     RECORDING_SHORTCUT_UNAVAILABLE,
@@ -415,6 +420,10 @@ const MESSAGE_TEMPLATES: [&str; 10] = [
     SHORTCUT_SESSION_CREATE_FAILED,
     SHORTCUT_SESSION_WATCH_FAILED,
     WAYLAND_SHORTCUT_SETUP_FAILED,
+    INVALID_DICTATION_SHORTCUT,
+    WAYLAND_KEY_UNSUPPORTED,
+    MICROPHONE_CAPTURE_FAILED,
+    VOICE_RECORDING_FAILED,
     UPDATE_INSTALL_FAILED,
     UPDATE_DEPENDENCIES_UNAVAILABLE,
 ];
@@ -894,7 +903,10 @@ mod tests {
     fn templated_messages_keep_their_technical_payload() {
         let payload = "dpkg: error processing {archive} (--configure)";
         for template in MESSAGE_TEMPLATES {
-            let message = source_message(template, &[("error", payload), ("reason", payload)]);
+            let message = source_message(
+                template,
+                &[("error", payload), ("reason", payload), ("code", payload)],
+            );
             assert_eq!(message_resolved_for("en", &message).0, message);
             for locale in ["ko", "zh", "ru"] {
                 assert!(message_resolved_for(locale, &message).0.contains(payload));

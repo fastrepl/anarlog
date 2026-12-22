@@ -78,8 +78,12 @@ pub(crate) fn native_only(shortcut: &str) -> bool {
 }
 
 fn parse(shortcut: &str) -> Result<HotKey> {
-    let key = HotKey::from_str(shortcut)
-        .map_err(|error| failed(format!("Invalid dictation shortcut: {error}")))?;
+    let key = HotKey::from_str(shortcut).map_err(|error| {
+        failed(crate::i18n::source_message(
+            crate::i18n::INVALID_DICTATION_SHORTCUT,
+            &[("error", &error.to_string())],
+        ))
+    })?;
     if key.mods.is_empty() {
         return Err(failed(
             "Choose a shortcut with Control, Alt, Shift, or Command.",
