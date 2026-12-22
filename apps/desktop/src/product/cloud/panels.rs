@@ -374,10 +374,14 @@ impl Core {
                         ));
                     }
                     let comments = self.share_comments(&lease, &publication.share_id).await?;
+                    let comment_title = match crate::i18n::t_resolved_for(locale, "Comment entry") {
+                        entry if entry.locale == crate::i18n::SOURCE_LOCALE => tr("Comment"),
+                        entry => entry.text,
+                    };
                     for comment in bounded_rows(&comments, 30)? {
                         rows.push(row(
                             &format!("comment:{}", text(comment, "comment_id")?),
-                            tr("Comment"),
+                            comment_title,
                             text(comment, "body")?,
                         ));
                     }
