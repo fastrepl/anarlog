@@ -7,7 +7,7 @@ export const ctaFrameClassName = cn([
 
 export const ctaFillClassName = cn([
   "bg-linear-to-t from-stone-600 to-stone-500 text-white",
-  "focus-visible:outline-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2",
+  "focus-visible:outline-brand-dark focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2",
 ]);
 
 export const primaryCtaClassName = cn([

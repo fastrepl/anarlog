@@ -68,7 +68,7 @@
   top: 49%;
   left: 50%;
   width: max-content;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
 }
 
 #dictation .speech-flow-control__label {

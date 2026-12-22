@@ -379,7 +379,7 @@ function DownloadButton() {
           }
           className={cn([
             ctaFillClassName,
-            "inline-flex h-full items-center gap-2 rounded-l-full pr-3 pl-6 sm:pl-8",
+            "inline-flex h-full items-center gap-2 rounded-l-full pr-2 pl-4 sm:pr-3 sm:pl-6",
           ])}
         >
           {getPlatformIcon(preferredSection.platform, 16)}
@@ -393,7 +393,7 @@ function DownloadButton() {
           onClick={() => setOpen((previous) => !previous)}
           className={cn([
             ctaFillClassName,
-            "inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-4 pl-3 sm:pr-5",
+            "inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-3 pl-2 sm:pr-5 sm:pl-3",
           ])}
         >
           <CaretDown size={17} weight="bold" aria-hidden="true" />
