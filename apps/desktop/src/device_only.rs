@@ -205,26 +205,24 @@ pub fn take_refused_link() -> bool {
 }
 
 fn stays_on_device(target: &str) -> bool {
-    let path = target.trim().replace('\\', "/");
-    if let Some(path) = path.strip_prefix("//?/") {
-        return path.starts_with(|drive: char| drive.is_ascii_alphabetic())
-            && path[1..].starts_with(":/");
-    }
-    if path.starts_with("//") {
+    if target.chars().any(char::is_control) {
         return false;
     }
-    match url::Url::parse(target) {
-        Ok(url) if url.scheme() == "file" => {
-            let encoded = url.path().to_ascii_lowercase();
-            url.host_str().is_none()
-                && !url.path().starts_with("//")
-                && !path.contains(":////")
-                && !encoded.contains("%2f")
-                && !encoded.contains("%5c")
-        }
-        Ok(url) => url.scheme().len() == 1 || url.scheme() == "ms-settings",
-        Err(_) => path.starts_with('/'),
+    let path = target.trim().replace('\\', "/").to_ascii_lowercase();
+    let on_a_drive = |path: &str| {
+        path.strip_prefix(|drive: char| drive.is_ascii_alphabetic())
+            .and_then(|rest| rest.strip_prefix(":/"))
+            .is_some_and(|rest| !rest.starts_with('/'))
+    };
+    if let Some(path) = path.strip_prefix("//?/") {
+        return on_a_drive(path);
     }
+    if let Some(path) = path.strip_prefix("file:///") {
+        return !path.starts_with(['/', '?']) && !path.contains("%2f") && !path.contains("%5c");
+    }
+    path.starts_with("ms-settings:")
+        || on_a_drive(&path)
+        || path.starts_with('/') && !path.starts_with("//")
 }
 
 #[cfg(test)]
@@ -291,6 +289,9 @@ mod tests {
             "file://server/share/note.md",
             "file:////server/share/note.md",
             "file:///%5C%5Cserver/share/note.md",
+            "file://server/C:/share/note.md",
+            "file://\t//server/share/note.md",
+            "a://server/share/note.md",
         ] {
             assert!(!stays_on_device(link), "{link}");
         }
