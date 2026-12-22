@@ -516,6 +516,11 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     "Could not load the whisper.cpp model: {error}",
     "On-device Whisper can't run on this computer: {message}",
     "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead",
+    "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in.",
+    "{message} Your current ChatGPT connection is unchanged.",
+    "{message} Anarlog signed out of that ChatGPT sign-in.",
+    "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings.",
+    "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged.",
 ];
 
 pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
@@ -1207,6 +1212,18 @@ mod tests {
         assert_eq!(
             match_template("The update failed to install: E: broken").map(|(template, _)| template),
             Some(UPDATE_INSTALL_FAILED)
+        );
+        assert_eq!(
+            match_template(
+                "ChatGPT didn't confirm your account. Try connecting again. Your current ChatGPT connection is unchanged."
+            ),
+            Some((
+                "{message} Your current ChatGPT connection is unchanged.",
+                vec![(
+                    "message",
+                    "ChatGPT didn't confirm your account. Try connecting again."
+                )]
+            ))
         );
         let ambiguous = source_message(
             CLI_COPY_FAILED,
