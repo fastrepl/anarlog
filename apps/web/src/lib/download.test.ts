@@ -7,6 +7,8 @@ import {
   desktopDownloadSections,
   detectDownloadPlatform,
   getOrderedDownloadSections,
+  iphoneDownload,
+  isIphoneDownloadAvailable,
 } from "./download.ts";
 
 test("detects the download platform from the user agent", () => {
@@ -44,6 +46,14 @@ test("detects the download platform from the user agent", () => {
   assert.equal(detectDownloadPlatform(macUserAgent, 5), "ios");
   assert.equal(detectDownloadPlatform(macUserAgent, 0), "macos");
   assert.equal(detectDownloadPlatform(macUserAgent, 1), "macos");
+});
+
+test("hides the iPhone beta once its public build expires", () => {
+  const cutoff = Date.parse(iphoneDownload.availableUntil);
+  assert.ok(Number.isFinite(cutoff));
+  assert.equal(isIphoneDownloadAvailable(cutoff - 1), true);
+  assert.equal(isIphoneDownloadAvailable(cutoff), false);
+  assert.equal(isIphoneDownloadAvailable(cutoff + 1), false);
 });
 
 test("orders the detected platform first", () => {
