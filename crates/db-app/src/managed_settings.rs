@@ -165,8 +165,11 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
         .settings
         .get("current_stt_model")
         .and_then(Value::as_str);
-    if retention_none && is_device_only {
-        return Err(invalid());
+    let recordings_off = doc.settings.get("save_recordings") == Some(&Value::Bool(false));
+    if is_device_only && (retention_none || recordings_off) {
+        return Err(sqlx::Error::Protocol(
+            "network_access device_only needs saved recordings: remove save_recordings false and audio_retention none from managed_settings.json".into(),
+        ));
     }
     if retention_none
         && (matches!(
@@ -512,6 +515,7 @@ mod tests {
         );
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     #[test]
     fn device_only_locks_online_settings_and_refuses_other_destinations() {
         let policy = |settings: &str| {
@@ -524,6 +528,8 @@ mod tests {
             r#""network_access":"device_only","current_stt_provider":"custom""#,
             r#""network_access":"device_only","current_stt_provider":"apple_speech""#,
             r#""network_access":"device_only","audio_retention":"none""#,
+            r#""network_access":"device_only","save_recordings":false"#,
+            r#""network_access":"device_only","save_recordings":false,"audio_retention":"oneDay""#,
             r#""network_access":"device_only","ai_provider:llm:ollama":{"type":"llm","base_url":"http://127.0.0.1:11434/v1","api_key":""}"#,
         ] {
             assert!(policy(rejected).is_err(), "{rejected}");
@@ -538,6 +544,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     #[test]
     fn a_prepared_computer_never_falls_back_to_online() {
         let root = tempfile::tempdir().unwrap();
@@ -568,6 +575,7 @@ mod tests {
         assert!(load().is_err());
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     #[tokio::test]
     async fn notes_made_on_a_device_only_computer_stay_on_the_device() {
         let dir = tempfile::tempdir().unwrap();

@@ -141,6 +141,7 @@ enum Act {
     SignIn,
     Transcription,
     Intelligence,
+    Recordings,
     Download,
     Install,
     AutomaticRestart,
@@ -211,6 +212,7 @@ struct Inputs<'a> {
     stt: (&'a str, &'a str),
     llm: (&'a str, &'a str),
     section: Option<&'a str>,
+    recordings_off: bool,
     live: bool,
     downloads: &'a [(String, u8)],
     update: &'a UpdateMenu,
@@ -411,6 +413,23 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
                 message.text,
                 message.locale,
                 Lifecycle::Permanent,
+            )
+        });
+    }
+    if inputs.recordings_off && inputs.section != Some("privacy") {
+        let message = crate::i18n::t_resolved_for(locale, "Recording is unavailable");
+        notices.push(Notice {
+            detail: Some(crate::i18n::t_static(locale, crate::device_only::RECORDINGS_OFF).into()),
+            action: Some((
+                crate::i18n::t_resolved_for(locale, "Open Settings"),
+                Act::Recordings,
+            )),
+            sticky: true,
+            ..Notice::new(
+                "recordings-off",
+                message.text,
+                message.locale,
+                Lifecycle::Session,
             )
         });
     }
@@ -721,6 +740,7 @@ impl ApplicationView {
                     choice(&snapshot, "current_llm_model"),
                 ),
                 section,
+                recordings_off: crate::device_only::recordings_off(&snapshot),
                 live: self.meeting_live(),
                 downloads: &downloads,
                 update: &update,
@@ -909,6 +929,7 @@ impl ApplicationView {
     fn setup_toast(&mut self, toast: toasts::Toast, setup: Setup, cx: &mut Context<Self>) {
         let (label, act) = match setup {
             Setup::SignIn => ("Sign in", Act::SignIn),
+            Setup::DeviceRecordings => ("Open Settings", Act::Recordings),
             _ => ("Open Settings", Act::Transcription),
         };
         let view = cx.entity().downgrade();
@@ -940,6 +961,7 @@ impl ApplicationView {
                 }
             }
             Act::Transcription => self.open_product(ProductRoute::Transcription, window, cx),
+            Act::Recordings => self.open_product(ProductRoute::Permissions, window, cx),
             Act::Intelligence => self.open_product(ProductRoute::Intelligence, window, cx),
             Act::Download => self.download_update(false, cx),
             Act::Install | Act::AutomaticRestart => self.apply_update(false, cx),
@@ -1044,6 +1066,7 @@ mod tests {
             stt,
             llm,
             section: None,
+            recordings_off: false,
             live: false,
             downloads: &[],
             update: &UpdateMenu::CheckForUpdate,
@@ -1082,6 +1105,18 @@ mod tests {
         );
         assert_eq!(ids(&registry(&inputs(local, missing))), ["missing-llm"]);
         assert!(registry(&inputs(cloud, ("anarlog", "auto"))).is_empty());
+        let recordings_off = Inputs {
+            recordings_off: true,
+            ..inputs(("local_file", "whisper-small"), ("local", "a.gguf"))
+        };
+        assert_eq!(ids(&registry(&recordings_off)), ["recordings-off"]);
+        assert!(
+            registry(&Inputs {
+                section: Some("privacy"),
+                ..recordings_off
+            })
+            .is_empty()
+        );
         let signed_out = Inputs {
             signed_in: Some(false),
             ..inputs(cloud, byok)

@@ -173,7 +173,15 @@ mod tests {
             (r#"{"schema_version":1,"settings":{}}"#, "unrestricted"),
             (
                 r#"{"schema_version":1,"settings":{"network_access":"device_only"}}"#,
-                "device_only",
+                if anlg_db_app::SUPPORTS_DEVICE_ONLY {
+                    "device_only"
+                } else {
+                    "blocked"
+                },
+            ),
+            (
+                r#"{"schema_version":1,"settings":{"network_access":"device_only","save_recordings":false}}"#,
+                "blocked",
             ),
             (
                 r#"{"schema_version":1,"settings":{"network_access":"company"}}"#,

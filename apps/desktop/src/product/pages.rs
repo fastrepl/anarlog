@@ -2001,7 +2001,12 @@ impl PreferencesView {
         let colors = theme(window);
         let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
         let retention = self.text("audio_retention");
-        let retention_keys = ["audio_retention", "save_recordings"];
+        let device_only = crate::device_only::is_enforced();
+        let retention_keys: &[&str] = if device_only {
+            &["audio_retention"]
+        } else {
+            &["audio_retention", "save_recordings"]
+        };
         let section = |title, group| div().child(section_title(title).mb_4()).child(group);
         let shared = [
             self.switch_row(
@@ -2024,9 +2029,10 @@ impl PreferencesView {
         .map(|row| (row, None));
         let keep_recordings = locked_setting_row(
             i18n::t_resolved("Keep recordings", cx),
-            None,
+            (device_only && retention == "none")
+                .then(|| i18n::t(crate::device_only::RECORDINGS_OFF, cx).into()),
             retention_keys
-                .into_iter()
+                .iter()
                 .find_map(|key| self.lock_note(key, cx)),
             true,
             self.dropdown_select(
@@ -2040,15 +2046,18 @@ impl PreferencesView {
                     ("forever", i18n::t_resolved("Forever", cx)),
                 ]
                 .into_iter()
+                .filter(|(value, _)| !device_only || *value != "none" || retention == "none")
                 .map(|(value, label)| SelectOption::localized(value, label))
                 .collect(),
                 &retention,
                 i18n::LocalizedText::english(""),
-                retention_keys.into_iter().all(|key| self.writable(key)),
+                retention_keys.iter().all(|key| self.writable(key)),
                 false,
                 controls::CONTROL_WIDTH,
                 |this, value, cx| {
-                    this.set("save_recordings", json!(value != "none"), cx);
+                    if this.writable("save_recordings") {
+                        this.set("save_recordings", json!(value != "none"), cx);
+                    }
                     this.set("audio_retention", json!(value), cx);
                 },
                 window,

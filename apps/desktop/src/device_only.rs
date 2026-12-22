@@ -20,6 +20,7 @@ use crate::{
 
 pub const NO_TRANSCRIPTION_MODEL: &str = "On-device transcription isn't ready on this computer. Ask your IT team to check the transcription model.";
 pub const NO_LANGUAGE_MODEL: &str = "On-device summaries and chat aren't ready on this computer. Ask your IT team to check the language model.";
+pub const RECORDINGS_OFF: &str = "Anarlog transcribes the saved recording on this computer, so it can't record while Keep recordings is set to Don't save. Choose how long to keep recordings.";
 const TRANSCRIPTION_MODELS: [WhisperModel; 7] = [
     WhisperModel::QuantizedLargeTurbo,
     WhisperModel::QuantizedSmall,
@@ -181,6 +182,16 @@ fn confine_to(snapshot: &mut Snapshot, kind: ProviderKind, installed: &[String])
     }
 }
 
+pub fn recordings_off(snapshot: &Snapshot) -> bool {
+    is_enforced() && keeps_nothing(snapshot)
+}
+
+fn keeps_nothing(snapshot: &Snapshot) -> bool {
+    snapshot
+        .get("audio_retention")
+        .is_some_and(|setting| setting.value == "none")
+}
+
 pub fn permits_link(target: &str) -> bool {
     if !is_enforced() || stays_on_device(target) {
         return true;
@@ -244,6 +255,24 @@ mod tests {
         let mut pinned = chosen.to_vec();
         pinned.push(json!({"id": "current_stt_model", "source_rank": 2}));
         assert_eq!(model(&pinned, &installed[..1]), "whisper-base");
+    }
+
+    #[test]
+    fn no_save_is_read_from_the_choice_the_recorder_uses() {
+        let row = |id: &str, value: Value| json!({"id": id, "value_json": value.to_string(), "source_rank": 0});
+        let keeps_nothing =
+            |rows: &[Value]| super::keeps_nothing(&crate::product::settings::decode(rows).unwrap());
+        assert!(keeps_nothing(&[row("audio_retention", json!("none"))]));
+        assert!(keeps_nothing(&[row(
+            "legacy_settings_document",
+            json!({"general": {"saveAudioAfterMeeting": false}})
+        )]));
+        assert!(!keeps_nothing(&[]));
+        assert!(!keeps_nothing(&[row("save_recordings", json!(false))]));
+        assert!(!keeps_nothing(&[
+            row("save_recordings", json!(false)),
+            row("audio_retention", json!("oneDay")),
+        ]));
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub enum Setup {
     ApiKey,
     Model,
     DeviceModel,
+    DeviceRecordings,
 }
 
 impl Setup {
@@ -58,6 +59,7 @@ impl Setup {
                 "Your on-device transcription model isn't downloaded yet. Download it in Settings."
             }
             Self::DeviceModel => crate::device_only::NO_TRANSCRIPTION_MODEL,
+            Self::DeviceRecordings => crate::device_only::RECORDINGS_OFF,
         }
     }
 
@@ -80,6 +82,7 @@ impl Setup {
             Self::ApiKey,
             Self::Model,
             Self::DeviceModel,
+            Self::DeviceRecordings,
         ]
         .into_iter()
         .find(|setup| setup.message() == message.as_ref())
@@ -468,6 +471,9 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
+        if crate::device_only::recordings_off(&preferences.values) {
+            return Err(Setup::DeviceRecordings.into());
+        }
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let (connection, setup, substituted) = match self
             .connection(&preferences, ProviderKind::Stt, false)
