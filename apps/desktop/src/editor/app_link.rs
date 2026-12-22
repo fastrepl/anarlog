@@ -31,6 +31,10 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         Some(id) => tf(template, &[("id", id)]),
         None => tr(label).into(),
     };
+    let saved_view = match crate::i18n::t_resolved_for(locale, "Saved view") {
+        view if view.locale == crate::i18n::SOURCE_LOCALE => "View",
+        view => view.text,
+    };
     let workspace = |fallback: &str| text("workspace").unwrap_or(fallback).to_owned();
     let kind = text("kind").unwrap_or_default();
     match text("provider").unwrap_or("github") {
@@ -95,7 +99,9 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
                 "project" => titled("Project", "Project: {title}"),
                 "route" => titled("Route", "Route: {title}"),
                 "team" => titled("Team", "Team: {title}"),
-                _ => titled("View", "View: {title}"),
+                _ => text("resourceTitle").map_or(saved_view.into(), |title| {
+                    tf("View: {title}", &[("title", title)])
+                }),
             },
         ),
         "notion" => (
@@ -171,7 +177,7 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
                 "table" => tr("Table").into(),
                 "task" => numbered("Task", "Task {id}"),
                 "video" => tr("Video").into(),
-                _ => tr("View").into(),
+                _ => saved_view.into(),
             };
             (header.into(), subline)
         }
@@ -556,5 +562,14 @@ mod tests {
         assert_eq!(header, "Zoom");
         assert_ne!(subline, "Recording");
         assert_eq!(subline, crate::i18n::t_static("zh", "Recording"));
+    }
+
+    #[test]
+    fn saved_view_chips_do_not_borrow_the_view_menu_translation() {
+        let attrs = json!({"provider": "linear", "kind": "view", "workspace": "Acme"});
+        assert_eq!(display_parts_for_locale(&attrs, "en").1, "View");
+        let menu = crate::i18n::t_static("de", "View");
+        assert_ne!(menu, "View");
+        assert_ne!(display_parts_for_locale(&attrs, "de").1, menu);
     }
 }
