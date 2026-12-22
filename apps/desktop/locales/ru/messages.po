@@ -6612,3 +6612,416 @@ msgstr "Добро пожаловать"
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
 msgstr "Транскрипция слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})"
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "Очистить транскрипцию"
+
+#: src/editor/transcript.rs
+msgid "Delete recording"
+msgstr "Удалить запись"
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "Завершаем…"
+
+#: src/application/toasts.rs
+msgid "Press {key} to finish"
+msgstr "Нажмите {key}, чтобы закончить"
+
+#: src/dictation/insertion/windows.rs
+msgid "Release {key} to finish"
+msgstr "Отпустите {key}, чтобы закончить"
+
+#: src/editor/transcript.rs
+msgid "Resume listening"
+msgstr "Продолжить слушать"
+
+#: src/application.rs
+msgid "A note you left was not saved; reopen it to retry."
+msgstr "Заметка, которую вы покинули, не сохранена. Откройте её снова, чтобы повторить попытку."
+
+#: src/meeting/schedule/capture.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "Участник отказался от записи. Anarlog перестал слушать."
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "Не удалось обновить учётную запись: {error}"
+
+#: src/application.rs
+msgid "Account updated."
+msgstr "Учётная запись обновлена."
+
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog повторит попытку после обновления, или вы можете удалить невосстановленное аудио."
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog повторит попытку при следующем запуске, или вы можете удалить невосстановленное аудио."
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Anarlog перестанет слушать через {seconds} с."
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in a meeting?"
+msgstr "Вы на встрече?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in {title} right now?"
+msgstr "Вы сейчас на встрече «{title}»?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} and {other} right now?"
+msgstr "Вы сейчас разговариваете с {name} и {other}?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} right now?"
+msgstr "Вы сейчас разговариваете с {name}?"
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "Не удалось загрузить события календаря: {error}"
+
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "Выбор папки Google Drive в этом приложении пока недоступен"
+
+#: src/application.rs
+msgid "Close a note window or finish pending work before opening another."
+msgstr "Закройте окно заметки или дождитесь завершения текущих операций, прежде чем открывать другое."
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "Для входа в облако при сборке или запуске нужны VITE_SUPABASE_URL и VITE_SUPABASE_ANON_KEY."
+
+#: src/application.rs
+msgid "Configure cloud sign-in before opening this link."
+msgstr "Настройте вход в облако, прежде чем открывать эту ссылку."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "Не удалось добавить участника: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "Не удалось удалить событие: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "Не удалось переместить заметку: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not open event: {error}"
+msgstr "Не удалось открыть событие: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "Не удалось открыть место назначения. Текущая вкладка не изменилась."
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "Не удалось открыть изолированную библиотеку: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "Не удалось удалить участника: {error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "Не удалось сохранить контакт: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "Не удалось сохранить шаблон: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "Не удалось сохранить последние изменения заметки, поэтому она не удалена."
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "Не удалось показать папку заметки: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not update default template: {error}"
+msgstr "Не удалось изменить шаблон по умолчанию: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "Не удалось обновить шаблоны: {error}"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "Встреча закончилась?"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "Черновик скопирован в буфер обмена"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "Не удалось проверить обновления: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "Не удалось скачать обновление: {error}"
+
+#: src/application.rs
+msgid "Failed to install update: {error}"
+msgstr "Не удалось установить обновление: {error}"
+
+#: src/application.rs
+msgid "Finish pending work before starting capture."
+msgstr "Дождитесь завершения текущих операций, прежде чем начинать запись."
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "Сначала разрешите конфликт или восстановите эту заметку, а затем переключайте вкладки."
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "Сначала разрешите конфликт или восстановите эту заметку, а затем удаляйте её."
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "Игнорировать его"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "Игнорировать их"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore these apps?"
+msgstr "Игнорировать эти приложения?"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore this app?"
+msgstr "Игнорировать это приложение?"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and 1 other app?"
+msgstr "Игнорировать {app} и ещё одно приложение?"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {count} other apps?"
+msgstr "Игнорировать {app} и другие приложения ({count})?"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {other}?"
+msgstr "Игнорировать {app} и {other}?"
+
+#: src/editor/pane.rs
+msgid "Ignore {app}?"
+msgstr "Игнорировать {app}?"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "Размер изображения не должен превышать 8 МБ."
+
+#: src/application.rs
+msgid "Integration refreshed."
+msgstr "Интеграция обновлена."
+
+#: src/application.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "Не удалось восстановить прерванную запись: {error}"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "Не удалось обновить библиотеку: {error}. Прежние заметки сохранены."
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "Не удалось отслеживать библиотеку: {error}"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs Accessibility permission in Settings"
+msgstr "Для сохранения чата встречи разрешите «Универсальный доступ» в настройках"
+
+#: src/application.rs
+msgid "Meeting services are still starting. Try again shortly."
+msgstr "Службы встреч ещё запускаются. Повторите попытку чуть позже."
+
+#: src/application.rs
+msgid "Meeting services failed to start: {error}"
+msgstr "Не удалось запустить службы встреч: {error}"
+
+#: src/application.rs
+msgid "Meeting startup failed: {error}"
+msgstr "Не удалось начать встречу: {error}"
+
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "Заметка скопирована в буфер обмена"
+
+#: src/application.rs
+msgid "Native services failed to start: {error}"
+msgstr "Не удалось запустить системные службы: {error}"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "Новое устройство подтверждено"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "Заметка удалена, но удалить ссылку общего доступа не удалось."
+
+#: src/application/lifecycle.rs
+msgid "Note not created: {error}"
+msgstr "Заметка не создана: {error}"
+
+#: src/application.rs
+msgid "Pinned tabs are still saving; retry quit after the save completes."
+msgstr "Закреплённые вкладки ещё сохраняются. Повторите выход после завершения сохранения."
+
+#: src/application.rs
+msgid "Pins not saved: {error}"
+msgstr "Закрепления не сохранены: {error}"
+
+#: src/application.rs
+msgid "Pins not saved; in-memory tabs retained: {error}"
+msgstr "Закрепления не сохранены; открытые вкладки сохранены в памяти: {error}"
+
+#: src/application.rs
+msgid "Quit Anyway"
+msgstr "Всё равно завершить"
+
+#: src/application.rs
+msgid "Quit paused: {error}"
+msgstr "Выход приостановлен: {error}"
+
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "Время проверки записи истекло. Нажмите «Записать», чтобы начать вручную."
+
+msgid "Request cancelled."
+msgstr "Запрос отменён."
+
+#: src/application.rs
+msgid "Save or restore product edits before quitting."
+msgstr "Сохраните или отмените изменения настроек перед выходом."
+
+#: src/application/lifecycle.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "Сохраните или отмените несохранённые изменения, прежде чем закрывать или переключать вкладки."
+
+#: src/application.rs
+msgid "Save the note before opening a shared note."
+msgstr "Сохраните заметку, прежде чем открывать общую заметку."
+
+#: src/application.rs
+msgid "Save the note before opening this service."
+msgstr "Сохраните заметку, прежде чем открывать этот сервис."
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "Остановите запись и дождитесь сохранения, прежде чем закрывать окно."
+
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "Остановите запись, прежде чем перемещать заметку."
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "Не удалось удалить прерванную запись: {error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "Не удалось восстановить прерванную запись в «{title}»"
+
+#: src/workspace/shell.rs
+msgid "The new note was created and is available in the library. Save current edits before opening it."
+msgstr "Новая заметка создана и доступна в библиотеке. Сохраните текущие изменения, прежде чем открывать её."
+
+msgid "The record changed or was removed. Reload before saving."
+msgstr "Запись данных изменилась или удалена. Перезагрузите её перед сохранением."
+
+msgid "The runtime is closed."
+msgstr "Среда выполнения закрыта."
+
+msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
+msgstr "Среда выполнения запускается или её очередь заданий заполнена. Дождитесь готовности или завершения текущих задач."
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "Сейчас обновлений нет."
+
+#: src/application.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "Встроенный просмотр не поддерживает эту схему ссылки."
+
+#: src/product/cloud/calls.rs
+msgid "This request changed. Start again on the new device."
+msgstr "Запрос изменился. Начните заново на новом устройстве."
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "Это сочетание клавиш уже используется для диктовки. Выберите другое."
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "Это сочетание клавиш уже используется для записи встреч. Выберите другое."
+
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "Транскрипция очищена"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "Транскрипция скопирована в буфер обмена"
+
+msgid "Unsupported: {reason}"
+msgstr "Не поддерживается: {reason}"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "Доступно обновление"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "Не удалось проверить обновления"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "Не удалось обновить"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "Доступно обновление v{version}!"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "Используется провайдер пакетного распознавания речи"
+
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "Дождитесь сохранения записи, прежде чем перемещать заметку."
+
+#: src/chat/state.rs
+msgid "Yes"
+msgstr "Да"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "Ваши данные Anarlog готовы на этом устройстве."
+
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "{command} заменена; прежний файл сохранён в {path}"
+
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} Прежний файл сохранён в {path}."
+
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется облачное распознавание Pro."
+
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется пакетное распознавание Soniqo."
+
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется распознавание на устройстве."
+
+msgid "{title} copied to clipboard"
+msgstr "«{title}» скопировано в буфер обмена"

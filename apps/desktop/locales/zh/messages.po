@@ -8509,3 +8509,416 @@ msgstr "欢迎"
 #: src/workspace/open_note/meeting_info.rs
 msgid "{day}, {time}"
 msgstr "{day} {time}"
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "清除转录文本"
+
+#: src/editor/transcript.rs
+msgid "Delete recording"
+msgstr "删除录音"
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "正在完成…"
+
+#: src/application/toasts.rs
+msgid "Press {key} to finish"
+msgstr "按 {key} 结束"
+
+#: src/dictation/insertion/windows.rs
+msgid "Release {key} to finish"
+msgstr "松开 {key} 结束"
+
+#: src/editor/transcript.rs
+msgid "Resume listening"
+msgstr "继续聆听"
+
+#: src/application.rs
+msgid "A note you left was not saved; reopen it to retry."
+msgstr "你离开的笔记未保存；重新打开即可重试。"
+
+#: src/meeting/schedule/capture.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "有参会者拒绝录音。Anarlog 已停止聆听。"
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "刷新账户失败：{error}"
+
+#: src/application.rs
+msgid "Account updated."
+msgstr "账户已更新。"
+
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog 会在更新后重试，你也可以丢弃未恢复的音频。"
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog 会在下次启动时重试，你也可以丢弃未恢复的音频。"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Anarlog 将在 {seconds} 秒后停止聆听。"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in a meeting?"
+msgstr "你在开会吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in {title} right now?"
+msgstr "你现在在参加“{title}”吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} and {other} right now?"
+msgstr "你现在在和 {name} 及 {other} 通话吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} right now?"
+msgstr "你现在在和 {name} 通话吗？"
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "日历事件加载失败：{error}"
+
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "此应用暂不支持选择 Google 云端硬盘文件夹"
+
+#: src/application.rs
+msgid "Close a note window or finish pending work before opening another."
+msgstr "请先关闭一个笔记窗口或完成待处理的操作，再打开新的窗口。"
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "云端登录需要在构建或运行时提供 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY。"
+
+#: src/application.rs
+msgid "Configure cloud sign-in before opening this link."
+msgstr "请先配置云端登录，再打开此链接。"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "无法添加参会者：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "无法删除事件：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "无法移动笔记：{error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not open event: {error}"
+msgstr "无法打开事件：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "无法打开目标位置。当前标签页未更改。"
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "无法打开隔离的资料库：{error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "无法移除参会者：{error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "无法保存联系人：{error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "无法保存模板：{error}"
+
+#: src/application/lifecycle.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "无法保存此笔记的最新编辑，因此未删除该笔记。"
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "无法显示笔记文件夹：{error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not update default template: {error}"
+msgstr "无法更新默认模板：{error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "无法更新模板：{error}"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "会议结束了吗？"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "草稿已复制到剪贴板"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "检查更新失败：{error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "下载更新失败：{error}"
+
+#: src/application.rs
+msgid "Failed to install update: {error}"
+msgstr "安装更新失败：{error}"
+
+#: src/application.rs
+msgid "Finish pending work before starting capture."
+msgstr "请先完成待处理的操作，再开始捕获。"
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "请先完成此笔记的冲突处理或恢复，再切换标签页。"
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "请先完成此笔记的冲突处理或恢复，再删除它。"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "忽略此应用"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "忽略这些应用"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore these apps?"
+msgstr "要忽略这些应用吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore this app?"
+msgstr "要忽略此应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and 1 other app?"
+msgstr "要忽略 {app} 和另外 1 个应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {count} other apps?"
+msgstr "要忽略 {app} 和另外 {count} 个应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {other}?"
+msgstr "要忽略 {app} 和 {other} 吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app}?"
+msgstr "要忽略 {app} 吗？"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "图片不能超过 8 MB。"
+
+#: src/application.rs
+msgid "Integration refreshed."
+msgstr "集成已刷新。"
+
+#: src/application.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "恢复中断的录音失败：{error}"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "刷新资料库失败：{error}。已保留之前的笔记。"
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "监视资料库失败：{error}"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs Accessibility permission in Settings"
+msgstr "会议聊天捕获需要在设置中授予“辅助功能”权限"
+
+#: src/application.rs
+msgid "Meeting services are still starting. Try again shortly."
+msgstr "会议服务仍在启动。请稍后重试。"
+
+#: src/application.rs
+msgid "Meeting services failed to start: {error}"
+msgstr "会议服务启动失败：{error}"
+
+#: src/application.rs
+msgid "Meeting startup failed: {error}"
+msgstr "会议启动失败：{error}"
+
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "备忘录已复制到剪贴板"
+
+#: src/application.rs
+msgid "Native services failed to start: {error}"
+msgstr "系统服务启动失败：{error}"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "已批准新设备"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "笔记已删除，但无法移除其共享链接。"
+
+#: src/application/lifecycle.rs
+msgid "Note not created: {error}"
+msgstr "未创建笔记：{error}"
+
+#: src/application.rs
+msgid "Pinned tabs are still saving; retry quit after the save completes."
+msgstr "固定的标签页仍在保存；保存完成后请重新退出。"
+
+#: src/application.rs
+msgid "Pins not saved: {error}"
+msgstr "固定项未保存：{error}"
+
+#: src/application.rs
+msgid "Pins not saved; in-memory tabs retained: {error}"
+msgstr "固定项未保存；已保留内存中的标签页：{error}"
+
+#: src/application.rs
+msgid "Quit Anyway"
+msgstr "仍然退出"
+
+#: src/application.rs
+msgid "Quit paused: {error}"
+msgstr "退出已暂停：{error}"
+
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "录音检查超时。请点击“录音”手动开始。"
+
+msgid "Request cancelled."
+msgstr "请求已取消。"
+
+#: src/application.rs
+msgid "Save or restore product edits before quitting."
+msgstr "请先保存或还原设置中的编辑，再退出。"
+
+#: src/application/lifecycle.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "请先保存或还原未保存的编辑，再关闭或切换标签页。"
+
+#: src/application.rs
+msgid "Save the note before opening a shared note."
+msgstr "请先保存笔记，再打开共享笔记。"
+
+#: src/application.rs
+msgid "Save the note before opening this service."
+msgstr "请先保存笔记，再打开此服务。"
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "请先停止录音并完成保存，再关闭窗口。"
+
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "请先停止录音，再移动此笔记。"
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "无法丢弃中断的录音：{error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "无法恢复“{title}”中中断的录音"
+
+#: src/workspace/shell.rs
+msgid "The new note was created and is available in the library. Save current edits before opening it."
+msgstr "新笔记已创建，可在资料库中找到。请先保存当前编辑，再打开它。"
+
+msgid "The record changed or was removed. Reload before saving."
+msgstr "该记录已更改或被删除。请先重新加载，再保存。"
+
+msgid "The runtime is closed."
+msgstr "运行时已关闭。"
+
+msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
+msgstr "运行时正在启动或任务队列已满。请等待其就绪或待处理任务完成。"
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "当前没有可用的更新。"
+
+#: src/application.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "原生预览不支持此链接协议。"
+
+#: src/product/cloud/calls.rs
+msgid "This request changed. Start again on the new device."
+msgstr "此请求已更改。请在新设备上重新开始。"
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "此快捷键已用于听写。请选择其他快捷键。"
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "此快捷键已用于会议录音。请选择其他快捷键。"
+
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "转录文本已清除"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "转录文本已复制到剪贴板"
+
+msgid "Unsupported: {reason}"
+msgstr "不支持：{reason}"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "有可用更新"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "检查更新失败"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "更新失败"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "新版本 v{version} 已可用！"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "正在使用批量转录服务商"
+
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "请等待录音保存完成，再移动此笔记。"
+
+#: src/chat/state.rs
+msgid "Yes"
+msgstr "是"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "你的 Anarlog 数据已在此设备上准备就绪。"
+
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "已替换 {command}；之前的文件保存在 {path}"
+
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} 之前的文件保存在 {path}。"
+
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} 不支持批量转录。将改用 Pro 云端转录。"
+
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} 不支持批量转录。将改用 Soniqo 批量转录。"
+
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} 不支持批量转录。将改用设备端转录。"
+
+msgid "{title} copied to clipboard"
+msgstr "{title} 已复制到剪贴板"
