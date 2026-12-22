@@ -337,19 +337,19 @@ const useStyles = createStyleHook((Colors) => ({
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
-    paddingLeft: Spacing.md,
+    paddingLeft: Spacing.sm + Spacing.compact,
     paddingRight: Spacing.sm,
     paddingVertical: Spacing.sm,
-    gap: Spacing.xs,
+    gap: Spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
   input: {
     flex: 1,
     minHeight: 44,
-    paddingHorizontal: Spacing.sm,
-    transform: [{ translateY: -2 }],
+    padding: 0,
     ...Typography.body,
+    lineHeight: undefined,
     color: Colors.ink,
   },
   results: {
