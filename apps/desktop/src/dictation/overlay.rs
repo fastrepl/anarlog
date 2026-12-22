@@ -1,23 +1,36 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
-    Context, EventEmitter, FontWeight, HighlightStyle, Hsla, Render, ScrollHandle, SharedString,
-    Size, StyledText, Window, div, prelude::*, px, rgb,
+    Animation, AnimationExt, App, BoxShadow, Context, EventEmitter, Font, HighlightStyle, Hsla,
+    IndentAdjustment, LineFragment, Render, ScrollHandle, SharedString, Size, StyledText, TextRun,
+    TextStyle, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
 };
 
 use super::controller::Phase;
-use crate::meeting::{
-    floating::{
-        ACCENT, COMPACT_HEIGHT, EXPANDED_PADDING, FloatingDrag, HANDLE_RESERVED, ICON_SIZE, INSET,
-        STOP_WIDTH, container_size, controls_width, floating_drag_canvas, hover_handle, icon,
-        palette_with,
-    },
-    widgets::{dancing_bars, spinner},
+use crate::meeting::floating::{
+    ACCENT, EXPANDED_PADDING, FloatingDrag, floating_drag_canvas, icon,
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::radius;
+use crate::ui::theme::{Theme, radius, theme};
 
-const OPACITY: f32 = 0.95;
+pub const BAR_WIDTH: f32 = 356.;
+pub const BAR_HEIGHT: f32 = 40.;
+const COLLAPSED_WIDTH: f32 = 72.;
+const CANCEL_WIDTH: f32 = 40.;
+const LEVEL_WIDTH: f32 = 64.;
+const TEXT_INSET: f32 = 12.;
+const TEXT_SIZE: f32 = 14.;
+const LINE_HEIGHT: f32 = 20.;
+const ERROR_LINES: usize = 4;
+const TRANSCRIPT_HEIGHT: f32 = 220.;
+const FADE_WIDTH: f32 = 24.;
+const EXPAND_SIZE: f32 = 24.;
+pub const SHADOW_X: f32 = 20.;
+pub const SHADOW_TOP: f32 = 12.;
+pub const SHADOW_BOTTOM: f32 = 24.;
+const COLUMNS: usize = 7;
+const ROWS: usize = 4;
+const DOT: f32 = 4.;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Panel {
@@ -30,6 +43,9 @@ pub struct Panel {
     pub preview_enabled: bool,
     pub preview_unavailable: bool,
     pub expanded: bool,
+    pub shortcut: String,
+    pub hands_free: bool,
+    pub error: Option<String>,
 }
 
 impl Panel {
@@ -46,13 +62,98 @@ impl Panel {
             }
         }
     }
+
+    fn words(&self) -> String {
+        self.text
+            .split_whitespace()
+            .chain(self.partial.split_whitespace())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn shows_words(&self) -> bool {
+        self.preview_enabled
+            && !self.preview_unavailable
+            && self.phase == Phase::Recording
+            && !self.words().is_empty()
+    }
+
+    fn can_expand(&self) -> bool {
+        self.error.is_none()
+            && self.preview_enabled
+            && matches!(self.phase, Phase::Recording | Phase::Transcribing)
+    }
+
+    fn expanded_view(&self) -> bool {
+        self.expanded && self.can_expand()
+    }
+
+    pub fn hint(&self, cx: &App) -> String {
+        if let Some(error) = &self.error {
+            return error.clone();
+        }
+        match self.phase {
+            Phase::Idle | Phase::Starting => crate::i18n::t("Starting…", cx).to_owned(),
+            Phase::Transcribing => crate::i18n::t("Finishing…", cx).to_owned(),
+            Phase::Recording if self.shortcut.is_empty() => {
+                crate::i18n::t("Listening…", cx).to_owned()
+            }
+            Phase::Recording if self.hands_free => {
+                crate::i18n::tf("Press {key} to finish", &[("key", &self.shortcut)], cx)
+            }
+            Phase::Recording => {
+                crate::i18n::tf("Release {key} to finish", &[("key", &self.shortcut)], cx)
+            }
+        }
+    }
 }
 
-pub fn size(expanded: bool) -> Size<gpui::Pixels> {
-    container_size(expanded, true)
+pub fn size(panel: &Panel, cx: &App) -> Size<gpui::Pixels> {
+    let transcript = if panel.expanded_view() {
+        TRANSCRIPT_HEIGHT
+    } else {
+        0.
+    };
+    gpui::size(
+        px(BAR_WIDTH + SHADOW_X * 2.),
+        px(SHADOW_TOP + transcript + bar_height(error_lines(panel, cx)) + SHADOW_BOTTOM),
+    )
+}
+
+fn error_lines(panel: &Panel, cx: &App) -> usize {
+    let Some(error) = &panel.error else {
+        return 1;
+    };
+    let mut wrapper = cx
+        .text_system()
+        .line_wrapper(TextStyle::default().font(), px(TEXT_SIZE));
+    let lines: usize = error
+        .lines()
+        .map(|line| {
+            let fragments = [LineFragment::text(line)];
+            wrapper
+                .wrap_line(&fragments, px(text_width()), IndentAdjustment::NoIndent)
+                .count()
+                + 1
+        })
+        .sum();
+    lines.clamp(1, ERROR_LINES)
+}
+
+fn bar_height(error_lines: usize) -> f32 {
+    if error_lines <= 1 {
+        BAR_HEIGHT
+    } else {
+        error_lines as f32 * LINE_HEIGHT + TEXT_INSET * 2. - 4.
+    }
+}
+
+fn text_width() -> f32 {
+    BAR_WIDTH - CANCEL_WIDTH - LEVEL_WIDTH - 2. - TEXT_INSET * 2.
 }
 
 pub enum BarEvent {
+    Cancel,
     Finish,
     ToggleExpanded,
 }
@@ -67,6 +168,154 @@ pub struct DictationBar {
 }
 
 impl EventEmitter<BarEvent> for DictationBar {}
+
+struct Colors {
+    surface: Hsla,
+    border: Hsla,
+    content: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    error: Hsla,
+    live: Hsla,
+    ambient: Hsla,
+    contact: Hsla,
+}
+
+impl Colors {
+    fn new(theme: &Theme, dark: bool) -> Self {
+        Self {
+            surface: theme.app_floating_panel,
+            border: theme.app_floating_border,
+            content: theme.foreground,
+            muted: theme.muted_foreground,
+            hover: theme.accent,
+            error: theme.alert_foreground,
+            live: rgb(ACCENT).into(),
+            ambient: gpui::black().opacity(if dark { 0.38 } else { 0.14 }),
+            contact: gpui::black().opacity(if dark { 0.26 } else { 0.08 }),
+        }
+    }
+}
+
+fn level_grid(amplitude: f32, muted: Hsla, live: Hsla) -> impl IntoElement {
+    let voice = amplitude.clamp(0., 1.).sqrt();
+    let quiet = muted.opacity(0.3);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let cell = gpui::size(
+                bounds.size.width / COLUMNS as f32,
+                bounds.size.height / ROWS as f32,
+            );
+            let center = (COLUMNS as f32 - 1.) / 2.;
+            for column in 0..COLUMNS {
+                let distance = (column as f32 - center).abs() / center;
+                let level = (voice * (1. - distance * 0.4)).clamp(0., 1.);
+                for row in 0..ROWS {
+                    let from_bottom = (ROWS - 1 - row) as f32;
+                    let fill = (level * ROWS as f32 - from_bottom).clamp(0., 1.);
+                    let color = if fill > 0. {
+                        live.opacity(0.35 + fill * 0.65)
+                    } else {
+                        quiet
+                    };
+                    let origin = point(
+                        bounds.left() + cell.width * column as f32 + (cell.width - px(DOT)) / 2.,
+                        bounds.top() + cell.height * row as f32 + (cell.height - px(DOT)) / 2.,
+                    );
+                    window.paint_quad(radius::pill_fill(
+                        gpui::Bounds::new(origin, gpui::size(px(DOT), px(DOT))),
+                        color,
+                    ));
+                }
+            }
+        },
+    )
+    .w(px(LEVEL_WIDTH - 8.))
+    .h(px(BAR_HEIGHT - 8.))
+}
+
+fn sweep_grid(time: f32, content: Hsla, muted: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let cell = gpui::size(
+                bounds.size.width / COLUMNS as f32,
+                bounds.size.height / ROWS as f32,
+            );
+            let crest = -2. + (time / 1.2).rem_euclid(1.) * (COLUMNS as f32 + 4.);
+            for column in 0..COLUMNS {
+                for row in 0..ROWS {
+                    let distance = column as f32 + row as f32 * 0.25 - crest;
+                    let glow = (-distance * distance / 1.5).exp();
+                    let color = if glow > 0.5 { content } else { muted };
+                    let origin = point(
+                        bounds.left() + cell.width * column as f32 + (cell.width - px(DOT)) / 2.,
+                        bounds.top() + cell.height * row as f32 + (cell.height - px(DOT)) / 2.,
+                    );
+                    window.paint_quad(radius::pill_fill(
+                        gpui::Bounds::new(origin, gpui::size(px(DOT), px(DOT))),
+                        color.opacity(0.25 + glow * 0.75),
+                    ));
+                }
+            }
+        },
+    )
+    .w(px(LEVEL_WIDTH - 8.))
+    .h(px(BAR_HEIGHT - 8.))
+}
+
+fn quiet_grid(muted: Hsla) -> impl IntoElement {
+    let quiet = muted.opacity(0.45);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let cell = gpui::size(
+                bounds.size.width / COLUMNS as f32,
+                bounds.size.height / ROWS as f32,
+            );
+            for column in 0..COLUMNS {
+                for row in 0..ROWS {
+                    let origin = point(
+                        bounds.left() + cell.width * column as f32 + (cell.width - px(DOT)) / 2.,
+                        bounds.top() + cell.height * row as f32 + (cell.height - px(DOT)) / 2.,
+                    );
+                    window.paint_quad(radius::pill_fill(
+                        gpui::Bounds::new(origin, gpui::size(px(DOT), px(DOT))),
+                        quiet,
+                    ));
+                }
+            }
+        },
+    )
+    .w(px(LEVEL_WIDTH - 8.))
+    .h(px(BAR_HEIGHT - 8.))
+}
+
+fn looping(
+    id: &'static str,
+    period: f32,
+    still: bool,
+    element: gpui::Div,
+    paint: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
+) -> gpui::AnyElement {
+    if still {
+        return paint(element, period / 2.).into_any_element();
+    }
+    element
+        .with_animation(
+            id,
+            Animation::new(Duration::from_secs_f32(period)).repeat(),
+            move |element, delta| paint(element, delta * period),
+        )
+        .into_any_element()
+}
+
+fn back_out(t: f32) -> f32 {
+    let overshoot = 1.4;
+    let t = t - 1.;
+    t * t * ((overshoot + 1.) * t + overshoot) + 1.
+}
 
 impl DictationBar {
     pub fn new(panel: Panel) -> Self {
@@ -88,6 +337,9 @@ impl DictationBar {
         if panel.expanded && !self.panel.expanded {
             self.pinned = true;
         }
+        if panel.phase != Phase::Recording || panel.error.is_some() {
+            self.stop_hovered = false;
+        }
         self.panel = panel;
         if self.pinned && words_changed {
             self.scroll.scroll_to_bottom();
@@ -95,51 +347,153 @@ impl DictationBar {
         cx.notify();
     }
 
-    fn transcript(&self, color: Hsla, cx: &gpui::App) -> impl IntoElement {
-        let panel = &self.panel;
-        let (text, highlight): (SharedString, _) =
-            if panel.text.is_empty() && panel.partial.is_empty() {
-                let placeholder = match panel.placeholder() {
-                    "Starting…" => crate::i18n::t("Starting…", cx),
-                    "Listening…" => crate::i18n::t("Listening…", cx),
-                    other => other,
-                };
-                (placeholder.into(), 0..placeholder.len())
+    fn overflowing(&self, words: &str, window: &Window, font: &Font) -> bool {
+        let run = TextRun {
+            len: words.len(),
+            font: font.clone(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = window.text_system().shape_line(
+            SharedString::from(words.to_owned()),
+            px(TEXT_SIZE),
+            &[run],
+            None,
+        );
+        let available = text_width()
+            - if self.panel.can_expand() {
+                EXPAND_SIZE
             } else {
-                let separator = if panel.text.is_empty() || panel.partial.is_empty() {
-                    ""
-                } else {
-                    " "
-                };
-                let line = format!("{}{separator}{}", panel.text, panel.partial);
-                let partial = line.len() - panel.partial.len()..line.len();
-                (line.into(), partial)
+                0.
             };
-        div()
-            .w_full()
-            .px(px(4.))
-            .text_size(px(15.))
-            .line_height(px(23.))
-            .text_color(color)
-            .child(StyledText::new(text).with_highlights([(
-                highlight,
-                HighlightStyle {
-                    fade_out: Some(0.4),
-                    ..HighlightStyle::default()
-                },
-            )]))
+        shaped.width > px(available)
     }
 
-    fn expanded_panel(
-        &self,
-        content: Hsla,
-        chip: (Hsla, Hsla),
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let has_words = !self.panel.text.is_empty() || !self.panel.partial.is_empty();
+    fn live_words(&self, overflowing: bool, colors: &Colors) -> impl IntoElement {
+        let words = self.panel.words();
+        let parts: Vec<&str> = words.split(' ').collect();
+        let mut line = String::new();
+        let mut highlights = Vec::new();
+        for (index, word) in parts.iter().enumerate() {
+            if index > 0 {
+                line.push(' ');
+            }
+            let start = line.len();
+            line.push_str(word);
+            let age = (parts.len() - index - 1) as f32;
+            highlights.push((
+                start..line.len(),
+                HighlightStyle {
+                    fade_out: Some((age * 0.1).min(0.7)),
+                    ..HighlightStyle::default()
+                },
+            ));
+        }
+        let surface = colors.surface;
         div()
-            .size_full()
             .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .when(overflowing, |view| view.justify_end())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(colors.content)
+                    .whitespace_nowrap()
+                    .child(StyledText::new(line).with_highlights(highlights)),
+            )
+            .when(overflowing, |view| {
+                view.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(FADE_WIDTH))
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(surface, 0.),
+                            linear_color_stop(surface.opacity(0.), 1.),
+                        )),
+                )
+            })
+    }
+
+    fn expand_button(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = self.panel.expanded;
+        let hover = colors.hover;
+        div()
+            .id("dictation-expand")
+            .a11y_button(if expanded {
+                "Collapse transcript"
+            } else {
+                "Expand transcript"
+            })
+            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            .aria_expanded(expanded)
+            .flex_shrink_0()
+            .size(px(EXPAND_SIZE))
+            .rounded(radius::FULL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .opacity(if expanded { 1. } else { 0.7 })
+            .hover(move |style| style.bg(hover).opacity(1.))
+            .child(icon(
+                if expanded {
+                    "meeting/ArrowShrinkIcon.svg"
+                } else {
+                    "meeting/ArrowExpandIcon.svg"
+                },
+                12.,
+                colors.muted,
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.drag.borrow().suppressing_click() {
+                    return;
+                }
+                cx.emit(BarEvent::ToggleExpanded);
+            }))
+    }
+
+    fn transcript(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = &self.panel;
+        let has_words = !panel.text.is_empty() || !panel.partial.is_empty();
+        let (text, highlight): (SharedString, _) = if !has_words {
+            let placeholder = match panel.placeholder() {
+                "Starting…" => crate::i18n::t("Starting…", cx),
+                "Listening…" => crate::i18n::t("Listening…", cx),
+                "Finishing…" => crate::i18n::t("Finishing…", cx),
+                other => other,
+            };
+            (placeholder.into(), 0..placeholder.len())
+        } else {
+            let separator = if panel.text.is_empty() || panel.partial.is_empty() {
+                ""
+            } else {
+                " "
+            };
+            let line = format!("{}{separator}{}", panel.text, panel.partial);
+            let partial = line.len() - panel.partial.len()..line.len();
+            (line.into(), partial)
+        };
+        let content = colors.content;
+        let chip_bg = colors.surface;
+        let chip_border = colors.border;
+        div()
+            .relative()
+            .w_full()
+            .h(px(TRANSCRIPT_HEIGHT))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(colors.border)
             .p(px(EXPANDED_PADDING))
             .child(
                 div()
@@ -156,10 +510,18 @@ impl DictationBar {
                     }))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .child(self.transcript(content, cx))
-                            .child(div().h(px(EXPANDED_PADDING))),
+                            .w_full()
+                            .px(px(4.))
+                            .text_size(px(15.))
+                            .line_height(px(23.))
+                            .text_color(content)
+                            .child(StyledText::new(text).with_highlights([(
+                                highlight,
+                                HighlightStyle {
+                                    fade_out: Some(0.4),
+                                    ..HighlightStyle::default()
+                                },
+                            )])),
                     ),
             )
             .when(!self.pinned && has_words, |view| {
@@ -181,9 +543,9 @@ impl DictationBar {
                                 .px(px(12.))
                                 .py(px(7.))
                                 .rounded(radius::FULL)
-                                .bg(chip.0)
-                                .border(px(0.5))
-                                .border_color(chip.1)
+                                .bg(chip_bg)
+                                .border_1()
+                                .border_color(chip_border)
                                 .text_color(content)
                                 .text_size(px(11.))
                                 .font_weight(crate::ui::theme::MEDIUM)
@@ -202,53 +564,118 @@ impl DictationBar {
                 )
             })
     }
-}
 
-impl Render for DictationBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = palette_with(true, OPACITY);
-        let expanded = self.panel.expanded;
-        let container = size(expanded);
-        if window.viewport_size() != container {
-            window.defer(cx, move |window, _| window.resize(container));
-        }
-        let width = container.width - px(INSET * 2.);
-        let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
-        let handle = self.hovered && !expanded;
-        let accent: Hsla = rgb(ACCENT).into();
-        let transcribing = self.panel.phase == Phase::Transcribing;
-        let amplitude = if self.panel.phase == Phase::Recording {
-            self.panel.amplitude
-        } else {
-            0.
-        };
-        let done_label = crate::i18n::t_resolved("Done", cx);
-        let dictation_label = crate::i18n::t_resolved("Dictation", cx);
-        let stop = div()
+    fn row(
+        &self,
+        hint: String,
+        overflowing: bool,
+        reduce_motion: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let panel = &self.panel;
+        let failed = panel.error.is_some();
+        let recording = panel.phase == Phase::Recording && !failed;
+        let transcribing = panel.phase == Phase::Transcribing && !failed;
+        let hover = colors.hover;
+        let expanded = panel.expanded_view();
+        let corner = radius::XL - px(1.);
+        let divider = || div().w(px(1.)).h_full().flex_shrink_0().bg(colors.border);
+        let cancel = div()
+            .id("dictation-cancel")
+            .a11y_button(if failed {
+                "Dismiss"
+            } else {
+                "Cancel dictation"
+            })
+            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            .w(px(CANCEL_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .rounded_bl(corner)
+            .when(!expanded, |view| view.rounded_tl(corner))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .child(icon("product/XIcon.svg", 12., colors.muted))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.drag.borrow().suppressing_click() {
+                    return;
+                }
+                cx.emit(BarEvent::Cancel);
+            }));
+        let center = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(TEXT_INSET))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .id("dictation-status")
+                    .a11y_status(hint.clone(), failed)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .map(|view| {
+                        if failed {
+                            view.py(px(TEXT_INSET - 2.)).child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(colors.error)
+                                    .line_clamp(ERROR_LINES)
+                                    .child(hint),
+                            )
+                        } else if panel.shows_words() && !expanded {
+                            view.child(self.live_words(overflowing, colors))
+                        } else {
+                            view.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(colors.muted)
+                                    .truncate()
+                                    .child(hint),
+                            )
+                        }
+                    }),
+            )
+            .when(
+                panel.can_expand() && (self.hovered || panel.expanded || !panel.words().is_empty()),
+                |view| view.child(self.expand_button(colors, cx)),
+            );
+        let stop_hovered = self.stop_hovered && recording;
+        let live = colors.live;
+        let trailing = div()
             .id("dictation-done")
             .a11y_button(if transcribing {
                 "Finishing dictation"
             } else {
                 "Stop dictation"
             })
-            .a11y_disabled_language(transcribing, crate::i18n::SOURCE_LOCALE)
-            .w(px(STOP_WIDTH))
-            .h(px(ICON_SIZE))
-            .rounded(radius::FULL)
+            .a11y_disabled_language(!recording, crate::i18n::SOURCE_LOCALE)
+            .w(px(LEVEL_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .rounded_br(corner)
+            .when(!expanded, |view| view.rounded_tr(corner))
             .flex()
             .items_center()
             .justify_center()
-            .bg(if self.stop_hovered {
-                accent.opacity(0.18)
-            } else {
-                palette.control
-            })
+            .when(stop_hovered, |view| view.bg(hover))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.stop_hovered = *hovered;
                 cx.notify();
             }))
-            .when(!transcribing, |stop| {
-                stop.cursor_pointer()
+            .when(recording, |view| {
+                view.cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.drag.borrow().suppressing_click() {
                             return;
@@ -256,86 +683,135 @@ impl Render for DictationBar {
                         cx.emit(BarEvent::Finish);
                     }))
             })
-            .map(|stop| {
-                if transcribing {
-                    stop.child(spinner("dictation-finishing", 16., palette.content))
-                } else if self.stop_hovered {
-                    stop.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_color(accent)
-                            .child(div().size(px(9.)).rounded(radius::XS).bg(accent))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(done_label.text),
-                            ),
-                    )
+            .map(|view| {
+                if failed {
+                    view.child(quiet_grid(colors.muted))
+                } else if transcribing {
+                    let content = colors.content;
+                    let muted = colors.muted;
+                    view.child(looping(
+                        "dictation-sweep",
+                        1.2,
+                        reduce_motion,
+                        div(),
+                        move |frame, time| frame.child(sweep_grid(time, content, muted)),
+                    ))
+                } else if stop_hovered {
+                    view.child(div().size(px(11.)).rounded(radius::XS).bg(live))
                 } else {
-                    stop.child(dancing_bars("dictation-bars", amplitude, accent))
+                    view.child(level_grid(panel.amplitude, colors.muted, live))
                 }
             });
-        let controls = div()
-            .absolute()
-            .left((width - px(controls_width(true))) / 2.)
-            .top(body - px(COMPACT_HEIGHT))
-            .w(px(controls_width(true)))
-            .h(px(COMPACT_HEIGHT))
+        div()
+            .w(px(BAR_WIDTH))
+            .flex_shrink_0()
+            .h_full()
             .flex()
+            .items_stretch()
+            .child(cancel)
+            .child(divider())
+            .child(center)
+            .child(divider())
+            .child(trailing)
+    }
+}
+
+impl Render for DictationBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = crate::ui::theme::is_dark(window);
+        let colors = Colors::new(&theme(window), dark);
+        let font = TextStyle::default().font();
+        let container = size(&self.panel, cx);
+        if window.viewport_size() != container {
+            window.defer(cx, move |window, _| {
+                if !crate::platform::windows::resize_x11_floating_panel(window, container) {
+                    window.resize(container);
+                }
+            });
+        }
+        let reduce_motion = cx.reduce_motion();
+        let collapsed = self.panel.phase == Phase::Starting && self.panel.error.is_none();
+        let words = self.panel.words();
+        let overflowing = self.panel.shows_words()
+            && !self.panel.expanded_view()
+            && self.overflowing(&words, window, &font);
+        let hint = self.panel.hint(cx);
+        let dictation_label = crate::i18n::t_resolved("Dictation", cx);
+        let height = bar_height(error_lines(&self.panel, cx));
+        let shadows = vec![
+            BoxShadow {
+                color: colors.ambient,
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(20.),
+                spread_radius: px(-4.),
+                inset: false,
+            },
+            BoxShadow {
+                color: colors.contact,
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ];
+        let card = div()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded(radius::XL)
+            .bg(colors.surface)
+            .border_1()
+            .border_color(colors.border)
+            .shadow(shadows)
+            .flex()
+            .flex_col()
             .items_center()
-            .child(stop)
-            .child(
-                div()
-                    .id("dictation-expand")
-                    .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                    .a11y_language(crate::i18n::SOURCE_LOCALE)
-                    .aria_expanded(expanded)
-                    .size(px(ICON_SIZE))
-                    .rounded(radius::FULL)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.control))
-                    .child(icon(
-                        if expanded {
-                            "meeting/ArrowShrinkIcon.svg"
-                        } else {
-                            "meeting/ArrowExpandIcon.svg"
-                        },
-                        14.,
-                        palette.content,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.drag.borrow().suppressing_click() {
-                            return;
-                        }
-                        cx.emit(BarEvent::ToggleExpanded);
-                    })),
-            );
-        let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
-        let bar_radius = if expanded || handle {
-            radius::XL
+            .text_size(px(TEXT_SIZE))
+            .line_height(px(LINE_HEIGHT));
+        let card = if collapsed {
+            let muted = colors.muted;
+            card.id("dictation-starting")
+                .a11y_status(hint.clone(), false)
+                .w(px(COLLAPSED_WIDTH))
+                .h(px(height))
+                .justify_center()
+                .child(looping(
+                    "dictation-breathing",
+                    1.2,
+                    reduce_motion,
+                    div(),
+                    move |frame, time| {
+                        let wave = (time / 1.2 * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                        frame.opacity(0.5 + wave * 0.5).child(quiet_grid(muted))
+                    },
+                ))
+                .into_any_element()
         } else {
-            px(COMPACT_HEIGHT / 2.)
+            let card = card
+                .when(self.panel.expanded_view(), |card| {
+                    card.child(self.transcript(&colors, cx))
+                })
+                .child(
+                    div()
+                        .w(px(BAR_WIDTH))
+                        .h(px(height))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(self.row(hint, overflowing, reduce_motion, &colors, cx)),
+                );
+            if reduce_motion || self.panel.error.is_some() {
+                card.w(px(BAR_WIDTH)).into_any_element()
+            } else {
+                card.with_animation(
+                    "dictation-open",
+                    Animation::new(Duration::from_millis(400)).with_easing(back_out),
+                    |card, delta| {
+                        card.w(px(COLLAPSED_WIDTH + (BAR_WIDTH - COLLAPSED_WIDTH) * delta))
+                    },
+                )
+                .into_any_element()
+            }
         };
-        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
-            window,
-            Some(crate::platform::windows::FloatingGlassBackdrop {
-                x: INSET,
-                y: INSET,
-                width: f32::from(width),
-                height: f32::from(bar_height),
-                corner_radius: f32::from(bar_radius),
-                dark: true,
-                tinted: true,
-                interactive: !expanded,
-            }),
-            crate::zoom::factor(cx),
-        );
         crate::i18n::locale_scope(
             "dictation-locale-root",
             crate::i18n::SOURCE_LOCALE,
@@ -352,59 +828,67 @@ impl Render for DictationBar {
                 .child(floating_drag_canvas(self.drag.clone()))
                 .child(
                     div()
-                        .absolute()
-                        .left(px(INSET))
-                        .bottom(px(INSET))
-                        .w(width)
-                        .h(bar_height)
-                        .overflow_hidden()
-                        .rounded(bar_radius)
-                        .when(!native_glass, |bar| {
-                            bar.bg(if handle {
-                                palette.envelope
-                            } else {
-                                palette.surface
-                            })
-                            .border(px(0.5))
-                            .border_color(palette.outer)
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(1.))
-                                    .left(px(1.))
-                                    .right(px(1.))
-                                    .bottom(px(1.))
-                                    .rounded(bar_radius - px(1.))
-                                    .border(px(0.5))
-                                    .border_color(palette.inner),
-                            )
-                        })
-                        .when(handle, |bar| bar.child(hover_handle(palette.dots)))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .w(width)
-                                .h(body)
-                                .when(expanded, |view| {
-                                    view.child(
-                                        div()
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .w(width)
-                                            .h(body - px(COMPACT_HEIGHT))
-                                            .child(self.expanded_panel(
-                                                palette.content,
-                                                (palette.chip, palette.chip_stroke),
-                                                cx,
-                                            )),
-                                    )
-                                })
-                                .child(controls),
-                        ),
+                        .size_full()
+                        .pt(px(SHADOW_TOP))
+                        .pb(px(SHADOW_BOTTOM))
+                        .px(px(SHADOW_X))
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .items_center()
+                        .child(card),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recording() -> Panel {
+        Panel {
+            phase: Phase::Recording,
+            shortcut: "⌥Space".into(),
+            ..Panel::default()
+        }
+    }
+
+    #[gpui::test]
+    fn hint_names_the_key_that_finishes_this_dictation(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(recording().hint(cx), "Release ⌥Space to finish");
+            let hands_free = Panel {
+                hands_free: true,
+                ..recording()
+            };
+            assert_eq!(hands_free.hint(cx), "Press ⌥Space to finish");
+            let failed = Panel {
+                error: Some("No speech detected. Please try again.".into()),
+                ..recording()
+            };
+            assert_eq!(failed.hint(cx), "No speech detected. Please try again.");
+        });
+    }
+
+    #[gpui::test]
+    fn the_transcript_expands_only_while_live_preview_runs(cx: &mut gpui::TestAppContext) {
+        let size = |panel: &Panel| cx.update(|cx| size(panel, cx));
+        let preview = Panel {
+            preview_enabled: true,
+            expanded: true,
+            ..recording()
+        };
+        assert!(size(&preview).height > size(&recording()).height);
+        let off = Panel {
+            preview_enabled: false,
+            ..preview.clone()
+        };
+        assert_eq!(size(&off), size(&recording()));
+        let failed = Panel {
+            error: Some("Microphone access is off.".into()),
+            ..preview
+        };
+        assert_eq!(size(&failed), size(&recording()));
     }
 }
