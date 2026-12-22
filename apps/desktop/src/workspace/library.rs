@@ -717,7 +717,7 @@ impl LibraryView {
                 (
                     gpui::SharedString::from(session.id.0.clone()),
                     session.title.clone(),
-                    None,
+                    super::calendar::parse_color(&session.event_color),
                     session.event_all_day,
                     Some(session.id.clone()),
                 )
@@ -1735,6 +1735,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: false,
                 }
@@ -1814,6 +1815,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: false,
                 }
@@ -1944,6 +1946,7 @@ mod tests {
                 event_start: "".into(),
                 event_end: "".into(),
                 event_all_day: false,
+                event_color: "".into(),
                 has_event: false,
                 has_content: false,
             }
@@ -2029,6 +2032,7 @@ mod tests {
             event_start: "".into(),
             event_end: "".into(),
             event_all_day: false,
+            event_color: "".into(),
             has_event: false,
             has_content: true,
         }
@@ -2154,6 +2158,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: true,
                 },
@@ -2167,6 +2172,7 @@ mod tests {
                     event_start: past_start.clone(),
                     event_end: past_end,
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: true,
                     has_content: false,
                 },
@@ -2180,6 +2186,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: true,
                 },

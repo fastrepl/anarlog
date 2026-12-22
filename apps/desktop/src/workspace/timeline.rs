@@ -785,6 +785,7 @@ mod tests {
             event_start: "".into(),
             event_end: "".into(),
             event_all_day: false,
+            event_color: "".into(),
             has_event: false,
             has_content: false,
         }
