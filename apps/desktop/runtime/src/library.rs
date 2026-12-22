@@ -311,7 +311,7 @@ fn library_sql(filter: &str, oldest: bool) -> String {
                 CASE WHEN event_id <> '' OR event_json <> '' THEN 1 ELSE 0 END AS has_event
             FROM sessions
             WHERE deleted_at IS NULL AND {filter}
-        ), linked AS (
+        ), linked AS MATERIALIZED (
             SELECT base.*, COALESCE(
                 (SELECT e.id FROM events e WHERE e.id = base.event_id AND e.deleted_at IS NULL),
                 (SELECT e.id FROM events e
@@ -505,6 +505,7 @@ impl RuntimeHandle {
                                 + row.tag_line.len()
                                 + row.event_start.len()
                                 + row.event_end.len()
+                                + row.event_color.len()
                                 + std::mem::size_of::<SessionSummary>()
                         })
                         .sum::<usize>();
