@@ -3,7 +3,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anlg_notification_interface::{Notification, NotificationActionVariant, NotificationIcon};
+use anlg_notification_interface::{
+    Notification, NotificationActionVariant, NotificationCountdown, NotificationIcon,
+};
 use desktop_runtime::SessionId;
 
 use super::apps::{Inspection, MeetingPlatform, MicApp, is_browser, is_meeting_capable};
@@ -373,8 +375,9 @@ pub fn prompt(key: String, pending: &Pending) -> Notification {
             "Anarlog will stop listening in {PROMPT_SECONDS} seconds."
         ))
         .timeout(Duration::from_secs(PROMPT_SECONDS))
-        .action_label("Stop")
-        .action_variant(NotificationActionVariant::Destructive);
+        .action_label(crate::i18n::t_static(crate::i18n::active_locale(), "Stop"))
+        .action_variant(NotificationActionVariant::Destructive)
+        .countdown(NotificationCountdown::StopListening);
     if let Some(app) = pending
         .primary_app()
         .filter(|app| !app.id.is_empty() && !app.id.starts_with("pid:"))
@@ -444,6 +447,19 @@ mod tests {
             Verdict::Recheck
         );
         assert_eq!(pending.decide(&triggers, None), Verdict::Prompt);
+    }
+
+    #[test]
+    fn the_stop_countdown_survives_a_translated_button() {
+        let pending = Pending::after_stop(session(), &[zoom().id], &[zoom()], None).unwrap();
+        let mut notification = prompt("key".into(), &pending);
+        notification.action_label = Some("중지".into());
+        assert!(notification.shows_stop_countdown());
+        assert!(notification.is_destructive_action());
+        assert_eq!(
+            notification.timeout,
+            Some(Duration::from_secs(PROMPT_SECONDS))
+        );
     }
 
     #[test]
