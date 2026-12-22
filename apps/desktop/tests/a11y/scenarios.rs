@@ -1355,6 +1355,100 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
     assert_eq!(window.borrow().moves, 3);
 }
 
+fn folder_name(tree: &crate::tree::Tree) -> crate::tree::Node<'_> {
+    tree.root()
+        .items(Role::TextInput)
+        .into_iter()
+        .find(|input| input.raw().placeholder() == Some("Folder name"))
+        .expect("the folder header shows its name")
+}
+
+fn open_research_settings(app: &Harness) {
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    app.until("the Research settings", |tree| {
+        (folder_name(tree).value() == Some("Research")).then_some(())
+    });
+}
+
+#[test]
+fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    #[cfg(target_os = "macos")]
+    let window = app.platform.window(app.window.into());
+    #[cfg(target_os = "macos")]
+    let drag = |from: gpui::Point<gpui::Pixels>| {
+        use gpui::{MouseButton, PlatformInput};
+        let modifiers = gpui::Modifiers::default();
+        let to = gpui::point(from.x + gpui::px(40.), from.y + gpui::px(200.));
+        app.hover(from);
+        app.pointer([
+            PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers,
+                click_count: 1,
+            }),
+        ]);
+        window.borrow().moves
+    };
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some("Research"));
+        let name = name.raw().bounds().unwrap();
+        let share = tree.find(Role::Button, "Share").raw().bounds().unwrap();
+        assert!(name.x1 + 24. < share.x0, "{width}: {name:?} {share:?}");
+        let blank = gpui::point(
+            gpui::px(((name.x1 + share.x0) / 2.) as f32),
+            center(share).y,
+        );
+        app.click(blank);
+        let tree = app.tree();
+        assert_ne!(tree.focus, folder_name(&tree).id);
+        app.click(center(name));
+        let tree = app.tree();
+        assert_eq!(tree.focus, folder_name(&tree).id);
+        app.key_press("escape");
+        #[cfg(target_os = "macos")]
+        {
+            let moves = window.borrow().moves;
+            assert_eq!(drag(center(name)), moves, "{width}");
+            assert_eq!(drag(center(share)), moves, "{width}");
+            assert_eq!(drag(blank), moves + 1, "{width}");
+        }
+    }
+}
+
 fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window

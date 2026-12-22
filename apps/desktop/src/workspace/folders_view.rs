@@ -1304,7 +1304,7 @@ impl FoldersView {
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
-        let name_width = title_bar.map(|_| {
+        let name_width = {
             let font = crate::ui::theme::heading_font();
             let measure = |text: &str| {
                 let run = gpui::TextRun {
@@ -1322,7 +1322,7 @@ impl FoldersView {
             };
             let name = editor.name.read(cx).buffer.text.clone();
             measure(&name).max(measure(crate::i18n::t("Folder name", cx))) + px(2.)
-        });
+        };
         div()
             .size_full()
             .flex()
@@ -1343,6 +1343,7 @@ impl FoldersView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .h_full()
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1368,10 +1369,7 @@ impl FoldersView {
                             )
                             .child(
                                 div()
-                                    .map(|name| match name_width {
-                                        Some(width) => name.w(width),
-                                        None => name.flex_1(),
-                                    })
+                                    .w(name_width)
                                     .min_w_0()
                                     .text_sm()
                                     .font(crate::ui::theme::heading_font())
@@ -1398,9 +1396,7 @@ impl FoldersView {
                                     })
                                     .child(editor.name.clone()),
                             )
-                            .when(title_bar.is_some(), |group| {
-                                group.h_full().child(crate::platform::windows::title_area())
-                            }),
+                            .child(crate::platform::windows::title_area()),
                     )
                     .child(
                         div()
