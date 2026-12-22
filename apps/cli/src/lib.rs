@@ -104,6 +104,13 @@ pub async fn run(mut args: Args) -> Result<u8> {
             commands::meetings::run(&source, command, json).await?
         }
         cli::Command::Proposals { command } => {
+            if let cli::ProposalCommand::Create {
+                content_file: Some(path),
+                ..
+            } = &command
+            {
+                policy::check_content(&args, path)?;
+            }
             let db = db::open_write(&args).await?;
             commands::proposals::run(&db, command, json).await?
         }

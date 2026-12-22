@@ -3,7 +3,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
+        LazyLock, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -28,13 +28,15 @@ pub const QUEUE_FULL: &str = "Other recordings are still being transcribed. This
 pub const STILL_WORKING: &str =
     "Anarlog is still working on this recording. Its transcript appears when it finishes.";
 pub const EXPORT_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives.";
-pub(crate) const MESSAGES: [&str; 7] = [
+pub const STORAGE_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives.";
+pub(crate) const MESSAGES: [&str; 8] = [
     NO_TRANSCRIPTION_MODEL,
     NO_LANGUAGE_MODEL,
     RECORDINGS_OFF,
     QUEUE_FULL,
     STILL_WORKING,
     EXPORT_ELSEWHERE,
+    STORAGE_ELSEWHERE,
     anlg_http::REFUSED,
 ];
 const TRANSCRIPTION_MODELS: [WhisperModel; 7] = [
@@ -234,6 +236,22 @@ pub fn take_refused_link() -> bool {
 
 pub fn permits_folder(folder: &Path) -> bool {
     !is_enforced() || local_path::is_on_this_computer(folder)
+}
+
+pub fn permits_launch_path(path: &Path) -> bool {
+    static IS_LOCKED: LazyLock<bool> = LazyLock::new(|| {
+        !anlg_db_app::machine_policy()
+            .is_ok_and(|policy| policy.is_none_or(|policy| !policy.is_device_only()))
+    });
+    !*IS_LOCKED || local_path::resolves_on_this_computer(path)
+}
+
+pub fn check_storage(path: &Path) -> Result<(), ServiceError> {
+    if permits_folder(path) {
+        Ok(())
+    } else {
+        Err(ServiceError::Failed(STORAGE_ELSEWHERE.into()))
+    }
 }
 
 pub fn check_export(path: &Path) -> Result<(), ServiceError> {

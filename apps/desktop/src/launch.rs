@@ -1,4 +1,8 @@
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anlg_desktop_identity::{
     Channel, Locations,
@@ -42,6 +46,36 @@ pub struct Storage {
 }
 
 impl Storage {
+    pub fn sandbox(profile: &Path, permits: impl Fn(&Path) -> bool) -> anyhow::Result<Self> {
+        let check = |folder: &Path| {
+            anyhow::ensure!(
+                permits(folder),
+                "Your organization keeps Anarlog on this computer. Choose a profile on one of this computer's own drives instead of {}.",
+                folder.display()
+            );
+            Ok(())
+        };
+        check(profile)?;
+        let pointer = profile.with_extension("storage.json");
+        let root = if pointer.exists() {
+            let path: PathBuf = serde_json::from_slice(&std::fs::read(&pointer)?)?;
+            check(&path)?;
+            anyhow::ensure!(
+                path.is_absolute() && path.is_dir(),
+                "Stored native profile location is not available"
+            );
+            path
+        } else {
+            profile.to_owned()
+        };
+        Ok(Self {
+            channel: None,
+            root: root.clone(),
+            database_dir: root,
+            pointer: Some(pointer),
+        })
+    }
+
     pub fn channel(channel: Channel, locations: &Locations) -> Self {
         Self {
             channel: Some(channel),
@@ -191,6 +225,29 @@ mod tests {
             sandbox("/tmp/p")
         );
         assert!(run(&["--profile"], None, true).is_err());
+    }
+
+    #[test]
+    fn a_profile_off_this_computer_is_refused_before_it_is_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("p");
+        let pointer = dir.path().join("p.storage.json");
+        let open = |permits: &dyn Fn(&Path) -> bool| {
+            Storage::sandbox(&profile, permits).map_err(|error| error.to_string())
+        };
+
+        std::fs::write(&pointer, "unreadable").unwrap();
+        assert!(open(&|_| false).unwrap_err().contains("own drives"));
+
+        std::fs::write(&pointer, r#""//server.invalid/share/library""#).unwrap();
+        let is_local = |path: &Path| path.starts_with(dir.path());
+        assert!(open(&is_local).unwrap_err().contains("own drives"));
+        assert!(open(&|_| true).unwrap_err().contains("not available"));
+
+        let moved = dir.path().join("moved");
+        std::fs::create_dir(&moved).unwrap();
+        std::fs::write(&pointer, serde_json::to_vec(&moved).unwrap()).unwrap();
+        assert_eq!(open(&is_local).unwrap().root, moved);
     }
 
     #[test]

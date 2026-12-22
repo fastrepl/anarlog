@@ -195,21 +195,30 @@ pub fn machine_dir() -> Result<Option<PathBuf>, sqlx::Error> {
     Ok(None)
 }
 
+pub fn machine_policy() -> Result<Option<ManagedPolicy>, sqlx::Error> {
+    machine_policy_in(machine_dir()?.as_deref())
+}
+
 pub fn managed_policy(database_dir: &Path) -> Result<ManagedPolicy, sqlx::Error> {
     managed_policy_in(machine_dir()?.as_deref(), database_dir)
+}
+
+fn machine_policy_in(machine_dir: Option<&Path>) -> Result<Option<ManagedPolicy>, sqlx::Error> {
+    let Some(dir) = machine_dir else {
+        return Ok(None);
+    };
+    Ok(read_machine_settings(dir)?.map(|settings| ManagedPolicy {
+        settings: with_implied_settings(settings),
+        machine_dir: Some(dir.into()),
+    }))
 }
 
 fn managed_policy_in(
     machine_dir: Option<&Path>,
     database_dir: &Path,
 ) -> Result<ManagedPolicy, sqlx::Error> {
-    if let Some(dir) = machine_dir
-        && let Some(settings) = read_machine_settings(dir)?
-    {
-        return Ok(ManagedPolicy {
-            settings: with_implied_settings(settings),
-            machine_dir: Some(dir.into()),
-        });
+    if let Some(policy) = machine_policy_in(machine_dir)? {
+        return Ok(policy);
     }
     Ok(ManagedPolicy {
         settings: with_implied_settings(

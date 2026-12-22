@@ -6216,6 +6216,11 @@ msgstr "Your IT administrator installs updates to Anarlog."
 msgid "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
 msgstr "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
 
+#. Shown when a company policy is on and the user picks a new storage location for notes and recordings on a network folder or network drive. Nothing was moved.
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives."
+msgstr "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives."
+
 #. Note above the model list in Settings under a company policy. "Models" are speech and language AI models.
 #: src/product/device_models.rs
 msgid "Your organization keeps Anarlog on this computer. Only models installed here are available."

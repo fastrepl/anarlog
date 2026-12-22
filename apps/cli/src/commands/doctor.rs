@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::{Args, Result, db, output};
+use crate::{Args, Result, db, output, policy};
 
 #[derive(Debug, Serialize)]
 struct DoctorReport {
@@ -65,8 +65,9 @@ pub async fn run(args: &Args, json: bool) -> Result<bool> {
 }
 
 async fn inspect(args: &Args) -> Result<DoctorReport> {
-    let path = db::resolve_path(args)?;
-    let exists = path.exists();
+    let path = db::requested_path(args)?;
+    let refusal = policy::check_library(args, &path).err();
+    let exists = refusal.is_none() && path.exists();
     let mut database = DatabaseReport {
         path: path.clone(),
         exists,
@@ -75,7 +76,9 @@ async fn inspect(args: &Args) -> Result<DoctorReport> {
         error: None,
     };
 
-    if !exists {
+    if let Some(refusal) = refusal {
+        database.error = Some(refusal.to_string());
+    } else if !exists {
         database.error = Some("database file does not exist".to_string());
     } else if !path.is_file() {
         database.error = Some("database path is not a file".to_string());

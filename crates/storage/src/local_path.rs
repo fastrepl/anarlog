@@ -4,18 +4,26 @@ pub fn is_on_this_computer(path: &Path) -> bool {
     is_local_path(&path.to_string_lossy(), is_local_drive)
 }
 
+pub fn resolves_on_this_computer(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let drive = text
+        .split_once(':')
+        .and_then(|(drive, _)| drive.parse::<char>().ok())
+        .filter(char::is_ascii_alphabetic);
+    drive.is_none_or(is_local_drive)
+        && std::path::absolute(path).is_ok_and(|path| is_on_this_computer(&path))
+}
+
 pub fn is_local_path(path: &str, is_local_drive: impl Fn(char) -> bool) -> bool {
     if path.contains(char::is_control) {
         return false;
     }
-    let path = path.replace('\\', "/");
-    if let Some(rest) = path.strip_prefix('/')
-        && !path.starts_with("//?/")
-    {
-        return cfg!(not(target_os = "windows")) && !rest.starts_with('/');
+    let verbatim = path.strip_prefix(r"\\?\");
+    let path = verbatim.unwrap_or(path).replace('\\', "/");
+    if let Some(rest) = path.strip_prefix('/') {
+        return cfg!(not(target_os = "windows")) && verbatim.is_none() && !rest.starts_with('/');
     }
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
-    drive_letter(path).is_some_and(|drive| !path[3..].starts_with('/') && is_local_drive(drive))
+    drive_letter(&path).is_some_and(|drive| !path[3..].starts_with('/') && is_local_drive(drive))
 }
 
 fn drive_letter(path: &str) -> Option<char> {
@@ -109,6 +117,9 @@ mod tests {
             r"\\server\share\Exports",
             r"\\?\UNC\server\share\Exports",
             r"\\.\C:\Exports",
+            "//?/C:/Exports",
+            "//?/C:/../UNC/server/share/Exports",
+            r"\\?/C:\..\Z:\Exports",
             "",
         ] {
             assert!(!is_local_path(path, is_local), "{path}");

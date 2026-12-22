@@ -47,24 +47,12 @@ fn main() -> anyhow::Result<()> {
     );
     let (storage, database, login_profile) = match mode {
         Mode::Sandbox(launch_profile) => {
-            let pointer = launch_profile.with_extension("storage.json");
-            let profile = if pointer.exists() {
-                let path: PathBuf = serde_json::from_slice(&std::fs::read(&pointer)?)?;
-                anyhow::ensure!(
-                    path.is_absolute() && path.is_dir(),
-                    "Stored native profile location is not available"
-                );
-                path
-            } else {
-                launch_profile.clone()
-            };
-            let database = profile.join("library.sqlite");
-            let storage = Storage {
-                channel: None,
-                root: profile.clone(),
-                database_dir: profile,
-                pointer: Some(pointer),
-            };
+            let storage = Storage::sandbox(
+                &launch_profile,
+                desktop_gpui::device_only::permits_launch_path,
+            )
+            .inspect_err(|_| desktop_gpui::platform::windows::attach_parent_console())?;
+            let database = storage.root.join("library.sqlite");
             (storage, database, launch_profile)
         }
         Mode::Channel(channel) => {

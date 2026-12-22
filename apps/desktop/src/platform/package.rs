@@ -136,8 +136,10 @@ pub struct Resources {
 
 impl Resources {
     pub fn current() -> Option<Self> {
-        if let Some(dir) = std::env::var_os("ANARLOG_NATIVE_RESOURCES") {
-            let dir = PathBuf::from(dir);
+        if let Some(dir) = std::env::var_os("ANARLOG_NATIVE_RESOURCES")
+            .map(PathBuf::from)
+            .filter(|dir| crate::device_only::permits_launch_path(dir))
+        {
             return Some(Self {
                 executables: dir.clone(),
                 dir,

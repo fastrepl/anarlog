@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::{Error, policy};
 use anlg_agent_access as access;
+use anlg_storage::local_path::resolves_on_this_computer;
 
 const DEFAULT_INSTRUCTIONS: &str = "Local access to Anarlog meeting data. Start with list_meetings to resolve a meeting_id; to scope work to a project or client, call list_folders and pass a returned path as folder_path. Then call get_meeting for notes, summaries, participants, and action items. Request transcript pages with get_meeting_transcript and continue with pagination.next_offset; each page is capped at 500 words. Use get_recurring_meeting_history for series context. Use export_meeting only when the task needs the complete record including transcripts. To persist an edit, call propose_summary_edit (which can also propose a meeting's first summary) or propose_memo_edit; the result stays pending until a human applies it in the desktop app. List or inspect staged work with list_proposals and get_proposal. decline_proposal discards a pending proposal without changing the meeting. Never invent meeting titles, dates, or ids. If list_meetings returns no meetings, say so. Never access SQLite directly, or claim a proposal was applied. Documentation: https://docs.anarlog.so";
 
@@ -100,7 +101,7 @@ impl AnarlogMcpServer {
         &self,
         Parameters(input): Parameters<access::ImportRecordingInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
-        if self.is_device_only && !policy::is_on_this_computer(Path::new(&input.file_path)) {
+        if self.is_device_only && !resolves_on_this_computer(Path::new(&input.file_path)) {
             return Err(McpError::invalid_params(policy::RECORDING_ELSEWHERE, None));
         }
         structured(

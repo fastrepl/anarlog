@@ -1263,7 +1263,7 @@ mod windows_cli {
             &user_path,
             install_path,
             |name| lookup_persisted_env(user_env.as_ref(), system_env.as_ref(), name),
-            |candidate| candidate.is_file(),
+            |candidate| crate::device_only::permits_folder(candidate) && candidate.is_file(),
         )
     }
 

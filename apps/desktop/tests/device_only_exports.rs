@@ -1,14 +1,15 @@
 use std::path::Path;
 
 use desktop_gpui::{
-    device_only::EXPORT_ELSEWHERE,
+    device_only::{EXPORT_ELSEWHERE, STORAGE_ELSEWHERE},
     product::local::{
         data,
         export::{self, ExportOptions, Format},
+        storage::PreparedMove,
     },
     workspace::automation_runner::{self, Trigger, run_starters},
 };
-use desktop_runtime::{Profile, RuntimeHandle, SessionId};
+use desktop_runtime::{CancellationToken, Profile, RuntimeHandle, SessionId};
 use serde_json::{Value, json};
 
 const FOLDER: &str = "automation_markdown_export_directory";
@@ -118,6 +119,9 @@ async fn exports_stay_on_this_computer_and_keep_the_saved_folder() {
         );
         let refused = export::export(&meeting, &options, &Path::new(folder).join("Sync.md"));
         assert_eq!(refused.unwrap_err().to_string(), EXPORT_ELSEWHERE);
+        let library = profile.path().join("missing");
+        let refused = PreparedMove::prepare(&library, Path::new(folder), &CancellationToken::new());
+        assert_eq!(refused.unwrap_err().to_string(), STORAGE_ELSEWHERE);
         save(
             &runtime,
             "automation_workflows",
