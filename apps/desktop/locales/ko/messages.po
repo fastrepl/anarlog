@@ -117,7 +117,7 @@ msgstr "{noteLabel} {0}개 삭제됨"
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
 msgid "{0} could not be installed"
-msgstr "{0}을(를) 설치하지 못했어요"
+msgstr "{0} 명령어를 설치하지 못했어요"
 
 #. placeholder {0}: access.usedSeats
 #: src/settings/general/billing.tsx
@@ -127,7 +127,7 @@ msgstr "{0}개 사용 중"
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
 msgid "{0} is ready to use"
-msgstr "이제 {0}을(를) 사용할 수 있어요"
+msgstr "이제 {0} 명령어를 사용할 수 있어요"
 
 #. placeholder {0}: the app on the microphone
 #: src/chat/view.rs
@@ -142,7 +142,7 @@ msgstr "{0}분"
 #. placeholder {0}: transferTarget?.email
 #: src/settings/team/index.tsx
 msgid "{0} must accept before becoming Primary owner. Until then, ownership and permissions stay the same. After acceptance, you remain an Owner and they can delete the workspace."
-msgstr "{0} 님이 수락해야 기본 소유자가 돼요. 그때까지 소유권과 권한은 그대로 유지돼요. 수락 후에도 나는 소유자로 남고, 상대방은 워크스페이스를 삭제할 수 있게 돼요."
+msgstr "{0} 님이 수락해야 기본 소유자가 돼요. 그때까지 소유권과 권한은 그대로 유지돼요. 수락 후에도 본인은 소유자로 남지만, {0} 님은 워크스페이스를 삭제할 수 있게 돼요."
 
 #. placeholder {0}: access.usedSeats
 #. placeholder {1}: access.seatLimit
@@ -266,7 +266,7 @@ msgstr "7일"
 
 #: src/automations/starters.tsx
 msgid "A dated Notion update with the meeting summary."
-msgstr "회의 요약이 담긴 날짜별 Notion 업데이트"
+msgstr "회의 요약이 담긴 날짜가 표시된 Notion 업데이트"
 
 #: src/sidebar/folder-name-dialog.tsx
 msgid "A folder with this name already exists."
@@ -274,7 +274,7 @@ msgstr "같은 이름의 폴더가 이미 있어요."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "A guest can access one shared item for free. Add them to your Team when they need more."
-msgstr "게스트는 공유된 항목 하나에 무료로 액세스할 수 있어요. 더 많은 항목이 필요하면 팀에 추가하세요."
+msgstr "게스트는 공유된 항목 하나에 무료로 액세스할 수 있어요. 게스트에게 더 많은 액세스가 필요하면 팀에 추가하세요."
 
 #: src/settings/stats/insights.tsx
 msgid "A little more history will help"
@@ -574,7 +574,7 @@ msgstr "이 연락처와 나눈 모든 상호작용과 노트를 바탕으로 AI
 
 #: src/settings/referrals.tsx
 msgid "All 3 invites have been accepted."
-msgstr "초대 3개가 모두 수락됐어요."
+msgstr "초대 3건이 모두 수락됐어요."
 
 #: src/settings/developers/webhooks.tsx
 msgid "All events"
@@ -782,7 +782,7 @@ msgstr "녹음과 가져온 오디오 또는 전사본에 적용돼요. 요약�
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Apply to all"
-msgstr "모두에 적용"
+msgstr "모두 적용"
 
 #: src/edit/tab-content.tsx
 msgid "Apply to memo"
@@ -794,7 +794,7 @@ msgstr "요약에 적용"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approval cancelled"
-msgstr "승인 취소됨"
+msgstr "승인 요청 취소됨"
 
 #: src/product/cloud/sync_view.rs
 msgid "Approval denied"
@@ -822,7 +822,7 @@ msgstr "무시할 앱"
 
 #: src/product/pages.rs
 msgid "Ask after the microphone is in use for"
-msgstr "마이크 사용 후 묻기까지 대기 시간"
+msgstr "마이크가 이 시간 이상 사용되면 묻기"
 
 #: src/chat/components/input/index.tsx
 #: src/shared/chat-cta.tsx
@@ -957,7 +957,7 @@ msgstr "결제 주기"
 
 #: src/settings/general/notification.tsx
 msgid "Bloom"
-msgstr "피어남"
+msgstr "블룸"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Blueprint"
@@ -978,11 +978,11 @@ msgstr "굵게"
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
-msgstr "앱 아이콘 바운스"
+msgstr "앱 아이콘 튀어 오르기"
 
 #: src/product/pages.rs
 msgid "Bounce the app icon"
-msgstr "앱 아이콘 바운스"
+msgstr "앱 아이콘 튀어 오르게 하기"
 
 #: src/onboarding/index.tsx
 msgid "Bring your meeting history"
@@ -1113,7 +1113,7 @@ msgstr "메모에 공유 화면 캡처"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
-msgstr "첫 대화를 기록하세요. 모든 컬렉션은 하나에서 시작돼요."
+msgstr "첫 대화를 기록하세요. 모든 컬렉션은 첫걸음에서 시작돼요."
 
 #: src/product/pages.rs
 msgid "Change"
@@ -1203,7 +1203,7 @@ msgstr "파일 형식과 포함할 항목을 선택하세요."
 
 #: src/settings/automations/index.tsx
 msgid "Choose a starter from the sidebar, or create a workflow and add steps like Zapier."
-msgstr "사이드바에서 시작 템플릿을 고르거나, 워크플로를 만들고 Zapier처럼 단계를 추가하세요."
+msgstr "사이드바의 ‘시작하기’에서 자동화를 고르거나, 워크플로를 만들고 Zapier처럼 단계를 추가하세요."
 
 #: src/settings/automations/starter-config.tsx
 msgid "Choose a team"
@@ -1735,7 +1735,7 @@ msgstr "인사이트를 불러오지 못했어요. 이 페이지를 다시 열�
 
 #: src/settings/general/account-profile.tsx
 msgid "Couldn't load your profile. Reopen this page to try again."
-msgstr "프로필을 불러오지 못했어요. 이 페이지를 다시 열어 다시 시도해 주세요."
+msgstr "프로필을 불러오지 못했어요. 이 페이지를 다시 열어 주세요."
 
 #: src/auth/context.tsx
 #: src/settings/referrals.tsx
@@ -1963,7 +1963,7 @@ msgstr "워크스페이스 삭제"
 
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
-msgstr "삭제하면 모든 사람에게서 워크스페이스가 삭제돼요. 나가기만 하려면 먼저 소유권을 이전하세요."
+msgstr "워크스페이스를 삭제하면 모든 사람에게서 사라져요. 나가기만 하려면 먼저 소유권을 이전하세요."
 
 #: src/session-sharing/access-management.tsx
 msgid "Deny"
@@ -2012,7 +2012,7 @@ msgstr "받아쓰기 단축키"
 
 #: src/product/pages.rs
 msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
-msgstr "받아쓰기는 음성 설정에서 선택한 모델을 사용해요. 이 모델로 받아쓰기를 전사할 수 없으면 Pro 계정은 Pro 클라우드 전사로 대신 처리될 수 있어요."
+msgstr "받아쓰기는 음성 설정에서 선택한 모델을 사용해요. 이 모델로 받아쓰기를 전사할 수 없으면 Pro 계정에서는 Pro 클라우드 전사로 대신 처리할 수 있어요."
 
 #: src/settings/dictation.tsx
 #: src/settings/dictionary/index.tsx
@@ -2120,7 +2120,7 @@ msgstr "복제"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Duration"
-msgstr "길이"
+msgstr "회의 시간"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Dusk"
@@ -2321,7 +2321,7 @@ msgstr "내보내는 중..."
 
 #: src/settings/referrals.tsx
 msgid "Extended through {end} when this reward was applied."
-msgstr "이 보상이 적용될 때 이용 기간이 {end}까지 연장됐어요."
+msgstr "이 보상이 적용되면서 이용 기간이 {end}까지 연장됐어요."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/settings/todo/provider-content.tsx
@@ -2383,7 +2383,7 @@ msgstr "나만의 리듬 찾기"
 
 #: src/instruction/index.tsx
 msgid "Finish checkout in your browser to unlock more, then return to Anarlog."
-msgstr "브라우저에서 결제를 완료해 더 많은 기능을 잠금 해제한 뒤 Anarlog로 돌아오세요."
+msgstr "더 많은 기능을 사용하려면 브라우저에서 결제를 완료한 뒤 Anarlog로 돌아오세요."
 
 #: src/settings/general/account.tsx
 msgid "Finish sign-in"
@@ -2529,7 +2529,7 @@ msgstr "최신 메시지로 이동"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Good Listener"
-msgstr "좋은 경청자"
+msgstr "경청의 달인"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Google Docs"
@@ -2809,7 +2809,7 @@ msgstr "{0} 님이 초대했어요"
 
 #: src/settings/team/index.tsx
 msgid "Invited to join"
-msgstr "참여 초대"
+msgstr "참여 초대를 받았어요"
 
 #: src/settings/referrals.tsx
 msgid "Invites remaining"
@@ -2954,7 +2954,7 @@ msgstr "마지막 동기화: {0}"
 #. placeholder {0}: apiKey.last_used_at.slice(0, 10)
 #: src/settings/developers/api-key-row.tsx
 msgid "Last used {0}"
-msgstr "마지막 사용 {0}"
+msgstr "마지막 사용일 {0}"
 
 #: src/chat/components/message/error.tsx
 msgid "Learn how to fix this"
@@ -3341,7 +3341,7 @@ msgstr "이 노트 이동"
 
 #: src/workspace/open_note.rs
 msgid "Move to"
-msgstr "이동"
+msgstr "폴더로 이동"
 
 #: src/templates/sections-editor.tsx
 msgid "Move up"
@@ -3452,7 +3452,7 @@ msgstr "캘린더를 찾을 수 없음"
 
 #: src/changelog/index.tsx
 msgid "No changelog available for this version."
-msgstr "이 버전의 변경 로그가 없어요."
+msgstr "이 버전의 릴리스 노트가 없어요."
 
 #: src/settings/automations/starter-config.tsx
 msgid "No channel selected yet."
@@ -3533,7 +3533,7 @@ msgstr "아직 선택한 페이지가 없어요."
 
 #: src/settings/automations/starter-config.tsx
 msgid "No pages found. Share the page with the Anarlog integration in Notion first."
-msgstr "페이지를 찾을 수 없어요. 먼저 Notion에서 해당 페이지를 Anarlog 연동과 공유하세요."
+msgstr "페이지를 찾을 수 없어요. 먼저 Notion에서 해당 페이지를 Anarlog 연동에 공유하세요."
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "No people"
@@ -3883,7 +3883,7 @@ msgstr "localhost 리디렉션 URL 붙여넣기"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Pause"
-msgstr "일시 정지"
+msgstr "일시 중지"
 
 #: src/settings/developers/webhooks.tsx
 msgid "Paused"
@@ -3971,7 +3971,7 @@ msgstr "요약이나 동기화가 끝나면 소리 재생"
 
 #: src/product/pages.rs
 msgid "Play or pause the recording in Transcript"
-msgstr "전사본에서 녹음 재생 또는 일시 정지"
+msgstr "전사본에서 녹음 재생 또는 일시 중지"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
@@ -4053,7 +4053,7 @@ msgstr "Pro"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Pro features available"
-msgstr "Pro 기능을 사용할 수 있어요"
+msgstr "업그레이드하면 Pro 기능을 사용할 수 있어요"
 
 #: src/settings/team/index.tsx
 msgid "Pro for every member, shared workspaces, roles, and centralized billing. $14 per person monthly or $140 yearly."
@@ -4073,7 +4073,7 @@ msgstr "Pro 체험 시작됨"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Production"
-msgstr "프로덕션"
+msgstr "정식 버전"
 
 #: src/product/navigation.rs
 msgid "Profile"
@@ -4110,7 +4110,7 @@ msgstr "재전사 실패"
 
 #: src/settings/general/notification.tsx
 msgid "Ready"
-msgstr "준비됨"
+msgstr "준비 완료"
 
 #: src/settings/dictation.tsx
 msgid "Ready to dictate"
@@ -4788,7 +4788,7 @@ msgstr "공유 링크 · 보기 전용"
 #: src/sidebar/shared-notes.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Shared note"
-msgstr "공유된 노트"
+msgstr "공유 노트"
 
 #: src/shared-notes/index.tsx
 msgid "Shared note · Owner"
@@ -4804,7 +4804,7 @@ msgstr "공유 노트는 공유받은 계정에 연결돼요."
 
 #: src/session/components/note-input/meeting-screen-gallery.tsx
 msgid "Shared screens"
-msgstr "공유된 화면"
+msgstr "공유 화면"
 
 #: src/session/components/note-input/header-shared-note.tsx
 msgid "Shared summary"
@@ -4812,7 +4812,7 @@ msgstr "공유된 요약"
 
 #: src/product/pages.rs
 msgid "Shared with Anarlog"
-msgstr "Anarlog와 공유"
+msgstr "Anarlog와 공유하는 데이터"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · Can comment"
@@ -4906,7 +4906,7 @@ msgstr "사이드바 보기"
 
 #: src/main/windows-title-bar.tsx
 msgid "Show Sidebar"
-msgstr "사이드바 표시"
+msgstr "사이드바 보기"
 
 #: src/product/pages.rs
 msgid "Show the floating recording bar"
@@ -5744,7 +5744,7 @@ msgstr "개인 연락처 카드를 업데이트하세요. 로그인 이메일은
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Updating a note replaces the Google document's content, including edits made in Google Docs. Changing formats keeps previously exported files."
-msgstr "노트를 업데이트하면 Google Docs에서 수정한 내용을 포함해 Google 문서의 내용이 대체돼요. 형식을 바꿔도 이전에 내보낸 파일은 그대로 남아요."
+msgstr "노트를 업데이트하면 Google 문서에서 직접 수정한 내용까지 포함해 문서 내용 전체가 대체돼요. 형식을 바꿔도 이전에 내보낸 파일은 그대로 남아요."
 
 #: src/settings/plan-gate.tsx
 #: src/sidebar/toast/registry.tsx
@@ -5808,7 +5808,7 @@ msgstr "24시간제 사용"
 
 #: src/settings/team/index.tsx
 msgid "Use 3–63 lowercase letters, numbers, or hyphens."
-msgstr "소문자, 숫자, 하이픈을 사용해 3–63자로 입력하세요."
+msgstr "영문 소문자, 숫자, 하이픈을 사용해 3–63자로 입력하세요."
 
 #: src/automations/starters.tsx
 msgid "Use a stable filename in the configured export directory."
@@ -5820,7 +5820,7 @@ msgstr "기존 키 사용"
 
 #: src/imports/screen.tsx
 msgid "Use files"
-msgstr "파일 사용"
+msgstr "파일로 가져오기"
 
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5923,7 +5923,7 @@ msgstr "전사본과 노트가 완성될 때까지 기다려요."
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
-msgstr "기존 기기를 기다리는 중"
+msgstr "기존 기기의 승인을 기다리는 중"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval"
@@ -5958,7 +5958,7 @@ msgstr "한 주의 시작 요일"
 #. placeholder {0}: stats.streak
 #: src/settings/stats/index.tsx
 msgid "Weekly streak: {0}"
-msgstr "연속 활동 주: {0}주"
+msgstr "연속 활동: {0}주"
 
 #: src/onboarding/index.tsx
 msgid "Welcome to Anarlog"
@@ -6038,7 +6038,7 @@ msgstr "워크스페이스 이름"
 
 #: src/automations/starters.tsx
 msgid "Write to a folder"
-msgstr "폴더에 쓰기"
+msgstr "폴더에 저장"
 
 #: src/settings/general/billing.tsx
 msgid "Yearly · ${yearlyPrice}/yr (save ${yearlySavings})"
@@ -6093,11 +6093,11 @@ msgstr "{0}에 초대받았어요"
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro."
-msgstr "{days}일 Pro 체험이 지금 시작돼요. Pro를 계속 사용하려면 체험이 끝나기 전에 결제 수단을 추가하세요."
+msgstr "{days}일간의 Pro 체험이 지금 시작돼요. Pro를 계속 사용하려면 체험이 끝나기 전에 결제 수단을 추가하세요."
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Pro will continue automatically when it ends."
-msgstr "{days}일 Pro 체험이 지금 시작돼요. 체험이 끝나면 Pro가 자동으로 계속돼요."
+msgstr "{days}일간의 Pro 체험이 지금 시작돼요. 체험이 끝나면 Pro가 자동으로 이어져요."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Your badges"
@@ -6134,11 +6134,11 @@ msgstr "IT 관리자가 이 기기에서 AI 요약과 채팅을 꺼 두었어요
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
-msgstr "노트와 녹음은 안전하게 보관돼요. 무료 로컬 전사도 계속 사용할 수 있어요. Pro 기능을 계속 사용하려면 언제든지 업그레이드하세요."
+msgstr "노트와 녹음은 안전하게 보관돼요. 무료 로컬 전사도 계속 사용할 수 있어요. 언제든지 업그레이드해 Pro 기능을 다시 사용하세요."
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
-msgstr "노트와 녹음은 안전하게 보관돼요. 클라우드 전사와 Pro 기능을 계속 사용하려면 언제든지 업그레이드하거나, 직접 사용할 전사 제공업체를 설정하세요."
+msgstr "노트와 녹음은 안전하게 보관돼요. 언제든지 업그레이드해 클라우드 전사와 Pro 기능을 다시 사용하거나, 사용할 전사 제공업체를 직접 설정하세요."
 
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
@@ -6176,7 +6176,7 @@ msgstr "Pro 체험이 시작됐어요"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Your recovery key encrypts synced notes before they leave this device. Anarlog cannot read or recover it."
-msgstr "복구 키는 동기화할 노트가 이 기기를 떠나기 전에 암호화해요. Anarlog는 이 키를 읽거나 복구할 수 없어요."
+msgstr "복구 키로 동기화할 노트를 이 기기에서 내보내기 전에 암호화해요. Anarlog는 이 키를 읽거나 복구할 수 없어요."
 
 #: src/settings/referrals.tsx
 msgid "Your referrals"
@@ -6184,7 +6184,7 @@ msgstr "내 초대 내역"
 
 #: src/auth/context.tsx
 msgid "Your session has expired. Sign in again to reconnect."
-msgstr "세션이 만료되었어요. 다시 로그인해 연결을 복구하세요."
+msgstr "세션이 만료되었어요. 다시 연결하려면 다시 로그인하세요."
 
 #: src/services/enhancer/summary-notification.ts
 msgid "Your summary is ready."
@@ -6336,7 +6336,7 @@ msgstr "이 노트에 액세스할 수 있게 될 사용자를 확인하지 못�
 
 #: src
 msgid "Could not invite everyone, so the meeting notes were not sent."
-msgstr "일부 사람을 초대하지 못해서 회의 노트를 보내지 않았어요."
+msgstr "모든 사람을 초대하지 못해서 회의 노트를 보내지 않았어요."
 
 #: src/product/cloud/teams_view.rs
 msgid "Could not load domains."
@@ -6344,7 +6344,7 @@ msgstr "도메인을 불러오지 못했어요."
 
 #: src
 msgid "Could not update shared audio."
-msgstr "공유 오디오 설정을 업데이트하지 못했어요."
+msgstr "오디오 공유 설정을 업데이트하지 못했어요."
 
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
@@ -6373,7 +6373,7 @@ msgstr "온디바이스 AI를 설정하지 못했어요. 다시 시도해 주세
 
 #: src/workspace/automations/view.rs
 msgid "CRM context"
-msgstr "CRM 컨텍스트"
+msgstr "CRM 정보"
 
 #: src
 msgid "Daily summary"
@@ -6397,11 +6397,11 @@ msgstr "기본 템플릿: {title}"
 
 #: src/workspace/open_note/home.rs
 msgid "Deleting its files from cloud backup. The note moves once that's done."
-msgstr "클라우드 백업에서 파일을 삭제하는 중이에요. 삭제가 끝나면 노트가 이동돼요."
+msgstr "클라우드 백업에서 파일을 삭제하는 중이에요. 삭제가 끝나면 노트가 이동해요."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
-msgstr "비활성화되었거나 삭제된 캘린더"
+msgstr "비활성화되었거나 제거된 캘린더"
 
 #: src/product/cloud/teams_view.rs
 msgid "Domains"
@@ -6422,7 +6422,7 @@ msgstr "이메일 도메인"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 액션 아이템, 전사본의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기로 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
+msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 액션 아이템, 전사본의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기에만 보관하도록 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
 
 #: src/product/sharing/popover.rs
 msgid "Ends the email with \"Made with Anarlog\" and a download link."
@@ -6475,15 +6475,15 @@ msgstr "변경 사항 숨기기"
 
 #: src/workspace/open_note/home.rs
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
-msgstr "Cloud API가 켜져 있으면, 이미 만들어진 사본은 노트를 삭제하거나 Cloud API를 끌 때까지 Anarlog 서버에 남아 있을 수 있어요."
+msgstr "클라우드 API가 켜져 있으면, 이미 만들어진 사본은 노트를 삭제하거나 클라우드 API를 끌 때까지 Anarlog 서버에 남아 있을 수 있어요."
 
 #: src
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 이전에 암호화된 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
+msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
 
 #: src
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 이전에 암호화된 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
+msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
 
 #: src/workspace/open_note/home.rs
 msgid "Keep in Personal"
@@ -6684,11 +6684,11 @@ msgstr "일시 중지됨: 도메인을 인증할 때까지 아무도 자동으�
 
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
-msgstr "인증된 도메인의 이메일 인증을 마친 사람은 로그인할 때 이 팀에 참여해요. 참여한 시점부터 요금이 청구되며, 남은 결제 기간만큼 일할 계산돼요."
+msgstr "인증된 도메인의 이메일 주소를 확인한 사람은 로그인할 때 이 팀에 참여해요. 참여한 시점부터 요금이 청구되며, 남은 결제 기간만큼 일할 계산돼요."
 
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on your company's domains join this team when they sign in."
-msgstr "회사 도메인의 이메일 인증을 마친 사람은 로그인할 때 이 팀에 참여해요."
+msgstr "회사 도메인의 이메일 주소를 확인한 사람은 로그인할 때 이 팀에 참여해요."
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/mod.rs
@@ -6814,7 +6814,7 @@ msgstr "공유 미리보기"
 
 #: src/meeting/schedule/capture.rs
 msgid "Shared screen capture needs Screen Recording permission in Settings"
-msgstr "공유 화면을 캡처하려면 설정에서 화면 녹화 권한이 필요해요"
+msgstr "공유 화면을 캡처하려면 설정에서 화면 녹화 권한을 허용해야 해요"
 
 #: src/chat/tools_view.rs
 msgid "Show changes"
@@ -6874,7 +6874,7 @@ msgstr "이 편집 이후 요약이 변경되어 변경 사항을 표시할 수 
 
 #: src/chat/tools_view.rs
 msgid "These changes are no longer available."
-msgstr "이 변경 사항은 더 이상 사용할 수 없어요."
+msgstr "이 변경 사항은 더 이상 볼 수 없어요."
 
 #: src/product/sharing/popover.rs
 msgid "These people will get access to this note: {names}"

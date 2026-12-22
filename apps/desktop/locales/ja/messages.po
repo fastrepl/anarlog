@@ -15,7 +15,7 @@ msgstr ""
 
 #: src/services/enhancer/summary-notification.ts
 msgid "\"{title}\" is ready to read."
-msgstr "「{title}」を読めるようになりました。"
+msgstr "「{title}」の要約ができました。"
 
 #: src/settings/general/notification.tsx
 msgid "(default)"
@@ -23,7 +23,7 @@ msgstr "（デフォルト）"
 
 #: src/settings/general/audio-settings.tsx
 msgid "(Unavailable — using current default)"
-msgstr "（使用不可 — 現在のデフォルトを使用中）"
+msgstr "（利用不可 — 現在のデフォルトを使用中）"
 
 #: src/product/providers.rs
 msgid "API key"
@@ -553,7 +553,7 @@ msgstr "会議の終了後"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "After the meeting summary is ready"
-msgstr "会議の要約の完成後"
+msgstr "会議の要約が完成した後"
 
 #: src/settings/developers/skills.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -1388,7 +1388,7 @@ msgstr "コメントが長すぎます。"
 
 #: src/task/resource-view.tsx
 msgid "comments"
-msgstr "件のコメント"
+msgstr "コメント"
 
 #: src/crm/enrich-contact.tsx
 msgid "company"
@@ -1564,7 +1564,7 @@ msgstr "会話数"
 
 #: src/settings/stats/insights.tsx
 msgid "Conversations per active day"
-msgstr "アクティブな日あたりの会話数"
+msgstr "記録日あたりの会話数"
 
 #: src/settings/stats/insights.tsx
 msgid "Conversations: {total}"
@@ -1625,7 +1625,7 @@ msgstr "共有リンクをコピーできませんでした。"
 
 #: src/session/hooks/useCreatePreMeetingBrief.ts
 msgid "Could not create the pre-meeting brief. Try again."
-msgstr "会議前のブリーフを作成できませんでした。もう一度お試しください。"
+msgstr "会議前ブリーフィングを作成できませんでした。もう一度お試しください。"
 
 #: src/session-sharing/invitation-management.ts
 msgid "Could not create these invitations."
@@ -1702,7 +1702,7 @@ msgstr "音声入力を文字起こしできませんでした"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not update general access."
-msgstr "一般アクセスの設定を更新できませんでした。"
+msgstr "一般的なアクセスの設定を更新できませんでした。"
 
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
@@ -1723,7 +1723,7 @@ msgstr "選択したモデルを使用できませんでした"
 
 #: src/settings/team/index.tsx
 msgid "Couldn’t check availability. You can still try Save."
-msgstr "利用可能か確認できませんでした。このまま「保存」を試すこともできます。"
+msgstr "利用可能か確認できませんでした。このまま「サブドメインを保存」を試すこともできます。"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't load your badges. Reopen this page to try again."
@@ -1766,7 +1766,7 @@ msgstr "「{folderName}」を作成"
 
 #: src/session/components/note-input/create-brief-suggestion.tsx
 msgid "Create a brief to prepare this meeting"
-msgstr "ブリーフを作成してこの会議に備える"
+msgstr "ブリーフィングを作成して会議に備える"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Create a recovery key"
@@ -1827,7 +1827,7 @@ msgstr "作成：{createdAt}"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Creating brief..."
-msgstr "ブリーフを作成中..."
+msgstr "ブリーフィングを作成中..."
 
 #: src/settings/crm/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -1963,7 +1963,7 @@ msgstr "ワークスペースを削除"
 
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
-msgstr "削除すると、全員がこのワークスペースを利用できなくなります。退出だけをしたい場合は、先にオーナー権限を譲渡してください。"
+msgstr "削除すると、すべてのメンバーからワークスペースが削除されます。退出だけをしたい場合は、先にオーナー権限を譲渡してください。"
 
 #: src/session-sharing/access-management.tsx
 msgid "Deny"
@@ -2044,7 +2044,7 @@ msgstr "接続を解除"
 
 #: src/product/cloud/sync_view.rs
 msgid "Disconnect another device below. This device will continue automatically."
-msgstr "下の一覧で別のデバイスの接続を解除してください。このデバイスは自動的に続行されます。"
+msgstr "下の一覧で別のデバイスの接続を解除してください。このデバイスの接続は自動的に続行されます。"
 
 #: src/settings/todo/github.tsx
 msgid "Disconnect private repo access."
@@ -2111,7 +2111,7 @@ msgstr "参加者へのフォローアップメールを下書きしてくださ
 
 #: src/chat/components/body/empty.tsx
 msgid "Draft follow-up email."
-msgstr "フォローアップメールを下書きする。"
+msgstr "フォローアップメールを下書きする"
 
 #: src/templates/details.tsx
 #: src/templates/template-form.tsx
@@ -2207,7 +2207,7 @@ msgstr "有効"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "有効にすると、会議のタイトル、ノート、要約、参加者、アクションアイテム、文字起こしについて、サーバーで読み取り可能なコピーが別途アップロードされます。通常のクラウド同期は引き続きエンドツーエンドで暗号化されます。オフにすると、サーバーで読み取り可能なコピーは削除されます。"
+msgstr "有効にすると、会議のタイトル、ノート、要約、参加者、アクションアイテム、文字起こしについて、サーバーが読み取れる別のコピーがアップロードされます。通常のクラウド同期は引き続きエンドツーエンドで暗号化されます。オフにすると、サーバーが読み取れるコピーは削除されます。"
 
 #. placeholder {0}: i18n.date(billing.trialEnd, BILLING_DATE_FORMAT)
 #: src/settings/general/billing.tsx
@@ -2375,15 +2375,15 @@ msgstr "検索と置換"
 
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
-msgstr "主な決定事項を見つける。"
+msgstr "主な決定事項を見つける"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Finding Your Rhythm"
-msgstr "自分のリズム"
+msgstr "リズムをつかむ"
 
 #: src/instruction/index.tsx
 msgid "Finish checkout in your browser to unlock more, then return to Anarlog."
-msgstr "ブラウザで購入手続きを完了して利用できる機能を増やし、Anarlogに戻ってください。"
+msgstr "ブラウザで購入手続きを完了すると、より多くの機能を利用できるようになります。完了したらAnarlogに戻ってください。"
 
 #: src/settings/general/account.tsx
 msgid "Finish sign-in"
@@ -2525,7 +2525,7 @@ msgstr "移動"
 
 #: src/chat/components/body/index.tsx
 msgid "Go to recent"
-msgstr "最新に移動"
+msgstr "最新のメッセージへ移動"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Good Listener"
@@ -2634,7 +2634,7 @@ msgstr "履歴 {0}/{1}"
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hours transcribed"
-msgstr "文字起こし時間（時間）"
+msgstr "文字起こしの時間数"
 
 #: src/settings/ai/llm/select.tsx
 msgid "How much the model thinks before answering. Default leaves it to the provider."
@@ -2809,7 +2809,7 @@ msgstr "招待者：{0}"
 
 #: src/settings/team/index.tsx
 msgid "Invited to join"
-msgstr "参加の招待"
+msgstr "参加に招待されています"
 
 #: src/settings/referrals.tsx
 msgid "Invites remaining"
@@ -3013,11 +3013,11 @@ msgstr "LinkedIn"
 
 #: src/chat/components/body/empty.tsx
 msgid "List action items so far."
-msgstr "これまでのアクションアイテムを一覧にする。"
+msgstr "これまでのアクションアイテムを一覧にする"
 
 #: src/chat/components/body/empty.tsx
 msgid "List action items."
-msgstr "アクションアイテムを一覧にする。"
+msgstr "アクションアイテムを一覧にする"
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
@@ -3118,15 +3118,15 @@ msgstr "現在の要約を今よりも詳しくしてください。文字起こ
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail."
-msgstr "現在の要約を今よりはっきりと短くしてください。決定事項、担当者、期限、未解決の質問はすべて残し、繰り返しや副次的な詳細は削ってください。"
+msgstr "現在の要約を今よりも大幅に短くしてください。決定事項、担当者、期限、未解決の論点はすべて残し、繰り返しや副次的な詳細は削ってください。"
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the summary longer."
-msgstr "要約を長くする。"
+msgstr "要約を長くする"
 
 #: src/chat/components/body/empty.tsx
 msgid "Make the summary shorter."
-msgstr "要約を短くする。"
+msgstr "要約を短くする"
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -3341,7 +3341,7 @@ msgstr "このノートを移動"
 
 #: src/workspace/open_note.rs
 msgid "Move to"
-msgstr "移動先"
+msgstr "フォルダに移動"
 
 #: src/templates/sections-editor.tsx
 msgid "Move up"
@@ -3349,7 +3349,7 @@ msgstr "上へ移動"
 
 #: src/sidebar/automations.tsx
 msgid "My automations"
-msgstr "マイ自動化"
+msgstr "自分の自動化"
 
 #: src/crm/enrich-contact.tsx
 msgid "name"
@@ -3452,7 +3452,7 @@ msgstr "カレンダーが見つかりません"
 
 #: src/changelog/index.tsx
 msgid "No changelog available for this version."
-msgstr "このバージョンの変更履歴はありません。"
+msgstr "このバージョンのリリースノートはありません。"
 
 #: src/settings/automations/starter-config.tsx
 msgid "No channel selected yet."
@@ -3633,7 +3633,7 @@ msgstr "ノート"
 
 #: src/lock/screen.tsx
 msgid "Note is Locked"
-msgstr "ノートはロックされています"
+msgstr "このノートはロックされています"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Notepad"
@@ -3775,7 +3775,7 @@ msgstr "会議を開く"
 
 #: src/product/pages.rs
 msgid "Open Permissions"
-msgstr "「権限」を開く"
+msgstr "「アクセス許可」を開く"
 
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
@@ -3834,7 +3834,7 @@ msgstr "組織"
 
 #: src/settings/referrals.tsx
 msgid "Original offer: {amount} off your subscription after your friend's first payment."
-msgstr "当初の特典：友だちの初回支払い後に、サブスクリプションから{amount}割引されます。"
+msgstr "当初の特典：友だちの初回支払い後に、サブスクリプション料金が{amount}割引されます。"
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Other device's version"
@@ -4004,7 +4004,7 @@ msgstr "会議前にブリーフィングを準備"
 
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
-msgstr "ブリーフを準備中…"
+msgstr "ブリーフィングを準備中…"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -4021,7 +4021,7 @@ msgstr "前の検索結果"
 
 #: src/product/pages.rs
 msgid "Previous or next tab"
-msgstr "前または次のタブ"
+msgstr "前/次のタブ"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Reward applied"
@@ -4053,7 +4053,7 @@ msgstr "Pro"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Pro features available"
-msgstr "Proの機能を利用できます"
+msgstr "Proでさらに多くの機能を利用できます"
 
 #: src/settings/team/index.tsx
 msgid "Pro for every member, shared workspaces, roles, and centralized billing. $14 per person monthly or $140 yearly."
@@ -4130,7 +4130,7 @@ msgstr "推論モデルは、書き始める前に文字起こしをじっくり
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap the last 5 minutes."
-msgstr "直近5分間を振り返る。"
+msgstr "直近5分間を振り返る"
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
@@ -4142,7 +4142,7 @@ msgstr "受信"
 
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
-msgstr "最近"
+msgstr "最近の項目"
 
 #: src/settings/sync/log.tsx
 msgid "Recent CloudSync entries from the app log."
@@ -4266,7 +4266,7 @@ msgstr "{workspaceName}から{0}を削除しますか？このユーザーはこ
 
 #: src/settings/automations/index.tsx
 msgid "Remove automation"
-msgstr "自動化を取り除く"
+msgstr "自動化を外す"
 
 #: src/contacts/details.tsx
 msgid "Remove email"
@@ -4441,11 +4441,11 @@ msgstr "譲渡内容を確認"
 
 #: src/settings/developers/api-key-row.tsx
 msgid "Revoke"
-msgstr "取り消す"
+msgstr "失効させる"
 
 #: src/settings/referrals.tsx
 msgid "Reward applied · 1 free month added"
-msgstr "特典適用済み · 1か月無料を追加"
+msgstr "特典適用済み · 無料の1か月を追加済み"
 
 #: src/settings/referrals.tsx
 msgid "Reward pending · Contact us for help"
@@ -4524,7 +4524,7 @@ msgstr "Google ドライブに保存"
 #: src/settings/ai/shared/index.tsx
 #: src/settings/general/account-profile.tsx
 msgid "Saved"
-msgstr "保存しました"
+msgstr "保存済み"
 
 #: src/settings/sync/index.tsx
 msgid "Saved locally"
@@ -4812,7 +4812,7 @@ msgstr "共有された要約"
 
 #: src/product/pages.rs
 msgid "Shared with Anarlog"
-msgstr "Anarlogとの共有"
+msgstr "Anarlogと共有するデータ"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · Can comment"
@@ -5100,7 +5100,7 @@ msgstr "別の送信先を追加します。ステップは上から順に実行
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Start a Pro trial or add your own LLM API key to generate a summary from this transcript."
-msgstr "この文字起こしから要約を生成するには、Proのトライアルを開始するか、ご自身のLLMのAPIキーを追加してください。"
+msgstr "この文字起こしから要約を生成するには、Proトライアルを開始するか、ご自身のLLMのAPIキーを追加してください。"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5130,7 +5130,7 @@ msgstr "音声入力を開始"
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Start when meeting begins"
-msgstr "会議開始時に開始"
+msgstr "会議開始時に録音を開始"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Start with a favorite template"
@@ -5246,7 +5246,7 @@ msgstr "機能を提案"
 
 #: src/chat/components/body/empty.tsx
 msgid "Suggest what to ask next."
-msgstr "次に聞くことを提案する。"
+msgstr "次に聞くことを提案する"
 
 #: src/session-sharing/invite-recipients.tsx
 msgid "Suggested attendees"
@@ -5475,7 +5475,7 @@ msgstr ""
 
 #: src/edit/tab-content.tsx
 msgid "This edit is no longer pending."
-msgstr "この編集は保留中ではなくなりました。"
+msgstr "この編集はすでに処理済みです。"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "This guest needs Team access"
@@ -5625,7 +5625,7 @@ msgstr "タイプライターキー"
 
 #: src/settings/stats/insights.tsx
 msgid "Typical conversation length"
-msgstr "一般的な会話の長さ"
+msgstr "標準的な会話の長さ"
 
 #: src/settings/developers/cli.tsx
 msgid "Unavailable"
@@ -5744,7 +5744,7 @@ msgstr "個人の連絡先カードを更新します。サインイン用のメ
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Updating a note replaces the Google document's content, including edits made in Google Docs. Changing formats keeps previously exported files."
-msgstr "ノートを更新すると、Google ドキュメントで行った編集も含めて、Google ドキュメントの内容が置き換えられます。形式を変更しても、以前にエクスポートしたファイルは残ります。"
+msgstr "ノートを更新すると、Google ドキュメント上で行った編集も含めて、ドキュメントの内容が置き換えられます。形式を変更しても、以前にエクスポートしたファイルは残ります。"
 
 #: src/settings/plan-gate.tsx
 #: src/sidebar/toast/registry.tsx
@@ -5773,7 +5773,7 @@ msgstr "このプロバイダーを使用するには、Proにアップグレー
 
 #: src/settings/ai/stt/select.tsx
 msgid "Upgrade to use"
-msgstr "アップグレードして利用"
+msgstr "アップグレードが必要"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5820,7 +5820,7 @@ msgstr "既存のキーを使用"
 
 #: src/imports/screen.tsx
 msgid "Use files"
-msgstr "ファイルを使用"
+msgstr "ファイルからインポート"
 
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5923,7 +5923,7 @@ msgstr "文字起こしとノートが完成するまで待ちます。"
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
-msgstr "既存のデバイスを待っています"
+msgstr "既存のデバイスでの承認を待っています"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval"
@@ -6002,11 +6002,11 @@ msgstr "Anarlogが{switchApps}の通話を録音するとき、そのアプリ�
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
-msgstr "紹介した友だちが無料トライアルを始めると、あなたのトライアルが1か月延長されます。最大3人まで紹介できます。"
+msgstr "紹介した友だちが無料トライアルを始めるたびに、あなたのトライアルが1か月延長されます（最大3人まで）。"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "When this happens"
-msgstr "このときに実行"
+msgstr "実行するタイミング"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"
@@ -6038,7 +6038,7 @@ msgstr "ワークスペース名"
 
 #: src/automations/starters.tsx
 msgid "Write to a folder"
-msgstr "フォルダに書き込む"
+msgstr "フォルダに保存"
 
 #: src/settings/general/billing.tsx
 msgid "Yearly · ${yearlyPrice}/yr (save ${yearlySavings})"
@@ -6089,7 +6089,7 @@ msgstr "現在のプランは<0>{planLabel}</0>です"
 #. placeholder {0}: invitation.workspaceName
 #: src/settings/team/invitation-toast.tsx
 msgid "You've been invited to join {0}"
-msgstr "{0}への参加に招待されました"
+msgstr "{0}に招待されました"
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro."
@@ -6134,11 +6134,11 @@ msgstr "このデバイスでは、IT管理者によってAI要約とチャッ�
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
-msgstr "ノートと録音は安全に保存されています。無料のローカル文字起こしは引き続き使えます。Pro機能を使い続けるには、いつでもアップグレードできます。"
+msgstr "ノートと録音は安全に保存されています。無料のローカル文字起こしは引き続き使えます。Pro機能を使い続けたい場合は、いつでもアップグレードできます。"
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
-msgstr "ノートと録音は安全に保存されています。クラウド文字起こしとPro機能を使い続けるには、いつでもアップグレードできます。または、ご自身の文字起こしプロバイダーを設定することもできます。"
+msgstr "ノートと録音は安全に保存されています。クラウド文字起こしとPro機能を使い続けたい場合は、いつでもアップグレードできます。または、ご自身の文字起こしプロバイダーを設定することもできます。"
 
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
@@ -6150,7 +6150,7 @@ msgstr "もう一方のデバイスでこのリクエストが拒否されまし
 
 #: src/product/providers.rs
 msgid "Your own providers"
-msgstr "独自のプロバイダー"
+msgstr "自分のプロバイダー"
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6268,7 +6268,7 @@ msgstr "ほか{count}人"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Apple Calendar connected"
-msgstr "Appleカレンダーを接続済み"
+msgstr "Appleカレンダー接続済み"
 
 #: src/workspace/edit_review.rs
 msgid "Apply changes"
@@ -6344,7 +6344,7 @@ msgstr "ドメインを読み込めませんでした。"
 
 #: src
 msgid "Could not update shared audio."
-msgstr "共有オーディオの設定を更新できませんでした。"
+msgstr "音声の共有設定を更新できませんでした。"
 
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
@@ -6373,7 +6373,7 @@ msgstr "オンデバイスAIを設定できませんでした。もう一度お�
 
 #: src/workspace/automations/view.rs
 msgid "CRM context"
-msgstr "CRMのコンテキスト"
+msgstr "CRMの情報"
 
 #: src
 msgid "Daily summary"
@@ -6475,15 +6475,15 @@ msgstr "変更を非表示"
 
 #: src/workspace/open_note/home.rs
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
-msgstr "Cloud APIがオンの場合、Cloud APIがすでに作成したコピーは、ノートを削除するかCloud APIをオフにするまでAnarlogのサーバーに残ることがあります。"
+msgstr "クラウドAPIがオンの場合、クラウドAPIがすでに作成したコピーは、ノートを削除するかクラウドAPIをオフにするまでAnarlogのサーバーに残ることがあります。"
 
 #: src
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では引き続き使用されます。"
+msgstr "同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
 
 #: src
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "まず、このノートの録音とファイルがクラウドバックアップから削除されます。この操作は元に戻せません。このデバイス上のコピーは残り、削除が完了するとノートが移動します。その後、同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では引き続き使用されます。"
+msgstr "まず、このノートの録音とファイルがクラウドバックアップから削除されます。この操作は元に戻せません。このデバイス上のコピーは残り、削除が完了するとノートが移動します。その後、同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
 
 #: src/workspace/open_note/home.rs
 msgid "Keep in Personal"
@@ -6596,7 +6596,7 @@ msgstr "ミュート"
 
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
-msgstr "新規アカウントでは、文字起こしと要約を利用できるProの無料トライアルから始まります。"
+msgstr "新規アカウントは、文字起こしと要約を利用できるProの無料トライアルから始まります。"
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/navigation.rs
@@ -6625,13 +6625,13 @@ msgstr "未許可"
 
 #: src/product/providers.rs
 msgid "Not listed for your key"
-msgstr "このキーでは一覧にありません"
+msgstr "このキーの一覧にありません"
 
 #: src/workspace/contacts/list.rs
 #: src/workspace/contacts/mod.rs
 #: src/workspace/contacts/person.rs
 msgid "Not me"
-msgstr "自分の設定を解除"
+msgstr "自分としての設定を解除"
 
 #: src
 msgid "Not set"
@@ -6768,7 +6768,7 @@ msgstr "ロール"
 
 #: src/workspace/automations/mod.rs
 msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
-msgstr "参加者のいる今後のカレンダー会議の前に、自動で実行されます。"
+msgstr "参加者がいるカレンダー上の今後の会議の前に、自動で実行されます。"
 
 #: src
 msgid "Same as account"
@@ -7007,7 +7007,7 @@ msgstr "ノートの保存先"
 
 #: src/workspace/open_note/header.rs
 msgid "with"
-msgstr "参加者"
+msgstr "参加者："
 
 #: src/product/cloud/view.rs
 #: src/product/local/view.rs
