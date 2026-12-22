@@ -6954,11 +6954,11 @@ msgstr "일시 중지됨: 도메인을 인증할 때까지 아무도 자동으�
 
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
-msgstr "인증된 도메인의 이메일 주소를 확인한 사람은 로그인할 때 이 팀에 참여해요. 참여한 시점부터 요금이 청구되며, 남은 결제 기간만큼 일할 계산돼요."
+msgstr "인증된 도메인에서 이메일 인증을 마친 사람은 로그인할 때 이 팀에 참여해요. 참여한 시점부터 요금이 청구되며, 남은 결제 기간만큼 일할 계산돼요."
 
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on your company's domains join this team when they sign in."
-msgstr "회사 도메인의 이메일 주소를 확인한 사람은 로그인할 때 이 팀에 참여해요."
+msgstr "회사 도메인에서 이메일 인증을 마친 사람은 로그인할 때 이 팀에 참여해요."
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/mod.rs
