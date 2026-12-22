@@ -40,8 +40,8 @@ export function HeroSection({
 
   return (
     <section id="hero" className="isolate pt-6 text-left md:pt-10">
-      <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border md:min-h-[min(80vh,48rem)] md:flex-row">
-        <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:w-1/2 md:justify-center md:px-6 md:pt-12 md:pr-8 md:pb-12 md:pl-12">
+      <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border lg:min-h-[min(80vh,48rem)] lg:flex-row">
+        <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:px-6 md:pt-12 md:pr-8 md:pb-4 md:pl-12 lg:w-1/2 lg:justify-center lg:pb-12">
           <h1
             className="text-color break-words"
             style={{ fontSize: "clamp(1.5rem, 2rem + 3.2vw, 3.75rem)" }}
@@ -75,7 +75,7 @@ export function HeroSection({
             </a>
           </div>
         </div>
-        <div className="relative flex min-h-[480px] flex-col justify-end p-4 md:w-1/2 md:p-8">
+        <div className="relative flex min-h-[480px] flex-1 flex-col justify-end p-4 md:p-8 lg:w-1/2">
           <NotebookGrid className="absolute inset-4 md:inset-8" />
           <div
             ref={demo}
