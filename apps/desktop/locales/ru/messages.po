@@ -7025,3 +7025,7 @@ msgstr "{model} недоступна для пакетного распозна�
 
 msgid "{title} copied to clipboard"
 msgstr "«{title}» скопировано в буфер обмена"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day}, {time}"
