@@ -307,7 +307,10 @@ impl DevelopersView {
                         }
                         this.cli = Load::Ready(status);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,
@@ -328,15 +331,17 @@ impl DevelopersView {
                         let status = outcome.status;
                         if status.state == CliState::Installed {
                             match outcome.backup_path {
-                                Some(backup) => this.toast(
-                                    Tone::Success,
-                                    format!(
-                                        "{} replaced; previous file kept at {}",
-                                        status.command_name,
-                                        backup.display()
-                                    ),
-                                    cx,
-                                ),
+                                Some(backup) => {
+                                    let (message, locale) = i18n::tf_resolved(
+                                        "{command} replaced; previous file kept at {path}",
+                                        &[
+                                            ("command", status.command_name.as_str()),
+                                            ("path", &backup.display().to_string()),
+                                        ],
+                                        cx,
+                                    );
+                                    this.toast_resolved(Tone::Success, message, locale, cx);
+                                }
                                 None => {
                                     let (message, locale) = i18n::tf_resolved(
                                         "{0} is ready to use",
@@ -356,16 +361,21 @@ impl DevelopersView {
                                 .to_string()
                             });
                             let message = match outcome.backup_path {
-                                Some(backup) => {
-                                    format!("{base} Previous file kept at {}.", backup.display())
-                                }
+                                Some(backup) => i18n::tf(
+                                    "{message} Previous file kept at {path}.",
+                                    &[("message", &base), ("path", &backup.display().to_string())],
+                                    cx,
+                                ),
                                 None => base,
                             };
                             this.toast(Tone::Error, message, cx);
                         }
                         this.cli = Load::Ready(status);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,
@@ -403,7 +413,10 @@ impl DevelopersView {
                         };
                         this.toast_resolved(Tone::Success, message, locale, cx);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
                 this.load_agents(cx);
             },
@@ -530,7 +543,10 @@ impl DevelopersView {
                         };
                         this.toast_resolved(tone, message, locale, cx);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,
@@ -577,7 +593,10 @@ impl DevelopersView {
                         this.created_key = Some(created.key);
                         this.load_keys(cx);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,
@@ -592,7 +611,10 @@ impl DevelopersView {
             api.revoke_key(id),
             |this, result, cx| match result {
                 Ok(()) => this.load_keys(cx),
-                Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                Err(error) => {
+                    let (message, locale) = i18n::service_error(&error, cx);
+                    this.toast_resolved(Tone::Error, message, locale, cx)
+                }
             },
             cx,
         );
@@ -633,7 +655,10 @@ impl DevelopersView {
                         this.created_secret = Some(created.secret);
                         this.load_webhooks(cx);
                     }
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,
@@ -681,7 +706,10 @@ impl DevelopersView {
                         this.load_webhooks(cx);
                     }
                     Ok(None) => this.load_webhooks(cx),
-                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                    Err(error) => {
+                        let (message, locale) = i18n::service_error(&error, cx);
+                        this.toast_resolved(Tone::Error, message, locale, cx)
+                    }
                 }
             },
             cx,

@@ -378,6 +378,59 @@ pub fn info(message: impl Into<SharedString>, cx: &mut App) {
     show(Toast::info(message.clone()).id(message), cx);
 }
 
+pub struct Localized {
+    text: SharedString,
+    locale: &'static str,
+}
+
+impl Localized {
+    pub fn parts(self) -> (SharedString, &'static str) {
+        (self.text, self.locale)
+    }
+}
+
+impl From<crate::i18n::LocalizedText> for Localized {
+    fn from(message: crate::i18n::LocalizedText) -> Self {
+        Self {
+            text: message.text.into(),
+            locale: message.locale,
+        }
+    }
+}
+
+impl From<String> for Localized {
+    fn from(text: String) -> Self {
+        Self {
+            text: text.into(),
+            locale: crate::i18n::SOURCE_LOCALE,
+        }
+    }
+}
+
+impl From<(String, &'static str)> for Localized {
+    fn from((text, locale): (String, &'static str)) -> Self {
+        Self {
+            text: text.into(),
+            locale,
+        }
+    }
+}
+
+pub fn localized_error(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::error(text.clone()).id(text).locale(locale), cx);
+}
+
+pub fn localized_success(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::success(text.clone()).id(text).locale(locale), cx);
+}
+
+pub fn localized_info(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::info(text.clone()).id(text).locale(locale), cx);
+}
+
 impl Toasts {
     fn insert(&mut self, toast: Toast, now: Instant) {
         let mut item = Item {

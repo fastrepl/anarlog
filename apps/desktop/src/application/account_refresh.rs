@@ -256,7 +256,20 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                                     cx.update(|cx| show_session_expired(cloud, cx));
                                 } else {
                                     let _ = this.update(cx, |this, cx| {
-                                        this.status(&format!("Account refresh: {message}"), cx)
+                                        this.status(
+                                            crate::i18n::tf_resolved(
+                                                "Account refresh: {error}",
+                                                &[(
+                                                    "error",
+                                                    &crate::i18n::t_for(
+                                                        crate::i18n::current_locale(cx),
+                                                        &message,
+                                                    ),
+                                                )],
+                                                cx,
+                                            ),
+                                            cx,
+                                        )
                                     });
                                 }
                             } else {

@@ -368,6 +368,46 @@ pub fn tf(msgid: &str, args: &[(&str, &str)], cx: &App) -> String {
     tf_for(current_locale(cx), msgid, args)
 }
 
+pub fn service_error_for(
+    locale: &str,
+    error: &desktop_runtime::ServiceError,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let fixed = |msgid: &'static str| {
+        let text = t_resolved_for(locale, msgid);
+        (text.text.to_owned(), text.locale)
+    };
+    match error {
+        ServiceError::Busy => fixed(
+            "The runtime is starting or its work queue is full. Wait for readiness or pending work.",
+        ),
+        ServiceError::Closed => fixed("The runtime is closed."),
+        ServiceError::Cancelled => fixed("Request cancelled."),
+        ServiceError::Conflict => fixed("The record changed or was removed. Reload before saving."),
+        ServiceError::Unsupported(reason) => tf_resolved_for(
+            locale,
+            "Unsupported: {reason}",
+            &[("reason", &t_for(locale, reason))],
+        ),
+        ServiceError::Failed(message) => message_resolved_for(locale, message),
+    }
+}
+
+pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static str) {
+    match catalog().lookup_resolved(resolve_display_locale(locale), message) {
+        Some((text, resolved)) => (text.to_owned(), resolved),
+        None => (message.to_owned(), SOURCE_LOCALE),
+    }
+}
+
+pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
+    message_resolved_for(current_locale(cx), message)
+}
+
+pub fn service_error(error: &desktop_runtime::ServiceError, cx: &App) -> (String, &'static str) {
+    service_error_for(current_locale(cx), error)
+}
+
 fn format_template(template: &str, args: &[(&str, &str)]) -> String {
     if args.is_empty() || !template.contains('{') {
         return template.to_owned();
@@ -777,6 +817,29 @@ mod tests {
         assert_eq!(
             rich_segments("한<0>글"),
             vec![RichSegment::Text("한<0>글".into())]
+        );
+    }
+
+    #[test]
+    fn service_errors_render_in_the_selected_locale_and_keep_raw_details() {
+        use desktop_runtime::ServiceError;
+        let known = ServiceError::Failed("This note is already recording.".into());
+        assert_eq!(
+            service_error_for("ko", &known),
+            ("이 노트는 이미 녹음 중입니다.".to_owned(), "ko")
+        );
+        assert_eq!(
+            service_error_for("en", &known),
+            ("This note is already recording.".to_owned(), "en")
+        );
+        let raw = ServiceError::Failed("provider error: HTTP 502".into());
+        assert_eq!(
+            service_error_for("ko", &raw),
+            ("provider error: HTTP 502".to_owned(), "en")
+        );
+        assert_eq!(
+            service_error_for("en", &ServiceError::Conflict).0,
+            ServiceError::Conflict.to_string()
         );
     }
 

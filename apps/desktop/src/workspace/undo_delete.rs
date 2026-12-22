@@ -225,8 +225,11 @@ impl WorkspaceView {
                 if saved {
                     this.tombstone(&ids, batch, cx);
                 } else {
-                    toasts::error(
-                        "Could not save this note's latest edits, so it was not deleted.",
+                    toasts::localized_error(
+                        crate::i18n::t_resolved(
+                            "Could not save this note's latest edits, so it was not deleted.",
+                            cx,
+                        ),
                         cx,
                     );
                 }
@@ -451,7 +454,7 @@ impl WorkspaceView {
                 .id(toast_id)
                 .duration(UNDO_TIMEOUT)
                 .dismissible(false)
-                .action(crate::i18n::t("Undo", cx), move |_, cx| {
+                .localized_action(crate::i18n::t_resolved("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
             cx,
@@ -574,12 +577,15 @@ impl WorkspaceView {
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
                 cx.update(|cx| {
+                    let message = crate::i18n::t_resolved(
+                        "Note deleted, but its shared link could not be removed.",
+                        cx,
+                    );
                     toasts::show(
-                        toasts::Toast::warning(
-                            "Note deleted, but its shared link could not be removed.",
-                        )
-                        .id("shared-link-removal-failed")
-                        .sticky(),
+                        toasts::Toast::warning(message.text)
+                            .locale(message.locale)
+                            .id("shared-link-removal-failed")
+                            .sticky(),
                         cx,
                     )
                 });
