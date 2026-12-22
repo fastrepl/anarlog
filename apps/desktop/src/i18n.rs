@@ -420,9 +420,16 @@ fn write_template(
                     .iter()
                     .find(|(candidate, _)| *candidate == block.arg)
                     .map(|(_, value)| *value);
-                let unfilled = format!("{{{}}}", block.arg);
                 let body = block.select(value, locale);
-                write_template(out, body, args, locale, Some(value.unwrap_or(&unfilled)));
+                let unfilled;
+                let count = match value {
+                    Some(value) => value,
+                    None => {
+                        unfilled = format!("{{{}}}", block.arg);
+                        &unfilled
+                    }
+                };
+                write_template(out, body, args, locale, Some(count));
                 rest = after_block;
                 continue;
             }
@@ -571,24 +578,19 @@ impl<'a> PluralBlock<'a> {
     }
 
     fn select(&self, value: Option<&str>, locale: &str) -> &'a str {
-        let value = value.map(str::trim);
+        let count = value.and_then(|value| value.trim().parse::<i64>().ok());
         let branch = |wanted: &str| {
             self.branches
                 .iter()
                 .find(|(key, _)| *key == wanted)
                 .map(|(_, body)| *body)
         };
-        let exact = value.and_then(|value| {
-            let number = value.parse::<f64>().ok()?;
+        let exact = count.and_then(|count| {
             self.branches.iter().find_map(|(key, body)| {
-                let exact = key.strip_prefix('=')?.parse::<f64>().ok()?;
-                (exact == number).then_some(*body)
+                (key.strip_prefix('=')?.parse::<i64>().ok()? == count).then_some(*body)
             })
         });
-        let category = || {
-            let count = value?.parse::<i64>().ok()?;
-            branch(plural_category_key(plural_category(locale, count)?))
-        };
+        let category = || branch(plural_category_key(plural_category(locale, count?)?));
         exact
             .or_else(category)
             .or_else(|| branch("other"))
@@ -773,37 +775,45 @@ mod tests {
     use super::*;
 
     fn plural_shape(template: &str) -> Result<(BTreeSet<String>, Vec<PluralBlock<'_>>), String> {
+        let malformed = || Err(format!("malformed plural message {template:?}"));
+        let is_name = |name: &str| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        };
         let mut args = BTreeSet::new();
         let mut blocks = Vec::new();
         let mut pending = vec![template];
         while let Some(text) = pending.pop() {
             let mut rest = text;
-            while let Some(open) = rest.find('{') {
-                let after_open = &rest[open + 1..];
-                if let Some(after) = after_open.strip_prefix('{') {
-                    rest = after;
+            while let Some(index) = rest.find(['{', '}']) {
+                let brace = &rest[index..=index];
+                let after = &rest[index + 1..];
+                if let Some(after_pair) = after.strip_prefix(brace) {
+                    rest = after_pair;
                     continue;
                 }
-                if let Some((block, after_block)) = PluralBlock::parse(after_open) {
+                if brace == "}" {
+                    return malformed();
+                }
+                if let Some((block, after_block)) = PluralBlock::parse(after) {
                     args.insert(block.arg.to_owned());
                     pending.extend(block.branches.iter().map(|(_, body)| *body));
                     blocks.push(block);
                     rest = after_block;
                     continue;
                 }
-                let head = after_open.split('}').next().unwrap_or_default();
-                if head.contains("plural") {
-                    return Err(format!("malformed plural block in {template:?}"));
+                match (after.find('}'), after.find('{')) {
+                    (Some(close), nested) if nested.is_none_or(|nested| nested > close) => {
+                        if is_name(&after[..close]) {
+                            args.insert(after[..close].to_owned());
+                        }
+                        rest = &after[close + 1..];
+                    }
+                    (None, None) => rest = after,
+                    _ => return malformed(),
                 }
-                if let Some(name) = after_open.split_once('}').map(|(name, _)| name)
-                    && !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                {
-                    args.insert(name.to_owned());
-                }
-                rest = after_open;
             }
         }
         Ok((args, blocks))
@@ -929,6 +939,15 @@ mod tests {
 
     #[test]
     fn bundled_plural_messages_cover_every_category_their_locale_reaches() {
+        for broken in [
+            "{count, plural, one {# note}}",
+            "{count, Plural, one {{count} note} other {{count} notes}}",
+            "{count, plural, one {# note} other {# notes}} =0 {Nothing deleted}}",
+        ] {
+            assert!(plural_shape(broken).is_err(), "{broken}");
+        }
+        assert!(plural_shape("{{ count }} {% if count, plural %} {plural}").is_ok());
+
         let bundled = catalog();
         let mut failures = Vec::new();
         for locale_catalog in &bundled.locales {
