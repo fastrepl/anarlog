@@ -89,6 +89,7 @@ pub fn material_command(
         match command {
             MaterialCommand::Remove(id)=>transaction(executor,vec![statement(format!("UPDATE folder_attachments SET deleted_at={NOW},updated_at={NOW} WHERE id=? AND folder_path=? AND deleted_at IS NULL"),vec![json!(id),json!(folder)],Some(1))]).await,
             MaterialCommand::Import(path)=>{
+                crate::device_only::check_file(&path)?;
                 let name=path.file_name().and_then(|name| name.to_str()).ok_or_else(|| failure("Invalid material filename"))?;
                 let mut bytes=Vec::new();
                 std::fs::File::open(&path).map_err(failure)?.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(failure)?;

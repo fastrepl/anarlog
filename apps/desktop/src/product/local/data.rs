@@ -196,6 +196,7 @@ pub async fn import_files(
                     if cancel.is_cancelled() {
                         return Err(ServiceError::Cancelled);
                     }
+                    crate::device_only::check_file(&path)?;
                     let metadata = std::fs::metadata(&path).map_err(failure)?;
                     bytes += metadata.len();
                     if !metadata.is_file()

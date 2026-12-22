@@ -660,6 +660,7 @@ impl AttachmentService {
         session: SessionId,
         source: PathBuf,
     ) -> Result<AttachmentPreview, String> {
+        crate::device_only::check_file(&source).map_err(|error| error.to_string())?;
         self.import_source_with_max_bytes(session, Source::File(source), MAX_BYTES)
             .await
     }

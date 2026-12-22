@@ -1511,6 +1511,9 @@ impl Uploads {
         if !is_audio(&source) && !(dropped && extension(&source) == "qta") {
             return;
         }
+        if let Err(error) = crate::device_only::check_file(&source) {
+            return toasts::error(error.to_string(), cx);
+        }
         self.start(
             runtime,
             session,
@@ -1672,6 +1675,9 @@ impl Uploads {
     ) {
         if !is_transcript(&path) || self.slots.contains_key(&session) {
             return;
+        }
+        if let Err(error) = crate::device_only::check_file(&path) {
+            return toasts::error(error.to_string(), cx);
         }
         let reply = {
             let runtime_copy = runtime.clone();

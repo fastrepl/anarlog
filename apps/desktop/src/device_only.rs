@@ -3,7 +3,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        LazyLock, OnceLock,
+        LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -11,7 +11,7 @@ use std::{
 use anlg_local_model::{LocalModel, WhisperModel};
 use anlg_storage::local_path::{self, is_local_drive, is_local_path};
 use desktop_runtime::ServiceError;
-use gpui::{App, SharedString};
+use gpui::{AnyWindowHandle, App, SharedString};
 use serde_json::Value;
 
 use crate::{
@@ -29,7 +29,8 @@ pub const STILL_WORKING: &str =
     "Anarlog is still working on this recording. Its transcript appears when it finishes.";
 pub const EXPORT_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives.";
 pub const STORAGE_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives.";
-pub(crate) const MESSAGES: [&str; 8] = [
+pub const FILE_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Copy the file to one of this computer's own drives first.";
+pub(crate) const MESSAGES: [&str; 9] = [
     NO_TRANSCRIPTION_MODEL,
     NO_LANGUAGE_MODEL,
     RECORDINGS_OFF,
@@ -37,6 +38,7 @@ pub(crate) const MESSAGES: [&str; 8] = [
     STILL_WORKING,
     EXPORT_ELSEWHERE,
     STORAGE_ELSEWHERE,
+    FILE_ELSEWHERE,
     anlg_http::REFUSED,
 ];
 const TRANSCRIPTION_MODELS: [WhisperModel; 7] = [
@@ -57,6 +59,7 @@ struct Folders {
 static FOLDERS: OnceLock<Folders> = OnceLock::new();
 static POLICY_ERROR: OnceLock<String> = OnceLock::new();
 static LINK_REFUSED: AtomicBool = AtomicBool::new(false);
+static DROP_REFUSED: Mutex<Option<AnyWindowHandle>> = Mutex::new(None);
 
 pub fn enforce(storage: &Storage) {
     let machine_dir = match anlg_db_app::managed_policy(&storage.database_dir) {
@@ -234,6 +237,17 @@ pub fn take_refused_link() -> bool {
     LINK_REFUSED.swap(false, Ordering::Relaxed)
 }
 
+pub fn refuse_drop(window: AnyWindowHandle) {
+    *DROP_REFUSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(window);
+}
+
+pub fn take_refused_drop() -> Option<AnyWindowHandle> {
+    DROP_REFUSED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
 pub fn permits_folder(folder: &Path) -> bool {
     !is_enforced() || local_path::is_on_this_computer(folder)
 }
@@ -251,6 +265,14 @@ pub fn check_storage(path: &Path) -> Result<(), ServiceError> {
         Ok(())
     } else {
         Err(ServiceError::Failed(STORAGE_ELSEWHERE.into()))
+    }
+}
+
+pub fn check_file(path: &Path) -> Result<(), ServiceError> {
+    if permits_folder(path) {
+        Ok(())
+    } else {
+        Err(ServiceError::Failed(FILE_ELSEWHERE.into()))
     }
 }
 

@@ -1004,6 +1004,10 @@ impl ApplicationView {
             let toast = toasts::Toast::info(message.text).locale(message.locale);
             toasts::show(toast.id("link-refused"), cx);
         }
+        if let Some(window) = crate::device_only::take_refused_drop() {
+            let message = crate::device_only::FILE_ELSEWHERE;
+            toasts::show_for(window, toasts::Toast::error(message).id(message), cx);
+        }
         let Some(services) = &self.services else {
             return;
         };

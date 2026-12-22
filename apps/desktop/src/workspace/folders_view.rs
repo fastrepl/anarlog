@@ -713,7 +713,7 @@ impl FoldersView {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 if let Err(error) = result {
-                    this.message = error.to_string();
+                    this.message = crate::device_only::display(error.to_string(), cx).into();
                 }
                 if this.editor_at(generation).is_some() {
                     this.refresh_materials(path, generation, cx);

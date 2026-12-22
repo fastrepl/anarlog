@@ -1,13 +1,18 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use desktop_gpui::{
-    device_only::{EXPORT_ELSEWHERE, STORAGE_ELSEWHERE},
+    device_only::{EXPORT_ELSEWHERE, FILE_ELSEWHERE, STORAGE_ELSEWHERE},
+    editor::AttachmentService,
     product::local::{
         data,
         export::{self, ExportOptions, Format},
+        imports,
         storage::PreparedMove,
     },
-    workspace::automation_runner::{self, Trigger, run_starters},
+    workspace::{
+        automation_runner::{self, Trigger, run_starters},
+        folders::{MaterialCommand, material_command},
+    },
 };
 use desktop_runtime::{CancellationToken, Profile, RuntimeHandle, SessionId};
 use serde_json::{Value, json};
@@ -65,18 +70,18 @@ async fn exports_stay_on_this_computer_and_keep_the_saved_folder() {
     ready.receive().await.unwrap();
     write(
         &runtime,
-        "INSERT INTO sessions(id,title) VALUES ('s','Sync')",
+        "INSERT INTO sessions(id,title) VALUES ('00000000-0000-4000-8000-000000000001','Sync')",
         vec![],
     )
     .await;
     write(
         &runtime,
-        "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('d','s','summary','markdown','Summary')",
+        "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('d','00000000-0000-4000-8000-000000000001','summary','markdown','Summary')",
         vec![],
     )
     .await;
     save(&runtime, "automation_markdown_export_enabled", json!(true)).await;
-    let session = SessionId("s".into());
+    let session = SessionId("00000000-0000-4000-8000-000000000001".into());
     let meeting = data::snapshot(&runtime, session.clone()).await.unwrap();
     let options = ExportOptions {
         format: Format::Markdown,
@@ -149,4 +154,39 @@ async fn exports_stay_on_this_computer_and_keep_the_saved_folder() {
     let manual = exports.path().join("Sync.md");
     export::export(&meeting, &options, &manual).unwrap();
     assert!(manual.is_file());
+
+    write(
+        &runtime,
+        "INSERT INTO folders(id,path) VALUES ('f','Clients')",
+        vec![],
+    )
+    .await;
+    let attachments = AttachmentService::new(runtime.clone(), profile.path().join("vault"));
+    let add = async |file: PathBuf| {
+        [
+            attachments
+                .import(session.clone(), file.clone())
+                .await
+                .err(),
+            imports::read_files(vec![file.clone()])
+                .err()
+                .map(|error| error.to_string()),
+            data::import_files(&runtime, vec![file.clone()], CancellationToken::new())
+                .await
+                .err()
+                .map(|error| error.to_string()),
+            material_command(&runtime, "Clients".into(), MaterialCommand::Import(file))
+                .unwrap()
+                .receive()
+                .await
+                .err()
+                .map(|error| error.to_string()),
+        ]
+    };
+    let refused = add("//server.invalid/share/Sync.md".into()).await;
+    assert_eq!(
+        refused,
+        [const { Some(FILE_ELSEWHERE) }; 4].map(|text| text.map(str::to_owned))
+    );
+    assert_eq!(add(manual).await, [const { None }; 4]);
 }

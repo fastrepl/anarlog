@@ -404,6 +404,10 @@ impl Contacts {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
+            if let Err(error) = crate::device_only::check_file(&path) {
+                cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
+                return;
+            }
             let encoded = cx
                 .background_spawn(async move { avatar_data_url(&std::fs::read(path)?) })
                 .await;
