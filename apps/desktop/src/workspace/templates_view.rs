@@ -2424,6 +2424,7 @@ mod tests {
                     language: Some("en".into()),
                     format_override: format.into(),
                     dictionary_terms: Vec::new(),
+                    brief: false,
                 },
             ))
             .unwrap()

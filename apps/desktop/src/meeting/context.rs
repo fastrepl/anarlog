@@ -302,6 +302,7 @@ async fn load_context_opt(
                 String::new()
             },
             dictionary_terms,
+            brief: false,
         },
         user: EnhanceUser {
             session: content.session,

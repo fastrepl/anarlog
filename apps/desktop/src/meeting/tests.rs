@@ -7246,6 +7246,7 @@ fn summary_context() -> super::ai::SummaryContext {
             language: Some("en".into()),
             format_override: "Use headings and preserve decisions.".into(),
             dictionary_terms: Vec::new(),
+            brief: false,
         },
         user: anlg_template_app::EnhanceUser {
             session: anlg_template_app::Session {

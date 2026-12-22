@@ -254,6 +254,7 @@ pub fn stored_format_for_locale(
             language: Some("en".into()),
             format_override: stored.clone(),
             dictionary_terms: Vec::new(),
+            brief: false,
         },
     ))
     .map_err(|error| error.to_string())?;
