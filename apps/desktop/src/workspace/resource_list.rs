@@ -623,8 +623,8 @@ pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
         .flex_col()
         .gap_4()
         .border_1()
-        .border_color(colors.border.opacity(0.45))
-        .bg(colors.card.opacity(0.6))
+        .border_color(colors.border)
+        .bg(colors.card)
         .shadow(vec![gpui::BoxShadow {
             color: gpui::hsla(0., 0., 0., 0.32),
             offset: gpui::point(px(0.), px(24.)),
