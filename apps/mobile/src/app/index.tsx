@@ -83,20 +83,25 @@ export default function HomeScreen() {
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const buttonProgress = useSharedValue(0);
+  const listTop = insets.top + HEADER_HEIGHT;
+  const insetList = Platform.OS === "ios";
   const onScroll = useAnimatedScrollHandler((event) => {
     const previous = scrollState.get();
+    const inset = event.contentInset.top;
     const next = scrollVisibility(
       previous,
-      event.contentOffset.y,
-      event.contentSize.height - event.layoutMeasurement.height,
+      event.contentOffset.y + inset,
+      event.contentSize.height - event.layoutMeasurement.height + inset,
     );
     scrollState.set(next);
   });
   useAnimatedReaction(
-    () => contentHeight.get() - viewportHeight.get(),
+    () =>
+      contentHeight.get() + (insetList ? listTop : 0) - viewportHeight.get(),
     (maxOffset) => {
       if (maxOffset <= 0) scrollState.set({ anchor: 0, hidden: false });
     },
+    [insetList, listTop],
   );
   useAnimatedReaction(
     () => scrollState.get().hidden,
@@ -131,8 +136,6 @@ export default function HomeScreen() {
   }));
   const busyRef = useRef(false);
   const modalAtRef = useRef(0);
-  const listTop = insets.top + HEADER_HEIGHT;
-  const insetList = Platform.OS === "ios";
   const fadeStop = (y: number) => `${Math.round((y / listTop) * 100)}%`;
   const headerFade = `linear-gradient(to bottom, ${Colors.background} ${fadeStop(insets.top)}, ${Colors.background}E6 ${fadeStop(insets.top + Spacing.sm + ControlSize.default / 2)}, ${Colors.background}00 100%)`;
 
