@@ -981,7 +981,7 @@ impl ApplicationView {
         let view = cx.new(|cx| {
             let mut view =
                 crate::product::sharing::shared_note::SharedNoteView::new(runtime, id, preview, cx);
-            view.set_clock(clock.use_24_hour_time, clock.timezone);
+            view.set_clock(clock.use_24_hour_time, clock.timezone, cx);
             view
         });
         self.workspace.update(cx, |workspace, cx| {

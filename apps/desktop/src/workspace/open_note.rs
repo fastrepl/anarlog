@@ -2296,6 +2296,11 @@ impl NoteView {
         if let Some((info, _)) = &self.meeting_info {
             info.update(cx, |info, cx| info.set_clock(clock, cx));
         }
+        if let Some((popover, _)) = &self.comments_popover {
+            popover.update(cx, |popover, cx| {
+                popover.set_clock(clock.use_24_hour_time, clock.timezone, cx)
+            });
+        }
         cx.notify();
     }
 

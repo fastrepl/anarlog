@@ -576,6 +576,20 @@ impl CommentsPopover {
         }
     }
 
+    pub fn set_clock(
+        &mut self,
+        use_24_hour_time: bool,
+        timezone: Option<chrono_tz::Tz>,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.use_24_hour_time, self.timezone) == (use_24_hour_time, timezone) {
+            return;
+        }
+        self.use_24_hour_time = use_24_hour_time;
+        self.timezone = timezone;
+        cx.notify();
+    }
+
     fn timestamp(&self, ts: &str, cx: &App) -> String {
         comment_time(
             ts,

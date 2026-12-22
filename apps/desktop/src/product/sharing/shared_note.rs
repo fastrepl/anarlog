@@ -365,9 +365,19 @@ pub struct SharedNoteView {
 }
 
 impl SharedNoteView {
-    pub fn set_clock(&mut self, use_24_hour_time: bool, timezone: Option<chrono_tz::Tz>) {
+    pub fn set_clock(
+        &mut self,
+        use_24_hour_time: bool,
+        timezone: Option<chrono_tz::Tz>,
+        cx: &mut Context<Self>,
+    ) {
         self.use_24_hour_time = use_24_hour_time;
         self.timezone = timezone;
+        if let Some((popover, _)) = &self.comments_popover {
+            popover.update(cx, |popover, cx| {
+                popover.set_clock(use_24_hour_time, timezone, cx)
+            });
+        }
     }
 
     pub fn new(runtime: RuntimeHandle, id: String, preview: bool, cx: &mut Context<Self>) -> Self {
