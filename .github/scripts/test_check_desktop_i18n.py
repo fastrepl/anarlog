@@ -137,34 +137,49 @@ class DesktopI18nCheckTests(unittest.TestCase):
             "    let text = key;\n"
             '    let key = "Saved";\n'
             "    i18n::t(text, cx);\n"
+            '    let block = { let inner = "Inner"; inner };\n'
+            "    i18n::t(block, cx);\n"
             "}\n",
         )
 
         self.assertEqual(
             check(self.desktop),
-            ["missing from locales/en/messages.po: 'Missing' (src/scoped.rs:8)"],
+            [
+                "missing from locales/en/messages.po: 'Inner' (src/scoped.rs:10)",
+                "missing from locales/en/messages.po: 'Missing' (src/scoped.rs:8)",
+            ],
         )
 
-    def test_rejects_plural_entries_and_inverted_rich_tags(self) -> None:
+    def test_rejects_plural_entries_and_rich_tags_the_renderer_shows_raw(
+        self,
+    ) -> None:
+        tagged = {
+            "<0>Plan</0>": "</0>플랜<0>",
+            "<0>A</0> <1>B</1>": "<0>가<1>나</0></1>",
+            "<0>C</0> and <1>D</1>": "<0>다<1>라</1></0>",
+            "<0>E</0> or <1>F</1>": "<1>마</1> <0>바</0>",
+        }
         self.write(
             "locales/en/messages.po",
             po(
                 "en",
-                {msgid: msgid for msgid in REFERENCED} | {"<0>Plan</0>": "<0>Plan</0>"},
+                {msgid: msgid for msgid in REFERENCED}
+                | {msgid: msgid for msgid in tagged},
             ),
         )
         ko = self.desktop / "locales/ko/messages.po"
         self.write(
             "locales/ko/messages.po",
-            po("ko", {"<0>Plan</0>": "</0>플랜<0>"})
+            po("ko", tagged)
             + '\nmsgid "Hello {name}"\nmsgid_plural "Hello {name}"\nmsgstr[0] "안녕하세요 {name}"\n',
         )
 
         self.assertEqual(
             check(self.desktop),
-            [
-                f"{ko}: msgctxt or plural entry 'Hello {{name}}' is ignored by build.rs",
-                "ko translation of '<0>Plan</0>' closes a rich tag before opening it",
+            [f"{ko}: msgctxt or plural entry 'Hello {{name}}' is ignored by build.rs"]
+            + [
+                f"ko translation of {msgid!r} has unpaired, crossing or nested rich tags"
+                for msgid in list(tagged)[:3]
             ],
         )
 

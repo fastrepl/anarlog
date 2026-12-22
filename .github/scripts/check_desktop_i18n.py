@@ -248,6 +248,14 @@ class SourceFile:
     tokens: list[Token]
     functions: list[Function]
     tests: list[tuple[int, int]]
+    positions: dict[int, int] = field(default_factory=dict)
+
+    def position(self, token: Token, default: int) -> int:
+        if not self.positions:
+            self.positions = {
+                id(current): index for index, current in enumerate(self.tokens)
+            }
+        return self.positions.get(id(token), default)
 
     def in_test(self, index: int) -> bool:
         return any(start <= index <= end for start, end in self.tests)
@@ -676,7 +684,9 @@ class Resolver:
             return False
         name = tokens[-1].value
         if len(tokens) == 1:
-            binding = self.local_binding(source, index, name)
+            binding = self.local_binding(
+                source, source.position(tokens[0], index), name
+            )
             if binding is not None:
                 expression, binding_slot, position = binding
                 origins.append(f"let {name}")
@@ -993,18 +1003,18 @@ def structure(text: str) -> tuple[list[str], list[str]]:
 
 
 def tags_paired(text: str) -> bool:
-    open_tags: set[str] = set()
+    open_tag = None
     for tag in RICH_TAG.findall(text):
         index = tag.strip("</>")
         if tag.startswith("</"):
-            if index not in open_tags:
+            if open_tag != index:
                 return False
-            open_tags.remove(index)
-        elif index in open_tags:
+            open_tag = None
+        elif open_tag is not None:
             return False
         else:
-            open_tags.add(index)
-    return not open_tags
+            open_tag = index
+    return open_tag is None
 
 
 def check(desktop: Path) -> list[str]:
@@ -1061,7 +1071,7 @@ def check(desktop: Path) -> list[str]:
                 )
             elif not tags_paired(msgstr):
                 errors.append(
-                    f"{locale} translation of {msgid!r} closes a rich tag before opening it"
+                    f"{locale} translation of {msgid!r} has unpaired, crossing or nested rich tags"
                 )
     return errors
 
