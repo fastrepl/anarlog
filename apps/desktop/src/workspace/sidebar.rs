@@ -36,6 +36,14 @@ impl Drawer {
     pub(super) fn is_open(self) -> bool {
         !matches!(self, Self::Closed { .. })
     }
+
+    fn clicked(self, pointer: bool) -> Self {
+        match self {
+            Self::Pinned { pressed: true } if pointer => Self::Pinned { pressed: false },
+            Self::Pinned { .. } => Self::Closed { held: pointer },
+            Self::Closed { .. } | Self::Peek => Self::Pinned { pressed: false },
+        }
+    }
 }
 
 #[derive(Default)]
@@ -131,13 +139,7 @@ impl WorkspaceView {
     }
 
     fn click_drawer_toggle(&mut self, pointer: bool, cx: &mut Context<Self>) {
-        match self.drawer {
-            Drawer::Pinned { pressed: true } if pointer => {
-                self.set_drawer(Drawer::Pinned { pressed: false }, cx)
-            }
-            Drawer::Pinned { .. } => self.set_drawer(Drawer::Closed { held: pointer }, cx),
-            Drawer::Closed { .. } | Drawer::Peek => self.toggle_sidebar(cx),
-        }
+        self.set_drawer(self.drawer.clicked(pointer), cx);
     }
 
     fn hover_drawer_toggle(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -773,4 +775,16 @@ pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -
         .items_center()
         .child(leading.clone())
         .child(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Drawer;
+
+    #[test]
+    fn keyboard_activation_closes_a_drawer_held_by_an_unfinished_press() {
+        let held = Drawer::Pinned { pressed: true };
+        assert_eq!(held.clicked(false), Drawer::Closed { held: false });
+        assert_eq!(held.clicked(true), Drawer::Pinned { pressed: false });
+    }
 }
