@@ -16,13 +16,15 @@ jobs:
       matrix:
         include:
           - side: control
-            run: "50042681410"
-            artifact: anarlog-gpui-stable-macos-silicon
-            sha: a28e74ec14952b4fe1ca0ce0f98bbe0bbaa26e49
-          - side: candidate
             run: "50378798634"
             artifact: anarlog-gpui-stable-macos-silicon
             sha: cc93df09f32c6d8ab1542e78c6d41283e4a92f7e
+            screens: apps/desktop-gpui/tests/screens
+          - side: candidate
+            run: "CANDIDATE_RUN_ID"
+            artifact: anarlog-gpui-stable-macos-silicon
+            sha: CANDIDATE_SHA
+            screens: apps/desktop/tests/screens
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -31,6 +33,7 @@ jobs:
       RUN: ${{ matrix.run }}
       ARTIFACT: ${{ matrix.artifact }}
       SHA: ${{ matrix.sha }}
+      SCREENS: ${{ matrix.screens }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +45,7 @@ jobs:
           ref: ${{ matrix.sha }}
           path: build
           persist-credentials: false
-          sparse-checkout: apps/desktop-gpui/tests/screens
+          sparse-checkout: ${{ matrix.screens }}
       - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
       - run: |
           gh run download "$RUN" -R fastrepl/anarlog -n "$ARTIFACT" -D "$RUNNER_TEMP/dl"
@@ -52,7 +55,20 @@ jobs:
           echo "EXPECT_SHAS=${SHA:0:7}" >>"$GITHUB_ENV"
       - run: bash .diag/.github/diag/macos/cloudsync-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "$SIDE"
       - if: ${{ !cancelled() }}
-        run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" build/apps/desktop-gpui/tests/screens "$SIDE"
+        run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "build/$SCREENS" "$SIDE"
+      - if: ${{ !cancelled() }}
+        continue-on-error: ${{ matrix.side == 'control' }}
+        run: |
+          app=$(find /Applications -maxdepth 1 -name 'Anarlog*.app' -print -quit)
+          id=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
+          support="$HOME/Library/Application Support"
+          db=$(ls -t "$support/$id/app.db" "$support/anarlog/app.db" 2>/dev/null | head -1)
+          bash .diag/.github/diag/macos/reminder-check.sh "$app" "$db" "$RUNNER_TEMP/out/reminder"
+      - if: ${{ !cancelled() }}
+        continue-on-error: ${{ matrix.side == 'control' }}
+        run: |
+          app=$(find /Applications -maxdepth 1 -name 'Anarlog*.app' -print -quit)
+          bash .diag/.github/diag/macos/updater-check.sh "$app" "$RUNNER_TEMP/out/updater"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
