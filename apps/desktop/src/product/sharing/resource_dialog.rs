@@ -197,7 +197,7 @@ impl ResourceShareDialog {
 
     fn run(&mut self, pending: Pending, command: ResourceCommand, cx: &mut Context<Self>) {
         let Some(cloud) = Self::cloud(cx) else {
-            self.error = Some("Shared resource request failed".into());
+            self.error = Some(i18n::t_shared("Shared resource request failed", cx));
             cx.notify();
             return;
         };

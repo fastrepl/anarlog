@@ -108,7 +108,11 @@ impl CloudView {
 
     pub fn change_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         if self.has_unsaved() && self.scope.account_id == scope.account_id {
-            self.status = "Finish or cancel the current change before switching workspaces".into();
+            self.status = i18n::t(
+                "Finish or cancel the current change before switching workspaces",
+                cx,
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -371,7 +375,7 @@ impl Render for CloudView {
                         })
                         .child(div().flex().flex_col().gap_1().child(row.title.to_string()).child(div().text_xs().text_color(colors.muted_foreground).child(row.detail.to_string())))
                         .when(id.contains(':'), |view| view.cursor_pointer().child("›").on_click(cx.listener(move |this, _, _, cx| {
-                            if this.has_unsaved() { this.status = "Save or cancel the current form before changing selection".into(); cx.notify(); return; }
+                            if this.has_unsaved() { this.status = i18n::t("Save or cancel the current form before changing selection", cx).into(); cx.notify(); return; }
                             if let Some((kind, target)) = id.split_once(':') {
                                 if kind == "workspace" {
                                     let mut scope = this.scope.clone();
@@ -415,6 +419,8 @@ impl Render for CloudView {
                 ),
             );
         }
+        let previous = i18n::t_resolved("Previous", cx);
+        let next = i18n::t_resolved("Next", cx);
         body = body.child(
             div()
                 .flex()
@@ -423,9 +429,10 @@ impl Render for CloudView {
                     view.child(
                         div()
                             .id("cloud-previous-page")
-                            .a11y_button("Previous")
+                            .a11y_button(previous.text)
+                            .a11y_language(previous.locale)
                             .cursor_pointer()
-                            .child("Previous")
+                            .child(previous.text)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.page -= 1;
                                 this.selected = None;
@@ -442,9 +449,10 @@ impl Render for CloudView {
                         view.child(
                             div()
                                 .id("cloud-next-page")
-                                .a11y_button("Next")
+                                .a11y_button(next.text)
+                                .a11y_language(next.locale)
                                 .cursor_pointer()
-                                .child("Next")
+                                .child(next.text)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.page += 1;
                                     this.selected = None;
@@ -455,12 +463,14 @@ impl Render for CloudView {
                 ),
         );
         if self.surface == Surface::Sharing {
+            let review = i18n::t_resolved("Review publication conflict", cx);
             body = body.child(
                 div()
                     .id("review-share-conflict")
-                    .a11y_button("Review publication conflict")
+                    .a11y_button(review.text)
+                    .a11y_language(review.locale)
                     .cursor_pointer()
-                    .child("Review publication conflict")
+                    .child(review.text)
                     .when(!busy, |view| {
                         view.on_click(cx.listener(|this, _, _, cx| this.review(cx)))
                     }),
@@ -493,6 +503,12 @@ impl Render for CloudView {
                                 .is_some_and(|(kind, _)| kind == "member")
                     })
                     .map(|(kind, label, action)| {
+                        let label = i18n::t(label, cx);
+                        let confirmation = i18n::tf(
+                            "{label}? Confirm this access or workspace change.",
+                            &[("label", label)],
+                            cx,
+                        );
                         div()
                             .id(kind)
                             .rounded(radius::FULL)
@@ -506,12 +522,7 @@ impl Render for CloudView {
                                     move |this, _, _, cx| {
                                         let mut operation =
                                             super::panels::operation(action.clone(), label);
-                                        operation.confirmation = Some(
-                                            format!(
-                                                "{label}? Confirm this access or workspace change."
-                                            )
-                                            .into(),
-                                        );
+                                        operation.confirmation = Some(confirmation.clone().into());
                                         this.choose(operation, cx);
                                         this.management = Some(kind);
                                     },
@@ -521,16 +532,20 @@ impl Render for CloudView {
             ),
         );
         if let Some(review) = self.conflict.clone() {
+            let keep_remote = i18n::t_resolved("Keep web copy; retain local draft", cx);
+            let publish_local = i18n::t_resolved("Replace reviewed web copy with local draft", cx);
             body = body.child(div().flex().gap_4()
-                .child(snapshot("local-snapshot", format!("Local draft: {}", review.local_title), review.local_preview))
-                .child(snapshot("remote-snapshot", format!("Published: {}", review.remote_title), review.remote_preview)))
-                .child(div().text_xs().child("Both original documents remain intact. Publishing local changes replaces the reviewed web revision; newer edits produce another conflict."))
+                .child(snapshot("local-snapshot", i18n::tf("Local draft: {title}", &[("title", &review.local_title)], cx), review.local_preview))
+                .child(snapshot("remote-snapshot", i18n::tf("Published: {title}", &[("title", &review.remote_title)], cx), review.remote_preview)))
+                .child(div().text_xs().child(i18n::t("Both original documents remain intact. Publishing local changes replaces the reviewed web revision; newer edits produce another conflict.", cx)))
                 .child(div().flex().gap_3()
-                    .child(div().id("keep-remote").px_3().py_2().rounded(radius::FULL).border_1().border_color(colors.border).child("Keep web copy; retain local draft")
-                    .a11y_button("Keep web copy; retain local draft")
+                    .child(div().id("keep-remote").px_3().py_2().rounded(radius::FULL).border_1().border_color(colors.border).child(keep_remote.text)
+                    .a11y_button(keep_remote.text)
+                    .a11y_language(keep_remote.locale)
                         .when(!busy, |view| view.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.resolve(ConflictDecision::KeepRemote, cx)))))
-                    .child(div().id("publish-local").px_3().py_2().rounded(radius::FULL).bg(colors.accent).child("Replace reviewed web copy with local draft")
-                    .a11y_button("Replace reviewed web copy with local draft")
+                    .child(div().id("publish-local").px_3().py_2().rounded(radius::FULL).bg(colors.accent).child(publish_local.text)
+                    .a11y_button(publish_local.text)
+                    .a11y_language(publish_local.locale)
                         .when(!busy, |view| view.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.resolve(ConflictDecision::PublishLocal, cx))))));
         }
         if let Some(operation) = &self.dialog {

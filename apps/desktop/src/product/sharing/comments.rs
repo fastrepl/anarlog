@@ -420,19 +420,19 @@ impl CommentsController {
         }
         let trimmed = body.trim().to_owned();
         if trimmed.is_empty() {
-            let err: SharedString = "Write a comment before posting.".into();
+            let err = crate::i18n::t_shared("Write a comment before posting.", cx);
             self.error = Some(err.clone());
             cx.notify();
             return Err(err);
         }
         if trimmed.len() > MAX_COMMENT_BODY_BYTES {
-            let err: SharedString = "Comments must be 16 KB or shorter.".into();
+            let err = crate::i18n::t_shared("Comments must be 16 KB or shorter.", cx);
             self.error = Some(err.clone());
             cx.notify();
             return Err(err);
         }
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
-            let err: SharedString = "Sign in to post comments.".into();
+            let err = crate::i18n::t_shared("Sign in to post comments.", cx);
             self.error = Some(err.clone());
             cx.notify();
             return Err(err);
@@ -545,7 +545,8 @@ impl CommentsPopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| TextInput::new("Add a comment…", cx).multiline());
+        let composer =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Add a comment…", cx), cx).multiline());
         let focus = cx.focus_handle();
         let sub_ctrl = cx.observe(&controller, |_, _, cx| cx.notify());
         let sub_input = cx.subscribe(&composer, |this, _, event: &InputEvent, cx| {
@@ -644,7 +645,7 @@ impl CommentsPopover {
                                     .text_size(px(10.))
                                     .line_height(px(14.))
                                     .text_color(colors.muted_foreground)
-                                    .child("Orphaned quote · passage edited"),
+                                    .child(crate::i18n::t("Orphaned quote · passage edited", cx)),
                             )
                         }),
                 )
@@ -667,11 +668,15 @@ impl CommentsPopover {
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(format!(
-                                "{}{}",
-                                if comment.is_author { "You · " } else { "" },
+                            .child(if comment.is_author {
+                                crate::i18n::tf(
+                                    "You · {time}",
+                                    &[("time", &short_timestamp(&comment.created_at))],
+                                    cx,
+                                )
+                            } else {
                                 short_timestamp(&comment.created_at)
-                            )),
+                            }),
                     )
                     .when(can_delete, |row| {
                         let delete_comment = crate::i18n::t_resolved("Delete comment", cx);
@@ -721,9 +726,33 @@ impl Render for CommentsPopover {
         let amber_bg = gpui::hsla(43. / 360., 0.96, 0.56, 0.16);
         let amber_border = gpui::hsla(38. / 360., 0.92, 0.50, 0.55);
 
+        let comments_title = crate::i18n::t_resolved("Comments", cx);
+        let refresh_comments = crate::i18n::t_resolved("Refresh comments", cx);
+        let close_comments = crate::i18n::t_resolved("Close comments", cx);
+        let remove_anchor = crate::i18n::t_resolved("Remove quote anchor", cx);
+        let heading = if count == 0 {
+            SharedString::from(comments_title.text)
+        } else {
+            SharedString::from(crate::i18n::tf(
+                "Comments ({count})",
+                &[("count", &count.to_string())],
+                cx,
+            ))
+        };
+        let loading_text = crate::i18n::t("Loading comments…", cx);
+        let empty_text = crate::i18n::t(
+            if can_comment {
+                "No comments yet. Select text in the note or add one below."
+            } else {
+                "No comments yet."
+            },
+            cx,
+        );
+
         div()
             .id("comments-popover")
-            .a11y_group(gpui::Role::Dialog, "Comments")
+            .a11y_group(gpui::Role::Dialog, comments_title.text)
+            .a11y_language(comments_title.locale)
             .w(px(340.))
             .max_h(px(480.))
             .flex()
@@ -757,11 +786,7 @@ impl Render for CommentsPopover {
                         div()
                             .text_sm()
                             .font(crate::ui::theme::heading_font())
-                            .child(if count == 0 {
-                                SharedString::from("Comments")
-                            } else {
-                                SharedString::from(format!("Comments ({count})"))
-                            }),
+                            .child(heading),
                     )
                     .child(
                         div()
@@ -771,7 +796,8 @@ impl Render for CommentsPopover {
                             .child(
                                 div()
                                     .id("comments-refresh")
-                                    .a11y_button("Refresh comments")
+                                    .a11y_button(refresh_comments.text)
+                                    .a11y_language(refresh_comments.locale)
                                     .size(px(24.))
                                     .flex()
                                     .items_center()
@@ -791,7 +817,8 @@ impl Render for CommentsPopover {
                             .child(
                                 div()
                                     .id("comments-close")
-                                    .a11y_button("Close comments")
+                                    .a11y_button(close_comments.text)
+                                    .a11y_language(close_comments.locale)
                                     .size(px(24.))
                                     .flex()
                                     .items_center()
@@ -836,7 +863,7 @@ impl Render for CommentsPopover {
                                 .text_center()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Loading comments…"),
+                                .child(loading_text),
                         )
                     })
                     .when(!loading && comments.is_empty(), |list| {
@@ -846,11 +873,7 @@ impl Render for CommentsPopover {
                                 .text_center()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(if can_comment {
-                                    "No comments yet. Select text in the note or add one below."
-                                } else {
-                                    "No comments yet."
-                                }),
+                                .child(empty_text),
                         )
                     })
                     .children(comments.iter().map(|comment| {
@@ -897,7 +920,8 @@ impl Render for CommentsPopover {
                                     .child(
                                         div()
                                             .id("clear-draft-anchor")
-                                            .a11y_button("Remove quote anchor")
+                                            .a11y_button(remove_anchor.text)
+                                            .a11y_language(remove_anchor.locale)
                                             .size(px(18.))
                                             .flex()
                                             .items_center()

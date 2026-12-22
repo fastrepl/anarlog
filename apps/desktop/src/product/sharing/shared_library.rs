@@ -103,23 +103,40 @@ impl SharedLibrary {
     }
 }
 
-pub fn describe(kind: ResourceKind, resource: &SharedResource) -> String {
+pub fn describe(kind: ResourceKind, resource: &SharedResource, locale: &str) -> String {
     let count = |items: &Value, one: &str, many: &str| {
         let count = items.as_array().map_or(0, Vec::len);
-        format!(
-            "{count} {} shared by {}",
+        crate::i18n::tf_for(
+            locale,
             if count == 1 { one } else { many },
-            resource.owner_email
+            &[
+                ("count", &count.to_string()),
+                ("owner", &resource.owner_email),
+            ],
         )
     };
     match kind {
-        ResourceKind::Folder => count(&resource.payload["notes"], "note", "notes"),
+        ResourceKind::Folder => count(
+            &resource.payload["notes"],
+            "{count} note shared by {owner}",
+            "{count} notes shared by {owner}",
+        ),
         ResourceKind::Template => resource.payload["template"]["description"]
             .as_str()
             .filter(|description| !description.is_empty())
             .map(Into::into)
-            .unwrap_or_else(|| format!("Shared by {}", resource.owner_email)),
-        ResourceKind::Automation => count(&resource.payload["workflow"]["steps"], "step", "steps"),
+            .unwrap_or_else(|| {
+                crate::i18n::tf_for(
+                    locale,
+                    "Shared by {owner}",
+                    &[("owner", &resource.owner_email)],
+                )
+            }),
+        ResourceKind::Automation => count(
+            &resource.payload["workflow"]["steps"],
+            "{count} step shared by {owner}",
+            "{count} steps shared by {owner}",
+        ),
     }
 }
 
@@ -350,7 +367,7 @@ impl Render for SharedLibrary {
                     .font(crate::ui::theme::heading_font())
                     .text_color(colors.muted_foreground)
                     .child(icon("sharing/AddTeamIcon.svg", 14., colors.muted_foreground))
-                    .child("SHARED WITH ME"),
+                    .child(crate::i18n::t("SHARED WITH ME", cx)),
             )
             .children(available.into_iter().map(|resource| {
                 let detail = resource
@@ -403,7 +420,11 @@ impl Render for SharedLibrary {
                                         .text_sm()
                                         .line_height(px(20.))
                                         .text_color(colors.muted_foreground)
-                                        .child(describe(self.kind, &resource)),
+                                        .child(describe(
+                                            self.kind,
+                                            &resource,
+                                            crate::i18n::current_locale(cx),
+                                        )),
                                 ),
                         )
                         .child(
@@ -494,22 +515,31 @@ mod tests {
     #[test]
     fn descriptions_and_copy_names_follow_shipping() {
         assert_eq!(
-            describe(ResourceKind::Folder, &resource(json!({"notes":[{}, {}]}))),
+            describe(
+                ResourceKind::Folder,
+                &resource(json!({"notes":[{}, {}]})),
+                "en"
+            ),
             "2 notes shared by maya@northwind.example"
         );
         assert_eq!(
-            describe(ResourceKind::Folder, &resource(json!({"notes":[{}]}))),
+            describe(ResourceKind::Folder, &resource(json!({"notes":[{}]})), "en"),
             "1 note shared by maya@northwind.example"
         );
         assert_eq!(
             describe(
                 ResourceKind::Template,
-                &resource(json!({"template":{"description":"Hiring loop"}}))
+                &resource(json!({"template":{"description":"Hiring loop"}})),
+                "en"
             ),
             "Hiring loop"
         );
         assert_eq!(
-            describe(ResourceKind::Template, &resource(json!({"template":{}}))),
+            describe(
+                ResourceKind::Template,
+                &resource(json!({"template":{}})),
+                "en"
+            ),
             "Shared by maya@northwind.example"
         );
         let taken = vec!["Research".to_owned(), "Research 2".to_owned()];

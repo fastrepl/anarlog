@@ -119,9 +119,10 @@ impl CloudServices {
                         ConflictSource::Available(source) => (source.title, preview(&source.body)?),
                         ConflictSource::RecordedSummaryDeleted { title } => (
                             title,
-                            Arc::from([String::from(
+                            Arc::from([String::from(crate::i18n::t_static(
+                                crate::i18n::active_locale(),
                                 "Original desktop summary is no longer available.",
-                            )]),
+                            ))]),
                         ),
                     };
                     Ok(Some(ConflictReview {
