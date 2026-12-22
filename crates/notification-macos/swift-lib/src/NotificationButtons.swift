@@ -408,6 +408,12 @@ class CompactActionButton: ActionButton, TrackableButton {
     updateTrackingAreas()
   }
 
+  func syncCallToActionHover() {
+    guard isCallToAction, let window else { return }
+    let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    setCallToActionHovered(bounds.contains(point))
+  }
+
   private func setCallToActionHovered(_ hovered: Bool) {
     let (top, bottom) =
       hovered
@@ -657,6 +663,7 @@ class OptionsButton: NotificationButton {
 
 class SemanticMenuButton: NotificationButton {
   var menuLabel = "Open meeting"
+  var onMenuClosed: (() -> Void)?
 
   override func layout() {
     super.layout()
@@ -670,6 +677,7 @@ class SemanticMenuButton: NotificationButton {
     item.target = self
     menu.addItem(item)
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
+    onMenuClosed?()
   }
 
   @objc func selected(_ sender: NSMenuItem) {

@@ -40,6 +40,7 @@ extension NotificationManager {
     menuButton.title = ""
     menuButton.menuLabel = actionMenu.label
     menuButton.notification = notification
+    menuButton.onMenuClosed = { [weak actionButton] in actionButton?.syncCallToActionHover() }
     menuButton.imagePosition = .imageOnly
     menuButton.imageScaling = .scaleProportionallyDown
     if #available(macOS 11.0, *) {
