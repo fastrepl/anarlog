@@ -195,6 +195,7 @@ function syntheticRun() {
     helpers: [cli, engine],
     prerequisites: [],
     runtimeBefore: null,
+    runtimeAfter: null,
     scripts: { run: "synthetic", analyze: "synthetic" },
     conditions: Object.fromEntries(
       [
@@ -409,6 +410,10 @@ const gaps = {
       }),
     /vc_redist\.x64\.exe is part of the deployment but never ran/,
   ],
+  "a runtime installed from outside the deployment files": [
+    (run) => (run.document.runtimeAfter = "14.52.37025"),
+    /runtime 14\.52\.37025 was installed during the run by something outside/,
+  ],
   "a control that got an answer": [
     (run) => (run.document.controls[0].reached = true),
     /not isolated/,
@@ -442,14 +447,14 @@ const gaps = {
     (run) => run.flow(4, "System", run.started.meeting + 5, "10.77.0.1:445"),
     /System contacted TCP 10\.77\.0\.1 port 445/i,
   ],
-  "a machine that slept": [
+  "a short break in network sampling": [
     (run) => {
       run.network = run.network.filter(
         ({ time }) =>
-          time < run.started.idle + 100 || time > run.started.idle + 1000,
+          time < run.started.idle + 100 || time > run.started.idle + 120,
       );
     },
-    /paused for 9\d\d seconds during 'idle'/,
+    /paused for 2\d seconds during 'idle'/,
   ],
   "a loopback port Anarlog never opened": [
     (run) =>
@@ -515,6 +520,7 @@ test("a disconnected machine is inconclusive even when its DNS and loopback cont
 test("a prerequisite set up before the run is reported beside a pass", (t) => {
   const report = analyze(t, (run) => {
     run.document.runtimeBefore = "14.52.37025";
+    run.document.runtimeAfter = "14.52.37025";
     run.document.prerequisites.push({
       path: "C:\\AnarlogKit\\vc_redist.x64.exe",
       preinstalled: true,

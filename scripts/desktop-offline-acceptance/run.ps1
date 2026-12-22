@@ -2,7 +2,7 @@
 param(
   [Parameter(Mandatory, ParameterSetName = 'Run')][string]$Installer,
   [Parameter(Mandatory, ParameterSetName = 'Run')][Parameter(Mandatory, ParameterSetName = 'Restore')][string]$Out,
-  [Parameter(ParameterSetName = 'Run')][string]$KitRoot,
+  [Parameter(Mandatory, ParameterSetName = 'Run')][string]$KitRoot,
   [Parameter(ParameterSetName = 'Run')][string]$InstallRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Anarlog'),
   [Parameter(ParameterSetName = 'Run')][string]$MachineRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Anarlog'),
   [Parameter(Mandatory, ParameterSetName = 'Restore')][switch]$Restore,
@@ -123,6 +123,7 @@ function Test-Routed {
   return $gateways -contains 'InterNetwork' -and $gateways -contains 'InterNetworkV6' -and $servers.Count -gt 0
 }
 if ($PSCmdlet.ParameterSetName -eq 'Watch') {
+  (Get-Process -Id $PID).PriorityClass = 'AboveNormal'
   'time,routed,isolated' | Set-Content -LiteralPath $Watch -Encoding UTF8
   while ((Get-Process -Id $WatchFor -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath "$Watch.stop")) {
     "$([DateTime]::UtcNow.ToString('o')),$([int](Test-Routed)),$([int](Test-Isolated))" | Add-Content -LiteralPath $Watch -Encoding UTF8
@@ -154,11 +155,13 @@ function Test-CommandLinesOff {
 }
 
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
-if (-not $KitRoot) { $KitRoot = Split-Path -Parent $Installer }
 $KitRoot = (Resolve-Path -LiteralPath $KitRoot).ProviderPath.TrimEnd('\', '/')
 if (-not $Installer.StartsWith("$KitRoot$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)) { throw 'the installer must be inside the folder given as -KitRoot' }
 if ([IO.Path]::GetExtension($Installer) -ne '.exe') { throw 'the supported Windows installer is an .exe' }
 if ("$KitRoot\" -eq [IO.Path]::GetPathRoot($Installer) -or $KitRoot -eq $PSScriptRoot) { throw 'put the installer and the other deployment files in a folder of their own' }
+$untracked = @(Get-ChildItem -LiteralPath $KitRoot -Recurse -File | Where-Object { $_.Extension -in '.msi', '.msp', '.msu', '.msix', '.msixbundle', '.appx', '.appxbundle', '.cab' })
+if ($untracked.Count) { throw "Windows itself installs $($untracked.Name -join ', '), so that traffic could not be told apart from its own. Install it before the snapshot and take it out of the deployment files" }
+if ("$(Get-ExecutionPolicy)" -eq 'AllSigned' -and "$((Get-AuthenticodeSignature -LiteralPath (Join-Path $PSScriptRoot 'analyze.ps1')).Status)" -ne 'Valid') { throw 'the execution policy needs signed scripts, and analyze.ps1 has no valid signature' }
 $roaming = [Environment]::GetFolderPath('ApplicationData')
 $dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ }) + (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'com.hyprnote.stable')
 $present = @(@($InstallRoot, $MachineRoot) + $dataPaths | Where-Object { Test-Path -LiteralPath $_ })
@@ -213,6 +216,7 @@ $run = [ordered]@{
   helpers = @()
   prerequisites = @()
   runtimeBefore = Get-RuntimeVersion
+  runtimeAfter = $null
   scripts = [ordered]@{ run = Get-Sha256 $PSCommandPath; analyze = Get-Sha256 (Join-Path $PSScriptRoot 'analyze.ps1') }
   conditions = $conditions
   phases = @()
@@ -232,7 +236,7 @@ function Update-NetworkConditions {
   if (-not (Test-OutboundUnblocked)) { $conditions.outboundUnblocked = $false }
 }
 function Start-Self([string]$arguments, [bool]$wait) {
-  return Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -File `"$PSCommandPath`" $arguments" -PassThru -Wait:$wait -WindowStyle Hidden
+  return Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -NonInteractive -File `"$PSCommandPath`" $arguments" -PassThru -Wait:$wait -WindowStyle Hidden
 }
 function Stop-Watcher {
   if (-not $watcher) { return }
@@ -241,6 +245,7 @@ function Stop-Watcher {
   Remove-Item -LiteralPath "$samples.stop"
 }
 function Invoke-Control([string]$name) {
+  if ($watcher.HasExited) { throw 'the network sampler stopped, so a lost connection could go unnoticed' }
   Update-NetworkConditions
   $lookup = "$([guid]::NewGuid().ToString('N')).anarlog-control.invalid"
   $file = Join-Path $Out 'control.json'
@@ -368,6 +373,7 @@ try {
       $run.policy.verified = Get-Now
       $run.helpers = @(Get-ChildItem -LiteralPath $InstallRoot, $MachineRoot -Recurse -File -Filter '*.exe' | Where-Object { $_.FullName -ne $mainExe -and $_.Name -ne 'uninstall.exe' } | ForEach-Object { $_.FullName })
       $run.prerequisites = @(Get-Prerequisites)
+      $run.runtimeAfter = Get-RuntimeVersion
     }
     if (-not $run.policy.deviceOnly) { throw "$policyPath does not set network_access to device_only. Anarlog was not opened" }
     if (-not $conditions.supported) { throw 'this build does not report that device-only is in force, so it could go online. Anarlog was not opened' }
@@ -423,7 +429,7 @@ try {
   }
   $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
 } finally {
-  if ($watcher -and -not $watcher.HasExited) { Stop-Watcher }
+  try { if ($watcher -and -not $watcher.HasExited) { Stop-Watcher } } catch { Write-Host "The network sampler did not stop cleanly: $($_.Exception.Message)" }
   [void](Restore-Settings)
 }
 

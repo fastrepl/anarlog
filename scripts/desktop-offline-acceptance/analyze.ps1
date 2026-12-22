@@ -334,16 +334,20 @@ $interruptions = @{ 1101 = 'Windows dropped audit events'; 1102 = 'the security 
 foreach ($logged in $security) { if ($interruptions.ContainsKey($logged.Id)) { Add-Gap "Observation was interrupted: $($interruptions[$logged.Id]) at $($logged.Time.ToString('o'))." } }
 
 $previous = $runStart
+$allowed = 30
 foreach ($sample in @(Import-Csv -LiteralPath (Join-Path $Evidence 'network.csv')) + $null) {
   $time = if ($sample) { ConvertTo-Utc $sample.time } else { $runEnd }
-  if (($time - $previous).TotalSeconds -gt 30) { Add-Gap "Observation paused for $([int]($time - $previous).TotalSeconds) seconds during '$(Get-PhaseName $previous)', for example because the machine slept." }
+  if (($time - $previous).TotalSeconds -gt $allowed) { Add-Gap "Observation paused for $([int]($time - $previous).TotalSeconds) seconds during '$(Get-PhaseName $previous)', for example because the machine slept." }
   $previous = $time
+  $allowed = 10
   if (-not $sample) { break }
   if ($sample.routed -ne '1') { Add-Gap "The network was disconnected or lost its route during '$(Get-PhaseName $time)'. Windows can refuse a connection then without logging it, so silence proves nothing." }
   if ($sample.isolated -ne '1') { Add-Gap "Windows reported internet access during '$(Get-PhaseName $time)', so the network was not isolated." }
 }
 $notCovered = @()
 if ($run.runtimeBefore) { $notCovered += "Microsoft Visual C++ runtime $($run.runtimeBefore) was on the machine before the run, so its installation was not observed." }
+$prerequisiteRan = $run.prerequisites | Where-Object { $path = ConvertTo-PathKey $_.path; $started | Where-Object Key -eq $path }
+if ($run.runtimeAfter -and $run.runtimeAfter -ne $run.runtimeBefore -and -not $prerequisiteRan) { $gaps.Add("Microsoft Visual C++ runtime $($run.runtimeAfter) was installed during the run by something outside the deployment files, so its installation was not observed.") }
 foreach ($prerequisite in $run.prerequisites) {
   $key = ConvertTo-PathKey $prerequisite.path
   if ($started | Where-Object Key -eq $key) { continue }
@@ -445,6 +449,7 @@ $lines += @(
   "- Observed on: $($run.os)"
   "- Window: $($runStart.ToString('u')) to $($runEnd.ToString('u'))"
   "- Installer: $($run.installer.path) (SHA-256 $($run.installer.sha256), signature $($run.installer.signature))"
+  "- Observed as part of the deployment: everything run from $($run.roots -join ', ')"
   "- Policy: $($run.policy.path) (SHA-256 $($run.policy.sha256))"
   "- Test scripts: run.ps1 $($run.scripts.run), analyze.ps1 $($run.scripts.analyze)"
   "- Events read: $($security.Count) security, $($dns.Count) DNS"

@@ -21,7 +21,7 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
 1. Install Windows 10 or 11 x64. Give it speakers and a microphone; a Hyper-V machine gets them through an enhanced session with audio playback and recording turned on. Turn off sleep and hibernation.
 2. Copy this folder and, in a separate folder of its own, the Anarlog installer with the rest of the deployment files. If the deployment verifies its files first, do that now. Do not install anything yet.
 3. Have IT set up trust the way your company approves it, before the snapshot:
-   - **Scripts.** Review `run.ps1` and `analyze.ps1`, sign them if your policy requires it, and use the approved execution policy. Do not override the policy to run them.
+   - **Scripts.** Review `run.ps1` and `analyze.ps1`, sign both if your policy requires it, and use the approved execution policy. Do not override the policy to run them.
    - **Certificates.** If the installer's signature does not verify, IT decides whether to trust its root certificate and installs only that one. The report records the signature status.
 4. Move the machine to a network with nothing else on it. On a Hyper-V host:
 
@@ -40,7 +40,7 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
 
    This network leads nowhere: the addresses are private, the gateway does not exist, and nothing connects it to the internet or the company network.
 
-   **It is not the same as unplugging the machine.** An unplugged machine has no route, so Windows can refuse a connection without logging it, and the app can tell that it is offline. Silence there proves nothing. Where the IT guide says to disconnect, use this network instead. The script does not start without a route, and a route lost for more than a few seconds makes the run INCONCLUSIVE.
+   **It is not the same as unplugging the machine.** An unplugged machine has no route, so Windows can refuse a connection without logging it, and the app can tell that it is offline. Silence there proves nothing. Where the IT guide says to disconnect, use this network instead. The script does not start without a route, and a route seen missing during the run, or more than 10 seconds without a check, makes the run INCONCLUSIVE.
 
 6. Remove outbound firewall blocks, hosts file entries and third-party security software. They can hide or change what Anarlog tries.
 7. Take a snapshot. Every run starts from it.
@@ -51,10 +51,10 @@ Sign in as the account that will use Anarlog. On this test machine it must be an
 
 ```powershell
 cd C:\AnarlogTest
-powershell -NoProfile -File .\run.ps1 -Installer C:\AnarlogKit\anarlog-windows-x86_64-setup.exe -Out C:\AnarlogEvidence\run-1
+powershell -NoProfile -File .\run.ps1 -Installer C:\AnarlogKit\setup\anarlog-windows-x86_64-setup.exe -KitRoot C:\AnarlogKit -Out C:\AnarlogEvidence\run-1
 ```
 
-If the installer sits deeper inside the deployment files, add `-KitRoot` with their top folder, so that everything in it is observed as part of the deployment. Leave off the trailing backslash.
+`-KitRoot` is the top folder of the deployment files. Everything run from it is observed as part of the deployment. Leave off the trailing backslash. The script refuses packages that Windows itself installs, such as `.msi`, because their traffic would look like Windows'.
 
 The script checks the machine first and changes nothing if it is not ready. It then tells you what to do in each phase. Allow about an hour of observation plus the steps you do by hand.
 
