@@ -1304,6 +1304,8 @@ impl FoldersView {
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
+        let share = crate::i18n::t_resolved("Share", cx);
+        let more = crate::i18n::t_resolved("More", cx);
         let name_width = {
             let font = crate::ui::theme::heading_font();
             let measure = |text: &str| {
@@ -1338,7 +1340,7 @@ impl FoldersView {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
+                    .pr(px(8.))
                     .child(
                         div()
                             .flex_1()
@@ -1402,14 +1404,19 @@ impl FoldersView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.))
-                            .child(list::share_button("folder-share", colors, cx).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.share(cx);
-                                }),
-                            ))
+                            .child(
+                                ghost_icon_button("folder-share", "Share08Icon", colors)
+                                    .a11y_button(share.text)
+                                    .a11y_language(share.locale)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.share(cx);
+                                    })),
+                            )
                             .child(
                                 ghost_icon_button("folder-actions", "MoreHorizontalIcon", colors)
+                                    .a11y_button(more.text)
+                                    .a11y_language(more.locale)
+                                    .aria_expanded(self.actions_open)
                                     .when(self.actions_open, |button| button.bg(colors.muted))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if !this.busy {

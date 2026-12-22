@@ -1449,6 +1449,54 @@ fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
     }
 }
 
+#[test]
+fn folder_header_actions_line_up_with_the_note_toolbar() {
+    let app = Harness::start();
+    let actions = |app: &Harness| {
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        (bounds("Share"), bounds("More"))
+    };
+    let long = "Quarterly research interviews with enterprise customers across regions";
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.settle();
+        let (note_share, note_more) = actions(&app);
+        app.open(Route::Folders);
+        open_research_settings(&app);
+        let (share, more) = actions(&app);
+        assert_eq!(
+            (share.size(), more.size()),
+            (note_share.size(), note_more.size()),
+            "{width}"
+        );
+        assert_eq!(
+            (share.x0, more.x0, more.x1),
+            (note_share.x0, note_more.x0, note_more.x1),
+            "{width}"
+        );
+        assert_eq!(center(share).y, center(more).y, "{width}");
+        let name = folder_name(&app.tree()).id;
+        app.focus(name);
+        app.set_value(name, long);
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some(long));
+        assert!(name.raw().bounds().unwrap().x1 <= share.x0, "{width}");
+        assert_eq!(actions(&app), (share, more), "{width}");
+        app.key_press("escape");
+    }
+}
+
 fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window
