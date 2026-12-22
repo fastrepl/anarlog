@@ -48,6 +48,7 @@ export function RenameNoteSheet({
   return (
     <Modal
       animationType="slide"
+      navigationBarTranslucent
       onRequestClose={close}
       presentationStyle="overFullScreen"
       statusBarTranslucent
@@ -55,7 +56,7 @@ export function RenameNoteSheet({
       visible
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.container}
       >
         <Pressable
