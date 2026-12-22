@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
+import { cn } from "@anlg/utils";
 
 import { Icon } from "@/components/icon";
 import { SiteShell } from "@/components/site-shell";
@@ -8,6 +9,7 @@ import { simpleIconsGithub } from "@/lib/icons";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 import { MANIFESTO_SIGNERS } from "@/lib/team";
 
+import { primaryCtaClassName } from "./cta";
 import { DictationSection } from "./dictation-section";
 import { HeroSection } from "./hero-section";
 import { PricingSection } from "./pricing-section";
@@ -31,7 +33,7 @@ export function HomePage({
 }) {
   return (
     <SiteShell>
-      <div className="mx-auto w-full max-w-[1056px] px-2 pb-8 md:px-8 md:pb-12">
+      <div className="mx-auto w-full max-w-[1380px] px-2 pb-8 md:px-8 md:pb-12">
         <HeroSection formattedGithubStars={formattedGithubStars} />
 
         <div className="mx-auto max-w-[700px] min-w-0 px-3 text-center md:px-0">
@@ -140,10 +142,7 @@ function FinalCtaSection() {
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
           Try Anarlog today and be present in meetings.
         </p>
-        <Link
-          to="/download/"
-          className="mt-8 inline-flex h-12 items-center gap-2 rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-6 text-base text-white shadow-md transition-transform hover:scale-[102%] active:scale-[98%]"
-        >
+        <Link to="/download/" className={cn(["mt-8", primaryCtaClassName])}>
           <span>Download for free</span>
           <ArrowRight size={16} weight="bold" aria-hidden="true" />
         </Link>
