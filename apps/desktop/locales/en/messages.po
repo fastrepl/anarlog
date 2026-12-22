@@ -7370,3 +7370,15 @@ msgstr "{0} minutes before start"
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
 msgstr "{0} The audio is saved, so you can transcribe it after the meeting."
+
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "Export meeting"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "Meeting chat capture needs the desktop accessibility bus"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "Share meeting"
