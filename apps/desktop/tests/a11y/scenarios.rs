@@ -155,6 +155,50 @@ fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
 }
 
 #[test]
+fn hiding_the_drawer_as_it_slides_over_a_note_does_not_also_go_home() {
+    let app = Harness::start();
+    let note = Route::Session(SessionId("s-sync".into()));
+    app.open(note.clone());
+    app.keys(&["secondary-\\"]);
+    let toggle = center(
+        app.tree()
+            .find(Role::Button, "Hide sidebar")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    app.keys(&["secondary-\\"]);
+    let shortcut = if cfg!(target_os = "macos") {
+        "cmd-\\"
+    } else {
+        "ctrl-\\"
+    };
+    let modifiers = gpui::Modifiers::default();
+    app.pointer([
+        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(shortcut).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: toggle,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: toggle,
+            modifiers,
+            click_count: 1,
+        }),
+    ]);
+    assert_eq!(current_route(&app), note);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+}
+
+#[test]
 fn closing_the_drawer_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);

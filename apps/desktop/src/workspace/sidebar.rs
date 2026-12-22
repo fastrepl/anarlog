@@ -422,7 +422,9 @@ impl WorkspaceView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if !this.drawer.is_open() {
+                    if this.drawer.is_open() {
+                        this.press_drawer(cx);
+                    } else {
                         this.set_drawer(Drawer::Pinned { pressed: true }, cx);
                         this.drawer_press_inside = true;
                     }
@@ -614,7 +616,7 @@ impl WorkspaceView {
             .pl(crate::zoom::window_controls_gutter(cx))
             .flex()
             .items_center()
-            .child(self.drawer_toggle(window, cx));
+            .child(self.drawer_toggle(window, cx).occlude());
         Some(
             div()
                 .absolute()
