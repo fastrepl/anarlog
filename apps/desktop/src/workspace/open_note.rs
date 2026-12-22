@@ -3325,7 +3325,7 @@ impl NoteView {
                 };
                 let (path, size, label): (&str, f32, SharedString) = match tab {
                     NoteTab::Summary(_) => (
-                        "editor/SparkleIcon.svg",
+                        "editor/SparklesIcon.svg",
                         16.,
                         summary
                             .as_ref()

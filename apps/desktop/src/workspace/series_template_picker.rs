@@ -248,7 +248,8 @@ impl SeriesTemplatePicker {
                 let resolved = crate::i18n::t_resolved("Default (Auto)", cx);
                 (
                     SharedString::from("series-template-picker:auto"),
-                    icon("editor/SparkleIcon.svg", 16., colors.muted_foreground).into_any_element(),
+                    icon("editor/SparklesIcon.svg", 16., colors.muted_foreground)
+                        .into_any_element(),
                     SharedString::new_static(resolved.text),
                     Some(resolved.locale),
                     false,
