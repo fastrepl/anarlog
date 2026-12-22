@@ -112,7 +112,7 @@ msgstr "מינויים"
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr "נמחקו {0} {noteLabel}"
+msgstr "בוצעה מחיקה: {0} {noteLabel}"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
@@ -324,7 +324,7 @@ msgstr "התקבלו"
 
 #: src/settings/referrals.tsx
 msgid "Accepted · Waiting for trial to start"
-msgstr "התקבלה · ממתין לתחילת תקופת הניסיון"
+msgstr "התקבלה · בהמתנה לתחילת תקופת הניסיון"
 
 #: src/shared-notes/index.tsx
 msgid "Access no longer available"
@@ -909,7 +909,7 @@ msgstr "זמין"
 
 #: src/settings/stats/insights.tsx
 msgid "Average across the capture days counted above."
-msgstr "ממוצע לפי ימי הקליטה שנספרו למעלה."
+msgstr "ממוצע לפי ימי התיעוד שנספרו למעלה."
 
 #: src/calendar/components/apple/permission.tsx
 #: src/calendar/components/event-chip.tsx
@@ -930,7 +930,7 @@ msgstr "כתובת URL בסיסית"
 
 #: src/settings/stats/insights.tsx
 msgid "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
-msgstr "מבוסס על שיחות שנקלטו, כולל תמלילים מיובאים. כל שיחה נספרת פעם אחת, ביום הקליטה הראשון שלה בתקופה שנבחרה, לפי אזור הזמן של לוח השנה שלך. שיחות שנמחקו אינן נכללות."
+msgstr "מבוסס על שיחות שתועדו, כולל תמלילים מיובאים. כל שיחה נספרת פעם אחת, ביום התיעוד הראשון שלה בתקופה שנבחרה, לפי אזור הזמן של לוח השנה שלך. שיחות שנמחקו אינן נכללות."
 
 #: src/chat/components/body/empty.tsx
 msgid "Based on the conversation so far, suggest a few questions I could ask next."
@@ -1069,45 +1069,45 @@ msgstr "בטל העברה"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 10 conversations. More moments you can return to."
-msgstr "לקלוט 10 שיחות. עוד רגעים שאפשר לחזור אליהם."
+msgstr "לתעד 10 שיחות. עוד רגעים שאפשר לחזור אליהם."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 100 conversations. A hundred stories, saved in your own words."
-msgstr "לקלוט 100 שיחות. מאה סיפורים, שמורים במילים שלך."
+msgstr "לתעד 100 שיחות. מאה סיפורים, שמורים במילים שלך."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 250 conversations. Your own library of shared knowledge."
-msgstr "לקלוט 250 שיחות. ספרייה משלך של ידע משותף."
+msgstr "לתעד 250 שיחות. ספרייה משלך של ידע משותף."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 50 conversations. A growing collection of ideas and decisions."
-msgstr "לקלוט 50 שיחות. אוסף הולך וגדל של רעיונות והחלטות."
+msgstr "לתעד 50 שיחות. אוסף הולך וגדל של רעיונות והחלטות."
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr "יש לקלוט לפחות 5 שיחות בתקופה הזו כדי לראות דפוסים."
+msgstr "יש לתעד לפחות 5 שיחות בתקופה הזו כדי לראות דפוסים."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
-msgstr "לקלוט שיחות ב-12 שבועות שונים. מעט בכל פעם, בקצב שלך."
+msgstr "לתעד שיחות ב-12 שבועות שונים. מעט בכל פעם, בקצב שלך."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 4 different weeks. They don't need to be consecutive."
-msgstr "לקלוט שיחות ב-4 שבועות שונים. הם לא חייבים להיות רצופים."
+msgstr "לתעד שיחות ב-4 שבועות שונים. הם לא חייבים להיות רצופים."
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture meeting chat in Memos"
-msgstr "קליטת צ'אט הפגישה בתזכירים"
+msgstr "לכידת צ'אט הפגישה בתזכירים"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Capture shared screens in Memos"
-msgstr "קליטת מסכים משותפים בתזכירים"
+msgstr "לכידת מסכים משותפים בתזכירים"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
-msgstr "לקלוט את השיחה הראשונה. כל אוסף מתחיל איפשהו."
+msgstr "לתעד את השיחה הראשונה. כל אוסף מתחיל איפשהו."
 
 #: src/product/pages.rs
 msgid "Change"
@@ -1734,7 +1734,7 @@ msgstr "לא ניתן לטעון את הפרופיל שלך. אפשר לפתוח
 #: src/auth/context.tsx
 #: src/settings/referrals.tsx
 msgid "Couldn't open sign-in. Try again."
-msgstr "לא ניתן לפתוח את ההתחברות. יש לנסות שוב."
+msgstr "לא ניתן לפתוח את דף ההתחברות. יש לנסות שוב."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't save your new badges."
@@ -2344,7 +2344,7 @@ msgstr "קובץ"
 
 #: src/automations/starters.tsx
 msgid "File each action item as an issue in the selected team."
-msgstr "תיוק כל משימה לביצוע כטיקט בצוות שנבחר."
+msgstr "פתיחת טיקט עבור כל משימה לביצוע בצוות שנבחר."
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/google-drive-config.tsx
@@ -2357,7 +2357,7 @@ msgstr "שם קובץ"
 
 #: src/crm/enrich-contact.tsx
 msgid "Filled {filled} from {provider}."
-msgstr "מולאו {filled} מ-{provider}."
+msgstr "הושלם מידע מ-{provider}: {filled}."
 
 #: src/product/pages.rs
 msgid "Find"
@@ -2677,7 +2677,7 @@ msgstr "מייבא שמע..."
 #: src/settings/imports/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Imports"
-msgstr "ייבואים"
+msgstr "ייבוא"
 
 #: src/templates/auto-form.tsx
 msgid "Improve with examples"
@@ -2938,7 +2938,7 @@ msgstr "ההרצה האחרונה נכשלה {relative}: {0}"
 #. placeholder {0}: formatDistanceToNow(new Date(device.lastSeenAt))
 #: src/settings/sync/index.tsx
 msgid "Last seen {0}"
-msgstr "נראה לאחרונה לפני {0}"
+msgstr "נראה לאחרונה: {0}"
 
 #. placeholder {0}: formatDistanceToNow( new Date(status.last_sync_at_ms), { addSuffix: true }, )
 #: src/settings/sync/index.tsx
@@ -3197,7 +3197,7 @@ msgstr "הפגישה מסתיימת"
 
 #: src/imports/screen.tsx
 msgid "Meeting exports"
-msgstr "ייצואי פגישות"
+msgstr "קובצי ייצוא של פגישות"
 
 #: src/onboarding/index.tsx
 msgid "Meeting history imported"
@@ -3502,7 +3502,7 @@ msgstr "לא נמצאו סמלים"
 
 #: src/imports/screen.tsx
 msgid "No imports yet."
-msgstr "עדיין אין ייבואים."
+msgstr "עדיין לא בוצע ייבוא."
 
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
@@ -4015,7 +4015,7 @@ msgstr "הצעת הפניה קודמת · התגמול הוחל"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Waiting for first payment"
-msgstr "הצעת הפניה קודמת · ממתין לתשלום הראשון"
+msgstr "הצעת הפניה קודמת · בהמתנה לתשלום הראשון"
 
 #: src/settings/referrals.tsx
 msgid "Previous referrals keep their original reward terms and count toward your 3-invite limit."
@@ -4183,7 +4183,7 @@ msgstr "קיצור מקשים להקלטה"
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Recording status prompts"
-msgstr "הצעות לגבי מצב ההקלטה"
+msgstr "הודעות על מצב ההקלטה"
 
 #: src/main/windows-title-bar.tsx
 msgid "Redo"
@@ -4527,7 +4527,7 @@ msgstr "גלול לתחתית"
 
 #: src/session/components/note-input/transcript/renderer/index.tsx
 msgid "Scroll to top"
-msgstr "גלול לראש"
+msgstr "גלול למעלה"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search"
@@ -5595,7 +5595,7 @@ msgstr "יש להפעיל את Anarlog בהגדרות המערכת ← פרטי�
 
 #: src/product/pages.rs
 msgid "Turn on notifications in Notifications to get this prompt."
-msgstr "יש להפעיל התראות ב\"התראות\" כדי לקבל את ההצעה הזו."
+msgstr "יש להפעיל התראות ב\"התראות\" כדי לקבל את ההודעה הזו."
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Typewriter Key"
@@ -6357,7 +6357,7 @@ msgid "CRM context"
 msgstr "הקשר מה-CRM"
 
 msgid "Calendar events failed: {error}"
-msgstr "אירועי לוח השנה נכשלו: {error}"
+msgstr "טעינת אירועי לוח השנה נכשלה: {error}"
 
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
@@ -6605,13 +6605,13 @@ msgid "Failed to load integrations"
 msgstr "טעינת השילובים נכשלה"
 
 msgid "Finish pending work before starting capture."
-msgstr "יש לסיים עבודה ממתינה לפני התחלת הקליטה."
+msgstr "יש לסיים עבודה ממתינה לפני התחלת ההקלטה."
 
 msgid "Finish resolving or restoring this note before changing tabs."
-msgstr "יש לסיים את היישוב או השחזור של הפתק הזה לפני החלפת כרטיסיות."
+msgstr "יש לסיים את פתרון ההתנגשות או השחזור של הפתק הזה לפני החלפת כרטיסיות."
 
 msgid "Finish resolving or restoring this note before deleting it."
-msgstr "יש לסיים את היישוב או השחזור של הפתק הזה לפני מחיקתו."
+msgstr "יש לסיים את פתרון ההתנגשות או השחזור של הפתק הזה לפני מחיקתו."
 
 #: src/dictation/overlay.rs:473 src/dictation/overlay.rs
 msgid "Finishing…"
@@ -6775,7 +6775,7 @@ msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "רענון הספרייה נכשל: {error}. הפתקים הקודמים נשמרו."
 
 msgid "Library watch failed: {error}"
-msgstr "מעקב הספרייה נכשל: {error}"
+msgstr "המעקב אחר הספרייה נכשל: {error}"
 
 msgid "Local models"
 msgstr "מודלים מקומיים"
@@ -7298,7 +7298,7 @@ msgstr "הרשומה השתנתה או הוסרה. יש לטעון מחדש לפ
 
 #: src/application/notifications.rs
 msgid "The rest of the meeting wasn't recorded. The note keeps what was captured."
-msgstr "שאר הפגישה לא הוקלט. מה שנקלט נשמר בפתק."
+msgstr "שאר הפגישה לא הוקלט. מה שהוקלט נשמר בפתק."
 
 msgid "The runtime is closed."
 msgstr "סביבת הריצה סגורה."
@@ -7543,7 +7543,7 @@ msgstr "מודל התמלול במכשיר עדיין לא הורד. אפשר ל
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
-msgstr "התוכנית שלך לא כוללת סנכרון. פתקים שנשמרים רק על {device} לא מסונכרנים ולא מגובים. אפשר להגדיר שוב שפתקים חדשים יהיו אישיים; זה לא מפעיל סנכרון ולא מעביר פתקים קיימים."
+msgstr "התוכנית שלך לא כוללת סנכרון. פתקים שנשמרים רק על {device} לא מסונכרנים ולא מגובים. אפשר להגדיר שוב שפתקים חדשים יישמרו ב\"אישי\"; זה לא מפעיל סנכרון ולא מעביר פתקים קיימים."
 
 #: src/meeting/config.rs
 msgid "Your transcription provider needs an API key. Add it in Settings."

@@ -112,7 +112,7 @@ msgstr "الاشتراكات"
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr "تم حذف {0} {noteLabel}"
+msgstr "تم حذف {noteLabel} ({0})"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
@@ -640,7 +640,7 @@ msgstr "قبل ساعة من الاجتماع، يكتب موجزًا قصيرً
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
-msgstr "جناس"
+msgstr "أناغرام"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Analyzing structure..."
@@ -662,7 +662,7 @@ msgstr "Anarlog Camera"
 
 #: src/services/camera-guidance.tsx
 msgid "Anarlog Camera is hiding your room now. Turn off {app}'s blur or background: it hides the badge."
-msgstr "تُخفي Anarlog Camera غرفتك الآن. أوقف التمويه أو الخلفية في {app}: فهما يُخفيان الشارة."
+msgstr "تُخفي Anarlog Camera غرفتك الآن. أوقف التمويه أو الخلفية في {app}: فذلك يُخفي الشارة."
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Anarlog Camera needs your camera to show you."
@@ -1239,7 +1239,7 @@ msgstr "اختر مدة بقاء التسجيلات على هذا الجهاز."
 
 #: src/settings/team/index.tsx
 msgid "Claim email domain"
-msgstr "المطالبة بنطاق البريد الإلكتروني"
+msgstr "إثبات ملكية نطاق البريد الإلكتروني"
 
 #: src/product/pages.rs
 msgid "Clear recording shortcut"
@@ -2432,7 +2432,7 @@ msgstr "الطعام والشراب"
 
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
-msgstr "دائمًا"
+msgstr "إلى الأبد"
 
 #: src/product/pages.rs
 msgid "Formatting"
@@ -4571,7 +4571,7 @@ msgstr "البحث عن مجلد أو إنشاؤه"
 
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
-msgstr "ابحث أو اكتب المالك/المستودع"
+msgstr "ابحث أو اكتب owner/repo"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search pages shared with Anarlog…"
@@ -5847,7 +5847,7 @@ msgstr "يُستخدم للملخصات والدردشة."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
-msgstr "يُستخدم للتطبيق والنصوص المنسوخة والملخصات"
+msgstr "تُستخدم للتطبيق والنصوص المنسوخة والملخصات"
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
@@ -6067,11 +6067,11 @@ msgstr "تمت دعوتك للانضمام إلى {0}"
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro."
-msgstr "تبدأ الآن فترة Pro التجريبية لمدة {days} أيام. أضف طريقة دفع قبل انتهائها للاحتفاظ بـ Pro."
+msgstr "تبدأ الآن فترة Pro التجريبية (عدد الأيام: {days}). أضف طريقة دفع قبل انتهائها للاحتفاظ بـ Pro."
 
 #: src/billing/trial-started-dialog.tsx
 msgid "Your {days}-day Pro trial starts now. Pro will continue automatically when it ends."
-msgstr "تبدأ الآن فترة Pro التجريبية لمدة {days} أيام. سيستمر اشتراك Pro تلقائيًا عند انتهائها."
+msgstr "تبدأ الآن فترة Pro التجريبية (عدد الأيام: {days}). سيستمر اشتراك Pro تلقائيًا عند انتهائها."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Your badges"
@@ -6504,10 +6504,10 @@ msgid "Finish pending work before starting capture."
 msgstr "أنهِ العمل المعلّق قبل بدء الالتقاط."
 
 msgid "Finish resolving or restoring this note before changing tabs."
-msgstr "أنهِ تسوية هذه الملاحظة أو استعادتها قبل تغيير علامات التبويب."
+msgstr "أنهِ حلّ التعارض في هذه الملاحظة أو استعادتها قبل تغيير علامات التبويب."
 
 msgid "Finish resolving or restoring this note before deleting it."
-msgstr "أنهِ تسوية هذه الملاحظة أو استعادتها قبل حذفها."
+msgstr "أنهِ حلّ التعارض في هذه الملاحظة أو استعادتها قبل حذفها."
 
 #: src/dictation/overlay.rs:473 src/dictation/overlay.rs
 msgid "Finishing…"
@@ -6674,7 +6674,7 @@ msgstr "الاجتماعات من هذا التقويم"
 
 #: src/product/cloud/teams_view.rs
 msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
-msgstr "يجب على الأعضاء الذين ينتمي بريدهم إلى نطاق تمت المطالبة به تسجيل الدخول عبر SSO بدلًا من Google أو GitHub أو البريد الإلكتروني."
+msgstr "يجب على الأعضاء الذين ينتمي بريدهم إلى نطاق تم إثبات ملكيته تسجيل الدخول عبر SSO بدلًا من Google أو GitHub أو البريد الإلكتروني."
 
 msgid "Memo copied to clipboard"
 msgstr "تم نسخ المذكرة إلى الحافظة"
@@ -7302,3 +7302,7 @@ msgstr "النموذج {model} غير متاح للنسخ النصي على دف
 
 msgid "{title} copied to clipboard"
 msgstr "تم نسخ {title} إلى الحافظة"
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "تُعالج الملفات الصوتية والنصوص المنسوخة على خوادم Anarlog في الولايات المتحدة ومن قِبل مزوّدي الذكاء الاصطناعي الذين يستعين بهم."
