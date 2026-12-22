@@ -1549,7 +1549,7 @@ impl Render for LibraryView {
         let banner = self.banner.take();
         let timeline = div()
             .id("timeline")
-            .a11y_group(gpui::Role::List, "Timeline")
+            .a11y_group(gpui::Role::List, crate::i18n::t("Timeline", cx))
             .w_full()
             .flex_1()
             .min_h_0()

@@ -804,7 +804,7 @@ impl NoteView {
             title,
             current: None,
             content: None,
-            message: "Select a note from your local library.".into(),
+            message: crate::i18n::t("Select a note from your local library.", cx).into(),
             load_phase: NoteLoadPhase::Idle,
             load_generation: Generation::default(),
             rename_state: RenameState::Idle,
@@ -1543,7 +1543,7 @@ impl NoteView {
             cancel,
             failed: self.rename_state.failed_source().cloned(),
         });
-        self.message = "Loading saved title…".into();
+        self.message = crate::i18n::t("Loading saved title…", cx).into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -2196,9 +2196,15 @@ impl NoteView {
                 crate::i18n::t("Stop listening", cx),
             )
         } else if self.has_recording() {
-            ("editor/Mic01Icon.svg", "Resume listening")
+            (
+                "editor/Mic01Icon.svg",
+                crate::i18n::t("Resume listening", cx),
+            )
         } else {
-            ("editor/Mic01Icon.svg", "Start listening")
+            (
+                "editor/Mic01Icon.svg",
+                crate::i18n::t("Start listening", cx),
+            )
         };
         let mut always_on_top = MenuItem::new(
             AlwaysOnTop,
@@ -3770,7 +3776,7 @@ impl NoteView {
                                 .child(
                                     div()
                                         .id("note-comments")
-                                        .a11y_button("Comments")
+                                        .a11y_button(crate::i18n::t("Comments", cx))
                                         .aria_expanded(comments_open)
                                         .h(px(28.))
                                         .rounded(radius::FULL)

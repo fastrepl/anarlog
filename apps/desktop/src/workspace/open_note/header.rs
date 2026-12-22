@@ -77,106 +77,124 @@ impl NoteView {
                 .child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))
                 .child(div().truncate().child(name))
         };
-        let row = div()
-            .debug_selector(|| "note-metadata".into())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_1()
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .text_color(colors.muted_foreground)
-            .when_some(
-                event.clone().or_else(|| date.clone().map(Into::into)),
-                |row, name| row.child(calendar(name)),
-            )
-            .children(
-                people
-                    .iter()
-                    .take(2)
-                    .enumerate()
-                    .map(|(index, (human, name))| {
-                        let human = human.clone();
-                        let name: SharedString = name.clone().into();
+        let row =
+            div()
+                .debug_selector(|| "note-metadata".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_1()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(colors.muted_foreground)
+                .when_some(
+                    event.clone().or_else(|| date.clone().map(Into::into)),
+                    |row, name| row.child(calendar(name)),
+                )
+                .when(!people.is_empty(), |row| {
+                    let person = |index: usize| {
+                        people.get(index).map(|(human, name)| {
+                            let human = human.clone();
+                            let name: SharedString = name.clone().into();
+                            div()
+                                .id(("note-person", index))
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_color(colors.foreground)
+                                .when(!human.is_empty(), |v| {
+                                    v.a11y_link(name.clone())
+                                        .cursor_pointer()
+                                        .hover(|s| s.underline())
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(NoteEvent::Open(Route::Human(human.clone())))
+                                        }))
+                                        .child(facehash(&name, 14.))
+                                })
+                                .child(div().min_w_0().truncate().child(name))
+                                .into_any_element()
+                        })
+                    };
+                    let msgid = match people.len() {
+                        1 => "with <0>{name}</0>",
+                        2 => "with <0>{name}</0>, <1>{other}</1>",
+                        _ => "with <0>{name}</0>, <1>{other}</1> <2>and {count} more</2>",
+                    };
+                    let count = people.len().saturating_sub(2).to_string();
+                    let phrase = i18n::tf(msgid, &[("count", &count)], cx);
+                    let segments = i18n::rich_segments(&phrase);
+                    row.child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
                             .max_w_full()
-                            .when(index == 0, |v| {
-                                v.when(event.is_none(), |v| v.child("·"))
-                                    .child(i18n::t("with", cx))
-                            })
+                            .when(event.is_none(), |v| v.child("·"))
                             .child(
                                 div()
-                                    .id(("note-person", index))
-                                    .min_w_0()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap_1()
-                                    .text_color(colors.foreground)
-                                    .when(!human.is_empty(), |v| {
-                                        v.a11y_link(name.clone())
-                                            .cursor_pointer()
-                                            .hover(|s| s.underline())
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.emit(NoteEvent::Open(Route::Human(
-                                                    human.clone(),
-                                                )))
-                                            }))
-                                            .child(facehash(&name, 14.))
-                                    })
-                                    .child(div().min_w_0().truncate().child(
-                                        if index == 0 && people.len() > 1 {
-                                            format!("{name},")
-                                        } else {
-                                            name.to_string()
-                                        },
-                                    )),
-                            )
-                    }),
-            )
-            .when(people.len() > 2, |row| {
-                let more: SharedString = i18n::tf(
-                    "and {count} more",
-                    &[("count", &(people.len() - 2).to_string())],
-                    cx,
-                )
-                .into();
-                let names = people[2..]
-                    .iter()
-                    .map(|(_, name)| name.as_ref())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                row.child(
-                    info("note-more-people", more.clone())
-                        .tooltip(crate::ui::components::tooltip(names))
-                        .child(more),
-                )
-            })
-            .when_some(date.filter(|_| event.is_some()), |row, time| {
-                let label: SharedString = i18n::tf("at {time}", &[("time", &time)], cx).into();
-                row.child(info("note-time", label.clone()).child(label))
-            })
-            .when(!folder.is_empty() && self.tabs().len() == 1, |row| {
-                row.child("·").child(
-                    div()
-                        .id("note-breadcrumb-folder")
-                        .debug_selector(|| "note-breadcrumb-folder".into())
-                        .a11y_link(folder.clone())
-                        .max_w(px(144.))
-                        .truncate()
-                        .hover(|view| view.text_color(colors.foreground))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.emit(NoteEvent::Open(this.folder_route()))
-                        }))
-                        .child(folder),
-                )
-            })
-            .when_some(self.home_chip(colors, cx), |row, chip| {
-                row.child("·").child(chip)
-            });
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .children(segments.into_iter().filter_map(|segment| {
+                                        match segment {
+                                            i18n::RichSegment::Text(text) => Some(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(text)
+                                                    .into_any_element(),
+                                            ),
+                                            i18n::RichSegment::Tagged { index: 2, text } => {
+                                                let more: SharedString = text.into();
+                                                let names = people[2.min(people.len())..]
+                                                    .iter()
+                                                    .map(|(_, name)| name.as_ref())
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ");
+                                                Some(
+                                                    info("note-more-people", more.clone())
+                                                        .tooltip(crate::ui::components::tooltip(
+                                                            names,
+                                                        ))
+                                                        .child(more)
+                                                        .into_any_element(),
+                                                )
+                                            }
+                                            i18n::RichSegment::Tagged {
+                                                index: index @ (0 | 1),
+                                                ..
+                                            } => person(index),
+                                            i18n::RichSegment::Tagged { .. } => None,
+                                        }
+                                    })),
+                            ),
+                    )
+                })
+                .when_some(date.filter(|_| event.is_some()), |row, time| {
+                    let label: SharedString = i18n::tf("at {time}", &[("time", &time)], cx).into();
+                    row.child(info("note-time", label.clone()).child(label))
+                })
+                .when(!folder.is_empty() && self.tabs().len() == 1, |row| {
+                    row.child("·").child(
+                        div()
+                            .id("note-breadcrumb-folder")
+                            .debug_selector(|| "note-breadcrumb-folder".into())
+                            .a11y_link(folder.clone())
+                            .max_w(px(144.))
+                            .truncate()
+                            .hover(|view| view.text_color(colors.foreground))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.emit(NoteEvent::Open(this.folder_route()))
+                            }))
+                            .child(folder),
+                    )
+                })
+                .when_some(self.home_chip(colors, cx), |row, chip| {
+                    row.child("·").child(chip)
+                });
         div()
             .debug_selector(|| "note-body-header".into())
             .font_family(system_font(cx))

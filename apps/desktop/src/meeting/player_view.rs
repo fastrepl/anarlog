@@ -127,14 +127,7 @@ impl PlayerView {
             .into_iter()
             .map(|item| {
                 item.map(|(action, label)| {
-                    let localized = match action {
-                        MenuAction::Play if state == State::Paused => {
-                            crate::i18n::t_resolved("Resume", cx)
-                        }
-                        MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
-                        MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
-                        _ => crate::i18n::LocalizedText::english(label),
-                    };
+                    let localized = crate::i18n::t_resolved(label, cx);
                     (
                         action,
                         localized,
@@ -389,7 +382,7 @@ impl Render for PlayerView {
         let transport = if playing {
             crate::i18n::t_resolved("Pause", cx)
         } else {
-            crate::i18n::LocalizedText::english("Play")
+            crate::i18n::t_resolved("Play", cx)
         };
         row.child(
             div()
@@ -445,6 +438,12 @@ impl Render for PlayerView {
         )
         .when(pro, |row| {
             let current_label = rate_label(self.snapshot.rate);
+            let rate_button = crate::i18n::tf_resolved(
+                "Playback speed, {rate}",
+                &[("rate", current_label.as_str())],
+                cx,
+            );
+            let rate_menu = crate::i18n::t_resolved("Playback speed", cx);
             row.child(
                 div()
                     .relative()
@@ -452,7 +451,8 @@ impl Render for PlayerView {
                     .child(
                         div()
                             .id("playback-rate")
-                            .a11y_button(format!("Playback speed, {current_label}"))
+                            .a11y_button(rate_button.0)
+                            .a11y_language(rate_button.1)
                             .aria_expanded(self.rates_open)
                             .h_6()
                             .px_2()
@@ -488,7 +488,8 @@ impl Render for PlayerView {
                                         .child(
                                             div()
                                                 .id("playback-rate-menu")
-                                                .a11y_group(gpui::Role::Menu, "Playback speed")
+                                                .a11y_group(gpui::Role::Menu, rate_menu.text)
+                                                .a11y_language(rate_menu.locale)
                                                 .occlude()
                                                 .p_1()
                                                 .overflow_hidden()
@@ -555,7 +556,7 @@ impl Render for PlayerView {
             div()
                 .id("waveform")
                 .role(gpui::Role::Slider)
-                .aria_label("Playback position")
+                .aria_label(crate::i18n::t("Playback position", cx))
                 .aria_numeric_value(position.into())
                 .aria_min_numeric_value(0.)
                 .aria_max_numeric_value(duration.into())

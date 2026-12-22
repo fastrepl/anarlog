@@ -264,7 +264,7 @@ impl IconPicker {
                                         .text_xs()
                                         .font_weight(crate::ui::theme::MEDIUM)
                                         .text_color(colors.muted_foreground)
-                                        .child("HEX"),
+                                        .child(crate::i18n::t("HEX", cx)),
                                 )
                                 .child(div().flex_1().min_w_0().text_sm().child(hex)),
                         )

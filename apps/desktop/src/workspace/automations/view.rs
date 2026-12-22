@@ -1396,7 +1396,12 @@ impl AutomationsView {
                     .child(arrow(colors))
                     .child(workflow_card(
                         WorkflowCardKind::Action,
-                        format!("Then {}", index + 1).into(),
+                        crate::i18n::tf(
+                            "Then {number}",
+                            &[("number", (index + 1).to_string().as_str())],
+                            cx,
+                        )
+                        .into(),
                         crate::i18n::t("Action", cx),
                         step.ready(),
                         Some(remove.into_any_element()),
@@ -1614,7 +1619,7 @@ impl AutomationsView {
                     true,
                     colors,
                 )
-                .aria_label("Step")
+                .aria_label(crate::i18n::t("Step", cx))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener({
@@ -1955,7 +1960,7 @@ impl AutomationsView {
             Some(connection) if !connection.reconnect => Ok(connection),
             connection => {
                 let label = if connection.is_some() {
-                    format!("Reconnect {name}")
+                    crate::i18n::tf("Reconnect {0}", &[("0", name)], cx)
                 } else {
                     crate::i18n::tf("Connect {0}", &[("0", name)], cx)
                 };

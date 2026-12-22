@@ -391,7 +391,7 @@ impl Render for WorkspaceView {
         } else {
             let label = crate::i18n::t_resolved("New Note", cx);
             let label = if label.locale == crate::i18n::SOURCE_LOCALE {
-                crate::i18n::LocalizedText::english("New")
+                crate::i18n::t_resolved("New", cx)
             } else {
                 label
             };
@@ -500,9 +500,9 @@ impl Render for WorkspaceView {
                                                 .child(message),
                                         )
                                         .child(
-                                            div()
-                                                .text_color(colors.muted_foreground)
-                                                .child("Retry restarts Anarlog."),
+                                            div().text_color(colors.muted_foreground).child(
+                                                crate::i18n::t("Retry restarts Anarlog.", cx),
+                                            ),
                                         )
                                         .child(
                                             div()
@@ -539,12 +539,13 @@ impl Render for WorkspaceView {
                                     .p_6()
                                     .text_sm()
                                     .text_color(colors.muted_foreground)
-                                    .child("Loading settings…"),
+                                    .child(crate::i18n::t("Loading settings…", cx)),
                             ),
                         },
-                        _ => view.child(div().p_6().text_sm().child(format!(
-                            "{} content has not been connected to the workspace.",
-                            route.localized_label(cx).text
+                        _ => view.child(div().p_6().text_sm().child(crate::i18n::tf(
+                            "{page} content has not been connected to the workspace.",
+                            &[("page", route.localized_label(cx).text)],
+                            cx,
                         ))),
                     }),
             )

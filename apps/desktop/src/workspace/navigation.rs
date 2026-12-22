@@ -122,7 +122,7 @@ impl Route {
             Self::Session(_) => {
                 let resolved = crate::i18n::t_resolved("note", cx);
                 if resolved.locale == crate::i18n::SOURCE_LOCALE {
-                    crate::i18n::LocalizedText::english("Note")
+                    crate::i18n::t_resolved("Note", cx)
                 } else {
                     resolved
                 }
@@ -137,13 +137,13 @@ impl Route {
             | Self::Folder(_)
             | Self::Calendar
             | Self::Settings(_)
-            | Self::Edit(_)
-            | Self::Home => crate::i18n::t_resolved(self.label(), cx),
-            Self::SharedPreview(_)
+            | Self::Home
+            | Self::SharedPreview(_)
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
-            | Self::DailySummary(_) => crate::i18n::LocalizedText::english(self.label()),
+            | Self::DailySummary(_) => crate::i18n::t_resolved(self.label(), cx),
+            Self::Edit(_) => crate::i18n::t_resolved("Edit page title", cx),
         }
     }
 
@@ -436,6 +436,14 @@ mod tests {
 
     fn note(id: &str) -> Route {
         Route::Session(SessionId(id.into()))
+    }
+
+    #[gpui::test]
+    fn edit_page_tab_keeps_its_english_label_under_its_own_msgid(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let label = Route::Edit("edit".into()).localized_label(cx);
+            assert_eq!(label.text, "Edit");
+        });
     }
 
     #[test]

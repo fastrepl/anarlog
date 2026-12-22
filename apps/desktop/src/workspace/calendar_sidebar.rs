@@ -1309,7 +1309,7 @@ impl CalendarSidebar {
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child("or"),
+                            .child(crate::i18n::t("or", cx)),
                     )
                     .child(crate::i18n::locale_scope(
                         SharedString::from(format!("calendar-disconnect-locale:{}", connection.id)),
@@ -1539,6 +1539,9 @@ impl CalendarSidebar {
                             .a11y_text(SharedString::from(format!("{label}, {identity}")))
                             .tooltip(crate::ui::components::tooltip(identity))
                             .child(label),
+                        None if &*group.source == SUBSCRIBED => {
+                            title.child(crate::i18n::t(SUBSCRIBED, cx))
+                        }
                         None => title.child(SharedString::from(group.source.clone())),
                     }),
             )
