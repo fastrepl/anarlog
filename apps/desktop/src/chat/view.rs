@@ -995,10 +995,7 @@ impl ChatView {
         let speaker_label = if user {
             crate::i18n::t_resolved("You", cx)
         } else {
-            crate::i18n::LocalizedText {
-                text: "Anarlog AI",
-                locale: crate::i18n::current_locale(cx),
-            }
+            crate::i18n::LocalizedText::english("Anarlog AI")
         };
         let copy_message_label = crate::i18n::t_resolved("Copy message", cx);
         let regenerate_message_label = crate::i18n::t_resolved("Regenerate message", cx);

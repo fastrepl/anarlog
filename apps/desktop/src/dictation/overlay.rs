@@ -504,9 +504,11 @@ impl DictationBar {
     fn transcript(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = &self.panel;
         let has_words = !panel.text.is_empty() || !panel.partial.is_empty();
+        let mut text_locale = crate::i18n::current_locale(cx);
         let (text, highlight): (SharedString, _) = if !has_words {
-            let placeholder = panel.placeholder(cx).text;
-            (placeholder.into(), 0..placeholder.len())
+            let placeholder = panel.placeholder(cx);
+            text_locale = placeholder.locale;
+            (placeholder.text.into(), 0..placeholder.text.len())
         } else {
             let separator = if panel.text.is_empty() || panel.partial.is_empty() {
                 ""
@@ -542,7 +544,9 @@ impl DictationBar {
                             cx.notify();
                         }
                     }))
-                    .child(
+                    .child(crate::i18n::locale_scope(
+                        "dictation-transcript-text",
+                        text_locale,
                         div()
                             .w_full()
                             .px(px(4.))
@@ -556,7 +560,7 @@ impl DictationBar {
                                     ..HighlightStyle::default()
                                 },
                             )])),
-                    ),
+                    )),
             )
             .when(!self.pinned && has_words, |view| {
                 view.child(
