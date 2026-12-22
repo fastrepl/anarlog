@@ -203,7 +203,9 @@ mod macos {
         let [_, red, green, blue] = rgb.to_be_bytes();
         let tinted = rendered
             .as_bytes(0)?
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [red, green, blue, pixel[3]])
             .collect();
         let mut png = Vec::new();
