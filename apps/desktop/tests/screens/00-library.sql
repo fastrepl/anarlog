@@ -19,7 +19,8 @@ INSERT INTO
     title,
     started_at,
     ended_at,
-    provider
+    provider,
+    participants_json
   )
 VALUES
   (
@@ -28,7 +29,8 @@ VALUES
     'Platform sync',
     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-20 minutes'),
     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+25 minutes'),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   ),
   (
     'evt-debrief',
@@ -53,7 +55,8 @@ VALUES
       '+45 minutes',
       'utc'
     ),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   ),
   (
     'evt-partner',
@@ -78,7 +81,8 @@ VALUES
       '+30 minutes',
       'utc'
     ),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   ),
   (
     'evt-review',
@@ -86,7 +90,8 @@ VALUES
     'Design review',
     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'),
     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+3 hours'),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   ),
   (
     'evt-standup',
@@ -112,7 +117,8 @@ VALUES
       '+45 minutes',
       'utc'
     ),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   ),
   (
     'evt-planning',
@@ -138,7 +144,8 @@ VALUES
       '+30 minutes',
       'utc'
     ),
-    'apple'
+    'apple',
+    '[{"name":"Maya Chen","email":"maya@northwind.example"}]'
   );
 INSERT INTO
   sessions (

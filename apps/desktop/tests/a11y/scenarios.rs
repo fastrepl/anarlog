@@ -1334,6 +1334,147 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
     assert_eq!(window.borrow().moves, 3);
 }
 
+fn folder_name(tree: &crate::tree::Tree) -> crate::tree::Node<'_> {
+    tree.root()
+        .items(Role::TextInput)
+        .into_iter()
+        .find(|input| input.raw().placeholder() == Some("Folder name"))
+        .expect("the folder header shows its name")
+}
+
+fn open_research_settings(app: &Harness) {
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    app.until("the Research settings", |tree| {
+        (folder_name(tree).value() == Some("Research")).then_some(())
+    });
+}
+
+#[test]
+fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    #[cfg(target_os = "macos")]
+    let window = app.platform.window(app.window.into());
+    #[cfg(target_os = "macos")]
+    let drag = |from: gpui::Point<gpui::Pixels>| {
+        use gpui::{MouseButton, PlatformInput};
+        let modifiers = gpui::Modifiers::default();
+        let to = gpui::point(from.x + gpui::px(40.), from.y + gpui::px(200.));
+        app.hover(from);
+        app.pointer([
+            PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers,
+                click_count: 1,
+            }),
+        ]);
+        window.borrow().moves
+    };
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some("Research"));
+        let name = name.raw().bounds().unwrap();
+        let share = tree.find(Role::Button, "Share").raw().bounds().unwrap();
+        assert!(name.x1 + 24. < share.x0, "{width}: {name:?} {share:?}");
+        let blank = gpui::point(
+            gpui::px(((name.x1 + share.x0) / 2.) as f32),
+            center(share).y,
+        );
+        app.click(blank);
+        let tree = app.tree();
+        assert_ne!(tree.focus, folder_name(&tree).id);
+        app.click(center(name));
+        let tree = app.tree();
+        assert_eq!(tree.focus, folder_name(&tree).id);
+        app.key_press("escape");
+        #[cfg(target_os = "macos")]
+        {
+            let moves = window.borrow().moves;
+            assert_eq!(drag(center(name)), moves, "{width}");
+            assert_eq!(drag(center(share)), moves, "{width}");
+            assert_eq!(drag(blank), moves + 1, "{width}");
+        }
+    }
+}
+
+#[test]
+fn folder_header_actions_line_up_with_the_note_toolbar() {
+    let app = Harness::start();
+    let actions = |app: &Harness| {
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        (bounds("Share"), bounds("More"))
+    };
+    let long = "Quarterly research interviews with enterprise customers across regions";
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.settle();
+        let (note_share, note_more) = actions(&app);
+        app.open(Route::Folders);
+        open_research_settings(&app);
+        let (share, more) = actions(&app);
+        assert_eq!(
+            (share.size(), more.size()),
+            (note_share.size(), note_more.size()),
+            "{width}"
+        );
+        assert_eq!(
+            (center(share), center(more)),
+            (center(note_share), center(note_more)),
+            "{width}"
+        );
+        let name = folder_name(&app.tree()).id;
+        app.focus(name);
+        app.set_value(name, long);
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some(long));
+        assert!(name.raw().bounds().unwrap().x1 <= share.x0, "{width}");
+        assert_eq!(actions(&app), (share, more), "{width}");
+        app.key_press("escape");
+    }
+}
+
 fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window
@@ -4066,4 +4207,60 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
             .id,
     );
     assert_eq!(quits.get(), 1);
+}
+
+#[test]
+fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned_off() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        r#"INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
+                         VALUES ('evt-flight', 'cal-work', 'Flight to Osaka',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+2 hours'), 'apple', NULL),
+                         ('evt-vendor', 'cal-work', 'Vendor call',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+3 hours'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+4 hours'), 'apple',
+                            '[{"name":"Sam Lee","email":"sam@vendor.example"}]')"#
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let upcoming = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Upcoming").map(|list| {
+            list.items(Role::Button)
+                .iter()
+                .map(|item| item.label().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let shown =
+        |labels: &[String], title: &str| labels.iter().any(|label| label.starts_with(title));
+    let labels = app.until("Upcoming meetings", |tree| {
+        upcoming(tree).filter(|labels| shown(labels, "Vendor call, "))
+    });
+    assert!(!shown(&labels, "Flight to Osaka, "), "{labels:?}");
+
+    app.open(Route::Settings("meetings".into()));
+    app.press(
+        app.tree()
+            .find(Role::Switch, "Show only meetings in Upcoming")
+            .id,
+    );
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.until("the personal event back in Upcoming", |tree| {
+        upcoming(tree).filter(|labels| {
+            shown(labels, "Flight to Osaka, ") && shown(labels, "Partner check-in, ")
+        })
+    });
 }

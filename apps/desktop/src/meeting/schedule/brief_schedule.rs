@@ -21,6 +21,22 @@ pub const UPCOMING_BRIEF_SQL: &str = "SELECT e.id, e.started_at, e.participants_
     FROM events e
     WHERE e.deleted_at IS NULL AND e.is_all_day = 0 AND e.started_at <> ''";
 
+pub fn has_other_attendees(participants_json: &str) -> bool {
+    serde_json::from_str::<Vec<Value>>(participants_json)
+        .unwrap_or_default()
+        .iter()
+        .any(|participant| {
+            participant.is_object()
+                && participant["is_current_user"] != true
+                && (!participant["email"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+                    || !participant["name"].as_str().unwrap_or("").trim().is_empty())
+        })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BriefMeeting {
     pub id: Arc<str>,
@@ -32,20 +48,7 @@ pub struct BriefMeeting {
 
 impl BriefMeeting {
     pub fn from_row(row: &Value) -> Self {
-        let participants_raw = row["participants_json"].as_str().unwrap_or("[]");
-        let has_attendees = serde_json::from_str::<Vec<Value>>(participants_raw)
-            .unwrap_or_default()
-            .iter()
-            .any(|participant| {
-                participant.is_object()
-                    && participant["is_current_user"] != true
-                    && (!participant["email"]
-                        .as_str()
-                        .unwrap_or("")
-                        .trim()
-                        .is_empty()
-                        || !participant["name"].as_str().unwrap_or("").trim().is_empty())
-            });
+        let has_attendees = has_other_attendees(row["participants_json"].as_str().unwrap_or("[]"));
         let declined = row["attendance_json"]
             .as_str()
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())

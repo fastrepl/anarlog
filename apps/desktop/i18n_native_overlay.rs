@@ -3,6 +3,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ko",
         &[
             ("Record", "녹음"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "회의가 짧아 자동 요약을 건너뛰었어요.",
+            ),
+            ("Summarize anyway", "그래도 요약하기"),
             ("Download updates automatically", "업데이트 자동 다운로드"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -181,6 +186,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "예정"),
             ("Past notes", "지난 노트"),
             ("No upcoming events", "예정된 일정 없음"),
+            ("No upcoming meetings", "예정된 회의 없음"),
+            ("Show only meetings in Upcoming", "예정에 회의만 표시"),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "다른 참석자나 회의 링크가 없는 일정은 숨깁니다. 캘린더에는 모든 일정이 계속 표시됩니다.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "녹음 {0} 지점에서 오디오가 멈췄습니다",
@@ -201,6 +212,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ja",
         &[
             ("Record", "録音"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "会議が短かったため、自動要約は作成しませんでした。",
+            ),
+            ("Summarize anyway", "それでも要約する"),
             (
                 "Download updates automatically",
                 "アップデートを自動的にダウンロード",
@@ -388,6 +404,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "今後の予定"),
             ("Past notes", "過去のノート"),
             ("No upcoming events", "今後の予定はありません"),
+            ("No upcoming meetings", "今後の会議はありません"),
+            ("Show only meetings in Upcoming", "今後の予定に会議のみ表示"),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "他の参加者や会議リンクのない予定を非表示にします。カレンダーにはすべての予定が引き続き表示されます。",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "録音の {0} の時点で音声が止まりました",
@@ -411,6 +433,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "es",
         &[
             ("Record", "Grabar"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "La reunión fue demasiado corta para un resumen automático.",
+            ),
+            ("Summarize anyway", "Resumir de todos modos"),
             (
                 "Download updates automatically",
                 "Descargar actualizaciones automáticamente",
@@ -604,6 +631,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Próximos"),
             ("Past notes", "Notas anteriores"),
             ("No upcoming events", "No hay eventos próximos"),
+            ("No upcoming meetings", "No hay reuniones próximas"),
+            (
+                "Show only meetings in Upcoming",
+                "Mostrar solo reuniones en Próximos",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Oculta los eventos sin otros asistentes ni enlace de reunión. El calendario sigue mostrando todos los eventos.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "El audio se detuvo a los {0} de la grabación",
@@ -624,6 +660,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "fr",
         &[
             ("Record", "Enregistrer"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "La réunion était trop courte pour un résumé automatique.",
+            ),
+            ("Summarize anyway", "Résumer quand même"),
             (
                 "Download updates automatically",
                 "Télécharger les mises à jour automatiquement",
@@ -820,6 +861,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "À venir"),
             ("Past notes", "Notes passées"),
             ("No upcoming events", "Aucun événement à venir"),
+            ("No upcoming meetings", "Aucune réunion à venir"),
+            (
+                "Show only meetings in Upcoming",
+                "Afficher uniquement les réunions dans À venir",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Masque les événements sans autres participants ni lien de réunion. Le calendrier affiche toujours tous les événements.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "L'audio s'est arrêté à {0} de l'enregistrement",
@@ -840,6 +890,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "de",
         &[
             ("Record", "Aufnehmen"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Das Meeting war zu kurz für eine automatische Zusammenfassung.",
+            ),
+            ("Summarize anyway", "Trotzdem zusammenfassen"),
             (
                 "Download updates automatically",
                 "Updates automatisch herunterladen",
@@ -1027,6 +1082,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Anstehend"),
             ("Past notes", "Frühere Notizen"),
             ("No upcoming events", "Keine anstehenden Termine"),
+            ("No upcoming meetings", "Keine anstehenden Meetings"),
+            (
+                "Show only meetings in Upcoming",
+                "Unter „Anstehend“ nur Meetings anzeigen",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Blendet Termine ohne weitere Teilnehmende oder Meeting-Link aus. Der Kalender zeigt weiterhin alle Termine.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Audio nach {0} der Aufnahme unterbrochen",
@@ -1046,6 +1110,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "会议太短，未自动生成摘要。",
+            ),
+            ("Summarize anyway", "仍然生成摘要"),
             ("Download updates automatically", "自动下载更新"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -1221,6 +1290,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "即将开始"),
             ("Past notes", "过往笔记"),
             ("No upcoming events", "没有即将开始的活动"),
+            ("No upcoming meetings", "没有即将开始的会议"),
+            ("Show only meetings in Upcoming", "在“即将开始”中仅显示会议"),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "隐藏没有其他参与者或会议链接的活动。日历仍会显示所有活动。",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "录音进行到 {0} 时音频中断",
@@ -1241,6 +1316,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "pt",
         &[
             ("Record", "Gravar"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "A reunião foi curta demais para um resumo automático.",
+            ),
+            ("Summarize anyway", "Resumir mesmo assim"),
             (
                 "Download updates automatically",
                 "Baixar atualizações automaticamente",
@@ -1431,6 +1511,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Próximos"),
             ("Past notes", "Notas anteriores"),
             ("No upcoming events", "Nenhum evento próximo"),
+            ("No upcoming meetings", "Nenhuma reunião próxima"),
+            (
+                "Show only meetings in Upcoming",
+                "Mostrar apenas reuniões em Próximos",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Oculta eventos sem outros participantes ou link de reunião. O calendário continua mostrando todos os eventos.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "O áudio parou aos {0} da gravação",
@@ -1451,6 +1540,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "it",
         &[
             ("Record", "Registra"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "La riunione era troppo breve per un riepilogo automatico.",
+            ),
+            ("Summarize anyway", "Riepiloga comunque"),
             (
                 "Download updates automatically",
                 "Scarica automaticamente gli aggiornamenti",
@@ -1647,6 +1741,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "In programma"),
             ("Past notes", "Note passate"),
             ("No upcoming events", "Nessun evento in programma"),
+            ("No upcoming meetings", "Nessuna riunione in programma"),
+            (
+                "Show only meetings in Upcoming",
+                "Mostra solo le riunioni in In programma",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Nasconde gli eventi senza altri partecipanti o link alla riunione. Il calendario continua a mostrare tutti gli eventi.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "L'audio si è interrotto a {0} della registrazione",
@@ -1666,6 +1769,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "Встреча была слишком короткой для автоматического конспекта.",
+            ),
+            ("Summarize anyway", "Всё равно создать конспект"),
             (
                 "Download updates automatically",
                 "Скачивать обновления автоматически",
@@ -1863,6 +1971,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Предстоящие"),
             ("Past notes", "Прошлые заметки"),
             ("No upcoming events", "Нет предстоящих событий"),
+            ("No upcoming meetings", "Нет предстоящих встреч"),
+            (
+                "Show only meetings in Upcoming",
+                "Показывать в «Предстоящих» только встречи",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Скрывает события без других участников или ссылки на встречу. В календаре по-прежнему отображаются все события.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Звук прервался на {0} записи",
@@ -2093,6 +2210,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ar",
         &[
             ("Record", "تسجيل"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "كان الاجتماع قصيرًا جدًا لإنشاء ملخص تلقائي.",
+            ),
+            ("Summarize anyway", "التلخيص على أي حال"),
             ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -2271,6 +2393,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "القادمة"),
             ("Past notes", "الملاحظات السابقة"),
             ("No upcoming events", "لا توجد أحداث قادمة"),
+            ("No upcoming meetings", "لا توجد اجتماعات قادمة"),
+            (
+                "Show only meetings in Upcoming",
+                "إظهار الاجتماعات فقط في القادمة",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "يخفي الأحداث التي لا تتضمن حاضرين آخرين أو رابط اجتماع. يظل التقويم يعرض جميع الأحداث.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "توقف الصوت عند {0} من التسجيل",
@@ -2291,6 +2422,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "nl",
         &[
             ("Record", "Opnemen"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "De vergadering was te kort voor een automatische samenvatting.",
+            ),
+            ("Summarize anyway", "Toch samenvatten"),
             (
                 "Download updates automatically",
                 "Updates automatisch downloaden",
@@ -2478,6 +2614,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Aankomend"),
             ("Past notes", "Eerdere notities"),
             ("No upcoming events", "Geen aankomende afspraken"),
+            ("No upcoming meetings", "Geen aankomende vergaderingen"),
+            (
+                "Show only meetings in Upcoming",
+                "Alleen vergaderingen tonen bij Aankomend",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Verbergt afspraken zonder andere deelnemers of vergaderlink. De agenda toont nog steeds alle afspraken.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Audio stopte na {0} van de opname",
@@ -2498,6 +2643,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "pl",
         &[
             ("Record", "Nagrywaj"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Spotkanie było za krótkie na automatyczne podsumowanie.",
+            ),
+            ("Summarize anyway", "Podsumuj mimo to"),
             (
                 "Download updates automatically",
                 "Pobieraj aktualizacje automatycznie",
@@ -2688,6 +2838,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Nadchodzące"),
             ("Past notes", "Poprzednie notatki"),
             ("No upcoming events", "Brak nadchodzących wydarzeń"),
+            ("No upcoming meetings", "Brak nadchodzących spotkań"),
+            (
+                "Show only meetings in Upcoming",
+                "Pokazuj tylko spotkania w Nadchodzących",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Ukrywa wydarzenia bez innych uczestników lub linku do spotkania. Kalendarz nadal pokazuje wszystkie wydarzenia.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Dźwięk urwał się po {0} nagrania",
@@ -2708,6 +2867,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "tr",
         &[
             ("Record", "Kayıt"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Toplantı otomatik özet için çok kısaydı.",
+            ),
+            ("Summarize anyway", "Yine de özetle"),
             (
                 "Download updates automatically",
                 "Güncellemeleri otomatik olarak indir",
@@ -2901,6 +3065,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Yaklaşan"),
             ("Past notes", "Geçmiş notlar"),
             ("No upcoming events", "Yaklaşan etkinlik yok"),
+            ("No upcoming meetings", "Yaklaşan toplantı yok"),
+            (
+                "Show only meetings in Upcoming",
+                "Yaklaşan bölümünde yalnızca toplantıları göster",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Başka katılımcısı veya toplantı bağlantısı olmayan etkinlikleri gizler. Takvim tüm etkinlikleri göstermeye devam eder.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Ses, kaydın {0} noktasında durdu",
@@ -2921,6 +3094,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "vi",
         &[
             ("Record", "Ghi âm"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Cuộc họp quá ngắn để tự động tóm tắt.",
+            ),
+            ("Summarize anyway", "Vẫn tóm tắt"),
             (
                 "Download updates automatically",
                 "Tự động tải xuống bản cập nhật",
@@ -3114,6 +3292,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Sắp tới"),
             ("Past notes", "Ghi chú trước đây"),
             ("No upcoming events", "Không có sự kiện sắp tới"),
+            ("No upcoming meetings", "Không có cuộc họp sắp tới"),
+            (
+                "Show only meetings in Upcoming",
+                "Chỉ hiển thị cuộc họp trong Sắp tới",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Ẩn các sự kiện không có người tham dự khác hoặc liên kết cuộc họp. Lịch vẫn hiển thị mọi sự kiện.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Âm thanh dừng ở {0} của bản ghi",
@@ -3134,6 +3321,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             ("Record", "Spela in"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Mötet var för kort för en automatisk sammanfattning.",
+            ),
+            ("Summarize anyway", "Sammanfatta ändå"),
             (
                 "Download updates automatically",
                 "Ladda ned uppdateringar automatiskt",
@@ -3324,6 +3516,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Kommande"),
             ("Past notes", "Tidigare anteckningar"),
             ("No upcoming events", "Inga kommande händelser"),
+            ("No upcoming meetings", "Inga kommande möten"),
+            (
+                "Show only meetings in Upcoming",
+                "Visa bara möten under Kommande",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Döljer händelser utan andra deltagare eller möteslänk. Kalendern visar fortfarande alla händelser.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Ljudet slutade efter {0} av inspelningen",
@@ -3344,6 +3545,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "uk",
         &[
             ("Record", "Записати"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Зустріч була надто короткою для автоматичного підсумку.",
+            ),
+            ("Summarize anyway", "Все одно підсумувати"),
             (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
@@ -3525,6 +3731,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Майбутні"),
             ("Past notes", "Минулі нотатки"),
             ("No upcoming events", "Немає майбутніх подій"),
+            ("No upcoming meetings", "Немає майбутніх зустрічей"),
+            (
+                "Show only meetings in Upcoming",
+                "Показувати в «Майбутніх» лише зустрічі",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Приховує події без інших учасників або посилання на зустріч. Календар і далі показує всі події.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Звук перервався на {0} запису",
@@ -3545,6 +3760,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "id",
         &[
             ("Record", "Rekam"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "Rapat terlalu singkat untuk ringkasan otomatis.",
+            ),
+            ("Summarize anyway", "Tetap ringkas"),
             (
                 "Download updates automatically",
                 "Unduh pembaruan secara otomatis",
@@ -3729,6 +3949,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Mendatang"),
             ("Past notes", "Catatan sebelumnya"),
             ("No upcoming events", "Tidak ada acara mendatang"),
+            ("No upcoming meetings", "Tidak ada rapat mendatang"),
+            (
+                "Show only meetings in Upcoming",
+                "Hanya tampilkan rapat di Mendatang",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "Menyembunyikan acara tanpa peserta lain atau tautan rapat. Kalender tetap menampilkan semua acara.",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "Audio berhenti pada {0} rekaman",
@@ -3749,6 +3978,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "th",
         &[
             ("Record", "บันทึก"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
+            ),
+            ("Summarize anyway", "สรุปเลย"),
             ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -3927,6 +4161,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "กำลังจะมาถึง"),
             ("Past notes", "โน้ตที่ผ่านมา"),
             ("No upcoming events", "ไม่มีกิจกรรมที่กำลังจะมาถึง"),
+            ("No upcoming meetings", "ไม่มีการประชุมที่กำลังจะมาถึง"),
+            (
+                "Show only meetings in Upcoming",
+                "แสดงเฉพาะการประชุมในกำลังจะมาถึง",
+            ),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "ซ่อนกิจกรรมที่ไม่มีผู้เข้าร่วมคนอื่นหรือลิงก์การประชุม ปฏิทินยังคงแสดงกิจกรรมทั้งหมด",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "เสียงหยุดที่ {0} ของการบันทึก",
@@ -3947,6 +4190,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "hi",
         &[
             ("Record", "रिकॉर्ड करें"),
+            (
+                "This meeting was too short for an automatic summary.",
+                "मीटिंग स्वचालित सारांश के लिए बहुत छोटी थी।",
+            ),
+            ("Summarize anyway", "फिर भी सारांश बनाएं"),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -4125,6 +4373,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "आगामी"),
             ("Past notes", "पिछले नोट्स"),
             ("No upcoming events", "कोई आगामी इवेंट नहीं"),
+            ("No upcoming meetings", "कोई आगामी मीटिंग नहीं"),
+            ("Show only meetings in Upcoming", "आगामी में केवल मीटिंग दिखाएं"),
+            (
+                "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                "दूसरे प्रतिभागियों या मीटिंग लिंक के बिना इवेंट छिपाता है। कैलेंडर में सभी इवेंट दिखते रहते हैं।",
+            ),
             (
                 "Audio stopped {0} into the recording",
                 "रिकॉर्डिंग के {0} पर ऑडियो रुक गया",

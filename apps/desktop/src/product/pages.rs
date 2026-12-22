@@ -1660,6 +1660,17 @@ impl PreferencesView {
         };
         let upcoming = vec![
             self.grouped_switch_row(
+                "home_upcoming_meetings_only",
+                i18n::t_resolved("Show only meetings in Upcoming", cx),
+                Some(i18n::t(
+                    "Hides events without other attendees or a meeting link. Calendar still shows every event.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+            self.grouped_switch_row(
                 "auto_pre_meeting_brief",
                 i18n::t_resolved("Prepare a brief before meetings", cx),
                 Some(i18n::t(
