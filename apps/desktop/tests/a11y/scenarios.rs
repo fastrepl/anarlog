@@ -1651,8 +1651,8 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.settle();
     let tree = app.tree();
     tree.find(Role::Navigation, "Workspace");
-    assert!(tree.try_find(Role::Button, "Hide sidebar").is_none());
-    app.key_press("escape");
+    app.press(tree.find(Role::Button, "Hide sidebar").id);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
     app.press(app.tree().find(Role::Button, "Home").id);
     assert_eq!(current_route(&app), Route::Home);
 

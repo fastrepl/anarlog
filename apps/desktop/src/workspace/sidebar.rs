@@ -355,7 +355,7 @@ impl WorkspaceView {
                 cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
             )
         });
-        let toggle = if route.custom_sidebar() || route.note() {
+        let toggle = if route.custom_sidebar() || route.note() && !in_drawer {
             None
         } else if open && !in_drawer {
             Some(
