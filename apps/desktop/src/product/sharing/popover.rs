@@ -92,6 +92,12 @@ enum Pending {
     KeepDesktop,
 }
 
+enum Recap {
+    Asking(Vec<String>, Option<Arc<[String]>>, CancellationToken),
+    Answered(Vec<String>, Option<Arc<[String]>>),
+    Failed(Vec<String>, Option<Arc<[String]>>),
+}
+
 pub enum SharePopoverEvent {
     Dismiss,
     Open(ProductRoute),
@@ -124,11 +130,7 @@ pub struct SharePopover {
     load_failed: bool,
     window: gpui::AnyWindowHandle,
     optimistic: Option<GeneralAccess>,
-    recap_lookup: Option<Vec<String>>,
-    recap_recipients: Option<Arc<[String]>>,
-    recap_answered: bool,
-    recap_failed: bool,
-    recap_generation: u64,
+    recap: Option<Recap>,
     recap_footer: Option<Setting>,
     recap_footer_saving: bool,
     _recap_footer_watch: Task<()>,
@@ -207,11 +209,7 @@ impl SharePopover {
             load_failed: false,
             window: window.window_handle(),
             optimistic: None,
-            recap_lookup: None,
-            recap_recipients: None,
-            recap_answered: false,
-            recap_failed: false,
-            recap_generation: 0,
+            recap: None,
             recap_footer: None,
             recap_footer_saving: false,
             _recap_footer_watch: recap_footer_watch,
@@ -404,19 +402,14 @@ impl SharePopover {
     }
 
     fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
-        self.recap_lookup = Some(selected.clone());
-        self.recap_answered = false;
-        self.recap_failed = false;
-        self.recap_generation += 1;
-        let generation = self.recap_generation;
+        let shown = self.recap_asked().and_then(|(_, last)| last.map(Arc::from));
         let account = account::current(cx);
         let Some(cloud) = cx
             .try_global::<SharingCloud>()
             .map(|cloud| cloud.0.clone())
             .filter(|_| account.signed_in())
         else {
-            self.recap_recipients = None;
-            self.recap_answered = true;
+            self.set_recap(Some(Recap::Answered(selected, None)));
             return;
         };
         let scope = Scope {
@@ -424,23 +417,19 @@ impl SharePopover {
             session_id: Some(self.session.clone()),
             ..Scope::default()
         };
-        let cancel = self.cancel.clone();
+        let asked = self.cancel.child_token();
+        let task = asked.clone();
+        self.set_recap(Some(Recap::Asking(selected.clone(), shown.clone(), asked)));
         cx.spawn(async move |this, cx| {
-            let result = cloud.recap_recipients(scope, selected).await;
-            if cancel.is_cancelled() {
+            let result = cloud.recap_recipients(scope, selected.clone()).await;
+            if task.is_cancelled() {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if this.recap_generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(recipients) => {
-                        this.recap_recipients = recipients.map(Arc::from);
-                        this.recap_answered = true;
-                    }
-                    Err(_) => this.recap_failed = true,
-                }
+                this.set_recap(Some(match result {
+                    Ok(recipients) => Recap::Answered(selected, recipients.map(Arc::from)),
+                    Err(_) => Recap::Failed(selected, shown),
+                }));
                 cx.notify();
             });
         })
@@ -527,10 +516,21 @@ impl SharePopover {
         cx.notify();
     }
 
+    fn recap_asked(&self) -> Option<(&Vec<String>, Option<&[String]>)> {
+        let (Recap::Asking(asked, shown, _)
+        | Recap::Answered(asked, shown)
+        | Recap::Failed(asked, shown)) = self.recap.as_ref()?;
+        Some((asked, shown.as_deref()))
+    }
+
     fn forget_recap_lookup(&mut self) {
-        self.recap_lookup = None;
-        self.recap_recipients = None;
-        self.recap_generation += 1;
+        self.set_recap(None);
+    }
+
+    fn set_recap(&mut self, next: Option<Recap>) {
+        if let Some(Recap::Asking(.., asked)) = std::mem::replace(&mut self.recap, next) {
+            asked.cancel();
+        }
     }
 
     pub fn set_trigger(&mut self, bounds: Bounds<Pixels>) {
@@ -2042,12 +2042,12 @@ impl SharePopover {
         let typed = self.email_query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.email, &typed);
         let selected = self.email.emails("");
-        if self.recap_lookup.as_ref() != Some(&selected) {
+        if self.recap_asked().map(|(asked, _)| asked) != Some(&selected) {
             self.look_up_recap_recipients(selected.clone(), cx);
         }
         let invitees = self
-            .recap_recipients
-            .as_deref()
+            .recap_asked()
+            .and_then(|(_, shown)| shown)
             .map(|eligible| recap_invitees(&selected, owner_email, eligible))
             .unwrap_or_default()
             .into_iter()
@@ -2081,7 +2081,7 @@ impl SharePopover {
                         &typed,
                         &self.email,
                         disabled,
-                        self.recap_answered
+                        matches!(self.recap, Some(Recap::Answered(..)))
                             && self.recap_footer.is_some()
                             && !self.recap_footer_saving,
                         self.pending == Some(Pending::Email),
@@ -2112,7 +2112,7 @@ impl SharePopover {
                 )
             })
             .child(self.recap_footer_row(disabled, colors, cx))
-            .when(self.recap_failed, |view| {
+            .when(matches!(self.recap, Some(Recap::Failed(..))), |view| {
                 view.child(self.retry_banner(
                     "share-recap-retry",
                     i18n::t("Could not check who will get access to this note.", cx),
@@ -2900,8 +2900,8 @@ mod tests {
         chips: &[&str],
     ) -> bool {
         popover.read_with(cx, |p, _| {
-            p.recap_answered
-                && p.recap_lookup
+            matches!(p.recap, Some(Recap::Answered(..)))
+                && p.recap_asked().map(|(asked, _)| asked.clone())
                     == Some(
                         chips
                             .iter()
@@ -2920,7 +2920,9 @@ mod tests {
         });
         settle(cx, |cx| answered(&popover, cx, &[PRIYA]));
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             Some(Arc::from([PRIYA.to_string()])),
             "a workspace member gets the recap without an invitation"
         );
@@ -2951,7 +2953,9 @@ mod tests {
         );
         settle(cx, |cx| answered(&popover, cx, &[PRIYA]));
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             Some(Arc::from([])),
             "the picker names Priya as getting access"
         );
@@ -3038,7 +3042,9 @@ mod tests {
         drop(set_scope);
         assert_eq!(fixture.lookups().len(), 2);
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             Some(Arc::from([])),
             "the answer from before the change is dropped, so Priya is named"
         );
@@ -3059,11 +3065,13 @@ mod tests {
             "Send waits after a failed lookup"
         );
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             None
         );
         assert!(
-            popover.read_with(cx, |p, _| p.recap_failed),
+            popover.read_with(cx, |p, _| matches!(p.recap, Some(Recap::Failed(..)))),
             "the picker offers Try again"
         );
 
@@ -3073,9 +3081,11 @@ mod tests {
             cx.notify();
         });
         settle(cx, |cx| answered(&popover, cx, &[LEE]));
-        assert!(!popover.read_with(cx, |p, _| p.recap_failed));
+        assert!(!popover.read_with(cx, |p, _| matches!(p.recap, Some(Recap::Failed(..)))));
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             Some(Arc::from([]))
         );
         assert_eq!(
@@ -3096,7 +3106,9 @@ mod tests {
         popover.update(cx, |p, cx| p.load(cx));
         settle(cx, |cx| answered(&popover, cx, &[LEE]));
         assert_eq!(
-            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            popover.read_with(cx, |p, _| p
+                .recap_asked()
+                .and_then(|(_, shown)| shown.map(Arc::<[String]>::from))),
             Some(Arc::from([]))
         );
         assert_eq!(fixture.lookups().len(), 2);
