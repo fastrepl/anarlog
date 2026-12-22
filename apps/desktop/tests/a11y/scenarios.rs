@@ -4088,3 +4088,59 @@ fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
     );
     assert_eq!(quits.get(), 1);
 }
+
+#[test]
+fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned_off() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        r#"INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
+                         VALUES ('evt-flight', 'cal-work', 'Flight to Osaka',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+2 hours'), 'apple', NULL),
+                         ('evt-vendor', 'cal-work', 'Vendor call',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+3 hours'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+4 hours'), 'apple',
+                            '[{"name":"Sam Lee","email":"sam@vendor.example"}]')"#
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let upcoming = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Upcoming").map(|list| {
+            list.items(Role::Button)
+                .iter()
+                .map(|item| item.label().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let shown =
+        |labels: &[String], title: &str| labels.iter().any(|label| label.starts_with(title));
+    let labels = app.until("Upcoming meetings", |tree| {
+        upcoming(tree).filter(|labels| shown(labels, "Vendor call, "))
+    });
+    assert!(!shown(&labels, "Flight to Osaka, "), "{labels:?}");
+
+    app.open(Route::Settings("meetings".into()));
+    app.press(
+        app.tree()
+            .find(Role::Switch, "Show only meetings in Upcoming")
+            .id,
+    );
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.until("the personal event back in Upcoming", |tree| {
+        upcoming(tree).filter(|labels| {
+            shown(labels, "Flight to Osaka, ") && shown(labels, "Partner check-in, ")
+        })
+    });
+}
