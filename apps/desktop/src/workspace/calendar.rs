@@ -41,6 +41,7 @@ const HEADER_HEIGHT: f32 = 48.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
+const CHIP_TITLE_MIN_WIDTH: f32 = 24.;
 const ALL_DAY_CHIP_HEIGHT: f32 = 19.;
 const CHIP_GAP: f32 = 2.;
 const PICKER_PADDING: Pixels = px(8.);
@@ -2072,26 +2073,38 @@ impl CalendarView {
                 .rounded(radius::FULL)
                 .flex_shrink_0()
                 .self_stretch();
-            chip.flex()
-                .items_center()
-                .gap_1()
-                .pl(px(2.))
-                .child(if item.note {
-                    marker.border_1().border_color(colors.border)
-                } else {
-                    marker.bg(color)
-                })
-                .child(div().min_w_0().truncate().child(title))
-                .when_some(start, |chip, start| {
-                    chip.child(
+            chip.child(
+                div()
+                    .h(px(CHIP_HEIGHT))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_wrap()
+                    .content_start()
+                    .items_center()
+                    .gap_x_1()
+                    .pl(px(2.))
+                    .child(if item.note {
+                        marker.border_1().border_color(colors.border)
+                    } else {
+                        marker.bg(color)
+                    })
+                    .child(
                         div()
-                            .ml_auto()
-                            .flex_shrink_0()
-                            .font_family(monospace_font(cx))
-                            .text_color(colors.muted_foreground)
-                            .child(start),
+                            .flex_1()
+                            .min_w(px(CHIP_TITLE_MIN_WIDTH))
+                            .truncate()
+                            .child(title),
                     )
-                })
+                    .when_some(start, |row, start| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .font_family(monospace_font(cx))
+                                .text_color(colors.muted_foreground)
+                                .child(start),
+                        )
+                    }),
+            )
         };
         chip.when(selected, |chip| {
             chip.child(self.anchor(item.chip_height(), self.item_popover(item, colors, cx)))
