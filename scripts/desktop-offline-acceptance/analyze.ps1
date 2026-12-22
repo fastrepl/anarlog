@@ -239,9 +239,9 @@ $baselinePhase = $phases | Where-Object Name -eq 'baseline' | Select-Object -Fir
 $baselineEnd = if ($baselinePhase) { $baselinePhase.End } else { $runStart }
 $baselineNames = @{}
 foreach ($lookup in $lookups) { if ($lookup.Origin -eq 'other' -and $lookup.Time -le $baselineEnd) { $baselineNames[$lookup.Name] = $true } }
-$baselineAddresses = @{}
+$baselineTargets = @{}
 $baselinePaths = @{}
-foreach ($flow in $flows) { if ($flow.Origin -eq 'other' -and $flow.Direction -eq 'out' -and $flow.Time -le $baselineEnd) { $baselineAddresses[$flow.RemoteAddress] = $true; $baselinePaths[(ConvertTo-PathKey $flow.Path)] = $true } }
+foreach ($flow in $flows) { if ($flow.Origin -eq 'other' -and $flow.Direction -eq 'out' -and $flow.Time -le $baselineEnd) { $baselineTargets["$($flow.Protocol)|$($flow.RemoteAddress)|$($flow.RemotePort)"] = $true; $baselinePaths[(ConvertTo-PathKey $flow.Path)] = $true } }
 $controlNames = @($controls | ForEach-Object { $_.Source.dns })
 
 $ownPorts = @{}
@@ -293,9 +293,9 @@ foreach ($flow in $flows) {
   if ($flow.Direction -ne 'out' -or $remoteClass -eq 'loopback') { continue }
   if ($flow.Origin -eq 'unknown') { Add-Gap "Traffic from $($flow.Path) to $remote during '$(Get-PhaseName $flow.Time)' could not be attributed to Anarlog or Windows."; continue }
   $broadcast = $flow.RemoteAddress -eq ($flow.LocalAddress -replace '\.\d+$', '.255')
-  $newAddress = $remoteClass -ne 'multicast' -and -not $broadcast -and -not $baselineAddresses.ContainsKey($flow.RemoteAddress)
+  $newTarget = $remoteClass -ne 'multicast' -and -not $broadcast -and -not $baselineTargets.ContainsKey("$($flow.Protocol)|$($flow.RemoteAddress)|$($flow.RemotePort)")
   $newProgram = -not (Test-WindowsPath $flow.Path) -and -not $baselinePaths.ContainsKey((ConvertTo-PathKey $flow.Path))
-  if ($flow.Time -gt $baselineEnd -and ($newAddress -or $newProgram)) {
+  if ($flow.Time -gt $baselineEnd -and ($newTarget -or $newProgram)) {
     Add-Gap "$($flow.Path) contacted $remote during '$(Get-PhaseName $flow.Time)' and never did so during the baseline. Review whether it acted for Anarlog."
     continue
   }

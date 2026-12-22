@@ -131,8 +131,12 @@ function Test-OutboundUnblocked {
 }
 function Test-Audio {
   Add-Type -AssemblyName System.Speech
-  $voice = New-Object Speech.Synthesis.SpeechSynthesizer
-  try { $voice.SetOutputToDefaultAudioDevice(); return $voice.GetInstalledVoices().Count -gt 0 } catch { return $false } finally { $voice.Dispose() }
+  $voice = $null
+  try {
+    $voice = New-Object Speech.Synthesis.SpeechSynthesizer
+    $voice.Speak('Audio check')
+    return $true
+  } catch { return $false } finally { if ($voice) { $voice.Dispose() } }
 }
 function Test-CommandLinesOff {
   $key = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -ErrorAction SilentlyContinue

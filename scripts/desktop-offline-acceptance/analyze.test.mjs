@@ -407,9 +407,9 @@ const gaps = {
     (run) => run.lookup(800, run.started.idle + 5, "example.org"),
     /looked up example\.org during 'idle'/,
   ],
-  "a file share opened by Windows": [
-    (run) => run.flow(4, "System", run.started.meeting + 5, "192.168.1.5:445"),
-    /System contacted TCP 192\.168\.1\.5/i,
+  "a file share Windows opened on an address it already used for DNS": [
+    (run) => run.flow(4, "System", run.started.meeting + 5, "10.77.0.1:445"),
+    /System contacted TCP 10\.77\.0\.1 port 445/i,
   ],
   "a machine that slept": [
     (run) => (run.document.phases[4].longestPause = 900),
