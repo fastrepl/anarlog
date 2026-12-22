@@ -300,6 +300,8 @@ impl ApplicationView {
                 .relative()
                 .ml_2()
                 .flex()
+                .min_w_0()
+                .overflow_hidden()
                 .child(
                     canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
                         .absolute()

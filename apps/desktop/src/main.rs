@@ -129,7 +129,6 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
     let managed_settings = database.with_file_name("managed_settings.json");
-    let language = desktop_gpui::application::saved_language(&database);
     #[cfg(not(target_os = "macos"))]
     if urls.is_empty()
         && let Some(restart) = desktop_gpui::platform::updater::install_pending(
@@ -158,6 +157,7 @@ fn main() -> anyhow::Result<()> {
         },
         None => Startup::default(),
     };
+    let language = desktop_gpui::application::saved_language(&database);
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
     let lock = desktop_gpui::application::lock::StartupLock::request(&runtime);
     let note_list = desktop_gpui::workspace::StartupNoteList::request(&runtime);

@@ -90,6 +90,7 @@ pub fn saved_language(database: &Path) -> String {
             "legacy_settings_document",
             "legacy_main_values_document",
         ],
+        Duration::from_millis(250),
     )
     .and_then(|rows| crate::product::settings::decode(&rows).ok())
     .and_then(|settings| Some(settings.get("ai_language")?.value.as_str()?.to_owned()))
