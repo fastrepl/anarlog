@@ -10,9 +10,11 @@ use std::{
 
 use anlg_local_model::{LocalModel, WhisperModel};
 use desktop_runtime::ServiceError;
+use gpui::{App, SharedString};
 use serde_json::Value;
 
 use crate::{
+    i18n::{self, LocalizedText},
     launch::Storage,
     meeting::config::{ProviderKind, Setup},
     product::settings::Snapshot,
@@ -21,6 +23,17 @@ use crate::{
 pub const NO_TRANSCRIPTION_MODEL: &str = "On-device transcription isn't ready on this computer. Ask your IT team to check the transcription model.";
 pub const NO_LANGUAGE_MODEL: &str = "On-device summaries and chat aren't ready on this computer. Ask your IT team to check the language model.";
 pub const RECORDINGS_OFF: &str = "Anarlog transcribes the saved recording on this computer, so it can't record while Keep recordings is set to Don't save. Choose how long to keep recordings.";
+pub const QUEUE_FULL: &str = "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish.";
+pub const STILL_WORKING: &str =
+    "Anarlog is still working on this recording. Its transcript appears when it finishes.";
+pub(crate) const MESSAGES: [&str; 6] = [
+    NO_TRANSCRIPTION_MODEL,
+    NO_LANGUAGE_MODEL,
+    RECORDINGS_OFF,
+    QUEUE_FULL,
+    STILL_WORKING,
+    anlg_http::REFUSED,
+];
 const TRANSCRIPTION_MODELS: [WhisperModel; 7] = [
     WhisperModel::QuantizedLargeTurbo,
     WhisperModel::QuantizedSmall,
@@ -65,6 +78,18 @@ pub fn enforce(storage: &Storage) {
 
 pub fn policy_error() -> Option<&'static str> {
     POLICY_ERROR.get().map(String::as_str)
+}
+
+pub fn translated(message: &str, cx: &App) -> Option<LocalizedText> {
+    MESSAGES
+        .into_iter()
+        .find(|known| *known == message)
+        .map(|known| i18n::t_resolved(known, cx))
+}
+
+pub fn display(message: impl Into<SharedString>, cx: &App) -> SharedString {
+    let message = message.into();
+    translated(&message, cx).map_or(message, |known| known.text.into())
 }
 
 pub fn is_enforced() -> bool {
@@ -272,6 +297,21 @@ mod tests {
             row("save_recordings", json!(false)),
             row("audio_retention", json!("oneDay")),
         ]));
+    }
+
+    #[gpui::test]
+    fn only_policy_messages_are_translated_when_an_error_is_shown(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            i18n::set_locale("ko", cx);
+            assert_eq!(i18n::t("Main language", cx), "기본 언어");
+            assert_eq!(display("Main language", cx), "Main language");
+            for message in MESSAGES {
+                assert_eq!(display(message, cx), i18n::t(message, cx));
+                let wrapped = format!("Note not created: {message}");
+                assert_eq!(display(wrapped.clone(), cx), wrapped);
+            }
+            i18n::set_locale("en", cx);
+        });
     }
 
     #[test]

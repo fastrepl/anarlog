@@ -2492,6 +2492,7 @@ impl ApplicationView {
                     }
                     toasts::dismiss("quit", cx);
                     crate::native_events::answer_quit_events(false);
+                    let error = crate::device_only::display(error.to_string(), cx);
                     this.status(&format!("Quit paused: {error}"), cx);
                 }
             });
@@ -2507,6 +2508,7 @@ impl ApplicationView {
 
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
+        let error = crate::device_only::display(error.to_string(), cx);
         toasts::show(
             toasts::Toast::error(format!("Quit paused: {error}"))
                 .id("quit")

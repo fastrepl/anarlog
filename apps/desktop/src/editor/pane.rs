@@ -6978,7 +6978,12 @@ impl Render for EditorPane {
                 }),
             )
             .when(!self.message.is_empty(), |container| {
-                container.child(div().p_2().text_sm().child(self.message.clone()))
+                container.child(
+                    div()
+                        .p_2()
+                        .text_sm()
+                        .child(crate::device_only::display(self.message.clone(), cx)),
+                )
             })
             .when(
                 !self.pending_attachment_previews().is_empty() && self.can_mutate_document(),

@@ -3740,6 +3740,7 @@ fn last_run_line(
 ) -> Option<AnyElement> {
     let run = run?;
     let when = relative(&run.at).unwrap_or_default();
+    let detail = crate::device_only::display(run.detail.to_string(), cx);
     Some(
         div()
             .mt_3()
@@ -3754,13 +3755,13 @@ fn last_run_line(
             .child(if run.success {
                 crate::i18n::tf(
                     "Last run {relative}: {0}",
-                    &[("relative", &when), ("0", run.detail.as_ref())],
+                    &[("relative", &when), ("0", &detail)],
                     cx,
                 )
             } else {
                 crate::i18n::tf(
                     "Last run failed {relative}: {0}",
-                    &[("relative", &when), ("0", run.detail.as_ref())],
+                    &[("relative", &when), ("0", &detail)],
                     cx,
                 )
             })

@@ -1475,11 +1475,12 @@ impl ChatView {
             }
             if let Phase::Failed(error) = &self.phase {
                 let retry_label = crate::i18n::t_resolved("Retry", cx);
+                let text = crate::device_only::display(error.clone(), cx);
                 content = content.child(
                     div().flex().py_2().child(
                         div()
                             .id("chat-error")
-                            .a11y_status(error.clone(), true)
+                            .a11y_status(text.clone(), true)
                             .group("chat-error")
                             .relative()
                             .max_w_full()
@@ -1492,7 +1493,7 @@ impl ChatView {
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(rgb(0xdc2626))
-                            .child(SharedString::from(error.clone()))
+                            .child(text)
                             .when(context_length_error(error), |view| {
                                 let help_label =
                                     crate::i18n::t_resolved("Learn how to fix this", cx);

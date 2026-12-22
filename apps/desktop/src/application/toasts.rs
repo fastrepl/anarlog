@@ -134,6 +134,17 @@ impl Toast {
         self
     }
 
+    fn translate_policy(mut self, cx: &App) -> Self {
+        if let Some(message) = crate::device_only::translated(&self.message, cx) {
+            self.message = message.text.into();
+            self.locale = message.locale;
+        }
+        self.description = self
+            .description
+            .map(|description| crate::device_only::display(description, cx));
+        self
+    }
+
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
@@ -344,6 +355,7 @@ pub fn show(toast: Toast, cx: &mut App) {
 }
 
 pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
+    let toast = toast.translate_policy(cx);
     stack.update(cx, |toasts, cx| {
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);

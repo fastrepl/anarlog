@@ -741,6 +741,7 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     if let Err(error) = job.await {
                         let _ = this.update(cx, |this, cx| {
+                            let error = crate::device_only::display(error.to_string(), cx);
                             this.set_status(format!("Could not show note folder: {error}"), cx);
                         });
                     }

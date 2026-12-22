@@ -1540,6 +1540,7 @@ impl Dictation {
             return;
         };
         let owner = panel.owner.clone();
+        let error = crate::device_only::display(error, cx).to_string();
         self.update_overlay(cx, |panel| panel.error = Some(error));
         self.overlay_hide = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OVERLAY_ERROR_VISIBLE).await;

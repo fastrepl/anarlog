@@ -5,10 +5,8 @@ use desktop_runtime::ServiceError;
 use tokio::sync::Semaphore;
 
 use super::model::{TranscriptionError, failure};
+use crate::device_only::{QUEUE_FULL, STILL_WORKING};
 
-const QUEUE_FULL: &str = "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish.";
-const STILL_WORKING: &str =
-    "Anarlog is still working on this recording. Its transcript appears when it finishes.";
 const WAITING: usize = 16;
 pub const PLACES: usize = WAITING + 1;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10 * 60);

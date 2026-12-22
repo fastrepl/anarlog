@@ -3015,7 +3015,7 @@ impl Render for TranscriptView {
                             .text_color(colors.muted_foreground)
                             .into_any_element(),
                         crate::i18n::t("Transcription failed", cx),
-                        error,
+                        crate::device_only::display(error, cx),
                     )
                     .child(
                         div()

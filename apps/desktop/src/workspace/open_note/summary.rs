@@ -1823,6 +1823,7 @@ impl NoteView {
         let retry = crate::i18n::t_resolved("Retry", cx);
         let reconnect = crate::meeting::subscription::asks_to_reconnect(&error)
             .then(|| crate::i18n::t_resolved("Open Settings", cx));
+        let error = crate::device_only::display(error, cx);
         centered()
             .min_h(px(504.))
             .flex()

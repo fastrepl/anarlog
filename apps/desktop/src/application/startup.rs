@@ -75,6 +75,7 @@ enum Notice {
 struct Refusal {
     title: &'static str,
     detail: SharedString,
+    locale: &'static str,
     paths: Option<(String, String)>,
     email_url: Option<&'static str>,
     copy_text: String,
@@ -99,6 +100,9 @@ pub fn install(runtime: &RuntimeHandle, cx: &mut App) {
                 )
             };
             cx.update(|cx| {
+                if let Some(notice) = &notice {
+                    show_in_system_language(notice, sys_locale::get_locale().as_deref(), cx);
+                }
                 let (copied, focus) = cx
                     .try_global::<StartupGate>()
                     .map(|gate| (gate.notice == notice && gate.copied, gate.focus.clone()))
@@ -162,7 +166,13 @@ fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
     Some(Notice::Loading(detail))
 }
 
-fn refusal_for(notice: &Notice) -> Option<Refusal> {
+fn show_in_system_language(notice: &Notice, system: Option<&str>, cx: &mut App) {
+    if let (Notice::ManagedPolicy(_), Some(locale)) = (notice, system) {
+        crate::i18n::set_locale(locale, cx);
+    }
+}
+
+fn refusal_for(notice: &Notice, cx: &App) -> Option<Refusal> {
     let version = format!(
         "{} ({})",
         package::VERSION,
@@ -174,26 +184,32 @@ fn refusal_for(notice: &Notice) -> Option<Refusal> {
         Notice::NeedsUpdate(error) => Some(Refusal {
             title: "Anarlog needs an update",
             detail: NEEDS_UPDATE.into(),
+            locale: crate::i18n::SOURCE_LOCALE,
             paths: None,
             email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20update%20help"),
             copy_text: format!(
                 "Issue: Database requires a newer version of Anarlog\nVersion: {version}\nOS: {os}\nError: {error}"
             ),
         }),
-        Notice::ManagedPolicy(error) => Some(Refusal {
-            title: "Anarlog can't open on this computer yet",
-            detail: POLICY_UNREADABLE.into(),
-            paths: None,
-            email_url: None,
-            copy_text: format!(
-                "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
-            ),
-        }),
+        Notice::ManagedPolicy(error) => {
+            let title = crate::i18n::t_resolved("Anarlog can't open on this computer yet", cx);
+            Some(Refusal {
+                title: title.text,
+                detail: crate::i18n::t(POLICY_UNREADABLE, cx).into(),
+                locale: title.locale,
+                paths: None,
+                email_url: None,
+                copy_text: format!(
+                    "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
+                ),
+            })
+        }
         Notice::UnfinishedMove(pending) => {
             let from = pending.from.display().to_string();
             let to = pending.to.display().to_string();
             Some(Refusal {
                 title: "Anarlog can't open your notes yet",
+                locale: crate::i18n::SOURCE_LOCALE,
                 detail: format!(
                     "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
                 )
@@ -278,12 +294,15 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
     let notice = gate.notice.as_ref()?;
     let colors = theme(window);
     let mono = cx.try_global::<UiFonts>().map(|_| monospace_font(cx));
-    let refusal = refusal_for(notice);
+    let refusal = refusal_for(notice, cx);
     let detail: SharedString = match (&refusal, notice) {
         (Some(refusal), _) => refusal.detail.clone(),
         (None, Notice::Loading(detail)) => detail.clone(),
         (None, _) => unreachable!(),
     };
+    let locale = refusal
+        .as_ref()
+        .map_or(crate::i18n::SOURCE_LOCALE, |refusal| refusal.locale);
     let copied = gate.copied;
     let focus = gate.focus.clone();
     if refusal.is_some() && !focus.contains_window_focus(window) {
@@ -336,6 +355,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                             div()
                                 .id("startup-title")
                                 .a11y_heading(title, 1)
+                                .a11y_language(locale)
                                 .text_size(px(16.))
                                 .font(crate::ui::theme::heading_font())
                                 .child(title),
@@ -345,6 +365,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                         div()
                             .id("startup-detail")
                             .a11y_text(detail.clone())
+                            .a11y_language(locale)
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(colors.muted_foreground)
@@ -354,11 +375,14 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                         let copy_text = refusal.copy_text;
                         let copy_focus = focus.copy_details.clone();
                         let quit_focus = focus.quit.clone();
-                        let copy_label = if copied {
-                            "Copied details"
-                        } else {
-                            "Copy details"
-                        };
+                        let copy_label = crate::i18n::t_resolved(
+                            if copied {
+                                "Copied details"
+                            } else {
+                                "Copy details"
+                            },
+                            cx,
+                        );
                         view.when_some(refusal.paths, |view, (from, to)| {
                             view.child(
                                 div()
@@ -418,7 +442,8 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     div()
                                         .id("startup-copy-details")
                                         .track_focus(&focus.copy_details)
-                                        .a11y_button(copy_label)
+                                        .a11y_button(copy_label.text)
+                                        .a11y_language(copy_label.locale)
                                         .h(px(36.))
                                         .px_4()
                                         .rounded(radius::FULL)
@@ -447,7 +472,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                             ));
                                             mark_copied(cx);
                                         })
-                                        .child(copy_label),
+                                        .child(copy_label.text),
                                 )
                                 .child({
                                     let quit = crate::i18n::t_resolved("Quit", cx);
@@ -491,16 +516,45 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                 }),
                         )
                         .when(copied, |view| {
+                            let copied = crate::i18n::t_resolved("Details copied to clipboard", cx);
                             view.child(
                                 div()
                                     .id("startup-copy-status")
-                                    .a11y_status("Details copied to clipboard", false)
+                                    .a11y_status_language(copied.text, false, copied.locale)
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
-                                    .child("Details copied to clipboard"),
+                                    .child(copied.text),
                             )
                         })
                     }),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_policy_refusal_uses_the_system_language_and_keeps_details_in_english(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let update = Notice::NeedsUpdate("newer".into());
+            show_in_system_language(&update, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "en");
+
+            let policy = Notice::ManagedPolicy("invalid setting");
+            show_in_system_language(&policy, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "ko");
+            let refusal = refusal_for(&policy, cx).unwrap();
+            assert!(
+                refusal
+                    .copy_text
+                    .starts_with("Issue: Managed settings could not be applied\n")
+            );
+            assert!(refusal.copy_text.ends_with("Error: invalid setting"));
+            crate::i18n::set_locale("en", cx);
+        });
+    }
 }

@@ -1398,8 +1398,14 @@ impl Uploads {
                     Err(error) => {
                         let message = SharedString::from(message(&error));
                         if run.retranscribe {
+                            let title = "Re-transcription failed";
+                            let title = match crate::device_only::translated(&message, cx) {
+                                Some(_) => crate::i18n::t_resolved(title, cx),
+                                None => crate::i18n::LocalizedText::english(title),
+                            };
                             toasts::show(
-                                toasts::Toast::error("Re-transcription failed")
+                                toasts::Toast::error(title.text)
+                                    .locale(title.locale)
                                     .id(format!("transcript-regenerate-failed-{}", session.0))
                                     .description(message.clone()),
                                 cx,
