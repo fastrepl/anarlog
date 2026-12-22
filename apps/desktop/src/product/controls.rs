@@ -307,7 +307,8 @@ pub fn switch(
         .child(
             div()
                 .w(px(32.))
-                .h(px(18.4))
+                .h(px(18.))
+                .p(px(1.))
                 .flex()
                 .items_center()
                 .rounded(radius::FULL)
@@ -315,7 +316,7 @@ pub fn switch(
                 .border_color(border)
                 .bg(track)
                 .when(checked, |view| view.justify_end())
-                .child(div().size(px(16.)).rounded(radius::FULL).bg(thumb)),
+                .child(div().size(px(14.)).rounded(radius::FULL).bg(thumb)),
         )
         .when(enabled, |view| {
             view.tab_index(0)
