@@ -1980,7 +1980,7 @@ msgstr "Отключить доступ к закрытым репозитори
 
 #: src/settings/dictionary/replacements.tsx
 msgid "Dismiss"
-msgstr "Отклонить"
+msgstr "Закрыть"
 
 #: src/main/windows-title-bar.tsx
 #: src/settings/imports/index.tsx
