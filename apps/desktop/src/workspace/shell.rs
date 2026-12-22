@@ -1586,13 +1586,21 @@ impl WorkspaceView {
 
     fn show_startup_list(&mut self, list: StartupNoteList, cx: &mut Context<Self>) {
         self.cancellation.cancel();
-        self.cancellation = list.1;
+        let StartupNoteList(page, cancellation, mut timeline) = list;
+        self.cancellation = cancellation;
         let generation = self.generation.advance();
         cx.spawn(async move |this, cx| {
-            let result = list.0.await;
+            let result = page.await;
             let _ = this.update(cx, |this, cx| {
                 if generation != this.generation {
                     return;
+                }
+                if let Ok(Some(timeline)) = timeline.try_recv() {
+                    this.library.update(cx, |library, cx| {
+                        library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
+                        library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
+                        library.set_meetings_only(timeline.upcoming_meetings_only, cx);
+                    });
                 }
                 match result {
                     Ok(Ok(page)) => this.show_page(page, cx),

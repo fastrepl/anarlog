@@ -4098,10 +4098,14 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
                 services
                     .executor
                     .execute(
-                        "INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider)
+                        r#"INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
                          VALUES ('evt-flight', 'cal-work', 'Flight to Osaka',
                             strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day'),
-                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+2 hours'), 'apple')"
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+2 hours'), 'apple', NULL),
+                         ('evt-vendor', 'cal-work', 'Vendor call',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+3 hours'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+4 hours'), 'apple',
+                            '[{"name":"Sam Lee","email":"sam@vendor.example"}]')"#
                             .into(),
                         vec![],
                     )
@@ -4123,7 +4127,7 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
     let shown =
         |labels: &[String], title: &str| labels.iter().any(|label| label.starts_with(title));
     let labels = app.until("Upcoming meetings", |tree| {
-        upcoming(tree).filter(|labels| shown(labels, "Partner check-in, "))
+        upcoming(tree).filter(|labels| shown(labels, "Vendor call, "))
     });
     assert!(!shown(&labels, "Flight to Osaka, "), "{labels:?}");
 

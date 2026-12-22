@@ -35,7 +35,7 @@ const EVENT_QUERY: &str = concat!(
         e.* FROM (SELECT 1) LEFT JOIN (
     SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
-        COALESCE(c.color,'') AS color, e.meeting_link <> '' AS has_link,
+        COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link,
         e.participants_json AS participants
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
@@ -1063,9 +1063,8 @@ mod tests {
 
     #[test]
     fn meetings_only_upcoming_hides_personal_events_without_leaving_empty_days() {
-        let now = Utc::now();
         let events = window_on(
-            now.date_naive(),
+            Utc::now().date_naive(),
             &[
                 "INSERT INTO calendars (id, tracking_id_calendar, enabled, provider)
                  VALUES ('cal', 'me@example.com', 1, 'google')",
@@ -1094,6 +1093,7 @@ mod tests {
                         '[{"email":"team@example.com"}]')"#,
             ],
         );
+        let now = Utc::now();
         let upcoming = |meetings_only: bool| {
             let timeline = build_for_locale(
                 &[],
