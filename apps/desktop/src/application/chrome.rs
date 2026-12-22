@@ -74,7 +74,7 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "Edit",
+        "Edit menu",
         &[
             Some(Entry {
                 label: "Undo",
@@ -110,7 +110,7 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "View",
+        "View menu",
         &[
             Some(Entry {
                 label: "Actual Size",

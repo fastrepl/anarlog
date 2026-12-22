@@ -102,7 +102,7 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
             ],
         ),
         menu(
-            tr("Edit"),
+            tr("Edit menu"),
             vec![
                 MenuItem::os_action(tr("Undo"), Undo, OsAction::Undo),
                 MenuItem::os_action(tr("Redo"), Redo, OsAction::Redo),
@@ -114,7 +114,7 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
             ],
         ),
         menu(
-            tr("View"),
+            tr("View menu"),
             vec![
                 MenuItem::action(tr("Actual Size"), ActualSize),
                 MenuItem::action(tr("Zoom In"), ZoomIn),
@@ -1211,6 +1211,8 @@ mod tests {
         assert_eq!(en_menus[0].name, "Anarlog");
         assert_eq!(ko_menus[0].name, "Anarlog");
         assert_eq!(en_menus[1].name, "File");
+        assert_eq!(en_menus[2].name, "Edit");
+        assert_eq!(en_menus[3].name, "View");
         assert_eq!(ko_menus[1].name, "파일");
         assert_eq!(ko_menus[2].name, "편집");
         assert_eq!(ko_menus[3].name, "보기");
