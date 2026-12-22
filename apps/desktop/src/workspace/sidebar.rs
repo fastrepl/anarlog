@@ -172,6 +172,7 @@ impl WorkspaceView {
             return;
         }
         if self.drawer.is_open() != drawer.is_open() {
+            self.drawer_press_inside = false;
             cx.emit(WorkspaceAction::SidebarChanged);
         }
         self.drawer = drawer;
@@ -384,6 +385,7 @@ impl WorkspaceView {
                         cx.listener(|this, _, _, cx| {
                             if !this.drawer.is_open() {
                                 this.set_drawer(Drawer::Pinned { pressed: true }, cx);
+                                this.drawer_press_inside = true;
                             }
                         }),
                     )
