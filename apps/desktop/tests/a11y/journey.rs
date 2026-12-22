@@ -257,12 +257,6 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
     app.press(record);
     app.press(record);
     assert_eq!(route(&app), Route::Home);
-    release.send(()).unwrap();
-    futures::executor::block_on(hold.receive()).unwrap();
-
-    until_transcribed(&app);
-    assert!(matches!(route(&app), Route::Session(_)));
-    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
     let tree = app.tree();
     for role in [Role::Alert, Role::Status] {
         assert!(
@@ -275,6 +269,12 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
             tree.outline()
         );
     }
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app);
+    assert!(matches!(route(&app), Route::Session(_)));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
 
 fn use_model(app: &Harness, model: Arc<FakeModel>) {

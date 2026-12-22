@@ -426,7 +426,14 @@ impl Render for WorkspaceView {
                 .on_click(cx.listener(|this, _, _, cx| this.create(true, cx))),
             )
         };
-        let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
+        let overlay = crate::chat::overlay(
+            &self.chat,
+            &route,
+            dock_button,
+            super::shortcut_hint(&ToggleChat, window),
+            window,
+            cx,
+        );
         let folder_dialog = (!matches!(route, Route::Folders | Route::Folder(_)))
             .then(|| {
                 self.folders

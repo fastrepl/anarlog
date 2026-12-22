@@ -809,6 +809,33 @@ fn the_home_dock_names_the_ask_and_record_shortcuts() {
         tree.find(Role::Button, "Record").raw().keyboard_shortcut(),
         Some(record)
     );
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let tree = app.window_tree(note);
+    assert_eq!(
+        tree.find(Role::Button, "Ask anything")
+            .raw()
+            .keyboard_shortcut(),
+        None,
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]

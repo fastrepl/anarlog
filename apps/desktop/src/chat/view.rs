@@ -371,6 +371,7 @@ pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
     button: Option<Stateful<Div>>,
+    shortcut: Option<String>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -413,7 +414,6 @@ pub fn overlay(
             } else {
                 crate::i18n::t_resolved("Ask anything", cx)
             };
-            let shortcut = crate::workspace::shortcut_hint(&crate::workspace::ToggleChat, window);
             Some(
                 div()
                     .when(with_field, |dock| dock.absolute().inset_0())
