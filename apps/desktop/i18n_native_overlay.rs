@@ -2,6 +2,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "회의가 짧아 자동 요약을 건너뛰었어요.",
+            ),
+            ("Summarize anyway", "그래도 요약하기"),
             ("Download updates automatically", "업데이트 자동 다운로드"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -199,6 +204,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "会議が短かったため、自動要約は作成しませんでした。",
+            ),
+            ("Summarize anyway", "それでも要約する"),
             (
                 "Download updates automatically",
                 "アップデートを自動的にダウンロード",
@@ -408,6 +418,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "La reunión fue demasiado corta para un resumen automático.",
+            ),
+            ("Summarize anyway", "Resumir de todos modos"),
             (
                 "Download updates automatically",
                 "Descargar actualizaciones automáticamente",
@@ -620,6 +635,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "La réunion était trop courte pour un résumé automatique.",
+            ),
+            ("Summarize anyway", "Résumer quand même"),
             (
                 "Download updates automatically",
                 "Télécharger les mises à jour automatiquement",
@@ -836,6 +856,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "de",
         &[
             (
+                "This meeting was too short for an automatic summary.",
+                "Das Meeting war zu kurz für eine automatische Zusammenfassung.",
+            ),
+            ("Summarize anyway", "Trotzdem zusammenfassen"),
+            (
                 "Download updates automatically",
                 "Updates automatisch herunterladen",
             ),
@@ -1041,6 +1066,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "会议太短，未自动生成摘要。",
+            ),
+            ("Summarize anyway", "仍然生成摘要"),
             ("Download updates automatically", "自动下载更新"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -1235,6 +1265,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "A reunião foi curta demais para um resumo automático.",
+            ),
+            ("Summarize anyway", "Resumir mesmo assim"),
             (
                 "Download updates automatically",
                 "Baixar atualizações automaticamente",
@@ -1444,6 +1479,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "La riunione era troppo breve per un riepilogo automatico.",
+            ),
+            ("Summarize anyway", "Riepiloga comunque"),
             (
                 "Download updates automatically",
                 "Scarica automaticamente gli aggiornamenti",
@@ -1659,6 +1699,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "Встреча была слишком короткой для автоматического резюме.",
+            ),
+            ("Summarize anyway", "Всё равно составить резюме"),
             (
                 "Download updates automatically",
                 "Скачивать обновления автоматически",
@@ -2085,6 +2130,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "كان الاجتماع قصيرًا جدًا لإنشاء ملخص تلقائي.",
+            ),
+            ("Summarize anyway", "التلخيص على أي حال"),
             ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -2282,6 +2332,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "De vergadering was te kort voor een automatische samenvatting.",
+            ),
+            ("Summarize anyway", "Toch samenvatten"),
             (
                 "Download updates automatically",
                 "Updates automatisch downloaden",
@@ -2488,6 +2543,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "Spotkanie było za krótkie na automatyczne podsumowanie.",
+            ),
+            ("Summarize anyway", "Podsumuj mimo to"),
             (
                 "Download updates automatically",
                 "Pobieraj aktualizacje automatycznie",
@@ -2697,6 +2757,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "Toplantı otomatik özet için çok kısaydı.",
+            ),
+            ("Summarize anyway", "Yine de özetle"),
             (
                 "Download updates automatically",
                 "Güncellemeleri otomatik olarak indir",
@@ -2910,6 +2975,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "vi",
         &[
             (
+                "This meeting was too short for an automatic summary.",
+                "Cuộc họp quá ngắn để tự động tóm tắt.",
+            ),
+            ("Summarize anyway", "Vẫn tóm tắt"),
+            (
                 "Download updates automatically",
                 "Tự động tải xuống bản cập nhật",
             ),
@@ -3122,6 +3192,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             (
+                "This meeting was too short for an automatic summary.",
+                "Mötet var för kort för en automatisk sammanfattning.",
+            ),
+            ("Summarize anyway", "Sammanfatta ändå"),
+            (
                 "Download updates automatically",
                 "Ladda ned uppdateringar automatiskt",
             ),
@@ -3331,6 +3406,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "uk",
         &[
             (
+                "This meeting was too short for an automatic summary.",
+                "Зустріч була надто короткою для автоматичного підсумку.",
+            ),
+            ("Summarize anyway", "Однаково підсумувати"),
+            (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
             ),
@@ -3530,6 +3610,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "Rapat terlalu singkat untuk ringkasan otomatis.",
+            ),
+            ("Summarize anyway", "Tetap ringkas"),
             (
                 "Download updates automatically",
                 "Unduh pembaruan secara otomatis",
@@ -3733,6 +3818,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
+            ),
+            ("Summarize anyway", "สรุปเลย"),
             ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -3930,6 +4020,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "This meeting was too short for an automatic summary.",
+                "मीटिंग स्वचालित सारांश के लिए बहुत छोटी थी।",
+            ),
+            ("Summarize anyway", "फिर भी सारांश बनाएं"),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (
                 "Downloaded updates install the next time you open Anarlog.",

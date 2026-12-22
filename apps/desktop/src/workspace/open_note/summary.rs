@@ -88,6 +88,7 @@ pub(super) enum Slot {
     },
     Running(ActiveSummaryJob),
     Failed(FailedSummary),
+    TooShort,
 }
 
 impl Slot {
@@ -99,7 +100,7 @@ impl Slot {
         let target = match self {
             Self::Running(job) => &job.document,
             Self::Failed(failed) => &failed.document,
-            Self::Claiming { .. } | Self::Deferred { .. } => return false,
+            Self::Claiming { .. } | Self::Deferred { .. } | Self::TooShort => return false,
         };
         target
             .as_ref()
@@ -193,8 +194,11 @@ async fn transcript_counts(
     Ok((rows.len(), words.len(), characters.chars().count()))
 }
 
-async fn check_eligible(runtime: &RuntimeHandle, session: SessionId) -> Result<()> {
+async fn check_eligible(runtime: &RuntimeHandle, session: SessionId, brief: bool) -> Result<()> {
     let (_, words, characters) = transcript_counts(runtime, session).await?;
+    if brief && words > 0 {
+        return Ok(());
+    }
     eligible(words, characters).map_err(failure)
 }
 
@@ -458,6 +462,7 @@ pub enum SummaryEvent {
 enum SummaryTrigger {
     Manual,
     ManualIfUnwritten,
+    Brief,
     Auto { if_empty: bool },
 }
 
@@ -674,6 +679,10 @@ impl SummaryJobs {
         }
     }
 
+    pub(super) fn too_short(&self, session: &SessionId) -> bool {
+        matches!(self.slots.get(session), Some(Slot::TooShort))
+    }
+
     pub(crate) fn is_paused(&self) -> bool {
         self.mode == Mode::Paused
     }
@@ -697,7 +706,10 @@ impl SummaryJobs {
                     _ if NoteHolds::held(cx, &session) => Some(GenerateOutcome::Held),
                     (Mode::Active, Some(Slot::Running(_))) => Some(GenerateOutcome::AlreadyRunning),
                     (Mode::Active, None | Some(Slot::Claiming { .. })) => None,
-                    (Mode::Active, Some(Slot::Deferred { .. } | Slot::Failed(_))) => None,
+                    (
+                        Mode::Active,
+                        Some(Slot::Deferred { .. } | Slot::Failed(_) | Slot::TooShort),
+                    ) => None,
                 };
                 if let Some(outcome) = refused {
                     return vec![Effect::Refused(outcome)];
@@ -727,7 +739,7 @@ impl SummaryJobs {
                         Slot::Claiming { if_empty: kept, .. }
                         | Slot::Deferred { if_empty: kept, .. },
                     ) => *kept && if_empty,
-                    None | Some(Slot::Failed(_)) => if_empty,
+                    None | Some(Slot::Failed(_) | Slot::TooShort) => if_empty,
                 };
                 if self.mode == Mode::Paused {
                     self.slots
@@ -753,7 +765,10 @@ impl SummaryJobs {
                 match decision {
                     _ if NoteHolds::held(cx, &session) => Vec::new(),
                     AutoSummary::Generate => vec![Effect::AutoGenerate(session, runtime, if_empty)],
-                    AutoSummary::TooShort(reason) => vec![Effect::Toast(session, reason)],
+                    AutoSummary::TooShort(reason) => {
+                        self.slots.insert(session.clone(), Slot::TooShort);
+                        vec![Effect::Toast(session, reason)]
+                    }
                     AutoSummary::Skip => Vec::new(),
                 }
             }
@@ -913,7 +928,9 @@ impl SummaryJobs {
                             let if_empty = claims.reduce(|kept, claimed| kept && claimed);
                             if_empty.map(|if_empty| Slot::Deferred { runtime, if_empty })
                         }
-                        slot @ (Slot::Deferred { .. } | Slot::Failed(_)) => Some(slot),
+                        slot @ (Slot::Deferred { .. } | Slot::Failed(_) | Slot::TooShort) => {
+                            Some(slot)
+                        }
                     };
                     if let Some(slot) = kept {
                         self.slots.insert(session, slot);
@@ -955,7 +972,7 @@ impl SummaryJobs {
             Event::CancelAll => {
                 let paused = self.mode == Mode::Paused;
                 self.slots.retain(|_, slot| match slot {
-                    Slot::Failed(_) => true,
+                    Slot::Failed(_) | Slot::TooShort => true,
                     Slot::Deferred { .. } => paused,
                     Slot::Claiming { .. } | Slot::Running(_) => false,
                 });
@@ -973,7 +990,7 @@ impl SummaryJobs {
                 generation: claim, ..
             } => *claim,
             Slot::Running(job) => job.generation,
-            Slot::Deferred { .. } | Slot::Failed(_) => return None,
+            Slot::Deferred { .. } | Slot::Failed(_) | Slot::TooShort => return None,
         };
         (current == generation)
             .then(|| self.slots.remove(session))
@@ -1187,7 +1204,11 @@ impl SummaryJobs {
             .ok_or_else(|| failure("Summary generation is not ready yet."))?;
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
         let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
-        let if_unwritten = matches!(trigger, SummaryTrigger::ManualIfUnwritten);
+        let brief = matches!(trigger, SummaryTrigger::Brief);
+        let if_unwritten = matches!(
+            trigger,
+            SummaryTrigger::ManualIfUnwritten | SummaryTrigger::Brief
+        );
         let observer: StreamObserver = Arc::new(move |update| {
             if let Ok(mut stream) = stream.lock() {
                 stream.0.push_str(&update.text);
@@ -1205,7 +1226,7 @@ impl SummaryJobs {
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
-            check_eligible(&runtime, id.clone()).await?;
+            check_eligible(&runtime, id.clone(), brief).await?;
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
@@ -1217,9 +1238,10 @@ impl SummaryJobs {
                     context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
                 }
             };
-            let Some((base, context)) = loaded else {
+            let Some((base, mut context)) = loaded else {
                 return Ok(SummaryOutcome::Skipped);
             };
+            context.system.brief = brief;
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
@@ -1331,8 +1353,10 @@ impl SummaryJobs {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
-        let cancelled = !matches!(self.slots.get(session), None | Some(Slot::Failed(_)))
-            || self.retained.iter().any(|(id, _)| id == session);
+        let cancelled = !matches!(
+            self.slots.get(session),
+            None | Some(Slot::Failed(_) | Slot::TooShort)
+        ) || self.retained.iter().any(|(id, _)| id == session);
         self.dispatch(Event::Cancel(vec![session.clone()]), cx);
         cancelled
     }
@@ -1579,19 +1603,21 @@ impl NoteView {
                     return Some(self.enhance_error(failed.error.clone(), colors, cx));
                 }
                 Slot::Running(job) => return Some(self.streaming(job, colors, cx)),
-                Slot::Claiming { .. } | Slot::Deferred { .. } => {}
+                Slot::Claiming { .. } | Slot::Deferred { .. } | Slot::TooShort => {}
             }
         }
         let pro = crate::product::account::is_pro(cx);
         let config_error = self
             .model
             .is_some_and(|model| !model.configured || (model.hosted && !pro));
+        let short =
+            SummaryJobs::try_global(cx).is_some_and(|jobs| jobs.read(cx).too_short(&session));
         match document {
             None if config_error => Some(self.config_error(colors, cx)),
-            None => Some(self.generate_screen(None, colors, cx)),
+            None => Some(self.generate_screen(None, short, colors, cx)),
             Some(_) if config_error && !has_content => Some(self.config_error(colors, cx)),
             Some(document) if unwritten && !self.summary_editors.contains_key(document) => {
-                Some(self.generate_screen(Some(document.clone()), colors, cx))
+                Some(self.generate_screen(Some(document.clone()), short, colors, cx))
             }
             Some(_) => None,
         }
@@ -1600,10 +1626,21 @@ impl NoteView {
     fn generate_screen(
         &self,
         target: Option<DocumentId>,
+        short: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = crate::i18n::t_resolved("Generate summary", cx);
+        let label = crate::i18n::t_resolved(
+            if short {
+                "Summarize anyway"
+            } else {
+                "Generate summary"
+            },
+            cx,
+        );
+        let reason = short.then(|| {
+            crate::i18n::t_resolved("This meeting was too short for an automatic summary.", cx)
+        });
         centered()
             .flex()
             .flex_col()
@@ -1611,6 +1648,20 @@ impl NoteView {
             .justify_center()
             .gap_4()
             .px_6()
+            .when_some(reason, |screen, reason| {
+                screen.child(
+                    div()
+                        .id("summary-too-short")
+                        .a11y_text(reason.text)
+                        .a11y_language(reason.locale)
+                        .max_w(px(448.))
+                        .text_center()
+                        .text_sm()
+                        .line_height(px(22.75))
+                        .text_color(colors.muted_foreground)
+                        .child(reason.text),
+                )
+            })
             .child(
                 Button::new("generate-summary", ButtonVariant::Primary, &colors)
                     .large()
@@ -1618,24 +1669,25 @@ impl NoteView {
                     .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        match &target {
-                            Some(target) => {
-                                if let Some(session) = this
-                                    .current
-                                    .as_ref()
-                                    .map(|session| session.summary.id.clone())
-                                {
-                                    this.generate_summary_with_trigger(
-                                        session,
-                                        Some(target.clone()),
-                                        None,
-                                        SummaryTrigger::ManualIfUnwritten,
-                                        cx,
-                                    );
-                                }
-                            }
-                            None => this.generate_summary(None, None, cx),
-                        }
+                        let Some(session) = this
+                            .current
+                            .as_ref()
+                            .map(|session| session.summary.id.clone())
+                        else {
+                            return;
+                        };
+                        let trigger = match (&target, short) {
+                            (_, true) => SummaryTrigger::Brief,
+                            (Some(_), false) => SummaryTrigger::ManualIfUnwritten,
+                            (None, false) => SummaryTrigger::Manual,
+                        };
+                        this.generate_summary_with_trigger(
+                            session,
+                            target.clone(),
+                            None,
+                            trigger,
+                            cx,
+                        );
                     })),
             )
             .into_any_element()
@@ -4410,6 +4462,7 @@ mod tests {
     enum Script {
         Fail,
         Text(&'static str),
+        Record(Arc<Mutex<Vec<String>>>, &'static str),
         Hang(std::sync::mpsc::Sender<()>),
         Gated {
             runtime: RuntimeHandle,
@@ -4423,13 +4476,23 @@ mod tests {
     impl crate::meeting::ai::ProviderAdapter for Scripted {
         fn stream(
             &self,
-            _request: crate::meeting::ai::Request,
+            request: crate::meeting::ai::Request,
         ) -> futures::future::BoxFuture<
             'static,
             Result<futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>>,
         > {
             use futures::StreamExt;
 
+            let prompt: String = request
+                .messages
+                .iter()
+                .flat_map(|message| &message.parts)
+                .filter_map(|part| match part {
+                    crate::meeting::ai::Part::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             let script = self
                 .0
                 .lock()
@@ -4443,6 +4506,13 @@ mod tests {
                         Ok(crate::meeting::ai::ProviderEvent::Text(text.into()))
                     })
                     .boxed()),
+                    Script::Record(prompts, text) => {
+                        prompts.lock().unwrap().push(prompt);
+                        Ok(futures::stream::once(async move {
+                            Ok(crate::meeting::ai::ProviderEvent::Text(text.into()))
+                        })
+                        .boxed())
+                    }
                     Script::Hang(entered) => {
                         let _ = entered.send(());
                         Ok(futures::stream::pending().boxed())
@@ -4686,6 +4756,94 @@ mod tests {
     }
 
     #[gpui::test]
+    fn summarizing_a_short_transcript_anyway_asks_for_a_brief_grounded_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let (_dir, runtime, jobs, events) = summary_fixture(cx, |_| {
+            vec![Script::Record(
+                prompts.clone(),
+                "- Ship the pricing page Friday.",
+            )]
+        });
+        let session = SessionId("s1".into());
+        let set_words = |words: &'static str| {
+            let words: Vec<Value> = words
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "UPDATE transcripts SET words_json = ? WHERE id = 't1'".into(),
+                                vec![json!(json!(words).to_string())],
+                            )
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        };
+        let generate = |trigger, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    jobs.generate(runtime.clone(), session.clone(), None, None, trigger, cx)
+                })
+            })
+        };
+        let failure_text = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                jobs.read(cx)
+                    .failed(&session)
+                    .map(|failed| failed.error.clone())
+            })
+        };
+
+        set_words("Ship pricing Friday");
+        assert!(generate(SummaryTrigger::Manual, cx).is_started());
+        settle(cx, |cx| failure_text(cx).is_some());
+        assert!(
+            failure_text(cx)
+                .unwrap()
+                .contains("Not enough transcript recorded")
+        );
+
+        assert!(generate(SummaryTrigger::Brief, cx).is_started());
+        settle(cx, |cx| {
+            cx.read(|cx| !jobs.read(cx).slots.contains_key(&session))
+        });
+        assert!(matches!(
+            events.lock().unwrap().as_slice(),
+            [SummaryEvent::Completed { .. }]
+        ));
+        let prompts = std::mem::take(&mut *prompts.lock().unwrap());
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0].contains("Write one to three bullet points without headings."));
+        assert!(!prompts[0].contains("at least 3 detailed bullet points"));
+        assert!(prompts[0].contains("Ship pricing Friday"));
+
+        set_words("");
+        assert!(generate(SummaryTrigger::Brief, cx).is_started());
+        settle(cx, |cx| failure_text(cx).is_some());
+        assert!(failure_text(cx).unwrap().contains("No transcript recorded"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn paused_generation_completion_emits_once(cx: &mut gpui::TestAppContext) {
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = futures::channel::oneshot::channel();
@@ -4912,6 +5070,7 @@ mod tests {
             Some(Slot::Deferred { .. }) => ("deferred", 0),
             Some(Slot::Running(job)) => ("running", job.generation),
             Some(Slot::Failed(_)) => ("failed", 0),
+            Some(Slot::TooShort) => ("too short", 0),
         };
         let retained = |jobs: &SummaryJobs| -> Vec<(&'static str, u64)> {
             jobs.retained
@@ -5018,12 +5177,44 @@ mod tests {
                 vec!["auto"],
             ),
             (
-                "a short transcript warns",
+                "a short transcript warns and is remembered",
                 vec![Claim],
                 Decide(AutoSummary::TooShort("short".into())),
-                "idle",
+                "too short",
                 vec![],
                 vec!["toast"],
+            ),
+            (
+                "summarizing a short transcript anyway runs",
+                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                Generate(SummaryTrigger::Brief),
+                "running",
+                vec![],
+                vec!["run"],
+            ),
+            (
+                "a new transcript rechecks a short note",
+                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                Claim,
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "a short note stays short through a pause",
+                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                Pause,
+                "too short",
+                vec![],
+                vec![],
+            ),
+            (
+                "cancel forgets a short note",
+                vec![Claim, Decide(AutoSummary::TooShort("short".into()))],
+                Cancel,
+                "idle",
+                vec![],
+                vec![],
             ),
             (
                 "a skipped claim ends",
