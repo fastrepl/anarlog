@@ -6,7 +6,7 @@ const charContext =
 
 export const testimonials = [
   {
-    excerpt: "Hyprnote is great and fully local.",
+    excerpt: "Hyprnote is great and fully local. But use them with consent.",
     context: hyprnoteContext,
     author: "Tobi Lutke",
     username: "tobi",
