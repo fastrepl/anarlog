@@ -2353,8 +2353,13 @@ impl NoteView {
 
     fn close_submenus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let moving = std::mem::take(&mut self.folder_open);
-        if self.meeting_info.take().is_some() || moving {
-            if moving {
+        let info = self.meeting_info.take();
+        if info.is_some() || moving {
+            if moving
+                || info
+                    .as_ref()
+                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx))
+            {
                 self.menu_focus.focus(window, cx);
             }
             cx.notify();
@@ -3899,6 +3904,11 @@ impl NoteView {
                         let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
                             this.open_submenu(item.action, window, cx);
+                            if item.action == MenuAction::MeetingInfo
+                                && let Some((info, _)) = &this.meeting_info
+                            {
+                                info.focus_handle(cx).focus(window, cx);
+                            }
                         }
                     }
                     "left" => this.close_submenus(window, cx),

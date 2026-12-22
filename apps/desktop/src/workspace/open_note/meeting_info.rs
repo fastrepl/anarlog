@@ -1,17 +1,22 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, Hsla, KeyDownEvent, Pixels, Render, SharedString, Subscription,
-    Task, Window, div, prelude::*, px, rgb,
+    Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent, Pixels, Render,
+    SharedString, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 
 use super::super::{
     calendar_rules::{self, SeriesRules, TemplateRuleChange},
+    contacts::avatar,
     mutations::failure,
     series_template_picker::{
         SeriesTemplatePicker, SeriesTemplatePickerEvent, resolve_series_template,
@@ -37,7 +42,10 @@ const ADD_FAILED: &str = "meeting-info-add-participant-failed";
 const REMOVE_FAILED: &str = "meeting-info-remove-participant-failed";
 const TEMPLATE_FAILED: &str = "meeting-info-default-template-failed";
 const DATE_FAILED: &str = "meeting-info-date-failed";
-const PICKER_PADDING: Pixels = px(8.);
+const TEMPLATE_RADIUS: Pixels = px(16.);
+const PERSON_ROW_HEIGHT: f32 = 28.;
+const PERSON_SLOT: f32 = 20.;
+const PERSON_AVATAR: f32 = 18.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Clock {
@@ -48,11 +56,14 @@ pub struct Clock {
 pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s.created_at, s.event_json, s.series_id, e.title AS calendar_title, e.started_at AS calendar_start,
                COALESCE(e.recurrence_series_id, '') AS event_series_id,
                (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id, 'contact', p.contact,
-                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email))
+                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email,
+                   'avatar', p.avatar))
                 FROM (SELECT participant.id, participant.human_id, participant.source, human.id AS contact,
                         COALESCE(NULLIF(human.name, ''), participant.display_name) AS name,
                         COALESCE(human.name, '') AS own_name,
-                        COALESCE(NULLIF(human.email, ''), participant.email) AS email
+                        COALESCE(NULLIF(human.email, ''), participant.email) AS email,
+                        CASE WHEN json_valid(human.metadata_json)
+                          THEN json_extract(human.metadata_json, '$.avatarDataUrl') END AS avatar
                       FROM session_participants AS participant
                       LEFT JOIN humans AS human
                         ON human.id = participant.human_id AND human.deleted_at IS NULL
@@ -209,6 +220,8 @@ struct Participant {
     name: Arc<str>,
     own_name: Arc<str>,
     is_me: bool,
+    contact: bool,
+    avatar: Option<SharedString>,
 }
 
 struct People {
@@ -266,6 +279,11 @@ fn people(row: &Value) -> People {
                 name: name.into(),
                 own_name: p["own_name"].as_str().unwrap_or_default().trim().into(),
                 is_me,
+                contact: p["contact"].as_str().is_some_and(|id| !id.is_empty()),
+                avatar: p["avatar"]
+                    .as_str()
+                    .filter(|avatar| !avatar.is_empty())
+                    .map(|avatar| SharedString::from(avatar.to_owned())),
             })
         })
         .collect();
@@ -425,6 +443,9 @@ pub struct MeetingInfo {
     templates: Arc<TemplateLibrary>,
     series_templates_loaded: bool,
     template_picker: Entity<SeriesTemplatePicker>,
+    focus: FocusHandle,
+    template_focus: FocusHandle,
+    refocus_template: bool,
     picking_template: bool,
     saving_template: bool,
     participants: Vec<Participant>,
@@ -442,6 +463,7 @@ pub struct MeetingInfo {
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
+    remove_focus: RefCell<HashMap<Arc<str>, FocusHandle>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
     _input: Subscription,
@@ -474,7 +496,12 @@ impl MeetingInfo {
             InputEvent::Rejected => {}
         });
         let template_picker = cx.new(|cx| {
-            SeriesTemplatePicker::new(runtime.clone(), floating::inner_radius(PICKER_PADDING), cx)
+            SeriesTemplatePicker::new(
+                runtime.clone(),
+                radius::nested(TEMPLATE_RADIUS, floating::BORDER),
+                cx,
+            )
+            .inline()
         });
         let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
             this.picked_template(event, cx)
@@ -491,6 +518,9 @@ impl MeetingInfo {
             templates: Arc::default(),
             series_templates_loaded: false,
             template_picker,
+            focus: cx.focus_handle(),
+            template_focus: cx.focus_handle(),
+            refocus_template: false,
             picking_template: false,
             saving_template: false,
             participants: Vec::new(),
@@ -508,6 +538,7 @@ impl MeetingInfo {
             window,
             enriched: HashSet::new(),
             enriching: None,
+            remove_focus: RefCell::default(),
             cancel: CancellationToken::new(),
             _watch: None,
             _input: subscription,
@@ -587,6 +618,11 @@ impl MeetingInfo {
         self.me = people.me;
         self.participants = people.participants;
         self.attended = people.attended;
+        self.remove_focus.borrow_mut().retain(|id, _| {
+            self.participants
+                .iter()
+                .any(|participant| &participant.id == id)
+        });
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
             pending
@@ -607,7 +643,7 @@ impl MeetingInfo {
         let humans: Vec<Arc<str>> = self
             .participants
             .iter()
-            .filter(|participant| !participant.is_me && !participant.human.is_empty())
+            .filter(|participant| !participant.is_me && participant.contact)
             .map(|participant| participant.human.clone())
             .collect();
         let humans: Vec<Arc<str>> = humans
@@ -677,10 +713,16 @@ impl MeetingInfo {
         cx.notify();
     }
 
+    fn close_template_picker(&mut self, cx: &mut Context<Self>) {
+        self.picking_template = false;
+        self.refocus_template = true;
+        cx.notify();
+    }
+
     fn picked_template(&mut self, event: &SeriesTemplatePickerEvent, cx: &mut Context<Self>) {
         match event {
             SeriesTemplatePickerEvent::Choose(chosen) => {
-                self.picking_template = false;
+                self.close_template_picker(cx);
                 let change = match chosen {
                     Some(template_id) => TemplateRuleChange::Set(template_id.clone()),
                     None => TemplateRuleChange::Clear,
@@ -691,9 +733,7 @@ impl MeetingInfo {
                 self.picking_template = false;
                 cx.emit(MeetingInfoEvent::OpenTemplates);
             }
-            SeriesTemplatePickerEvent::Dismiss => {
-                self.picking_template = false;
-            }
+            SeriesTemplatePickerEvent::Dismiss => self.close_template_picker(cx),
         }
         cx.notify();
     }
@@ -990,6 +1030,37 @@ impl MeetingInfo {
         cx.notify();
     }
 
+    fn tab_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "tab" {
+            return;
+        }
+        let mut stops = Vec::new();
+        if self.event.is_some() && !self.series_id.is_empty() {
+            stops.push(self.template_focus.clone());
+        }
+        let remove = self.remove_focus.borrow();
+        stops.extend(
+            self.participants
+                .iter()
+                .filter(|participant| participant.shown())
+                .filter_map(|participant| remove.get(&participant.id).cloned()),
+        );
+        drop(remove);
+        stops.push(self.input.focus_handle(cx));
+        let count = stops.len();
+        let next = match (
+            stops.iter().position(|stop| stop.is_focused(window)),
+            event.keystroke.modifiers.shift,
+        ) {
+            (Some(index), false) => (index + 1) % count,
+            (Some(index), true) => (index + count - 1) % count,
+            (None, false) => 0,
+            (None, true) => count - 1,
+        };
+        stops[next].focus(window, cx);
+        cx.stop_propagation();
+    }
+
     fn date_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" && self.date.is_some() {
             self.date = None;
@@ -1119,6 +1190,7 @@ impl MeetingInfo {
         &self,
         event: &Event,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let muted = colors.muted_foreground;
@@ -1172,7 +1244,7 @@ impl MeetingInfo {
                                 .text_sm()
                                 .line_height(px(20.))
                                 .text_color(muted)
-                                .child(icon("workspace/Video01Icon.svg", 16., muted))
+                                .child(platform_icon(&link, muted))
                                 .child(div().min_w_0().truncate().child(domain)),
                         )
                         .child(
@@ -1208,13 +1280,37 @@ impl MeetingInfo {
                 )
             })
             .when(!self.series_id.is_empty(), |view| {
-                view.child(self.series_template_button(colors, cx))
+                view.child(self.series_template(colors, cx))
             })
-            .child(self.participants_view(colors, cx))
+            .child(self.participants_view(colors, window, cx))
             .when(!event.description.is_empty(), |view| {
                 view.child(separator(colors))
                     .child(description(&event.description, colors))
             })
+            .into_any_element()
+    }
+
+    fn series_template(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let trigger = self.series_template_button(colors, cx);
+        if !self.picking_template {
+            return trigger.into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .rounded(TEMPLATE_RADIUS)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.popover)
+            .overflow_hidden()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.picking_template {
+                    this.close_template_picker(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(trigger)
+            .child(self.template_picker.clone())
             .into_any_element()
     }
 
@@ -1223,6 +1319,7 @@ impl MeetingInfo {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let expanded = self.picking_template;
         let active = resolve_series_template(&self.rules, &self.templates, &self.series_id);
         let default_label = crate::i18n::t_resolved("Default template", cx);
         let default_auto = crate::i18n::t_resolved("Default (Auto)", cx);
@@ -1242,10 +1339,12 @@ impl MeetingInfo {
             .id("meeting-info-series-template")
             .a11y_button(a11y_text)
             .a11y_language(a11y_locale)
+            .aria_expanded(expanded)
+            .track_focus(&self.template_focus)
+            .tab_index(0)
             .w_full()
             .min_h(px(32.))
             .px_3()
-            .rounded(radius::FULL)
             .flex()
             .items_center()
             .gap_2()
@@ -1254,7 +1353,13 @@ impl MeetingInfo {
             .text_xs()
             .font_weight(MEDIUM)
             .cursor_pointer()
+            .when_else(
+                expanded,
+                |trigger| trigger.border_b_1().border_color(colors.border),
+                |trigger| trigger.rounded(radius::FULL),
+            )
             .hover(move |style| style.bg(colors.secondary.opacity(0.8)))
+            .focus_visible(move |style| style.bg(colors.accent))
             .child(if self.saving_template {
                 spinner(
                     "meeting-info-saving-template",
@@ -1279,60 +1384,143 @@ impl MeetingInfo {
                 colors.muted_foreground,
             ))
             .child(icon(
-                "ArrowDown01Icon.svg",
+                if expanded {
+                    "ArrowUp01Icon.svg"
+                } else {
+                    "ArrowDown01Icon.svg"
+                },
                 14.,
                 colors.secondary_foreground,
             ))
-            .on_click(cx.listener(|this, _, window, cx| this.open_template_picker(window, cx)))
-    }
-
-    fn template_picker_panel(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let back = crate::i18n::t_resolved("Back", cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p(PICKER_PADDING)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.picking_template {
-                    this.picking_template = false;
+            .on_key_down(|event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
-                    cx.notify();
+                }
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.picking_template {
+                    this.close_template_picker(cx);
+                } else {
+                    this.open_template_picker(window, cx);
                 }
             }))
-            .child(
-                div()
-                    .id("meeting-info-template-back")
-                    .a11y_button(back.text)
-                    .a11y_language(back.locale)
-                    .px_2()
-                    .py_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_xs()
-                    .line_height(px(16.))
-                    .text_color(colors.muted_foreground)
-                    .cursor_pointer()
-                    .hover(move |style| style.text_color(colors.foreground))
-                    .child(icon(
-                        "workspace/ArrowLeft01Icon.svg",
-                        14.,
-                        colors.muted_foreground,
-                    ))
-                    .child(back.text)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.picking_template = false;
-                        cx.notify();
-                    })),
-            )
-            .child(self.template_picker.clone())
     }
 
-    fn self_chip(
+    fn person_row(
         &self,
-        chip_bg: Hsla,
+        key: SharedString,
+        label: SharedString,
+        avatar: gpui::AnyElement,
+        open: Option<Arc<str>>,
+        remove: Option<Participant>,
         colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let group = SharedString::from(format!("participant-row:{key}"));
+        let name = div()
+            .id(SharedString::from(format!("participant:{key}")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .line_height(px(20.))
+            .text_color(colors.popover_foreground)
+            .child(label.clone());
+        let name = match open {
+            Some(human) => name
+                .a11y_button(label.clone())
+                .when(!human.is_empty(), |name| name.cursor_pointer())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    if !human.is_empty() {
+                        cx.emit(MeetingInfoEvent::OpenContact(human.clone()))
+                    }
+                })),
+            None => name.a11y_text(label.clone()),
+        };
+        let slot = match remove {
+            Some(participant) => {
+                let focus = self
+                    .remove_focus
+                    .borrow_mut()
+                    .entry(participant.id.clone())
+                    .or_insert_with(|| cx.focus_handle())
+                    .clone();
+                let revealed = focus.is_focused(window) && window.last_input_was_keyboard();
+                div()
+                    .id(SharedString::from(format!("remove-participant:{key}")))
+                    .a11y_button(crate::i18n::tf("Remove {0}", &[("0", label.as_ref())], cx))
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .relative()
+                    .size_full()
+                    .rounded(radius::FULL)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.accent))
+                    .focus_visible(move |style| style.bg(colors.accent))
+                    .on_key_down(|event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove(participant.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(revealed, |view| view.opacity(0.))
+                            .group_hover(group.clone(), |style| style.opacity(0.))
+                            .child(avatar),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(!revealed, |view| view.opacity(0.))
+                            .group_hover(group.clone(), |style| style.opacity(1.))
+                            .child(icon("editor/XIcon.svg", 12., colors.foreground)),
+                    )
+                    .into_any_element()
+            }
+            None => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(avatar)
+                .into_any_element(),
+        };
+        div()
+            .group(group)
+            .relative()
+            .h(px(PERSON_ROW_HEIGHT))
+            .pl(px(PERSON_SLOT + 8.))
+            .flex()
+            .items_center()
+            .child(name)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px((PERSON_ROW_HEIGHT - PERSON_SLOT) / 2.))
+                    .size(px(PERSON_SLOT))
+                    .child(slot),
+            )
+            .into_any_element()
+    }
+
+    fn self_row(
+        &self,
+        colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         if !self.attended
@@ -1344,41 +1532,53 @@ impl MeetingInfo {
             return None;
         }
         let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
-        let open = self.me.human_id.clone();
-        let chip = div()
-            .id("participant-self")
-            .flex()
-            .items_center()
-            .px_2()
-            .py(px(2.))
-            .rounded(radius::FULL)
-            .bg(chip_bg)
-            .text_xs()
-            .line_height(px(16.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(colors.secondary_foreground);
-        Some(match open {
-            Some(human) => chip
-                .a11y_button(label.clone())
-                .hover(move |style| style.bg(colors.foreground.opacity(0.15)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(MeetingInfoEvent::OpenContact(human.as_str().into()))
-                }))
-                .child(label)
-                .into_any_element(),
-            None => chip
-                .a11y_text(label.clone())
-                .child(label)
-                .into_any_element(),
-        })
+        let avatar = avatar::facehash(&label, PERSON_AVATAR).into_any_element();
+        Some(self.person_row(
+            "self".into(),
+            label,
+            avatar,
+            self.me.human_id.as_deref().map(Into::into),
+            None,
+            colors,
+            window,
+            cx,
+        ))
     }
 
-    fn participants_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn participants_view(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let options = self.options(cx);
         let typed = !self.input.read(cx).buffer.text.trim().is_empty();
         let selected = self.selected.min(options.len().saturating_sub(1));
-        let chip_bg = colors.foreground.opacity(0.1);
+        let rows: Vec<gpui::AnyElement> = self
+            .participants
+            .iter()
+            .filter(|participant| participant.shown())
+            .map(|participant| {
+                let name: SharedString = if participant.is_me {
+                    let own = participant.own_name.as_ref();
+                    self_display_label(self.me.name.as_deref().or(Some(own)), cx).into()
+                } else {
+                    participant.name.clone().into()
+                };
+                let avatar = avatar::person(participant.avatar.as_ref(), &name, PERSON_AVATAR)
+                    .into_any_element();
+                self.person_row(
+                    participant.id.to_string().into(),
+                    name,
+                    avatar,
+                    Some(participant.human.clone()),
+                    (!participant.is_me).then(|| participant.clone()),
+                    colors,
+                    window,
+                    cx,
+                )
+            })
+            .collect();
         div()
             .flex()
             .flex_col()
@@ -1391,87 +1591,11 @@ impl MeetingInfo {
                     .child(
                         div()
                             .id("participants-field")
-                            .min_h(px(38.))
                             .w_full()
                             .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .cursor_text()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.focus_view(&this.input, window);
-                                this.dropdown = true;
-                            }))
-                            .children(self.self_chip(chip_bg, colors, cx))
-                            .children(self.participants.iter().filter(|p| p.shown()).map(
-                                |participant| {
-                                    let open = participant.human.clone();
-                                    let removed = participant.clone();
-                                    let name: SharedString = if participant.is_me {
-                                        let own = participant.own_name.as_ref();
-                                        self_display_label(
-                                            self.me.name.as_deref().or(Some(own)),
-                                            cx,
-                                        )
-                                        .into()
-                                    } else {
-                                        participant.name.clone().into()
-                                    };
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "participant:{}",
-                                            participant.id
-                                        )))
-                                        .a11y_button(name.clone())
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .px_2()
-                                        .py(px(2.))
-                                        .rounded(radius::FULL)
-                                        .bg(chip_bg)
-                                        .hover(move |style| {
-                                            style.bg(colors.foreground.opacity(0.15))
-                                        })
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(colors.secondary_foreground)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            if !open.is_empty() {
-                                                cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
-                                            }
-                                        }))
-                                        .child(name.clone())
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "remove-participant:{}",
-                                                    participant.id
-                                                )))
-                                                .a11y_button(crate::i18n::tf(
-                                                    "Remove {0}",
-                                                    &[("0", name.as_ref())],
-                                                    cx,
-                                                ))
-                                                .ml(px(2.))
-                                                .size(px(12.))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.remove(removed.clone(), cx);
-                                                }))
-                                                .child(icon(
-                                                    "editor/XIcon.svg",
-                                                    10.,
-                                                    colors.secondary_foreground,
-                                                )),
-                                        )
-                                },
-                            ))
+                            .flex_col()
+                            .children(self.self_row(colors, window, cx))
+                            .children(rows)
                             .children(
                                 self.pending
                                     .iter()
@@ -1484,36 +1608,70 @@ impl MeetingInfo {
                                         div()
                                             .id(("pending-participant", pending.key))
                                             .a11y_text(format!("Adding {}", pending.name))
+                                            .h(px(PERSON_ROW_HEIGHT))
                                             .flex()
                                             .items_center()
-                                            .gap_1()
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded(radius::FULL)
-                                            .bg(chip_bg)
+                                            .gap_2()
                                             .opacity(0.6)
-                                            .text_xs()
-                                            .line_height(px(16.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(colors.secondary_foreground)
-                                            .child(SharedString::from(pending.name.clone()))
-                                            .child(spinner(
-                                                SharedString::from(format!(
-                                                    "pending-spinner-{}",
-                                                    pending.key
-                                                )),
-                                                10.,
-                                                colors.secondary_foreground,
-                                            ))
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .text_color(colors.popover_foreground)
+                                            .child(
+                                                div()
+                                                    .size(px(PERSON_SLOT))
+                                                    .flex()
+                                                    .flex_shrink_0()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(spinner(
+                                                        SharedString::from(format!(
+                                                            "pending-spinner-{}",
+                                                            pending.key
+                                                        )),
+                                                        12.,
+                                                        colors.muted_foreground,
+                                                    )),
+                                            )
+                                            .child(
+                                                div().min_w_0().truncate().child(
+                                                    SharedString::from(pending.name.clone()),
+                                                ),
+                                            )
                                     }),
                             )
                             .child(
                                 div()
-                                    .min_w(px(120.))
-                                    .flex_1()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .child(self.input.clone()),
+                                    .id("participants-input")
+                                    .min_h(px(PERSON_ROW_HEIGHT))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_text()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.focus_view(&this.input, window);
+                                        this.dropdown = true;
+                                    }))
+                                    .child(
+                                        div()
+                                            .size(px(PERSON_SLOT))
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon(
+                                                "workspace/PlusIcon.svg",
+                                                14.,
+                                                colors.muted_foreground,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .child(self.input.clone()),
+                                    ),
                             ),
                     )
                     .when(self.dropdown && typed && !options.is_empty(), |view| {
@@ -1654,6 +1812,12 @@ impl MeetingInfo {
     }
 }
 
+impl Focusable for MeetingInfo {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Drop for MeetingInfo {
     fn drop(&mut self) {
         self.cancel.cancel();
@@ -1664,39 +1828,39 @@ impl Render for MeetingInfo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let event = self.event.clone();
+        if std::mem::take(&mut self.refocus_template) {
+            let focus = self.template_focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
         floating::panel(colors)
             .id("meeting-info")
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::tab_key))
             .max_h(window.viewport_size().height * 0.8)
             .overflow_y_scroll()
             .text_color(colors.popover_foreground)
-            .map(|panel| {
-                if self.picking_template && !self.series_id.is_empty() {
-                    panel.child(self.template_picker_panel(colors, cx))
-                } else {
-                    panel.child(
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .flex_col()
-                            .gap_4()
-                            .p_4()
-                            .map(|view| match &event {
-                                Some(event) => view.child(self.event_display(event, colors, cx)),
-                                None => view
-                                    .child(self.date_editor(colors, cx))
-                                    .child(self.participants_view(colors, cx)),
-                            })
-                            .when_some(self.message.clone(), |view, message| {
-                                view.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(message),
-                                )
-                            }),
-                    )
-                }
-            })
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .flex_col()
+                    .gap_4()
+                    .p_4()
+                    .map(|view| match &event {
+                        Some(event) => view.child(self.event_display(event, colors, window, cx)),
+                        None => view
+                            .child(self.date_editor(colors, cx))
+                            .child(self.participants_view(colors, window, cx)),
+                    })
+                    .when_some(self.message.clone(), |view, message| {
+                        view.child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(message),
+                        )
+                    }),
+            )
     }
 }
 
@@ -1775,6 +1939,18 @@ fn description(text: &str, colors: Theme) -> impl IntoElement {
             )
             .on_click(ranges, move |index, _, cx| cx.open_url(&urls[index])),
         )
+}
+
+fn platform_icon(link: &str, fallback: Hsla) -> gpui::AnyElement {
+    match crate::meeting::automation::apps::link_icon(link) {
+        Some(file) => gpui::img(SharedString::from(format!(
+            "workspace/meeting-platforms/{file}"
+        )))
+        .size(px(16.))
+        .flex_shrink_0()
+        .into_any_element(),
+        None => icon("workspace/Video01Icon.svg", 16., fallback).into_any_element(),
+    }
 }
 
 fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
@@ -2246,12 +2422,7 @@ mod tests {
         settle(&|view| view.attended && view.me.human_id.is_none() && view.participants.len() == 2);
         assert_eq!(
             chips(),
-            [
-                "Alex Rivera (you)",
-                "Remove Alex Rivera (you)",
-                "Maya Chen",
-                "Remove Maya Chen"
-            ]
+            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
@@ -2264,12 +2435,7 @@ mod tests {
         });
         assert_eq!(
             chips(),
-            [
-                "Alex Rivera (you)",
-                "Remove Alex Rivera (you)",
-                "Maya Chen",
-                "Remove Maya Chen"
-            ]
+            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");
@@ -2277,16 +2443,10 @@ mod tests {
         settle(&|view| {
             view.me.name.is_none() && view.participants.iter().all(|p| !p.human.is_empty())
         });
-        assert_eq!(
-            chips(),
-            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
-        );
+        assert_eq!(chips(), ["You", "Maya Chen", "Remove Maya Chen"]);
         sql("UPDATE session_participants SET display_name = '' WHERE id = 'p-alex'");
         settle(&|view| view.participants.iter().any(|p| p.name.is_empty()));
-        assert_eq!(
-            chips(),
-            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
-        );
+        assert_eq!(chips(), ["You", "Maya Chen", "Remove Maya Chen"]);
 
         window.update_view(|view, _, _| {
             view._watch = None;
