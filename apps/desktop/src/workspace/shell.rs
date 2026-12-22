@@ -49,6 +49,14 @@ pub enum WorkspaceAction {
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const SIDEBAR_EXPANDED: &str = "sidebar_expanded";
 
+pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
+    let mut context = gpui::KeyContext::default();
+    context.add(KEY_CONTEXT);
+    window
+        .highest_precedence_binding_for_action_in_context(action, context)
+        .and_then(|binding| crate::product::binding_label(&binding))
+}
+
 gpui::actions!(
     workspace,
     [
@@ -122,7 +130,6 @@ pub struct WorkspaceView {
     pub(super) resizing: bool,
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
-    dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -685,7 +692,6 @@ impl WorkspaceView {
             resizing: false,
             pending: None,
             pending_create: None,
-            dock_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -1620,32 +1626,6 @@ impl WorkspaceView {
         self.create_note(listen, None, "".into(), cx);
     }
 
-    pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
-        let policy = crate::meeting::automation::MeetingAutomation::global(cx)
-            .map(|automation| automation.read(cx).prefs().detection())
-            .filter(|policy| policy.enabled);
-        let Some((policy, apps)) = policy.zip(crate::meeting::schedule::apps::installed(cx)) else {
-            return self.create(false, cx);
-        };
-        let route = self.current_route();
-        let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
-        self.dock_create = Some(cx.spawn(async move |this, cx| {
-            let listen = match on_mic.await {
-                Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),
-                Err(error) => {
-                    tracing::warn!(%error, "failed to read microphone usage");
-                    false
-                }
-            };
-            this.update(cx, |this, cx| {
-                if this.current_route() == route {
-                    this.create(listen, cx);
-                }
-            })
-            .ok();
-        }));
-    }
-
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
         let (created, answer) = oneshot::channel();
         self.create_note(true, Some(created), "".into(), cx);
@@ -1659,13 +1639,10 @@ impl WorkspaceView {
         folder: Arc<str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.ready {
+        if !self.ready || self.creating {
             return;
         }
-        self.dock_create = None;
-        if !self.creating
-            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
-        {
+        if let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx)) {
             self.pending = None;
             self.pending_create = Some((listen, created, folder));
             cx.notify();

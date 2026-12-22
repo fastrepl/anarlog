@@ -2,6 +2,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            ("Record", "녹음"),
             ("Download updates automatically", "업데이트 자동 다운로드"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -199,6 +200,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            ("Record", "録音"),
             (
                 "Download updates automatically",
                 "アップデートを自動的にダウンロード",
@@ -408,6 +410,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            ("Record", "Grabar"),
             (
                 "Download updates automatically",
                 "Descargar actualizaciones automáticamente",
@@ -620,6 +623,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            ("Record", "Enregistrer"),
             (
                 "Download updates automatically",
                 "Télécharger les mises à jour automatiquement",
@@ -835,6 +839,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            ("Record", "Aufnehmen"),
             (
                 "Download updates automatically",
                 "Updates automatisch herunterladen",
@@ -1235,6 +1240,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            ("Record", "Gravar"),
             (
                 "Download updates automatically",
                 "Baixar atualizações automaticamente",
@@ -1444,6 +1450,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            ("Record", "Registra"),
             (
                 "Download updates automatically",
                 "Scarica automaticamente gli aggiornamenti",
@@ -2085,6 +2092,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            ("Record", "تسجيل"),
             ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -2282,6 +2290,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            ("Record", "Opnemen"),
             (
                 "Download updates automatically",
                 "Updates automatisch downloaden",
@@ -2488,6 +2497,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            ("Record", "Nagrywaj"),
             (
                 "Download updates automatically",
                 "Pobieraj aktualizacje automatycznie",
@@ -2697,6 +2707,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            ("Record", "Kayıt"),
             (
                 "Download updates automatically",
                 "Güncellemeleri otomatik olarak indir",
@@ -2909,6 +2920,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            ("Record", "Ghi âm"),
             (
                 "Download updates automatically",
                 "Tự động tải xuống bản cập nhật",
@@ -3121,6 +3133,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            ("Record", "Spela in"),
             (
                 "Download updates automatically",
                 "Ladda ned uppdateringar automatiskt",
@@ -3330,6 +3343,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            ("Record", "Записати"),
             (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
@@ -3530,6 +3544,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            ("Record", "Rekam"),
             (
                 "Download updates automatically",
                 "Unduh pembaruan secara otomatis",
@@ -3733,6 +3748,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Record", "บันทึก"),
             ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -3930,6 +3946,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            ("Record", "रिकॉर्ड करें"),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (
                 "Downloaded updates install the next time you open Anarlog.",

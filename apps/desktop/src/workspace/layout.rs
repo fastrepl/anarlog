@@ -403,12 +403,8 @@ impl Render for WorkspaceView {
             self.note
                 .update(cx, |note, cx| note.dock_record(window, cx))
         } else {
-            let label = crate::i18n::t_resolved("New Note", cx);
-            let label = if label.locale == crate::i18n::SOURCE_LOCALE {
-                crate::i18n::LocalizedText::english("New")
-            } else {
-                label
-            };
+            let label = crate::i18n::t_resolved("Record", cx);
+            let shortcut = super::shortcut_hint(&StartMeeting, window);
             let on_mic =
                 crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
                     let automation = automation.read(cx);
@@ -423,10 +419,11 @@ impl Render for WorkspaceView {
                     false,
                     true,
                     on_mic.as_deref(),
+                    shortcut,
                     window,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.create(true, cx))),
             )
         };
         let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
