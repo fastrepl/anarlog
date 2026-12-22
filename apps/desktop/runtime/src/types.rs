@@ -110,6 +110,7 @@ pub struct SessionSummary {
     pub event_start: Arc<str>,
     pub event_end: Arc<str>,
     pub event_all_day: bool,
+    pub event_color: Arc<str>,
     pub has_event: bool,
     pub has_content: bool,
 }
