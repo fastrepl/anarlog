@@ -116,7 +116,8 @@ final class NotificationManagerTests: XCTestCase {
        "stopListeningInSeconds":["0초 후 중지","1초 후 중지","2초 후 중지"]}
       """
     func instance(_ fields: String) throws -> NotificationInstance {
-      let json = #"{"key":"k","title":"T","message":"M","labels":\#(labels),\#(fields)}"#
+      let json =
+        #"{"key":"k","title":"T","message":"M","icon":{"type":"hidden"},"labels":\#(labels),\#(fields)}"#
       let payload = try JSONDecoder().decode(NotificationPayload.self, from: Data(json.utf8))
       return NotificationInstance(
         payload: payload, panel: NSPanel(), clickableView: ClickableView(frame: .zero),

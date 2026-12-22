@@ -253,7 +253,8 @@ struct NotificationPayload: Codable {
   func stopCountdownText(_ remainingSeconds: Double) -> String {
     let seconds = max(0, Int(ceil(remainingSeconds)))
     let texts = labels.stopListeningInSeconds
-    return texts.indices.contains(seconds) ? texts[seconds] : message
+    guard let last = texts.indices.last else { return message }
+    return texts[min(seconds, last)]
   }
 
   var hasOptions: Bool {
