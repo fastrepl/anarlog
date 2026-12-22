@@ -359,6 +359,15 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
+pub fn shift_floating_panel(window: &Window, dy: f64, cx: &App) {
+    #[cfg(target_os = "windows")]
+    win32::shift_floating_panel(window, dy, cx);
+    #[cfg(target_os = "linux")]
+    linux::shift_floating_panel(window, dy, cx);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = (window, dy, cx);
+}
+
 pub fn start_floating_drag_poll<F>(window: &Window, cx: &App, on_tick: F) -> Option<gpui::Task<()>>
 where
     F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
@@ -738,6 +747,48 @@ mod linux {
             })
             .detach();
         true
+    }
+
+    pub(super) fn shift_floating_panel(window: &gpui::Window, dy: f64, cx: &gpui::App) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return;
+        };
+        let x_window = handle.window.get();
+        let Some((x, y)) = with_drag_connection(|connection| {
+            let root = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?
+                .root;
+            let origin = connection
+                .translate_coordinates(x_window, root, 0, 0)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            Ok(Some((
+                i32::from(origin.dst_x),
+                (f64::from(origin.dst_y) + dy).round() as i32,
+            )))
+        })
+        .flatten() else {
+            return;
+        };
+        cx.foreground_executor()
+            .spawn(async move {
+                let _ = with_drag_connection(|connection| {
+                    let aux = ConfigureWindowAux::new().x(x).y(y);
+                    connection
+                        .configure_window(x_window, &aux)
+                        .map_err(|_| ())?;
+                    connection.flush().map_err(|_| ())?;
+                    Ok(())
+                });
+            })
+            .detach();
     }
 
     #[derive(Debug, PartialEq)]
@@ -1294,6 +1345,34 @@ mod win32 {
             })
             .detach();
         true
+    }
+
+    pub fn shift_floating_panel(window: &Window, dy: f64, cx: &App) {
+        let Ok(native) = hwnd(window) else {
+            return;
+        };
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(native, &mut rect) }.is_err() {
+            return;
+        }
+        let (x, y) = (rect.left, rect.top + dy.round() as i32);
+        cx.foreground_executor()
+            .spawn(async move {
+                if unsafe { IsWindow(Some(native)) }.as_bool() {
+                    let _ = unsafe {
+                        SetWindowPos(
+                            native,
+                            None,
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                    };
+                }
+            })
+            .detach();
     }
 
     pub fn start_floating_drag_poll<F>(

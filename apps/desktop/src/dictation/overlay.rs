@@ -722,8 +722,14 @@ impl Render for DictationBar {
         let colors = Colors::new(&theme(window), dark);
         let font = TextStyle::default().font();
         let container = size(&self.panel, cx);
-        if window.viewport_size() != container {
-            window.defer(cx, move |window, _| window.resize(container));
+        let current = window.viewport_size();
+        if current != container {
+            let grow =
+                f64::from(f32::from(container.height - current.height) * window.scale_factor());
+            window.defer(cx, move |window, cx| {
+                window.resize(container);
+                crate::platform::windows::shift_floating_panel(window, -grow, cx);
+            });
         }
         let reduce_motion = cx.reduce_motion();
         let collapsed = self.panel.phase == Phase::Starting && self.panel.error.is_none();
