@@ -77,15 +77,21 @@ export function SiteFooter({
             "linear-gradient(to bottom, transparent, var(--brand-yellow))",
         }}
       />
-      <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 py-12 md:px-8 lg:flex-row lg:py-24">
+      <div className="relative mx-auto w-full max-w-6xl px-4 pt-12 md:px-8 lg:pt-16">
+        {client === "ios" ? (
+          <AnarlogLogo className="h-auto w-full opacity-15" />
+        ) : (
+          <Link
+            to="/"
+            aria-label="Anarlog home"
+            className="block opacity-15 transition-opacity hover:opacity-25"
+          >
+            <AnarlogLogo className="h-auto w-full" />
+          </Link>
+        )}
+      </div>
+      <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 pt-10 pb-12 md:px-8 md:pt-14 lg:flex-row lg:pb-24">
         <div className="flex flex-col items-start gap-4 text-sm lg:flex-1">
-          {client === "ios" ? (
-            <AnarlogLogo className="h-6 w-auto" />
-          ) : (
-            <Link to="/" aria-label="Anarlog home" className="inline-flex">
-              <AnarlogLogo className="h-6 w-auto" />
-            </Link>
-          )}
           {user ? (
             <Link
               to="/app/account/"
