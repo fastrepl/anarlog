@@ -313,6 +313,10 @@ export default function HomeScreen() {
             setSearching(false);
             router.push(`/note/${session.id}`);
           }}
+          onOpenSettings={() => {
+            setSearching(false);
+            router.push("/settings");
+          }}
           onDeleteSession={(session) => {
             setSearching(false);
             requestAnimationFrame(() => {
