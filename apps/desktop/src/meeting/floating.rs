@@ -374,7 +374,7 @@ pub fn bubbles_for_locale(
                     (label.to_string(), false)
                 }
             } else if split {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false)
             } else if microphone_self {
                 (self_label.clone(), true)
             } else if segment.key.channel == ChannelProfile::RemoteParty
@@ -383,7 +383,7 @@ pub fn bubbles_for_locale(
             {
                 (remote.to_string(), false)
             } else {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false)
             };
             Some(Bubble {
                 id: segment.id.clone(),
@@ -399,6 +399,14 @@ pub fn bubbles_for_locale(
         .collect();
     mark_overlaps(&mut bubbles);
     bubbles
+}
+
+fn unknown_speaker(locale: &str, number: usize) -> String {
+    crate::i18n::tf_for(
+        locale,
+        "Speaker {number}",
+        &[("number", number.to_string().as_str())],
+    )
 }
 
 fn anonymous(key: &SegmentKey) -> SegmentKey {
@@ -566,6 +574,7 @@ impl FloatingBar {
         }
         self.scroll.sync_render(true);
         let has_content = !self.bubbles.is_empty();
+        let go_to_bottom = crate::i18n::t_resolved("Go to bottom", cx);
         div()
             .size_full()
             .relative()
@@ -622,8 +631,8 @@ impl FloatingBar {
                             .child(
                                 div()
                                     .id("floating-bottom")
-                                    .a11y_button("Go to bottom")
-                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
+                                    .a11y_button(go_to_bottom.text)
+                                    .a11y_language(go_to_bottom.locale)
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -642,7 +651,7 @@ impl FloatingBar {
                                         10.,
                                         palette.content,
                                     ))
-                                    .child("Go to bottom")
+                                    .child(go_to_bottom.text)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.drag.borrow().suppressing_click() {
                                             return;
@@ -861,6 +870,8 @@ impl Render for FloatingBar {
         };
         let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
         let stop_text = crate::i18n::t("Stop", cx);
+        let expand_label =
+            crate::i18n::t_resolved(if expanded { "Collapse" } else { "Expand" }, cx);
         let stop = div()
             .id("floating-stop")
             .debug_selector(|| "floating-stop".into())
@@ -935,8 +946,8 @@ impl Render for FloatingBar {
                     div()
                         .id("floating-expand")
                         .debug_selector(|| "floating-expand".into())
-                        .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                        .a11y_language(crate::i18n::SOURCE_LOCALE)
+                        .a11y_button(expand_label.text)
+                        .a11y_language(expand_label.locale)
                         .aria_expanded(expanded)
                         .size(px(ICON_SIZE))
                         .rounded(radius::FULL)

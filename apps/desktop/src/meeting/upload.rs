@@ -1446,12 +1446,16 @@ impl Uploads {
         cx: &mut Context<Self>,
     ) {
         let (label, extensions, prompt) = if audio {
-            ("Audio", &AUDIO_EXTENSIONS[..], "Upload Audio")
+            (
+                crate::i18n::t("Audio", cx),
+                &AUDIO_EXTENSIONS[..],
+                crate::i18n::t("Upload Audio", cx),
+            )
         } else {
             (
-                "Transcript",
+                crate::i18n::t("Transcript", cx),
                 &TRANSCRIPT_EXTENSIONS[..],
-                "Upload Transcript",
+                crate::i18n::t("Upload Transcript", cx),
             )
         };
         let request = Picker {
@@ -1792,10 +1796,10 @@ pub fn audio_drop_target(
             }
         })
         .child(content)
-        .when(over, |view| view.child(drop_overlay(colors)))
+        .when(over, |view| view.child(drop_overlay(colors, cx)))
 }
 
-fn drop_overlay(colors: Theme) -> impl IntoElement {
+fn drop_overlay(colors: Theme, cx: &App) -> impl IntoElement {
     let formats = AUDIO_EXTENSIONS.map(str::to_uppercase);
     let (last, rest) = formats.split_last().unwrap_or((&formats[0], &[]));
     div()
@@ -1869,14 +1873,18 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                             div()
                                 .text_sm()
                                 .font(crate::ui::theme::heading_font())
-                                .child("Drop to upload and transcribe audio"),
+                                .child(crate::i18n::t("Drop to upload and transcribe audio", cx)),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(format!("{}, or {last} audio", rest.join(", "))),
-                        ),
+                        .child(div().text_xs().text_color(colors.muted_foreground).child(
+                            crate::i18n::tf(
+                                "{formats}, or {last} audio",
+                                &[
+                                    ("formats", rest.join(", ").as_str()),
+                                    ("last", last.as_str()),
+                                ],
+                                cx,
+                            ),
+                        )),
                 ),
         )
 }
