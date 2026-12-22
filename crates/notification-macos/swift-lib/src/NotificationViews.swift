@@ -59,8 +59,26 @@ class NotificationBackgroundView: NSView {
 
     bgLayer.backgroundColor = Colors.notificationBg
     layer?.addSublayer(bgLayer)
+    layer?.borderColor = Colors.notificationLightBorder
 
     applyCornerRadius()
+  }
+
+  private func updateBorder() {
+    let appearance = effectiveAppearance.bestMatch(
+      from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+    let isLight = appearance == .aqua || appearance == .vibrantLight
+    layer?.borderWidth = isLight ? 1 / (window?.backingScaleFactor ?? 1) : 0
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateBorder()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    updateBorder()
   }
 
   override func layout() {
