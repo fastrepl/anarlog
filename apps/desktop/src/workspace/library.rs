@@ -566,14 +566,12 @@ impl LibraryView {
         }
     }
 
-    fn clock(&self, at: chrono::DateTime<Utc>) -> String {
-        local_time(at, self.timezone)
-            .format(if self.use_24_hour_time {
-                "%H:%M"
-            } else {
-                "%-I:%M %p"
-            })
-            .to_string()
+    fn clock(&self, at: chrono::DateTime<Utc>, locale: &str) -> String {
+        crate::i18n::date::time(
+            locale,
+            local_time(at, self.timezone).time(),
+            self.use_24_hour_time,
+        )
     }
 
     fn upcoming_card(
@@ -621,7 +619,7 @@ impl LibraryView {
             local_time(self.timeline.now.unwrap_or_else(Utc::now), self.timezone).date_naive();
         card.children(days.into_iter().enumerate().map(|(index, day)| {
             let date = day.date;
-            let (name, caption) = upcoming_date(date, today);
+            let (name, caption) = upcoming_date(date, today, crate::i18n::current_locale(cx));
             div()
                 .id(("upcoming-day", index))
                 .a11y_group(gpui::Role::Group, name)
@@ -712,12 +710,17 @@ impl LibraryView {
                 )
             }
         };
+        let locale = crate::i18n::current_locale(cx);
         let time = match (entry.start, entry.end) {
             _ if all_day => String::new(),
             (Some(start), Some(end)) if end > start => {
-                format!("{} – {}", self.clock(start), self.clock(end))
+                format!(
+                    "{} – {}",
+                    self.clock(start, locale),
+                    self.clock(end, locale)
+                )
             }
-            (Some(start), _) => self.clock(start),
+            (Some(start), _) => self.clock(start, locale),
             _ => String::new(),
         };
         let opening = match entry.source {
@@ -999,6 +1002,7 @@ impl LibraryView {
             self.timezone,
             today.year(),
             self.use_24_hour_time,
+            crate::i18n::current_locale(cx),
         );
         let event_opening = match entry.source {
             Source::Event(index) => self.opening.as_ref() == Some(&self.events.events[index].id),
@@ -1489,18 +1493,23 @@ fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
         .child(gpui::SharedString::from(label))
 }
 
-fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, Vec<String>) {
-    let name = date.format("%A, %B %-d").to_string();
+fn upcoming_date(
+    date: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+    locale: &str,
+) -> (String, Vec<String>) {
+    use crate::i18n::date::Style;
+    let name = crate::i18n::date::date(locale, date, Style::WeekdayMonthDay);
     let name = if date == today {
-        format!("Today, {name}")
+        format!("{}, {name}", crate::i18n::t_static(locale, "Today"))
     } else {
         name
     };
     let other_month = (date.year(), date.month()) != (today.year(), today.month());
     let caption = other_month
-        .then(|| date.format("%b").to_string())
+        .then(|| crate::i18n::date::date(locale, date, Style::Month))
         .into_iter()
-        .chain([date.format("%a").to_string()])
+        .chain([crate::i18n::date::date(locale, date, Style::Weekday)])
         .collect();
     (name, caption)
 }
@@ -1846,16 +1855,24 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            upcoming_date(today, today),
+            upcoming_date(today, today, "en"),
             ("Today, Wednesday, December 30".into(), words(&["Wed"]))
         );
         assert_eq!(
-            upcoming_date(date(2026, 12, 31), today),
+            upcoming_date(date(2026, 12, 31), today, "en"),
             ("Thursday, December 31".into(), words(&["Thu"]))
         );
         assert_eq!(
-            upcoming_date(date(2027, 1, 2), today),
+            upcoming_date(date(2027, 1, 2), today, "en"),
             ("Saturday, January 2".into(), words(&["Jan", "Sat"]))
+        );
+        assert_eq!(
+            upcoming_date(today, today, "ko"),
+            ("오늘, 12월 30일 수요일".into(), words(&["수"]))
+        );
+        assert_eq!(
+            upcoming_date(date(2027, 1, 2), today, "ko"),
+            ("1월 2일 토요일".into(), words(&["1월", "토"]))
         );
     }
 

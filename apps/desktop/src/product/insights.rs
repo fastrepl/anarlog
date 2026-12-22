@@ -663,7 +663,7 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
         )))
 }
 
-fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
+fn heatmap(stats: &Stats, monday: bool, locale: &str, colors: &Theme) -> gpui::Div {
     let shades: [Hsla; 5] = [
         colors.muted,
         colors.foreground.opacity(0.2),
@@ -672,12 +672,22 @@ fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
         colors.foreground.opacity(0.8),
     ];
     let weeks = stats.days.chunks(7).collect::<Vec<_>>();
-    let short = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let short = [
+        chrono::Weekday::Sun,
+        chrono::Weekday::Mon,
+        chrono::Weekday::Tue,
+        chrono::Weekday::Wed,
+        chrono::Weekday::Thu,
+        chrono::Weekday::Fri,
+        chrono::Weekday::Sat,
+    ]
+    .map(|weekday| i18n::date::weekday(locale, weekday));
     let first = u32::from(monday);
     let mut previous_month = None;
     let months = weeks.iter().map(|week| {
         let month = week[0].0.month();
-        let label = (previous_month != Some(month)).then(|| week[0].0.format("%b").to_string());
+        let label = (previous_month != Some(month))
+            .then(|| i18n::date::date(locale, week[0].0, i18n::date::Style::Month));
         previous_month = Some(month);
         div()
             .flex_1()
@@ -712,9 +722,9 @@ fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
                         .text_color(colors.muted_foreground)
                         .children((0..7).map(|row| {
                             div().flex_1().flex().items_center().child(if row % 2 == 1 {
-                                short[((row + first) % 7) as usize]
+                                short[((row + first) % 7) as usize].clone()
                             } else {
-                                ""
+                                String::new()
                             })
                         })),
                 )
@@ -909,10 +919,11 @@ impl InsightsView {
         };
         let status = match collected {
             Some(at) => {
-                let date = at
-                    .with_timezone(&chrono::Local)
-                    .format("%b %-d, %Y")
-                    .to_string();
+                let date = i18n::date::date(
+                    i18n::current_locale(cx),
+                    at.with_timezone(&chrono::Local).date_naive(),
+                    i18n::date::Style::Date,
+                );
                 small(i18n::tf("Collected {0}", &[("0", &date)], cx).into())
             }
             None => div()
@@ -1122,7 +1133,12 @@ impl Render for InsightsView {
                             .into(),
                         )),
                 )
-                .child(heatmap(&stats, self.monday, &colors))
+                .child(heatmap(
+                    &stats,
+                    self.monday,
+                    i18n::current_locale(cx),
+                    &colors,
+                ))
                 .child(
                     div()
                         .flex()

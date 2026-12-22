@@ -309,11 +309,15 @@ pub fn visible_notes<'a>(
     visible
 }
 
-pub fn note_date(value: &str) -> Option<String> {
+pub fn note_date(value: &str, locale: &str) -> Option<String> {
     let date = chrono::DateTime::parse_from_rfc3339(value)
         .ok()?
         .with_timezone(&chrono::Local);
-    Some(date.format("%-m/%-d/%Y").to_string())
+    Some(crate::i18n::date::date(
+        locale,
+        date.date_naive(),
+        crate::i18n::date::Style::NumericDate,
+    ))
 }
 
 fn text(row: &Value, key: &str) -> SharedString {

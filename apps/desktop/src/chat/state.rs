@@ -157,19 +157,23 @@ pub fn timestamp_label_for_locale<Tz: TimeZone>(
 where
     Tz::Offset: std::fmt::Display,
 {
+    use crate::i18n::date::Style;
     let at = at.with_timezone(&now.timezone());
-    let time = at.format("%-I:%M %p").to_string();
+    let time = crate::i18n::date::time(locale, at.time(), false);
     if !with_day {
         return time;
     }
     let day = if at.date_naive() == now.date_naive() {
-        crate::i18n::t_static(locale, "Today").to_owned()
+        crate::i18n::t_static(locale, "Today")
     } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
-        crate::i18n::t_static(locale, "Yesterday").to_owned()
-    } else if at.year() == now.year() {
-        at.format("%b %-d").to_string()
+        crate::i18n::t_static(locale, "Yesterday")
     } else {
-        at.format("%b %-d, %Y").to_string()
+        let style = if at.year() == now.year() {
+            Style::MonthDayTime
+        } else {
+            Style::DateTime
+        };
+        return crate::i18n::date::format(locale, at.naive_local(), style, false);
     };
     format!("{day} {time}")
 }
@@ -317,9 +321,17 @@ mod tests {
         );
         assert_eq!(
             timestamp_label(utc(older), now, true),
-            "Mar 4, 2025 6:33 PM"
+            "Mar 4, 2025, 6:33 PM"
         );
         assert_eq!(timestamp_label(utc(older), now, false), "6:33 PM");
+        assert_eq!(
+            timestamp_label_for_locale(utc(today), now, true, "ko"),
+            "오늘 오전 12:15"
+        );
+        assert_eq!(
+            timestamp_label_for_locale(utc(older), now, true, "ja"),
+            "2025/03/04 午後6:33"
+        );
     }
 
     #[test]

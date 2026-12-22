@@ -109,11 +109,17 @@ const PLAN_TIERS: [PlanTier; 3] = [
     },
 ];
 
-fn date(seconds: i64) -> String {
+fn date(seconds: i64, cx: &gpui::App) -> String {
     Local
         .timestamp_opt(seconds, 0)
         .single()
-        .map(|date| date.format("%b %-d, %Y").to_string())
+        .map(|date| {
+            crate::i18n::date::date(
+                crate::i18n::current_locale(cx),
+                date.date_naive(),
+                crate::i18n::date::Style::Date,
+            )
+        })
         .unwrap_or_default()
 }
 
@@ -1127,7 +1133,7 @@ impl ProductPane {
                     text.push_str(&format!(" - {}", days_left(days, cx)));
                 }
                 if let Some(end) = billing.trial_end {
-                    let formatted = date(end);
+                    let formatted = date(end, cx);
                     let ends = crate::i18n::tf(
                         "ends {formattedTrialEnd}",
                         &[("formattedTrialEnd", &formatted)],
@@ -1147,7 +1153,7 @@ impl ProductPane {
                     .then_some(billing.current_period_end)
                     .flatten()
                     .map(|end| {
-                        let formatted = date(end);
+                        let formatted = date(end, cx);
                         let key = if billing.cancel_at_period_end {
                             "ends {formattedPeriodEnd}"
                         } else {
@@ -1434,7 +1440,7 @@ impl ProductPane {
             rows.push(row(
                 crate::i18n::t_resolved("Pro trial", cx),
                 billing.trial_end.map(|end| {
-                    let formatted = date(end);
+                    let formatted = date(end, cx);
                     crate::i18n::tf("Ends {0}", &[("0", &formatted)], cx)
                 }),
                 days_left(days.max(0), cx),
@@ -2221,9 +2227,16 @@ impl ProductPane {
                             },
                             cx,
                         );
+                        let locale = crate::i18n::current_locale(cx);
                         let date = |value: &str| {
                             chrono::DateTime::parse_from_rfc3339(value)
-                                .map(|date| date.format("%-m/%-d/%Y").to_string())
+                                .map(|date| {
+                                    crate::i18n::date::date(
+                                        locale,
+                                        date.date_naive(),
+                                        crate::i18n::date::Style::NumericDate,
+                                    )
+                                })
                                 .unwrap_or_default()
                         };
                         let slot = invite.slot.to_string();

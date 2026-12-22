@@ -649,7 +649,11 @@ impl OnboardingView {
         }
         if let TrialPhase::Started { days: Some(days) } = *phase {
             let ends = chrono::Local::now() + chrono::Duration::days(days.into());
-            let ends_on = ends.format("%b %-d").to_string();
+            let ends_on = i18n::date::date(
+                i18n::current_locale(cx),
+                ends.date_naive(),
+                i18n::date::Style::MonthDay,
+            );
             return offer_card(
                 days,
                 Some("product/CheckmarkCircle02Icon.svg"),

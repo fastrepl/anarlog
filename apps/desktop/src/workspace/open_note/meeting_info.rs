@@ -83,21 +83,17 @@ pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s
              WHERE s.id = ? AND s.deleted_at IS NULL";
 
 impl Clock {
-    fn format(&self, at: DateTime<Utc>, date: bool) -> String {
-        let time = if self.use_24_hour_time {
-            "%H:%M"
+    fn format(&self, at: DateTime<Utc>, date: bool, locale: &str) -> String {
+        let style = if date {
+            crate::i18n::date::Style::DateTime
         } else {
-            "%-I:%M %p"
+            crate::i18n::date::Style::Time
         };
-        let pattern = if date {
-            format!("%b %-d, %Y {time}")
-        } else {
-            time.to_owned()
+        let at = match self.timezone {
+            Some(zone) => at.with_timezone(&zone).naive_local(),
+            None => at.with_timezone(&Local).naive_local(),
         };
-        match self.timezone {
-            Some(zone) => at.with_timezone(&zone).format(&pattern).to_string(),
-            None => at.with_timezone(&Local).format(&pattern).to_string(),
-        }
+        crate::i18n::date::format(locale, at, style, self.use_24_hour_time)
     }
 
     fn day(&self, at: DateTime<Utc>) -> chrono::NaiveDate {
@@ -114,15 +110,15 @@ fn parse_time(value: &str) -> Option<DateTime<Utc>> {
         .ok()
 }
 
-fn event_time(start: &str, end: &str, clock: Clock) -> String {
+fn event_time(start: &str, end: &str, clock: Clock, locale: &str) -> String {
     let Some(start) = parse_time(start) else {
         return String::new();
     };
-    let first = clock.format(start, true);
+    let first = clock.format(start, true, locale);
     match parse_time(end) {
         Some(end) => {
             let same_day = clock.day(start) == clock.day(end);
-            format!("{first} to {}", clock.format(end, !same_day))
+            format!("{first} to {}", clock.format(end, !same_day, locale))
         }
         None => first,
     }
@@ -338,24 +334,25 @@ impl Metadata {
     }
 
     pub fn date(&self, clock: Clock, cx: &gpui::App) -> Option<String> {
+        self.date_for(clock, crate::i18n::current_locale(cx))
+    }
+
+    fn date_for(&self, clock: Clock, locale: &str) -> Option<String> {
         let start = self.start?;
         let days = (clock.day(start) - clock.day(Utc::now())).num_days();
-        let label = match days {
+        let day = match days {
             0 => "Today",
             1 => "Tomorrow",
             -1 => "Yesterday",
-            _ => {
-                return Some(format!(
-                    "{}, {}",
-                    clock.day(start).format("%b %-d, %Y"),
-                    clock.format(start, false)
-                ));
-            }
+            _ => return Some(clock.format(start, true, locale)),
         };
-        Some(format!(
-            "{}, {}",
-            crate::i18n::t(label, cx),
-            clock.format(start, false)
+        Some(crate::i18n::tf_for(
+            locale,
+            "{day}, {time}",
+            &[
+                ("day", crate::i18n::t_static(locale, day)),
+                ("time", &clock.format(start, false, locale)),
+            ],
         ))
     }
 }
@@ -1073,7 +1070,7 @@ impl MeetingInfo {
                 .into_any_element();
         }
         let date = parse_time(self.shown_created_at())
-            .map(|at| self.clock.format(at, true))
+            .map(|at| self.clock.format(at, true, crate::i18n::current_locale(cx)))
             .unwrap_or_else(|| crate::i18n::t("Unknown date", cx).to_owned());
         let edit_date = crate::i18n::t_resolved("Edit date", cx);
         div()
@@ -1191,7 +1188,12 @@ impl MeetingInfo {
                         .text_sm()
                         .line_height(px(20.))
                         .text_color(muted)
-                        .child(event_time(&event.started_at, &event.ended_at, self.clock)),
+                        .child(event_time(
+                            &event.started_at,
+                            &event.ended_at,
+                            self.clock,
+                            crate::i18n::current_locale(cx),
+                        )),
                 )
             })
             .when(!self.series_id.is_empty(), |view| {
@@ -2054,12 +2056,16 @@ mod tests {
             timezone: Some(chrono_tz::UTC),
         };
         assert_eq!(
-            event_time("2026-11-16T15:00:00Z", "2026-11-16T16:30:00Z", clock),
-            "Nov 16, 2026 3:00 PM to 4:30 PM"
+            event_time("2026-11-16T15:00:00Z", "2026-11-16T16:30:00Z", clock, "en"),
+            "Nov 16, 2026, 3:00 PM to 4:30 PM"
         );
         assert_eq!(
-            event_time("2026-11-16T15:00:00Z", "2026-11-17T09:00:00Z", clock),
-            "Nov 16, 2026 3:00 PM to Nov 17, 2026 9:00 AM"
+            event_time("2026-11-16T15:00:00Z", "2026-11-17T09:00:00Z", clock, "en"),
+            "Nov 16, 2026, 3:00 PM to Nov 17, 2026, 9:00 AM"
+        );
+        assert_eq!(
+            event_time("2026-11-16T00:05:00Z", "2026-11-16T12:00:00Z", clock, "ko"),
+            "2026/11/16 오전 12:05 to 오후 12:00"
         );
         assert_eq!(
             link_domain("https://www.zoom.us/j/1").as_deref(),

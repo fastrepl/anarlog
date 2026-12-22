@@ -310,12 +310,14 @@ impl TaskView {
     }
 }
 
-fn date(value: &str) -> String {
+fn date(value: &str, locale: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|date| {
-            date.with_timezone(&chrono::Local)
-                .format("%b %-d, %Y")
-                .to_string()
+            crate::i18n::date::date(
+                locale,
+                date.with_timezone(&chrono::Local).date_naive(),
+                crate::i18n::date::Style::Date,
+            )
         })
         .unwrap_or_default()
 }
@@ -400,6 +402,7 @@ impl TaskView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        let locale = crate::i18n::current_locale(cx);
         let view = div().w_full().max_w(px(768.)).px_6().py_6();
         let centered = |text: &'static str| {
             div()
@@ -484,7 +487,7 @@ impl TaskView {
                             &[("0", issue.author.as_deref().unwrap_or_default())],
                             cx,
                         ),
-                        date(&issue.created_at)
+                        date(&issue.created_at, locale)
                     ))
                     .when(issue.comments > 0, |view| {
                         view.child(format!(
@@ -608,7 +611,7 @@ impl TaskView {
                                         )
                                         .child(format!(
                                             "commented on {}",
-                                            date(&comment.created_at)
+                                            date(&comment.created_at, locale)
                                         )),
                                 )
                                 .child(div().px_4().py_3().map(|view| {
