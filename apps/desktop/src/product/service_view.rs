@@ -53,7 +53,7 @@ impl ServiceView {
             gate: RequestGate::default(),
             panel: None,
             inputs: BTreeMap::new(),
-            status: "Loading…".into(),
+            status: crate::i18n::t("Loading...", cx).into(),
             confirmation: None,
             loading: false,
         };
@@ -140,7 +140,7 @@ impl ServiceView {
         {
             self.panel = None;
             self.confirmation = None;
-            self.status = "The service changed this form. Your edits are retained; discard them explicitly before loading the new form.".into();
+            self.status = crate::i18n::t("The service changed this form. Your edits are retained; discard them explicitly before loading the new form.", cx).into();
             cx.notify();
             return;
         }
@@ -166,7 +166,9 @@ impl ServiceView {
                                 input.dirty = true;
                             }
                         }
-                        InputEvent::Rejected => this.status = "Input exceeds 4096 bytes.".into(),
+                        InputEvent::Rejected => {
+                            this.status = crate::i18n::t("Input exceeds 4096 bytes.", cx).into()
+                        }
                         InputEvent::Submitted => {}
                     }
                     cx.notify();
@@ -237,7 +239,7 @@ impl ServiceView {
             cx.emit(Scope::default());
         }
         self.confirmation = None;
-        self.status = format!("{}…", operation.label);
+        self.status = crate::i18n::tf("{operation}…", &[("operation", &operation.label)], cx);
         let services = self.services.clone();
         let surface = self.surface;
         let worker_request = request.clone();
@@ -272,7 +274,7 @@ impl ServiceView {
                             Outcome::OpenSession(id) => cx.emit(ProductEvent::OpenSession(id)),
                             Outcome::IdentityChanged(scope) => {
                                 if clears_identity && scope.account_id.is_some() {
-                                    this.status = "Identity-clearing operation returned an authenticated identity.".into();
+                                    this.status = crate::i18n::t("Identity-clearing operation returned an authenticated identity.", cx).into();
                                     cx.emit(ProductEvent::Failed(ServiceError::Conflict));
                                 } else {
                                     this.change_scope(scope, cx);
@@ -308,7 +310,7 @@ impl Render for ServiceView {
             )
             .child({
                 let refresh = if self.loading {
-                    crate::i18n::LocalizedText::english("Refreshing…")
+                    crate::i18n::t_resolved("Refreshing…", cx)
                 } else {
                     crate::i18n::t_resolved("Refresh", cx)
                 };
@@ -385,12 +387,14 @@ impl Render for ServiceView {
             ));
         }
         if self.inputs.values().any(|input| input.dirty) && !busy {
+            let discard = crate::i18n::t_resolved("Discard form edits", cx);
             view = view.child(
                 div()
                     .id("discard-form-edits")
-                    .a11y_button("Discard form edits")
+                    .a11y_button(discard.text)
+                    .a11y_language(discard.locale)
                     .cursor_pointer()
-                    .child("Discard form edits")
+                    .child(discard.text)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.inputs.clear();
                         this.confirmation = None;
@@ -399,17 +403,21 @@ impl Render for ServiceView {
             );
         }
         if busy {
+            let cancel = crate::i18n::t_resolved("Cancel operation", cx);
             view = view.child(
                 div()
                     .id("cancel-pending-operation")
-                    .a11y_button("Cancel operation")
+                    .a11y_button(cancel.text)
+                    .a11y_language(cancel.locale)
                     .cursor_pointer()
-                    .child("Cancel operation")
+                    .child(cancel.text)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.gate.next(this.scope.clone());
-                        this.status =
-                            "Cancellation requested. Refresh to confirm the persisted result."
-                                .into();
+                        this.status = crate::i18n::t(
+                            "Cancellation requested. Refresh to confirm the persisted result.",
+                            cx,
+                        )
+                        .into();
                         cx.notify();
                     })),
             );

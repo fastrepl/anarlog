@@ -228,9 +228,10 @@ impl ImportsView {
             let row = self.row(provider);
             row.open = true;
             row.error = Some(match provider.direct {
-                Some(Direct::McpOauth | Direct::Cli) => format!(
-                    "{} connections aren't available in this version of Anarlog yet. Use files instead.",
-                    provider.name
+                Some(Direct::McpOauth | Direct::Cli) => i18n::tf(
+                    "{provider} connections aren't available in this version of Anarlog yet. Use files instead.",
+                    &[("provider", provider.name)],
+                    cx,
                 ),
                 _ => i18n::t(integrations::SETUP_ERROR, cx).to_string(),
             });

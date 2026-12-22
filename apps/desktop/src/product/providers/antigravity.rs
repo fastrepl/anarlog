@@ -309,6 +309,8 @@ impl ProviderView {
     ) -> Div {
         let card = &self.antigravity;
         let idle = card.task.is_none();
+        let locale = crate::i18n::current_locale(cx);
+        let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
         let note = |text: String| {
             div()
                 .text_xs()
@@ -321,23 +323,26 @@ impl ProviderView {
             .flex_col()
             .gap_3()
             .child(controls::description(
-                "Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information.",
+                tr("Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information."),
                 colors,
             ));
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
         match (&card.task, &card.agent) {
-            (None, _) if card.managed_off => section = section.child(note(MANAGED_OFF.into())),
+            (None, _) if card.managed_off => section = section.child(note(tr(MANAGED_OFF).into())),
             (Some(Task::Downloading), _) => {
                 let total = release::current().map_or(0, |asset| asset.bytes);
                 let received = card.received.load(Ordering::Relaxed).min(total);
-                section = section.child(note(format!(
-                    "Downloading Google Antigravity… {} of {} MB",
-                    megabytes(received),
-                    megabytes(total)
+                section = section.child(note(crate::i18n::tf(
+                    "Downloading Google Antigravity… {received} of {total} MB",
+                    &[
+                        ("received", &megabytes(received).to_string()),
+                        ("total", &megabytes(total).to_string()),
+                    ],
+                    cx,
                 )));
                 actions = actions.child(ghost_pill_button(
                     "antigravity-cancel",
-                    "Cancel",
+                    tr("Cancel"),
                     true,
                     colors,
                     Some(Box::new(
@@ -347,12 +352,12 @@ impl ProviderView {
             }
             (Some(Task::SigningIn { link }), _) => {
                 section = section.child(note(
-                    "Finish signing in with Google in your browser. Google sends you back to the agent on this computer.".into(),
+                    tr("Finish signing in with Google in your browser. Google sends you back to the agent on this computer.").into(),
                 ));
                 if let Some(link) = link.clone() {
                     actions = actions.child(outline_pill_button(
                         "antigravity-open-sign-in",
-                        "Open sign-in page",
+                        tr("Open sign-in page"),
                         true,
                         colors,
                         Some(Box::new(move |_, _, cx: &mut gpui::App| cx.open_url(&link))),
@@ -360,7 +365,7 @@ impl ProviderView {
                 }
                 actions = actions.child(ghost_pill_button(
                     "antigravity-cancel",
-                    "Cancel",
+                    tr("Cancel"),
                     true,
                     colors,
                     Some(Box::new(
@@ -368,27 +373,33 @@ impl ProviderView {
                     )),
                 ));
             }
-            (Some(Task::SigningOut), _) => section = section.child(note("Signing out…".into())),
+            (Some(Task::SigningOut), _) => {
+                section = section.child(note(tr("Signing out...").into()))
+            }
             (Some(Task::Removing), _) => {
-                section = section.child(note("Removing the download…".into()));
+                section = section.child(note(tr("Removing the download…").into()));
             }
             (Some(Task::Checking), _) | (None, None) => {
-                section = section.child(note("Looking for Google Antigravity…".into()));
+                section = section.child(note(tr("Looking for Google Antigravity…").into()));
             }
             (None, Some(Err(Error::NotInstalled))) => {
                 if let Some(asset) = release::current() {
-                    section = section.child(note(format!(
-                        "Anarlog downloads Google's agent, version {}, from dl.google.com: {} MB, {} MB once unpacked. An antigravity-acp on your PATH is used instead when there is one.",
-                        asset.version,
-                        megabytes(asset.bytes),
-                        megabytes(asset.unpacked_bytes)
+                    section = section.child(note(crate::i18n::tf(
+                        "Anarlog downloads Google's agent, version {version}, from dl.google.com: {size} MB, {unpacked} MB once unpacked. An antigravity-acp on your PATH is used instead when there is one.",
+                        &[
+                            ("version", asset.version),
+                            ("size", &megabytes(asset.bytes).to_string()),
+                            ("unpacked", &megabytes(asset.unpacked_bytes).to_string()),
+                        ],
+                        cx,
                     )));
                     actions = actions.child(outline_pill_button_with_icon(
                         "antigravity-download",
                         provider_logo(info, 12., colors),
-                        format!(
-                            "Download Google Antigravity ({} MB)",
-                            megabytes(asset.bytes)
+                        crate::i18n::tf(
+                            "Download Google Antigravity ({size} MB)",
+                            &[("size", &megabytes(asset.bytes).to_string())],
+                            cx,
                         ),
                         true,
                         colors,
@@ -402,7 +413,7 @@ impl ProviderView {
                 section = section.child(note(error.to_string()));
                 actions = actions.child(outline_pill_button(
                     "antigravity-retry",
-                    "Try again",
+                    tr("Try again"),
                     true,
                     colors,
                     Some(Box::new(
@@ -412,10 +423,10 @@ impl ProviderView {
             }
             (None, Some(Ok(source))) => {
                 section = section.child(note(
-                    match source {
+                    tr(match source {
                         Source::Path => "Uses the antigravity-acp on your PATH.",
                         Source::Managed => "Uses Google's agent that Anarlog downloaded.",
-                    }
+                    })
                     .into(),
                 ));
                 match &card.account {
@@ -427,15 +438,19 @@ impl ProviderView {
                             .collect::<Vec<_>>()
                             .join(", ");
                         section = section.child(note(if names.is_empty() {
-                            "Signed in, but Google Antigravity listed no models. Sign out and sign in again.".into()
+                            tr("Signed in, but Google Antigravity listed no models. Sign out and sign in again.").into()
                         } else {
-                            format!("Signed in. Models from your plan: {names}.")
+                            crate::i18n::tf(
+                                "Signed in. Models from your plan: {names}.",
+                                &[("names", &names)],
+                                cx,
+                            )
                         }));
                     }
                     None => {
                         actions = actions.child(primary_pill_button(
                             "antigravity-sign-in",
-                            "Sign in with Google",
+                            tr("Sign in with Google"),
                             true,
                             colors,
                             Some(Box::new(
@@ -449,7 +464,7 @@ impl ProviderView {
         if idle && card.account.is_some() {
             actions = actions.child(destructive_ghost_button(
                 "antigravity-sign-out",
-                "Sign out",
+                tr("Sign out"),
                 true,
                 colors,
                 Some(Box::new(
@@ -460,7 +475,7 @@ impl ProviderView {
         if idle && card.downloaded {
             actions = actions.child(ghost_pill_button(
                 "antigravity-remove",
-                "Remove download",
+                tr("Remove download"),
                 true,
                 colors,
                 Some(Box::new(
@@ -471,7 +486,7 @@ impl ProviderView {
         if idle {
             actions = actions.child(ghost_pill_button(
                 "antigravity-terms",
-                "Google's terms",
+                tr("Google's terms"),
                 true,
                 colors,
                 Some(Box::new(|_, _, cx: &mut gpui::App| cx.open_url(TERMS_URL))),

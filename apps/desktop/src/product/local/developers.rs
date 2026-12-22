@@ -70,7 +70,10 @@ impl DeveloperTools {
             return status(
                 false,
                 CliState::Unsupported,
-                Some("Bundled CLI installation is not yet available on this platform."),
+                Some(crate::i18n::t_static(
+                    crate::i18n::active_locale(),
+                    "Bundled CLI installation is not yet available on this platform.",
+                )),
                 false,
             );
         }
@@ -78,7 +81,10 @@ impl DeveloperTools {
             return status(
                 true,
                 CliState::ResourceMissing,
-                Some("The CLI is not included in this build of Anarlog."),
+                Some(crate::i18n::t_static(
+                    crate::i18n::active_locale(),
+                    "The CLI is not included in this build of Anarlog.",
+                )),
                 false,
             );
         }
@@ -314,13 +320,15 @@ pub fn mcp_configuration(command: &str) -> String {
 
 #[cfg(not(target_os = "windows"))]
 fn details(state: CliState, install_path: &Path) -> Option<String> {
-    let path = install_path.display();
+    let path = install_path.display().to_string();
+    let message =
+        |msgid: &str| crate::i18n::tf_for(crate::i18n::active_locale(), msgid, &[("path", &path)]);
     match state {
         CliState::Installed | CliState::Shadowed => {
-            Some(format!("Installed at {path} and managed by Anarlog."))
+            Some(message("Installed at {path} and managed by Anarlog."))
         }
-        CliState::Missing => Some(format!("Install the command at {path}.")),
-        CliState::Conflict => Some(format!("Another file already exists at {path}.")),
+        CliState::Missing => Some(message("Install the command at {path}.")),
+        CliState::Conflict => Some(message("Another file already exists at {path}.")),
         CliState::Unsupported | CliState::ResourceMissing => None,
     }
 }
@@ -438,15 +446,17 @@ fn is_windows_managed(install_path: &Path, bundled_cli: &Path) -> Result<bool, S
 
 #[cfg(any(target_os = "windows", test))]
 fn windows_details(state: CliState, install_path: &Path) -> Option<String> {
-    let path = install_path.display();
+    let path = install_path.display().to_string();
+    let message =
+        |msgid: &str| crate::i18n::tf_for(crate::i18n::active_locale(), msgid, &[("path", &path)]);
     match state {
-        CliState::Installed | CliState::Shadowed => Some(format!(
-            "Installed at {path} and available in new terminals."
+        CliState::Installed | CliState::Shadowed => Some(message(
+            "Installed at {path} and available in new terminals.",
         )),
-        CliState::Missing => Some(format!(
-            "Install the command at {path} and add it to your user PATH."
+        CliState::Missing => Some(message(
+            "Install the command at {path} and add it to your user PATH.",
         )),
-        CliState::Conflict => Some(format!("Another file already exists at {path}.")),
+        CliState::Conflict => Some(message("Another file already exists at {path}.")),
         CliState::Unsupported | CliState::ResourceMissing => None,
     }
 }
@@ -460,9 +470,10 @@ fn classify_windows_with(
     match std::fs::symlink_metadata(install_path) {
         Ok(metadata) if metadata.is_file() => {
             if !is_windows_managed(install_path, bundled_cli)? {
-                return Ok(WindowsCliCheck::UnmanagedFile(format!(
-                    "An existing file at {} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup.",
-                    install_path.display()
+                return Ok(WindowsCliCheck::UnmanagedFile(crate::i18n::tf_for(
+                    crate::i18n::active_locale(),
+                    "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup.",
+                    &[("path", &install_path.display().to_string())],
                 )));
             }
             match inspect_path(install_path) {
@@ -473,11 +484,14 @@ fn classify_windows_with(
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "anarlog.exe".to_owned());
-                    Ok(WindowsCliCheck::Shadowed(format!(
-                        "Another {exe_name} at {} appears earlier on PATH than {}. Remove or reorder it, or run {} directly.",
-                        shadow.display(),
-                        install_path.display(),
-                        install_path.display()
+                    Ok(WindowsCliCheck::Shadowed(crate::i18n::tf_for(
+                        crate::i18n::active_locale(),
+                        "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly.",
+                        &[
+                            ("exe_name", &exe_name),
+                            ("shadow", &shadow.display().to_string()),
+                            ("path", &install_path.display().to_string()),
+                        ],
                     )))
                 }
                 Err(error) => {
@@ -486,9 +500,10 @@ fn classify_windows_with(
                 }
             }
         }
-        Ok(_) => Ok(WindowsCliCheck::Conflict(format!(
-            "Another file already exists at {}.",
-            install_path.display()
+        Ok(_) => Ok(WindowsCliCheck::Conflict(crate::i18n::tf_for(
+            crate::i18n::active_locale(),
+            "Another file already exists at {path}.",
+            &[("path", &install_path.display().to_string())],
         ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WindowsCliCheck::Missing),
         Err(error) => Err(format!(
