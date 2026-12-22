@@ -359,14 +359,14 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
-pub fn resize_x11_floating_panel(window: &Window, size: gpui::Size<Pixels>, cx: &App) -> bool {
+pub fn resize_x11_floating_panel(window: &Window, size: gpui::Size<Pixels>) -> bool {
     #[cfg(target_os = "linux")]
     {
-        linux::resize_x11_floating_panel(window, size, cx)
+        linux::resize_x11_floating_panel(window, size)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (window, size, cx);
+        let _ = (window, size);
         false
     }
 }
@@ -755,7 +755,6 @@ mod linux {
     pub(super) fn resize_x11_floating_panel(
         window: &gpui::Window,
         size: gpui::Size<gpui::Pixels>,
-        cx: &gpui::App,
     ) -> bool {
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return false;
@@ -769,48 +768,49 @@ mod linux {
         if window.viewport_size().to_device_pixels(scale) == size {
             return true;
         }
-        cx.foreground_executor()
-            .spawn(async move {
-                let _ = with_drag_connection(|connection| {
-                    let geometry = connection
-                        .get_geometry(x_window)
-                        .map_err(|_| ())?
-                        .reply()
-                        .map_err(|_| ())?;
-                    let screen = connection
-                        .get_geometry(geometry.root)
-                        .map_err(|_| ())?
-                        .reply()
-                        .map_err(|_| ())?;
-                    let origin = connection
-                        .translate_coordinates(x_window, geometry.root, 0, 0)
-                        .map_err(|_| ())?
-                        .reply()
-                        .map_err(|_| ())?;
-                    let mut aux = ConfigureWindowAux::new()
+        with_drag_connection(|connection| {
+            let geometry = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let screen = connection
+                .get_geometry(geometry.root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let origin = connection
+                .translate_coordinates(x_window, geometry.root, 0, 0)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if origin.same_screen {
+                let left = i32::from(origin.dst_x) + (i32::from(geometry.width) - size.width.0) / 2;
+                let top = i32::from(origin.dst_y) + i32::from(geometry.height) - size.height.0;
+                let (x, y) = super::fit_floating_panel(
+                    (left, top),
+                    size,
+                    [0, 0, i32::from(screen.width), i32::from(screen.height)],
+                );
+                connection
+                    .configure_window(x_window, &ConfigureWindowAux::new().x(x).y(y))
+                    .map_err(|_| ())?
+                    .check()
+                    .map_err(|_| ())?;
+            }
+            connection
+                .configure_window(
+                    x_window,
+                    &ConfigureWindowAux::new()
                         .width(size.width.0 as u32)
-                        .height(size.height.0 as u32);
-                    if origin.same_screen {
-                        let left = i32::from(origin.dst_x)
-                            + (i32::from(geometry.width) - size.width.0) / 2;
-                        let top =
-                            i32::from(origin.dst_y) + i32::from(geometry.height) - size.height.0;
-                        let (x, y) = super::fit_floating_panel(
-                            (left, top),
-                            size,
-                            [0, 0, i32::from(screen.width), i32::from(screen.height)],
-                        );
-                        aux = aux.x(x).y(y);
-                    }
-                    connection
-                        .configure_window(x_window, &aux)
-                        .map_err(|_| ())?;
-                    connection.flush().map_err(|_| ())?;
-                    Ok(())
-                });
-            })
-            .detach();
-        true
+                        .height(size.height.0 as u32),
+                )
+                .map_err(|_| ())?
+                .check()
+                .map_err(|_| ())?;
+            Ok(())
+        })
+        .is_some()
     }
 
     #[derive(Debug, PartialEq)]

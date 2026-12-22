@@ -723,8 +723,8 @@ impl Render for DictationBar {
         let font = TextStyle::default().font();
         let container = size(&self.panel, cx);
         if window.viewport_size() != container {
-            window.defer(cx, move |window, cx| {
-                if !crate::platform::windows::resize_x11_floating_panel(window, container, cx) {
+            window.defer(cx, move |window, _| {
+                if !crate::platform::windows::resize_x11_floating_panel(window, container) {
                     window.resize(container);
                 }
             });
