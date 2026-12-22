@@ -180,6 +180,7 @@ function TestimonialTweetCard({
       data-deck-top={top || undefined}
       onClick={onMoveToSide}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
 
         event.preventDefault();
