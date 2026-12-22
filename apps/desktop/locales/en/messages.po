@@ -6196,6 +6196,11 @@ msgstr "You'll need to sign in again to use cloud sync and account features."
 msgid "Your IT administrator installs updates to Anarlog."
 msgstr "Your IT administrator installs updates to Anarlog."
 
+#. Shown when an export, an export folder choice or the Markdown export automation points to a network folder or network drive under a company policy. Nothing was exported there and the saved setting was not changed.
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
+msgstr "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
+
 #. Note above the model list in Settings under a company policy. "Models" are speech and language AI models.
 #: src/product/device_models.rs
 msgid "Your organization keeps Anarlog on this computer. Only models installed here are available."

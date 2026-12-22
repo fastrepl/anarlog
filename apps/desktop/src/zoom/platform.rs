@@ -567,7 +567,13 @@ impl Platform for ZoomPlatform {
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let resolved = crate::platform::os::resolve_dialog_directory(directory);
-        let target_dir = resolved.as_deref().unwrap_or(directory);
+        let target_dir = resolved.as_deref().unwrap_or_else(|| {
+            if crate::device_only::permits_folder(directory) {
+                directory
+            } else {
+                Path::new("")
+            }
+        });
         let native = self.native.prompt_for_new_path(target_dir, suggested_name);
         #[cfg(target_os = "linux")]
         {

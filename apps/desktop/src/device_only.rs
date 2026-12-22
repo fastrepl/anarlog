@@ -26,12 +26,14 @@ pub const RECORDINGS_OFF: &str = "Anarlog transcribes the saved recording on thi
 pub const QUEUE_FULL: &str = "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish.";
 pub const STILL_WORKING: &str =
     "Anarlog is still working on this recording. Its transcript appears when it finishes.";
-pub(crate) const MESSAGES: [&str; 6] = [
+pub const EXPORT_ELSEWHERE: &str = "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives.";
+pub(crate) const MESSAGES: [&str; 7] = [
     NO_TRANSCRIPTION_MODEL,
     NO_LANGUAGE_MODEL,
     RECORDINGS_OFF,
     QUEUE_FULL,
     STILL_WORKING,
+    EXPORT_ELSEWHERE,
     anlg_http::REFUSED,
 ];
 const TRANSCRIPTION_MODELS: [WhisperModel; 7] = [
@@ -218,7 +220,7 @@ fn keeps_nothing(snapshot: &Snapshot) -> bool {
 }
 
 pub fn permits_link(target: &str) -> bool {
-    if !is_enforced() || stays_on_device(target) {
+    if !is_enforced() || stays_on_device(target, is_local_drive) {
         return true;
     }
     LINK_REFUSED.store(true, Ordering::Relaxed);
@@ -229,25 +231,91 @@ pub fn take_refused_link() -> bool {
     LINK_REFUSED.swap(false, Ordering::Relaxed)
 }
 
-fn stays_on_device(target: &str) -> bool {
-    if target.chars().any(char::is_control) {
+pub fn permits_folder(folder: &Path) -> bool {
+    !is_enforced() || is_local_path(&folder.to_string_lossy(), is_local_drive)
+}
+
+pub fn check_export(path: &Path) -> Result<(), ServiceError> {
+    if permits_folder(path) {
+        Ok(())
+    } else {
+        Err(ServiceError::Failed(EXPORT_ELSEWHERE.into()))
+    }
+}
+
+fn stays_on_device(target: &str, is_local_drive: impl Fn(char) -> bool) -> bool {
+    if target.contains(char::is_control) {
         return false;
     }
-    let path = target.trim().replace('\\', "/").to_ascii_lowercase();
-    let on_a_drive = |path: &str| {
-        path.strip_prefix(|drive: char| drive.is_ascii_alphabetic())
-            .and_then(|rest| rest.strip_prefix(":/"))
-            .is_some_and(|rest| !rest.starts_with('/'))
-    };
-    if let Some(path) = path.strip_prefix("//?/") {
-        return on_a_drive(path);
+    let target = target.trim();
+    let link = target.replace('\\', "/").to_ascii_lowercase();
+    if let Some(path) = link.strip_prefix("file:///") {
+        let is_plain =
+            !path.starts_with(['/', '?']) && !path.contains("%2f") && !path.contains("%5c");
+        return is_plain
+            && (is_local_path(path, is_local_drive)
+                || cfg!(not(target_os = "windows")) && !path.contains(':'));
     }
-    if let Some(path) = path.strip_prefix("file:///") {
-        return !path.starts_with(['/', '?']) && !path.contains("%2f") && !path.contains("%5c");
+    link.starts_with("ms-settings:") || is_local_path(target, is_local_drive)
+}
+
+fn is_local_path(path: &str, is_local_drive: impl Fn(char) -> bool) -> bool {
+    if path.contains(char::is_control) {
+        return false;
     }
-    path.starts_with("ms-settings:")
-        || on_a_drive(&path)
-        || path.starts_with('/') && !path.starts_with("//")
+    let path = path.replace('\\', "/");
+    if let Some(rest) = path.strip_prefix('/')
+        && !path.starts_with("//?/")
+    {
+        return cfg!(not(target_os = "windows")) && !rest.starts_with('/');
+    }
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    drive_letter(path).is_some_and(|drive| !path[3..].starts_with('/') && is_local_drive(drive))
+}
+
+fn drive_letter(path: &str) -> Option<char> {
+    let drive = path.chars().next().filter(char::is_ascii_alphabetic)?;
+    path[1..].starts_with(":/").then_some(drive)
+}
+
+#[cfg(target_os = "windows")]
+fn is_local_drive(drive: char) -> bool {
+    use windows::{Win32::Storage::FileSystem::QueryDosDeviceW, core::HSTRING};
+
+    is_local_volume(drive, |drive| {
+        let name = HSTRING::from(format!("{drive}:"));
+        let mut target = vec![0; 32_768];
+        // SAFETY: The name is a null-terminated string that outlives the call, and Windows writes at most the buffer's length.
+        let length = unsafe { QueryDosDeviceW(&name, Some(&mut target)) };
+        let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
+        String::from_utf16_lossy(&target[..length])
+            .split('\0')
+            .next()
+            .map(str::to_owned)
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_local_drive(_: char) -> bool {
+    true
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_local_volume(mut drive: char, target_of: impl Fn(char) -> Option<String>) -> bool {
+    for _ in 'a'..='z' {
+        let Some(target) = target_of(drive) else {
+            return false;
+        };
+        let target = target.replace('\\', "/").to_ascii_lowercase();
+        let Some(folder) = target.strip_prefix("/??/") else {
+            return target.starts_with("/device/harddisk");
+        };
+        let Some(next) = drive_letter(&format!("{folder}/")) else {
+            return false;
+        };
+        drive = next;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -333,17 +401,74 @@ mod tests {
             "file://\t//server/share/note.md",
             "a://server/share/note.md",
         ] {
-            assert!(!stays_on_device(link), "{link}");
+            assert!(!stays_on_device(link, |_| true), "{link}");
         }
         for link in [
-            "/home/me/note.md",
             r"C:\Users\me\note.md",
             r"\\?\C:\Users\me\note.md",
             "file:///C:/Users/me/note.md",
             "ms-settings:privacy-microphone",
         ] {
-            assert!(stays_on_device(link), "{link}");
+            assert!(stays_on_device(link, |_| true), "{link}");
         }
+        for path in ["/home/me/note.md", "file:///home/me/note.md"] {
+            assert_eq!(
+                stays_on_device(path, |_| true),
+                cfg!(not(target_os = "windows")),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drive_letter_is_local_only_when_it_leads_to_a_disk_here() {
+        let target_of = |drive: char| {
+            let target = match drive.to_ascii_lowercase() {
+                'c' => r"\Device\HarddiskVolume3",
+                'e' => r"\Device\HarddiskDmVolumes\PhysicalDmVolumes\BlockVolume1",
+                's' => r"\??\C:\Projects",
+                'r' => r"\??\C:",
+                'z' => r"\Device\LanmanRedirector\;Z:000000000004a1b2\server\share",
+                'y' => r"\Device\Mup\;WebDavRedirector\;Y:0\server\share",
+                't' => r"\??\Z:\Team",
+                'u' => r"\??\UNC\server\share",
+                'v' => r"\??\W:\",
+                'w' => r"\??\V:\",
+                _ => return None,
+            };
+            Some(target.to_owned())
+        };
+        let is_local = |drive| is_local_volume(drive, target_of);
+        for path in [
+            r"C:\Users\me\Downloads",
+            r"c:/Users/me/Downloads",
+            r"\\?\C:\Users\me",
+            r"E:\Exports",
+            r"S:\Exports",
+            r"R:\Exports",
+        ] {
+            assert!(is_local_path(path, is_local), "{path}");
+        }
+        for path in [
+            r"Z:\Exports",
+            r"\\?\Z:\Exports",
+            r"Y:\Exports",
+            r"T:\Exports",
+            r"U:\Exports",
+            r"V:\Exports",
+            r"Q:\Exports",
+            r"C:Exports",
+            r"Exports",
+            r"\\server\share\Exports",
+            r"\\?\UNC\server\share\Exports",
+            r"\\.\C:\Exports",
+            "",
+        ] {
+            assert!(!is_local_path(path, is_local), "{path}");
+        }
+        assert!(!stays_on_device("file:///Z:/Exports/note.md", is_local));
+        assert!(!stays_on_device(r"Z:\Exports\note.md", is_local));
+        assert!(stays_on_device("file:///C:/Exports/note.md", is_local));
     }
 
     #[test]

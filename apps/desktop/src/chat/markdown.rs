@@ -942,15 +942,22 @@ fn save(name: String, contents: String, cx: &mut gpui::App) {
         .map(PathBuf::from)
         .unwrap_or_default();
     let target = cx.prompt_for_new_path(&directory, Some(&name));
-    cx.background_executor()
-        .spawn(async move {
-            if let Ok(Ok(Some(path))) = target.await
-                && let Err(error) = std::fs::write(&path, contents)
-            {
-                tracing::error!(%error, "markdown download failed");
-            }
-        })
-        .detach();
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = target.await else {
+            return;
+        };
+        if let Err(error) = crate::device_only::check_export(&path) {
+            return cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
+        }
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = std::fs::write(&path, contents) {
+                    tracing::error!(%error, "markdown download failed");
+                }
+            })
+            .await;
+    })
+    .detach();
 }
 
 fn column_widths(header: &[Inline], rows: &[Vec<Inline>]) -> Vec<(f32, f32)> {

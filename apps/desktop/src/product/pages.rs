@@ -942,6 +942,9 @@ impl PreferencesView {
             };
             if let Some(path) = paths.into_iter().next() {
                 let _ = this.update(cx, |this, cx| {
+                    if let Err(error) = crate::device_only::check_export(&path) {
+                        return crate::application::toasts::error(error.to_string(), cx);
+                    }
                     this.set(
                         "export_directory",
                         json!(path.to_string_lossy().into_owned()),

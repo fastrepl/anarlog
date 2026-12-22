@@ -104,7 +104,7 @@ pub fn dialog<T, F: Future<Output = Option<T>>>(
 }
 
 pub fn resolve_dialog_directory(directory: &Path) -> Option<PathBuf> {
-    if !directory.as_os_str().is_empty() {
+    if !directory.as_os_str().is_empty() && crate::device_only::permits_folder(directory) {
         if directory.is_dir() {
             return Some(directory.to_path_buf());
         }
@@ -112,9 +112,10 @@ pub fn resolve_dialog_directory(directory: &Path) -> Option<PathBuf> {
             return Some(parent.to_path_buf());
         }
     }
+    let exists = |path: &PathBuf| crate::device_only::permits_folder(path) && path.is_dir();
     dirs::download_dir()
-        .filter(|path| path.is_dir())
-        .or_else(|| dirs::home_dir().filter(|path| path.is_dir()))
+        .filter(exists)
+        .or_else(|| dirs::home_dir().filter(exists))
 }
 
 pub struct DialogParentGuard(

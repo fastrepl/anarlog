@@ -313,13 +313,24 @@ impl WorkspaceView {
                         Err(error) => error.to_string(),
                     });
                 }
-                Ok::<_, desktop_runtime::ServiceError>(messages.join(" · "))
+                Ok::<_, desktop_runtime::ServiceError>(messages)
             }
             .await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(message) if !message.is_empty() => crate::application::toasts::info(message, cx),
+                Ok(messages) => {
+                    let message = match messages.as_slice() {
+                        [message] => message.clone(),
+                        messages => messages
+                            .iter()
+                            .map(|message| crate::device_only::display(message.clone(), cx))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    };
+                    if !message.is_empty() {
+                        crate::application::toasts::info(message, cx)
+                    }
+                }
                 Err(error) => this.set_status(error.to_string(), cx),
-                _ => {}
             });
         })
         .detach();

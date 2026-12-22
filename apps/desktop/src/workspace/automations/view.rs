@@ -505,6 +505,12 @@ impl AutomationsView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
+            if let Err(error) = crate::device_only::check_export(&path) {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast(Tone::Error, error.to_string(), cx);
+                });
+                return;
+            }
             let path = path.to_string_lossy().into_owned();
             let _ = this.update(cx, |this, cx| match target {
                 FolderTarget::Starter => this.starter(
