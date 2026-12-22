@@ -343,11 +343,7 @@ pub fn stop_countdown_text(remaining: Duration) -> String {
 impl NotificationSource {
     pub fn default_icon(&self) -> Option<NotificationIcon> {
         match self {
-            Self::CalendarEvent { .. } => Some(NotificationIcon::Overlay {
-                base: NotificationIconAsset::AppIcon,
-                badge: NotificationIconAsset::Calendar,
-            }),
-            Self::Session { .. } => None,
+            Self::CalendarEvent { .. } | Self::Session { .. } => None,
             Self::MicDetected { app_ids, .. } => app_ids
                 .iter()
                 .find_map(|app_id| NotificationIcon::from_app_id(app_id)),
@@ -522,18 +518,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calendar_notifications_default_to_app_plus_calendar_overlay() {
-        let source = NotificationSource::CalendarEvent {
-            event_id: "evt-1".to_string(),
-        };
-
-        assert_eq!(
-            source.default_icon(),
-            Some(NotificationIcon::Overlay {
-                base: NotificationIconAsset::AppIcon,
-                badge: NotificationIconAsset::Calendar,
+    fn calendar_notifications_use_the_plain_app_icon() {
+        let notification = Notification::builder()
+            .key("evt-1")
+            .title("Weekly sync")
+            .message("Starting in 4 minutes")
+            .source(NotificationSource::CalendarEvent {
+                event_id: "evt-1".to_string(),
             })
-        );
+            .build();
+
+        assert_eq!(notification.icon, None);
     }
 
     #[test]
