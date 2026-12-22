@@ -1,16 +1,23 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anlg_listener_core::LiveTranscriptSegment;
 use anlg_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 use desktop_runtime::SessionId;
 use gpui::{
-    BorderStyle, Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString, Size,
-    Subscription, Window, canvas, div, point, prelude::*, px, quad, rgb, size, svg,
+    BorderStyle, Bounds, Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    Render, ScrollEvent, SharedString, Size, Subscription, Window, canvas, div, point, prelude::*,
+    px, quad, rgb, size, svg,
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState, NoteSpeakers};
 use super::widgets::dancing_bars;
+use crate::platform::windows::{FloatingFrame, FloatingPlacement};
 use crate::ui::{
     a11y::Accessible,
     scroll::BottomAnchor,
@@ -35,6 +42,8 @@ const BUBBLE_PADDING_Y: f32 = 8.;
 const OVERLAP_MS: i64 = 300;
 const OPACITY: f32 = 0.78;
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
+const HOVER_OPEN_DELAY: Duration = Duration::from_millis(120);
+const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct FloatingDrag {
@@ -177,6 +186,17 @@ impl FloatingDrag {
         }
     }
 
+    fn pressed(&self) -> bool {
+        self.press.is_some()
+    }
+
+    fn follow_window(&mut self, shift: Point<Pixels>, window: &Window) {
+        if let Some(press) = self.press.as_mut() {
+            press.start += shift;
+            press.anchor = crate::platform::windows::floating_drag_anchor(window).or(press.anchor);
+        }
+    }
+
     fn finish(&mut self) {
         if let Some(press) = self.press.take()
             && press.dragging
@@ -226,6 +246,32 @@ pub(crate) fn floating_drag_canvas(drag: Rc<RefCell<FloatingDrag>>) -> impl Into
     .size_0()
 }
 
+fn pointer_canvas(bar: Bounds<Pixels>, view: gpui::WeakEntity<FloatingBar>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moved = view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && let Some(view) = moved.upgrade()
+                {
+                    let hovered = bar.contains(&event.position);
+                    view.update(cx, |view, cx| view.set_hovered(hovered, window, cx));
+                }
+            });
+            window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && let Some(view) = view.upgrade()
+                {
+                    view.update(cx, |view, cx| view.set_hovered(false, window, cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 pub enum FloatingEvent {
     Stop,
 }
@@ -251,6 +297,247 @@ pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> 
         px(width + INSET * 2.),
         px(height + HANDLE_RESERVED + INSET * 2.),
     )
+}
+
+const CLIPPED_STOP: Point<Pixels> =
+    point(px(EXPANDED_WIDTH), px(EXPANDED_HEIGHT + HANDLE_RESERVED));
+const CLIPPED_WINDOW: Size<Pixels> = size(
+    px(EXPANDED_WIDTH * 2.),
+    px((EXPANDED_HEIGHT + HANDLE_RESERVED) * 2.),
+);
+
+fn stop_center(shows_expand: bool) -> Point<Pixels> {
+    let stop_width = if shows_expand {
+        STOP_WIDTH
+    } else {
+        SOLO_STOP_WIDTH
+    };
+    point(
+        px(INSET + HORIZONTAL_PADDING + stop_width / 2.),
+        px(INSET + HANDLE_RESERVED + COMPACT_HEIGHT / 2.),
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Surface {
+    size: Size<Pixels>,
+    stop: Point<Pixels>,
+    expanded: bool,
+    shows_expand: bool,
+    zoom: f32,
+    clipped: bool,
+}
+
+impl Surface {
+    pub(crate) fn for_app(expanded: bool, shows_expand: bool, cx: &gpui::App) -> Self {
+        Self {
+            clipped: crate::platform::windows::clips_floating_panel(cx),
+            ..Self::new(expanded, shows_expand, crate::zoom::factor(cx))
+        }
+    }
+
+    pub(crate) fn new(expanded: bool, shows_expand: bool, zoom: f32) -> Self {
+        let size = container_size(expanded, shows_expand);
+        let compact = container_size(false, shows_expand);
+        let center = stop_center(shows_expand);
+        Self {
+            size,
+            stop: point(
+                (size.width - compact.width) / 2. + center.x,
+                size.height - compact.height + center.y,
+            ),
+            expanded,
+            shows_expand,
+            zoom,
+            clipped: false,
+        }
+    }
+
+    pub(crate) fn fits(&self, cx: &gpui::App) -> bool {
+        self.zoom == crate::zoom::factor(cx)
+    }
+
+    pub(crate) fn size(&self) -> Size<Pixels> {
+        self.size
+    }
+
+    pub(crate) fn window_size(&self) -> Size<Pixels> {
+        if self.clipped {
+            CLIPPED_WINDOW
+        } else {
+            self.size
+        }
+    }
+
+    pub(crate) fn origin(&self) -> Point<Pixels> {
+        if self.clipped {
+            CLIPPED_STOP - self.stop
+        } else {
+            Point::default()
+        }
+    }
+
+    pub(crate) fn stop_in_window(&self) -> Point<Pixels> {
+        self.origin() + self.stop
+    }
+
+    pub(crate) fn window_origin(
+        &self,
+        stop: Point<Pixels>,
+        work_area: Option<Bounds<Pixels>>,
+    ) -> Point<Pixels> {
+        let mut origin = stop - self.stop.map(|length| length * self.zoom);
+        if let Some(area) = work_area {
+            origin.x = origin
+                .x
+                .min(area.right() - self.size.width * self.zoom)
+                .max(area.left());
+            origin.y = origin
+                .y
+                .min(area.bottom() - self.size.height * self.zoom)
+                .max(area.top());
+        }
+        origin - self.origin().map(|length| length * self.zoom)
+    }
+
+    fn same_shape(&self, other: &Self) -> bool {
+        self.expanded == other.expanded
+            && self.shows_expand == other.shows_expand
+            && self.zoom == other.zoom
+            && self.clipped == other.clipped
+    }
+
+    fn below_stop(mut self) -> Self {
+        self.stop = stop_center(self.shows_expand);
+        self
+    }
+
+    fn opens_above(&self) -> bool {
+        self.stop.y > self.size.height / 2.
+    }
+
+    fn compact_bar(&self) -> Bounds<Pixels> {
+        let compact = container_size(false, self.shows_expand);
+        let origin = self.stop_in_window() - stop_center(self.shows_expand);
+        Bounds::new(
+            origin + point(px(INSET), px(INSET + HANDLE_RESERVED)),
+            size(compact.width - px(INSET * 2.), px(COMPACT_HEIGHT)),
+        )
+    }
+
+    fn bar(&self) -> Bounds<Pixels> {
+        if !self.expanded {
+            return self.compact_bar();
+        }
+        Bounds::from_corners(
+            self.origin() + point(px(INSET), px(INSET + HANDLE_RESERVED)),
+            self.origin() + point(self.size.width - px(INSET), self.size.height - px(INSET)),
+        )
+    }
+
+    fn place(self, from: &Self, native: &FloatingPlacement) -> (FloatingFrame, Self) {
+        let FloatingPlacement {
+            frame, work_area, ..
+        } = *native;
+        let scale = native.scale;
+        let units = |length: Pixels| f64::from(f32::from(length)) * scale;
+        let from_scale = scale * f64::from(from.zoom / self.zoom);
+        let from_stop = from.stop_in_window();
+        let stop_x = frame.x + f64::from(f32::from(from_stop.x)) * from_scale;
+        let stop_y = frame.y + f64::from(f32::from(from_stop.y)) * from_scale;
+        let compact = container_size(false, self.shows_expand);
+        let center = stop_center(self.shows_expand);
+        let mut compact_frame = FloatingFrame {
+            x: stop_x - units(center.x),
+            y: stop_y - units(center.y),
+            width: units(compact.width),
+            height: units(compact.height),
+        };
+        if from.zoom != self.zoom {
+            compact_frame.x = within(
+                compact_frame.x,
+                work_area.x,
+                work_area.right() - compact_frame.width,
+            );
+            compact_frame.y = within(
+                compact_frame.y,
+                work_area.y,
+                work_area.bottom() - compact_frame.height,
+            );
+        }
+        if !self.expanded {
+            return (self.window_frame(compact_frame, scale), self);
+        }
+        let above = compact_frame.bottom() - work_area.y;
+        let below = work_area.bottom() - compact_frame.y;
+        let opens_above = above >= units(self.size.height) || above >= below;
+        let height = units(self.size.height)
+            .min(if opens_above { above } else { below })
+            .max(compact_frame.height)
+            .ceil();
+        let width = units(self.size.width)
+            .min(work_area.width)
+            .max(compact_frame.width)
+            .ceil();
+        let x = within(
+            compact_frame.x + (compact_frame.width - width) / 2.,
+            work_area.x,
+            work_area.right() - width,
+        )
+        .clamp(
+            (compact_frame.right() - width).min(compact_frame.x),
+            compact_frame.x,
+        )
+        .round();
+        let y = if opens_above {
+            compact_frame.bottom() - height
+        } else {
+            compact_frame.y
+        }
+        .round();
+        let layout = |length: f64| px((length / scale) as f32);
+        let stop = point(
+            layout(compact_frame.x - x) + center.x,
+            layout(compact_frame.y - y) + center.y,
+        );
+        let surface = Self {
+            size: size(layout(width), layout(height)),
+            stop,
+            ..self
+        };
+        let frame = FloatingFrame {
+            x,
+            y,
+            width,
+            height,
+        };
+        (surface.window_frame(frame, scale), surface)
+    }
+
+    fn window_frame(&self, frame: FloatingFrame, scale: f64) -> FloatingFrame {
+        if !self.clipped {
+            return frame;
+        }
+        let units = |length: Pixels| f64::from(f32::from(length)) * scale;
+        FloatingFrame {
+            x: frame.x - units(self.origin().x),
+            y: frame.y - units(self.origin().y),
+            width: units(CLIPPED_WINDOW.width).ceil(),
+            height: units(CLIPPED_WINDOW.height).ceil(),
+        }
+    }
+}
+
+fn same_size(a: Size<Pixels>, b: Size<Pixels>) -> bool {
+    (a.width - b.width).abs() < px(1.) && (a.height - b.height).abs() < px(1.)
+}
+
+fn within(value: f64, low: f64, high: f64) -> f64 {
+    value.min(high).max(low)
+}
+
+fn mix(from: Pixels, to: Pixels, progress: f32) -> Pixels {
+    from + (to - from) * progress
 }
 
 pub fn shows_expand(live: &LiveMeeting) -> bool {
@@ -461,8 +748,17 @@ fn mark_overlaps(bubbles: &mut [Bubble]) {
 pub struct FloatingBar {
     live: Entity<LiveState>,
     session: Option<SessionId>,
-    expanded: bool,
+    pinned: bool,
+    peeking: bool,
+    dismissed: bool,
     hovered: bool,
+    hover_task: Option<gpui::Task<()>>,
+    revealed: bool,
+    transition: Option<(Instant, f32)>,
+    surface: Surface,
+    next_surface: Option<Surface>,
+    clip: Option<Surface>,
+    bar: Bounds<Pixels>,
     stop_hovered: bool,
     labeler: SpeakerLabeler,
     bubbles: Vec<Bubble>,
@@ -482,11 +778,27 @@ impl FloatingBar {
         let observe = cx.observe(&live, |this, _, cx| this.refresh(cx));
         let locale_observe =
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.refresh(cx));
+        let surface = Surface::new(
+            false,
+            live.read(cx)
+                .current()
+                .is_some_and(|live| transcript_allowed(live, cx)),
+            crate::zoom::factor(cx),
+        );
         let mut bar = Self {
             live,
             session: None,
-            expanded: false,
+            pinned: false,
+            peeking: false,
+            dismissed: false,
             hovered: false,
+            hover_task: None,
+            revealed: false,
+            transition: None,
+            surface,
+            next_surface: None,
+            clip: None,
+            bar: surface.bar(),
             stop_hovered: false,
             labeler: SpeakerLabeler::new(),
             bubbles: Vec::new(),
@@ -503,16 +815,187 @@ impl FloatingBar {
     }
 
     pub fn expanded(&self) -> bool {
-        self.expanded
+        self.pinned
+    }
+
+    pub(crate) fn surface(&self) -> Surface {
+        self.surface
+    }
+
+    pub(crate) fn restore(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.surface = surface;
+        if surface.expanded {
+            self.set_expanded(true, cx);
+            self.revealed = self.pinned;
+        }
     }
 
     pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         let shows_expand = self.live.read(cx).current().is_some_and(shows_expand);
         let expanded = expanded && shows_expand;
-        if self.expanded != expanded {
-            self.expanded = expanded;
-            self.scroll.scroll_to_bottom();
+        if self.pinned != expanded {
+            if expanded && !self.peeking {
+                self.scroll.scroll_to_bottom();
+            }
+            self.pinned = expanded;
+            self.peeking = false;
+            self.dismissed = !expanded && self.hovered;
             cx.notify();
+        }
+    }
+
+    fn peek(&mut self, cx: &mut Context<Self>) {
+        if self.dismissed || self.pinned || self.peeking {
+            return;
+        }
+        self.peeking = true;
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    fn set_hovered(&mut self, hovered: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.hovered == hovered {
+            return;
+        }
+        self.hovered = hovered;
+        if hovered && self.reveal(cx) > 0. {
+            self.peek(cx);
+        }
+        self.hover_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(delay) = this.read_with(cx, |this, _| {
+                    if this.hovered {
+                        HOVER_OPEN_DELAY
+                    } else {
+                        HOVER_CLOSE_DELAY
+                    }
+                }) else {
+                    return;
+                };
+                cx.background_executor().timer(delay).await;
+                if !this
+                    .update_in(cx, |this, window, cx| this.follow_pointer(window, cx))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn follow_pointer(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.drag.borrow().pressed() {
+            return true;
+        }
+        let native = crate::platform::windows::floating_placement(window, cx);
+        if self.resizing(window.viewport_size(), native.as_ref()) {
+            return true;
+        }
+        let inside = native
+            .map(|native| native.pointer_in_window())
+            .map(|(x, y)| self.bar.contains(&point(px(x), px(y))));
+        if let Some(inside) = inside
+            && inside != self.hovered
+        {
+            self.hovered = inside;
+            cx.notify();
+            return true;
+        }
+        if self.hovered {
+            self.peek(cx);
+        } else {
+            self.peeking = false;
+            self.dismissed = false;
+            cx.notify();
+        }
+        self.hovered
+    }
+
+    fn reveal(&self, cx: &gpui::App) -> f32 {
+        let target = if self.revealed { 1. } else { 0. };
+        let Some((start, from)) = self.transition.filter(|_| !cx.reduce_motion()) else {
+            return target;
+        };
+        let elapsed = cx.background_executor().now() - start;
+        let duration = if self.revealed { 0.19 } else { 0.15 };
+        let t = (elapsed.as_secs_f32() / duration).min(1.);
+        target + (from - target) * (1. - t).powi(3)
+    }
+
+    fn set_revealed(&mut self, revealed: bool, cx: &gpui::App) {
+        if self.revealed == revealed {
+            return;
+        }
+        self.transition =
+            (!cx.reduce_motion() && !cx.is_test() && !crate::platform::os::reduce_motion())
+                .then(|| (cx.background_executor().now(), self.reveal(cx)));
+        self.revealed = revealed;
+    }
+
+    fn fit(&mut self, wanted: Surface, window: &mut Window, cx: &mut Context<Self>) {
+        let viewport = window.viewport_size();
+        self.adopt_surface(viewport, window);
+        let superseded = self.next_surface.is_some();
+        if self
+            .next_surface
+            .as_ref()
+            .unwrap_or(&self.surface)
+            .same_shape(&wanted)
+        {
+            return;
+        }
+        if self.drag.borrow().pressed() {
+            window.request_animation_frame();
+            return;
+        }
+        let native = crate::platform::windows::floating_placement(window, cx);
+        if self.resizing(viewport, native.as_ref()) {
+            return;
+        }
+        let next = if let Some(native) = native {
+            let (frame, next) = wanted.place(&self.surface, &native);
+            if !next.clipped || !same_size(viewport, next.window_size()) {
+                crate::platform::windows::set_floating_frame(window, frame, cx);
+            }
+            next
+        } else if viewport == wanted.size && !superseded {
+            wanted
+        } else {
+            let next = if wanted.expanded && viewport != wanted.size {
+                wanted.below_stop()
+            } else {
+                wanted
+            };
+            window.defer(cx, move |window, _| window.resize(next.size));
+            next
+        };
+        self.next_surface = Some(next);
+        self.adopt_surface(viewport, window);
+    }
+
+    fn resizing(&self, viewport: Size<Pixels>, native: Option<&FloatingPlacement>) -> bool {
+        self.next_surface.is_some()
+            && native.is_some_and(|native| !same_size(viewport, native.window_size()))
+    }
+
+    fn adopt_surface(&mut self, viewport: Size<Pixels>, window: &Window) {
+        if let Some(next) = self
+            .next_surface
+            .take_if(|next| same_size(viewport, next.window_size()))
+        {
+            self.drag.borrow_mut().follow_window(
+                next.stop_in_window() - self.surface.stop_in_window(),
+                window,
+            );
+            self.surface = next;
+        }
+        if self.surface.clipped && self.clip != Some(self.surface) {
+            self.clip = Some(self.surface);
+            crate::platform::windows::clip_floating_panel(
+                window,
+                Bounds::new(self.surface.origin(), self.surface.size),
+            );
         }
     }
 
@@ -523,10 +1006,11 @@ impl FloatingBar {
         if self.session.as_ref() != Some(&live.session) {
             self.session = Some(live.session.clone());
             self.labeler = SpeakerLabeler::new();
-            self.expanded = false;
+            self.pinned = false;
+            self.peeking = false;
             self.scroll.pin();
         }
-        if self.expanded && !shows_expand(&live) {
+        if self.pinned && !shows_expand(&live) {
             self.set_expanded(false, cx);
         }
         let locale = crate::i18n::current_locale(cx);
@@ -884,14 +1368,48 @@ impl Render for FloatingBar {
         let dark = theme(window).background.l < 0.5;
         let palette = palette(dark);
         let shows_expand = transcript_allowed(&live, cx);
-        let expanded = self.expanded && shows_expand;
-        let container = container_size(expanded, shows_expand);
-        if window.viewport_size() != container {
-            window.defer(cx, move |window, _| window.resize(container));
+        let open = shows_expand && (self.pinned || self.peeking);
+        if !shows_expand {
+            self.revealed = false;
+            self.transition = None;
+        } else if !open {
+            self.set_revealed(false, cx);
         }
-        let width = container.width - px(INSET * 2.);
-        let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
-        let handle = self.hovered && !expanded;
+        self.fit(
+            Surface::for_app(open || self.reveal(cx) > 0., shows_expand, cx),
+            window,
+            cx,
+        );
+        if open && self.surface.expanded {
+            self.set_revealed(true, cx);
+        }
+        let surface = self.surface;
+        let reveal = self.reveal(cx);
+        if reveal > 0. && reveal < 1. {
+            window.request_animation_frame();
+        }
+        let handle = if self.hovered && (self.dismissed || !shows_expand) {
+            1.
+        } else if self.pinned && !self.hovered {
+            0.
+        } else {
+            reveal
+        };
+        let stop_center = surface.stop_in_window();
+        let compact_bar = surface.compact_bar();
+        let full_bar = surface.bar();
+        let bar = Bounds::from_corners(
+            point(
+                mix(compact_bar.left(), full_bar.left(), reveal),
+                mix(compact_bar.top(), full_bar.top(), reveal) - px(HANDLE_RESERVED * handle),
+            ),
+            point(
+                mix(compact_bar.right(), full_bar.right(), reveal),
+                mix(compact_bar.bottom(), full_bar.bottom(), reveal),
+            ),
+        );
+        self.bar = bar;
+        let stop_hovered = self.stop_hovered && self.hovered;
         let error = live.warning.is_some();
         let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
         let alert = error || setup_required;
@@ -918,7 +1436,7 @@ impl Render for FloatingBar {
             .flex()
             .items_center()
             .justify_center()
-            .bg(if self.stop_hovered {
+            .bg(if stop_hovered {
                 Hsla::from(rgb(ACCENT)).opacity(0.18)
             } else {
                 palette.control
@@ -935,7 +1453,7 @@ impl Render for FloatingBar {
                 cx.emit(FloatingEvent::Stop);
             }))
             .map(|stop| {
-                if self.stop_hovered {
+                if stop_hovered {
                     stop.child(
                         div()
                             .flex()
@@ -964,10 +1482,26 @@ impl Render for FloatingBar {
                     stop.child(dancing_bars("floating-bars", live.amplitude, accent))
                 }
             });
+        let (expand_label, expand_locale, expand_icon) = if self.pinned && shows_expand {
+            (
+                "Collapse",
+                crate::i18n::SOURCE_LOCALE,
+                "meeting/ArrowShrinkIcon.svg",
+            )
+        } else if open && surface.expanded {
+            let pin = crate::i18n::t_resolved("Pin", cx);
+            (pin.text, pin.locale, "workspace/PinIcon.svg")
+        } else {
+            (
+                "Expand",
+                crate::i18n::SOURCE_LOCALE,
+                "meeting/ArrowExpandIcon.svg",
+            )
+        };
         let controls = div()
             .absolute()
-            .left((width - px(controls_width(shows_expand))) / 2.)
-            .top(body - px(COMPACT_HEIGHT))
+            .left(stop_center.x - px(stop_width / 2.))
+            .top(stop_center.y - px(COMPACT_HEIGHT / 2.))
             .w(px(controls_width(shows_expand)))
             .h(px(COMPACT_HEIGHT))
             .flex()
@@ -978,50 +1512,39 @@ impl Render for FloatingBar {
                     div()
                         .id("floating-expand")
                         .debug_selector(|| "floating-expand".into())
-                        .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                        .a11y_language(crate::i18n::SOURCE_LOCALE)
-                        .aria_expanded(expanded)
+                        .a11y_button(expand_label)
+                        .a11y_language(expand_locale)
+                        .aria_expanded(open)
                         .size(px(ICON_SIZE))
                         .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|style| style.bg(palette.control))
-                        .child(icon(
-                            if expanded {
-                                "meeting/ArrowShrinkIcon.svg"
-                            } else {
-                                "meeting/ArrowExpandIcon.svg"
-                            },
-                            14.,
-                            palette.content,
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .when(self.hovered, |button| {
+                            button.hover(|style| style.bg(palette.control))
+                        })
+                        .child(icon(expand_icon, 14., palette.content))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             if this.drag.borrow().suppressing_click() {
                                 return;
                             }
-                            this.set_expanded(!expanded, cx);
+                            this.set_expanded(!this.pinned, cx);
                         })),
                 )
             });
-        let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
-        let bar_radius = if expanded || handle {
-            radius::XL
-        } else {
-            px(COMPACT_HEIGHT / 2.)
-        };
+        let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal.max(handle));
         let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
             window,
             Some(crate::platform::windows::FloatingGlassBackdrop {
-                x: INSET,
-                y: INSET,
-                width: f32::from(width),
-                height: f32::from(bar_height),
+                x: f32::from(bar.left()),
+                y: f32::from(surface.window_size().height - bar.bottom()),
+                width: f32::from(bar.size.width),
+                height: f32::from(bar.size.height),
                 corner_radius: f32::from(bar_radius),
                 dark,
                 tinted: false,
-                interactive: !expanded,
+                interactive: !open,
             }),
             crate::zoom::factor(cx),
         );
@@ -1035,26 +1558,21 @@ impl Render for FloatingBar {
                 .a11y_language(meeting_label.locale)
                 .size_full()
                 .relative()
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.hovered = *hovered;
-                    cx.notify();
-                }))
                 .child(floating_drag_canvas(self.drag.clone()))
+                .child(pointer_canvas(bar, cx.weak_entity()))
                 .child(
                     div()
                         .absolute()
-                        .left(px(INSET))
-                        .bottom(px(INSET))
-                        .w(width)
-                        .h(bar_height)
+                        .left(bar.left())
+                        .top(bar.top())
+                        .w(bar.size.width)
+                        .h(bar.size.height)
                         .overflow_hidden()
                         .rounded(bar_radius)
-                        .when(!native_glass, |bar| {
-                            bar.bg(if handle {
-                                palette.envelope
-                            } else {
-                                palette.surface
-                            })
+                        .when(!native_glass, |view| {
+                            view.bg(palette.surface.opacity(
+                                1. + (palette.envelope.a / palette.surface.a - 1.) * handle,
+                            ))
                             .border(px(0.5))
                             .border_color(palette.outer)
                             .child(
@@ -1069,28 +1587,44 @@ impl Render for FloatingBar {
                                     .border_color(palette.inner),
                             )
                         })
-                        .when(handle, |bar| bar.child(hover_handle(palette.dots)))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .w(width)
-                                .h(body)
-                                .when(expanded, |view| {
-                                    view.child(
+                        .when(self.hovered && handle > 0., |view| {
+                            view.child(
+                                div()
+                                    .debug_selector(|| "floating-handle".into())
+                                    .absolute()
+                                    .size_full()
+                                    .child(hover_handle(palette.dots.opacity(handle))),
+                            )
+                        })
+                        .when(shows_expand && surface.expanded, |view| {
+                            let top = if surface.opens_above() {
+                                full_bar.top()
+                            } else {
+                                full_bar.top() + px(COMPACT_HEIGHT)
+                            };
+                            let strip = px(HANDLE_RESERVED * handle);
+                            view.child(
+                                div()
+                                    .absolute()
+                                    .top(strip)
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .overflow_hidden()
+                                    .child(
                                         div()
                                             .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .w(width)
-                                            .h(body - px(COMPACT_HEIGHT))
+                                            .left(full_bar.left() - bar.left())
+                                            .top(top - bar.top() - strip)
+                                            .w(full_bar.size.width)
+                                            .h(full_bar.size.height - px(COMPACT_HEIGHT))
+                                            .opacity(((reveal - 0.35) / 0.65).clamp(0., 1.))
                                             .child(self.expanded_panel(&palette, notice, cx)),
-                                    )
-                                })
-                                .child(controls),
-                        ),
-                ),
+                                    ),
+                            )
+                        }),
+                )
+                .child(controls),
         )
     }
 }
@@ -1707,6 +2241,229 @@ mod tests {
             window.platform.dispatcher.run_until_parked();
             assert_locale(locale, dir);
         }
+    }
+
+    #[test]
+    fn opening_the_transcript_never_moves_stop_and_stays_on_screen() {
+        let work_area = |width, height| FloatingFrame {
+            x: 0.,
+            y: 0.,
+            width,
+            height,
+        };
+        for (scale, screen, (x, y), above) in [
+            (1., work_area(1440., 900.), (666., 825.), true),
+            (1., work_area(1440., 900.), (0., 825.), true),
+            (1., work_area(1440., 900.), (1332., 400.), true),
+            (1., work_area(1440., 900.), (666., 0.), false),
+            (1., work_area(800., 400.), (300., 300.), true),
+            (1.5625, work_area(1920., 1080.), (3., 969.), true),
+            (2., work_area(2880., 1800.), (2664., 1.), false),
+        ] {
+            let compact = Surface::new(false, true, 1.);
+            let native = FloatingPlacement {
+                frame: FloatingFrame {
+                    x,
+                    y,
+                    width: 108. * scale,
+                    height: 67. * scale,
+                },
+                work_area: screen,
+                pointer: (0., 0.),
+                scale,
+            };
+            let stop = |surface: &Surface, frame: &FloatingFrame| {
+                (
+                    frame.x + f64::from(f32::from(surface.stop_in_window().x)) * scale,
+                    frame.y + f64::from(f32::from(surface.stop_in_window().y)) * scale,
+                )
+            };
+            let near = |a: (f64, f64), b: (f64, f64)| {
+                assert!(
+                    (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+                    "{a:?} moved to {b:?} from ({x}, {y}) at {scale}"
+                );
+            };
+            let before = stop(&compact, &native.frame);
+            let (frame, open) = Surface::new(true, true, 1.).place(&compact, &native);
+            near(before, stop(&open, &frame));
+            assert_eq!(open.opens_above(), above, "({x}, {y}) at {scale}");
+            assert!(frame.x >= 0. && frame.right() <= screen.width + 0.5);
+            assert!(frame.y >= 0. && frame.bottom() <= screen.height + 1.);
+
+            let (closed, _) = compact.place(&open, &FloatingPlacement { frame, ..native });
+            near((x, y), (closed.x, closed.y));
+        }
+    }
+
+    #[test]
+    fn a_bar_reopened_at_a_larger_zoom_keeps_stop_on_screen() {
+        let work_area = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
+        let surface = Surface {
+            clipped: true,
+            ..Surface::new(false, true, 2.)
+        };
+        let reopened = |stop: Point<Pixels>| {
+            let origin = surface.window_origin(stop, Some(work_area));
+            let visible = Bounds::new(
+                origin + surface.origin().map(|length| length * 2.),
+                surface.size().map(|length| length * 2.),
+            );
+            assert_eq!(visible.intersect(&work_area), visible);
+            origin + surface.stop_in_window().map(|length| length * 2.)
+        };
+        reopened(stop_center(true));
+        reopened(work_area.bottom_right() - stop_center(true));
+        assert_eq!(reopened(work_area.center()), work_area.center());
+    }
+
+    #[gpui::test]
+    fn hovering_opens_the_transcript_around_a_clickable_stop_until_the_pointer_leaves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            let meeting = LiveMeeting::new(
+                SessionId("live-hover".into()),
+                super::super::live::SessionMode::Active,
+            );
+            live.update(cx, |state, cx| state.set(Some(meeting), cx));
+            FloatingBar::new(live, cx)
+        });
+        let stops = Rc::new(std::cell::Cell::new(0));
+        let counter = stops.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&bar, move |_, FloatingEvent::Stop, _| {
+                counter.set(counter.get() + 1);
+            })
+        });
+        let draw = |cx: &mut gpui::VisualTestContext, expanded: bool| {
+            cx.run_until_parked();
+            cx.simulate_resize(container_size(expanded, true));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        let wait = |cx: &mut gpui::VisualTestContext, delay: Duration| {
+            cx.executor().advance_clock(delay);
+            cx.run_until_parked();
+        };
+        let hover = |cx: &mut gpui::VisualTestContext, position: Point<Pixels>| {
+            cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+        };
+        let transcript =
+            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("floating-transcript").is_some();
+        let handle =
+            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("floating-handle").is_some();
+        let outside = point(px(-10.), px(-10.));
+
+        draw(cx, false);
+        let stop = cx.debug_bounds("floating-stop").expect("stop bounds");
+
+        hover(cx, stop.center());
+        wait(cx, HOVER_OPEN_DELAY / 2);
+        hover(cx, outside);
+        wait(cx, HOVER_CLOSE_DELAY * 2);
+        draw(cx, false);
+        assert!(!transcript(cx), "crossing the bar leaves it compact");
+
+        hover(cx, stop.center());
+        cx.simulate_mouse_down(stop.center(), MouseButton::Left, gpui::Modifiers::none());
+        wait(cx, HOVER_OPEN_DELAY * 2);
+        draw(cx, false);
+        assert!(!transcript(cx), "a press holds the bar still");
+        cx.simulate_mouse_up(stop.center(), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(stops.get(), 1);
+
+        wait(cx, HOVER_OPEN_DELAY);
+        draw(cx, true);
+        assert!(transcript(cx));
+        assert!(handle(cx));
+        assert_eq!(cx.debug_bounds("floating-stop"), Some(stop));
+        assert!(!bar.read_with(cx, |bar, _| bar.expanded()));
+        cx.simulate_click(stop.center(), gpui::Modifiers::none());
+        assert_eq!(stops.get(), 2);
+
+        hover(cx, outside);
+        wait(cx, HOVER_CLOSE_DELAY / 2);
+        hover(cx, stop.center());
+        wait(cx, HOVER_CLOSE_DELAY);
+        draw(cx, true);
+        assert!(transcript(cx), "a quick return keeps it open");
+
+        let expand = cx.debug_bounds("floating-expand").expect("expand bounds");
+        cx.simulate_click(expand.center(), gpui::Modifiers::none());
+        hover(cx, outside);
+        wait(cx, HOVER_CLOSE_DELAY * 2);
+        draw(cx, true);
+        assert!(transcript(cx), "a pinned transcript outlives the hover");
+        assert!(!handle(cx));
+
+        hover(cx, expand.center());
+        cx.simulate_click(expand.center(), gpui::Modifiers::none());
+        wait(cx, HOVER_OPEN_DELAY * 2);
+        draw(cx, false);
+        assert!(!transcript(cx), "collapsing wins over the resting pointer");
+        assert_eq!(cx.debug_bounds("floating-stop"), Some(stop));
+    }
+
+    #[gpui::test]
+    fn the_transcript_opens_after_the_window_ignored_a_resize(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| FloatingBar::new(LiveState::install(cx), cx));
+        cx.simulate_resize(container_size(true, true));
+        let meeting = LiveMeeting::new(
+            SessionId("live-ignored-resize".into()),
+            super::super::live::SessionMode::Active,
+        );
+        let live = bar.read_with(cx, |bar, _| bar.live.clone());
+        live.update(cx, |state, cx| state.set(Some(meeting), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("floating-transcript").is_none());
+
+        bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("floating-transcript").is_some());
+    }
+
+    #[gpui::test]
+    fn the_drag_handle_goes_away_when_the_pointer_leaves_the_window(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            let mut meeting = LiveMeeting::new(
+                SessionId("live-handle".into()),
+                super::super::live::SessionMode::Active,
+            );
+            meeting.capture = CaptureMode::RecordOnly;
+            live.update(cx, |state, cx| state.set(Some(meeting), cx));
+            FloatingBar::new(live, cx)
+        });
+        let redraw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                bar.update(cx, |_, cx| cx.notify());
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+            }
+            cx.debug_bounds("floating-handle").is_some()
+        };
+        cx.simulate_resize(container_size(false, false));
+        redraw(cx);
+        let inside = cx
+            .debug_bounds("floating-stop")
+            .expect("stop bounds")
+            .center();
+        cx.simulate_mouse_move(inside, None, gpui::Modifiers::none());
+        assert!(redraw(cx));
+        cx.simulate_event(MouseExitEvent {
+            position: inside,
+            pressed_button: None,
+            modifiers: gpui::Modifiers::none(),
+        });
+        assert!(!redraw(cx));
     }
 
     #[gpui::test]

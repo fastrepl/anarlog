@@ -2883,6 +2883,12 @@ fn floating(
     })
     .unwrap();
     settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.bounds_changed(cx);
+        window.draw(cx).clear(cx);
+    })
+    .unwrap();
+    settle(cx);
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     let image = cx.capture_screenshot(window).unwrap();
