@@ -7624,3 +7624,823 @@ msgstr "默认（自动）"
 #: src/workspace/calendar.rs
 msgid "Default template: {title}"
 msgstr "默认模板：{title}"
+
+#: src/workspace/automations/mod.rs
+msgid "A CRM note with the meeting summary and action items on matched contacts."
+msgstr "一条 CRM 备注，包含会议摘要和待办事项，记录在匹配的联系人上。"
+
+#: src/workspace/automations/mod.rs
+msgid "A concise pre-meeting brief saved in the upcoming meeting's empty note."
+msgstr "一份简明的会前简报，保存在即将开始的会议的空白笔记中。"
+
+#: src/application/lifecycle.rs
+msgid "A recording is in progress"
+msgstr "正在录音"
+
+#: src/product/providers.rs
+msgid "API key"
+msgstr "API 密钥"
+
+#: src/product/providers.rs
+msgid "API keys"
+msgstr "API 密钥"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add domain"
+msgstr "添加域名"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
+msgstr "添加团队使用的每个邮箱域名，然后通过 DNS TXT 记录进行验证。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
+msgstr "添加团队使用的每个邮箱域名，然后通过 DNS TXT 记录进行验证。在企业版中，使用已验证域名新注册的用户也会加入此团队，并受“要求使用单点登录（SSO）”约束。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
+msgstr "将此 TXT 记录添加到 {0} 的 DNS，然后选择“重新检查”。DNS 更改可能需要几分钟才能生效。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO."
+msgstr "将此 TXT 记录添加到 {0} 的 DNS，然后再次选择“验证域名”。验证通过后，使用 {0} 新注册的用户会加入此团队，你也可以开启“要求使用单点登录（SSO）”。"
+
+#: src/product/account_view.rs
+msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
+msgstr "同时移除此设备上的恢复密钥。之后要重新同步，需要这把密钥或另一台已登录的设备。"
+
+#: src/product/sharing/popover.rs
+msgid "Anarlog footer"
+msgstr "Anarlog 页脚"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
+msgstr "Anarlog 需要麦克风和系统音频权限来转录你的会议，还需要“{pane}”权限来读取会议控件和可见的聊天内容。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Apple Calendar connected"
+msgstr "已连接 Apple 日历"
+
+#: src/workspace/edit_review.rs
+msgid "Apply changes"
+msgstr "应用更改"
+
+#: src/workspace/automations/mod.rs
+msgid "Attach a dated note to matching contacts and linked deals in your CRM."
+msgstr "在 CRM 中为匹配的联系人和关联的交易添加一条带日期的备注。"
+
+#: src/workspace/automations/mod.rs
+msgid "Before a meeting starts"
+msgstr "会议开始前"
+
+#: src/workspace/automations/mod.rs
+msgid "Before meeting starts"
+msgstr "会议开始前"
+
+#: src/workspace/automations/view.rs
+msgid "CRM context"
+msgstr "CRM 背景信息"
+
+#: src/workspace/edit_review.rs
+msgid "Changes from chat"
+msgstr "来自聊天的更改"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check again"
+msgstr "重新检查"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check {domain} again"
+msgstr "重新检查 {domain}"
+
+#: src/workspace/folders_view.rs
+msgid "Choose Folder settings from a folder's menu to edit it."
+msgstr "在文件夹菜单中选择“文件夹设置”即可编辑。"
+
+#: src/workspace/automations/view.rs
+msgid "Choose a CRM"
+msgstr "选择 CRM"
+
+#: src/product/providers.rs
+msgid "Cloud"
+msgstr "云端"
+
+#: src/workspace/automations/mod.rs
+msgid "Combine past notes & CRM"
+msgstr "整合往期笔记与 CRM"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect Apple Calendar"
+msgstr "连接 Apple 日历"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect a meeting app"
+msgstr "连接会议应用"
+
+#: src/workspace/automations/view.rs
+msgid "Connected CRMs (auto)"
+msgstr "已连接的 CRM（自动）"
+
+#: src/product/sharing/popover.rs
+msgid "Could not check who will get access to this note."
+msgstr "无法检查谁将获得此笔记的访问权限。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Could not load domains."
+msgstr "无法加载域名。"
+
+#: src/product/sharing/popover.rs
+msgid "Could not update this setting."
+msgstr "无法更新此设置。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't load where notes are kept."
+msgstr "无法加载笔记的存放位置。"
+
+#: src/workspace/open_note/home.rs
+msgid "Couldn't move this note."
+msgstr "无法移动此笔记。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't open Anarlog. Please try again."
+msgstr "无法打开 Anarlog。请重试。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't save this setting."
+msgstr "无法保存此设置。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't set up on-device AI. Please try again."
+msgstr "无法设置设备端 AI。请重试。"
+
+#: src/product/providers.rs
+msgid "Default model"
+msgstr "默认模型"
+
+#: src/workspace/open_note/home.rs
+msgid "Deleting its files from cloud backup. The note moves once that's done."
+msgstr "正在从云端备份中删除它的文件。删除完成后，笔记就会移动。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Disabled or removed calendar"
+msgstr "已停用或已移除的日历"
+
+#: src/product/cloud/teams_view.rs
+msgid "Domains"
+msgstr "域名"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Downloading Apple Speech {percent}%"
+msgstr "正在下载 Apple Speech {percent}%"
+
+#: src/product/navigation.rs
+msgid "Edit in Contacts"
+msgstr "在联系人中编辑"
+
+#: src/chat/tools_view.rs
+msgid "Edit summary"
+msgstr "编辑摘要"
+
+#: src/product/cloud/teams_view.rs
+msgid "Email domain"
+msgstr "邮箱域名"
+
+#: src/product/local/developers_view.rs
+msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
+msgstr "启用后，会另外上传一份服务器可读取的副本，内容包括会议标题、笔记、摘要、参会者、待办事项和转录文本。仅保存在此设备上的笔记不会上传或更新；笔记移到此设备前已上传的副本会一直保留，直到你删除该笔记或关闭此功能。你的常规云同步仍保持端到端加密。关闭此功能会删除这些服务器可读取的副本。"
+
+#: src/product/sharing/popover.rs
+msgid "Ends the email with \"Made with Anarlog\" and a download link."
+msgstr "在邮件末尾添加“Made with Anarlog”和下载链接。"
+
+#: src/product/providers.rs
+msgid "Enter a model ID…"
+msgstr "输入模型 ID…"
+
+#: src/product/account_view.rs
+msgid "Enterprise"
+msgstr "企业版"
+
+#: src/product/integrations.rs
+msgid "Failed to load integrations"
+msgstr "无法加载集成"
+
+#: src/workspace/folders_view.rs
+msgid "Folder settings"
+msgstr "文件夹设置"
+
+#: src/workspace/automations/mod.rs
+msgid "Format CRM update"
+msgstr "整理 CRM 更新内容"
+
+#: src/product/insights.rs
+msgid "Friday"
+msgstr "周五"
+
+#: src/workspace/automations/mod.rs
+msgid "Gather the summary, open action items, and attendee emails or names."
+msgstr "汇总摘要、未完成的待办事项，以及参会者的邮箱或姓名。"
+
+#: src/workspace/automations/mod.rs
+msgid "Generate a brief from past notes and CRM context before calendar meetings start."
+msgstr "在日历会议开始前，根据往期笔记和 CRM 背景信息生成简报。"
+
+#: src/product/local/view.rs
+msgid "Granted"
+msgstr "已授权"
+
+#: src/chat/tools_view.rs
+msgid "Hide changes"
+msgstr "隐藏更改"
+
+#: src/workspace/open_note/home.rs
+msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
+msgstr "如果已开启云 API，它已创建的副本可能会保留在 Anarlog 的服务器上，直到你删除该笔记或关闭云 API。"
+
+#: src/application/lifecycle.rs
+msgid "Keep Recording"
+msgstr "继续录音"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep in Personal"
+msgstr "保留在“个人”中"
+
+#: src/product/providers.rs
+msgid "Key saved"
+msgstr "密钥已保存"
+
+#: src/product/providers.rs
+msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+msgstr "密钥保存在系统钥匙串中，并直接发送给服务商。已保存密钥对应的模型会显示在模型选择器中。"
+
+#: src/product/navigation.rs
+msgid "Local models"
+msgstr "本机模型"
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting summaries and action items as notes on matched CRM contacts and deals."
+msgstr "将会议摘要和待办事项作为备注记录到 CRM 中匹配的联系人和交易上。"
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting update to CRM"
+msgstr "将会议更新记录到 CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Log note in CRM"
+msgstr "在 CRM 中记录备注"
+
+#: src/product/navigation.rs
+msgid "Manage local models"
+msgstr "管理本机模型"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Apple Calendar"
+msgstr "来自 Apple 日历的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Google Calendar"
+msgstr "来自 Google 日历的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Outlook"
+msgstr "来自 Outlook 的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from this calendar"
+msgstr "来自此日历的会议"
+
+#: src/product/cloud/teams_view.rs
+msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
+msgstr "使用已认领邮箱域名的成员必须通过单点登录（SSO）登录，不能使用 Google、GitHub 或邮箱登录。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "More import options"
+msgstr "更多导入方式"
+
+#: src/workspace/open_note/home.rs
+msgid "Move to Personal"
+msgstr "移到“个人”"
+
+#: src/workspace/open_note/home.rs
+msgid "Moved to Personal."
+msgstr "已移到“个人”。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Mute"
+msgstr "静音"
+
+#: src/product/onboarding/view/sections.rs
+msgid "New accounts start with a free Pro trial for transcripts and summaries."
+msgstr "新账户可免费试用 Pro 版，体验转录和摘要功能。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "New notes"
+msgstr "新笔记"
+
+#: src/workspace/automations/view.rs
+msgid "No CRM selected yet."
+msgstr "尚未选择 CRM。"
+
+#: src/product/providers.rs
+msgid "No models found."
+msgstr "未找到模型。"
+
+#: src/workspace/folders_view.rs
+msgid "No notes"
+msgstr "没有笔记"
+
+#: src/product/mod.rs
+msgid "No on-device models to add."
+msgstr "没有可添加的本机模型。"
+
+#: src/product/pages.rs
+msgid "No shortcuts match your search."
+msgstr "没有与搜索内容匹配的快捷键。"
+
+#: src/workspace/series_template_picker.rs
+msgid "No templates found."
+msgstr "未找到模板。"
+
+#: src/product/local/view.rs
+msgid "Not granted"
+msgstr "未授权"
+
+#: src/product/providers.rs
+msgid "Not listed for your key"
+msgstr "你的密钥未列出此模型"
+
+#: src/workspace/contacts/list.rs
+msgid "Not me"
+msgstr "不是我"
+
+#: src/product/cloud/teams_view.rs
+msgid "Not verified"
+msgstr "未验证"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes and recordings you start yourself."
+msgstr "你自己创建的笔记和录音。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes you create inside a folder or its subfolders."
+msgstr "你在某个文件夹或其子文件夹中创建的笔记。"
+
+#: src/product/provider_catalog.rs
+msgid "On device"
+msgstr "设备端"
+
+#: src/product/onboarding/view/sections.rs
+msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
+msgstr "设备端 AI 使用此 Mac 上的 Apple Speech 和 Apple Intelligence，无需账户。"
+
+#: src/chat/tools_view.rs
+msgid "Open this summary to see its changes."
+msgstr "打开此摘要以查看其更改。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Open {pane} in System Settings"
+msgstr "在系统设置中打开“{pane}”"
+
+#: src/workspace/automations/view.rs
+msgid "Past notes only"
+msgstr "仅往期笔记"
+
+#: src/product/cloud/teams_view.rs
+msgid "Paused: no one joins automatically until you verify a domain."
+msgstr "已暂停：在你验证域名之前，不会有人自动加入。"
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
+msgstr "邮箱已确认且属于已验证域名的用户登录后会加入此团队。自加入起开始计费，并按当前计费周期的剩余时间按比例收费。"
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on your company's domains join this team when they sign in."
+msgstr "邮箱已确认且属于你公司域名的用户登录后会加入此团队。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal"
+msgstr "个人"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
+msgstr "开启同步后，“个人”中的笔记会以端到端加密的方式同步到你的设备。仅保存在{device}上的笔记不会同步或备份，但你已开启的 AI、转录和集成功能仍会使用它们。更改这些设置不会移动现有笔记。"
+
+#: src/product/sharing/comments.rs
+msgid "Posting…"
+msgstr "正在发布…"
+
+#: src/workspace/automations/mod.rs
+msgid "Pre-meeting brief"
+msgstr "会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare a pre-meeting brief"
+msgstr "准备会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare pre-meeting briefs"
+msgstr "准备会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Pull related past notes and connected CRM deals, notes, and contact info."
+msgstr "提取相关的往期笔记，以及已连接 CRM 中的交易、备注和联系人信息。"
+
+#: src/product/navigation.rs
+msgid "Quit Anarlog"
+msgstr "退出 Anarlog"
+
+#: src/workspace/automations/view.rs
+msgid "Reconnect {0}"
+msgstr "重新连接 {0}"
+
+#: src/product/cloud/view.rs
+msgid "Refreshing…"
+msgstr "正在刷新…"
+
+#: src/product/navigation.rs
+msgid "Release notes"
+msgstr "更新日志"
+
+#: src/product/providers.rs
+msgid "Remove key"
+msgstr "移除密钥"
+
+#: src/product/cloud/teams_view.rs
+msgid "Remove {domain}"
+msgstr "移除 {domain}"
+
+#: src/product/local/developers_view.rs
+msgid "Replace (keep backup)"
+msgstr "替换（保留备份）"
+
+#: src/product/local/view.rs
+msgid "Request access"
+msgstr "请求访问权限"
+
+#: src/chat/tools_view.rs
+msgid "Reverted"
+msgstr "已还原"
+
+#: src/product/cloud/teams_view.rs
+msgid "Role"
+msgstr "角色"
+
+#: src/workspace/automations/mod.rs
+msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
+msgstr "在有参会者的日历会议开始前自动运行。"
+
+#: src/product/insights.rs
+msgid "Saturday"
+msgstr "周六"
+
+#: src/workspace/automations/mod.rs
+msgid "Save the brief into the upcoming meeting's empty note before you join."
+msgstr "在你加入会议前，将简报保存到即将开始的会议的空白笔记中。"
+
+#: src/product/local/mod.rs
+msgid "Screen recording (optional)"
+msgstr "屏幕录制（可选）"
+
+#: src/product/providers.rs
+msgid "Search models"
+msgstr "搜索模型"
+
+#: src/product/mod.rs
+msgid "Search shortcuts"
+msgstr "搜索快捷键"
+
+#: src/product/providers.rs
+msgid "Set up"
+msgstr "配置"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Setting up on-device AI…"
+msgstr "正在设置设备端 AI…"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "Share this folder"
+msgstr "共享此文件夹"
+
+#: src/meeting/schedule/capture.rs
+msgid "Shared screen capture needs Screen Recording permission in Settings"
+msgstr "共享屏幕截取需要在设置中授予“屏幕录制”权限"
+
+#: src/chat/tools_view.rs
+msgid "Show changes"
+msgstr "显示更改"
+
+#: src/workspace/folders_view.rs
+msgid "Show more"
+msgstr "显示更多"
+
+#: src/product/cloud/auth.rs
+msgid "Sign in to continue"
+msgstr "登录以继续"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "使用你已付费的订阅登录。调用次数会计入该订阅的额度。"
+
+#: src/application/lifecycle.rs
+msgid "Stop and Quit"
+msgstr "停止并退出"
+
+#: src/application/lifecycle.rs
+msgid "Stop recording and quit? What was recorded is saved."
+msgstr "停止录音并退出？已录制的内容会保存。"
+
+#: src/workspace/open_note/home.rs
+msgid "Stop sharing this note first."
+msgstr "请先停止共享此笔记。"
+
+#: src/meeting/subscription.rs
+msgid "Subscription"
+msgstr "订阅"
+
+#: src/product/providers.rs
+msgid "Subscriptions"
+msgstr "订阅"
+
+#: src/product/navigation.rs
+msgid "Summaries and chat"
+msgstr "摘要和聊天"
+
+#: src/chat/tools_view.rs
+msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+msgstr "此次编辑后摘要又发生了变化，因此无法显示这些更改。摘要的版本历史中保留了早期版本。"
+
+#: src/chat/tools_view.rs
+msgid "These changes are no longer available."
+msgstr "这些更改已不可用。"
+
+#: src/product/sharing/popover.rs
+msgid "These people will get access to this note: {names}"
+msgstr "以下人员将获得此笔记的访问权限：{names}"
+
+#: src/chat/tools_view.rs
+msgid "This edit has no visible changes to show."
+msgstr "此次编辑没有可显示的更改。"
+
+#: src/workspace/contacts/list.rs
+msgid "This is me"
+msgstr "这是我"
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal."
+msgstr "此笔记仍保留在“个人”中。"
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
+msgstr "此笔记仍保留在“个人”中。其文件的备份已重新开启，已删除的文件会重新上传。"
+
+#: src/product/insights.rs
+msgid "Thursday"
+msgstr "周四"
+
+#: src/product/navigation.rs
+msgid "Todo"
+msgstr "待办事项"
+
+#: src/product/insights.rs
+msgid "Tuesday"
+msgstr "周二"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Unmute"
+msgstr "取消静音"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM"
+msgstr "更新 CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM after meetings"
+msgstr "会后更新 CRM"
+
+#: src/chat/tools_view.rs
+msgid "Updated"
+msgstr "已更新"
+
+#: src/product/providers.rs
+msgid "Use Intelligence key"
+msgstr "使用智能助手中的密钥"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Use on-device AI"
+msgstr "使用设备端 AI"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Using on-device AI"
+msgstr "正在使用设备端 AI"
+
+#: src/product/cloud/teams_view.rs
+msgid "Value"
+msgstr "值"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verified"
+msgstr "已验证"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify"
+msgstr "验证"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify {domain}"
+msgstr "验证 {domain}"
+
+#: src/product/cloud/teams_view.rs
+msgid "Waiting for DNS"
+msgstr "等待 DNS 生效"
+
+#: src/product/insights.rs
+msgid "Wednesday"
+msgstr "周三"
+
+#: src/workspace/automations/view.rs
+msgid "When to generate"
+msgstr "生成时间"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Where notes are kept"
+msgstr "笔记存放位置"
+
+#: src/product/cloud/view.rs
+msgid "Working…"
+msgstr "正在处理…"
+
+#: src/workspace/automations/mod.rs
+msgid "Write to empty note"
+msgstr "写入空白笔记"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
+msgstr "你的订阅方案不包含同步功能。仅保存在{device}上的笔记不会同步或备份。你可以将新笔记重新设为保存在“个人”中；这不会开启同步，也不会移动现有笔记。"
+
+#: src/workspace/open_note/header.rs
+msgid "and {count} more"
+msgstr "及另外 {count} 人"
+
+#: src/workspace/open_note/header.rs
+msgid "at {time}"
+msgstr "· {time}"
+
+#: src/workspace/open_note/header.rs
+msgid "with"
+msgstr "与"
+
+#: src/product/cloud/teams_view.rs
+msgid "{0} is verified."
+msgstr "{0} 已验证。"
+
+#: src/workspace/automations/view.rs
+msgid "{0} minutes before start"
+msgstr "开始前 {0} 分钟"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "会议聊天捕获需要桌面辅助功能总线"
+
+#: src/meeting/schedule/capture.rs
+msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
+msgstr "录音已开始，但 Anarlog 无法在会议聊天中发布录音告知。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as account"
+msgstr "与账户相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as new notes"
+msgstr "与新笔记相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as parent folder"
+msgstr "与上级文件夹相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Not set"
+msgstr "未设置"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This Mac"
+msgstr "此 Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This PC"
+msgstr "此电脑"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This computer"
+msgstr "本机"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this Mac"
+msgstr "此 Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this PC"
+msgstr "此电脑"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this computer"
+msgstr "本机"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "共享会议"
+
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "导出会议"
+
+#: src/product/navigation.rs
+msgid "Automatic summary"
+msgstr "自动摘要"
+
+#: src/product/sharing/popover.rs
+msgid "Could not update shared audio."
+msgstr "无法更新共享的音频。"
+
+#: src/product/cloud/sharing.rs
+msgid "Could not invite everyone, so the meeting notes were not sent."
+msgstr "未能邀请所有人，因此会议笔记未发送。"
+
+#: src/product/cloud/sharing.rs
+msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
+msgstr "部分收件人还没有此笔记的访问权限。请先邀请他们，再通过邮件发送笔记。"
+
+#: src/product/cloud/sharing.rs
+msgid "You've reached today's email limit. Try again tomorrow."
+msgstr "你已达到今天的邮件发送上限。请明天再试。"
+
+#: src/product/cloud/sharing.rs
+msgid "Notes kept on this device can't be shared. Move it to Personal first."
+msgstr "仅保存在此设备上的笔记无法共享。请先将其移到“个人”。"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this Mac"
+msgstr "仅保留在此 Mac 上"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this PC"
+msgstr "仅保留在此电脑上"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this computer"
+msgstr "仅保留在本机上"
+
+#: src/workspace/open_note/home.rs
+msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
+msgstr "此笔记的部分录音或文件不在此设备上，因此仍保留在“个人”中。"
+
+#: src/workspace/open_note/home.rs
+msgid "Not synced to your other devices or backed up."
+msgstr "不会同步到你的其他设备，也不会备份。"
+
+#: src/workspace/open_note/home.rs
+msgid "Remove this note's attachments from cloud backup first."
+msgstr "请先从云端备份中移除此笔记的附件。"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this Mac"
+msgstr "正在移到此 Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this PC"
+msgstr "正在移到此电脑"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this computer"
+msgstr "正在移到本机"
+
+#: src/workspace/open_note/home.rs
+msgid "Waiting for its files to leave cloud backup."
+msgstr "正在等待其文件从云端备份中移除。"
+
+#: src/workspace/open_note/home.rs
+msgid "Synced to your devices, end-to-end encrypted."
+msgstr "已同步到你的设备，端到端加密。"
+
+#: src/workspace/open_note/home.rs
+msgid "Syncs to your devices when Cloud Sync is on."
+msgstr "开启云同步后会同步到你的设备。"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this Mac?"
+msgstr "仅在此 Mac 上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this PC?"
+msgstr "仅在此电脑上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this computer?"
+msgstr "仅在本机上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "系统会先从云端备份中删除它的录音和文件，此操作无法撤销。此设备上的副本会保留，删除完成后笔记就会移动。之后它将停止同步，并从你的其他设备上移除。较早的加密副本可能会在同步历史中保留一段时间。你已开启的 AI、转录和集成功能仍会使用它。"
+
+#: src/workspace/open_note/home.rs
+msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "它将停止同步，并从你的其他设备上移除。较早的加密副本可能会在同步历史中保留一段时间。你已开启的 AI、转录和集成功能仍会使用它。"

@@ -6137,3 +6137,411 @@ msgstr "Увеличить масштаб"
 #: src/product/pages.rs
 msgid "Zoom out"
 msgstr "Уменьшить масштаб"
+
+#: src/product/providers.rs
+msgid "API key"
+msgstr "API-ключ"
+
+#: src/product/providers.rs
+msgid "API keys"
+msgstr "API-ключи"
+
+#: src/workspace/folders_view.rs
+msgid "Choose Folder settings from a folder's menu to edit it."
+msgstr "Чтобы изменить папку, выберите «Настройки папки» в её меню."
+
+#: src/product/providers.rs
+msgid "Cloud"
+msgstr "Облако"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't load where notes are kept."
+msgstr "Не удалось загрузить, где хранятся заметки."
+
+#: src/workspace/open_note/home.rs
+msgid "Couldn't move this note."
+msgstr "Не удалось переместить заметку."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't save this setting."
+msgstr "Не удалось сохранить настройку."
+
+#: src/product/providers.rs
+msgid "Default model"
+msgstr "Модель по умолчанию"
+
+#: src/workspace/open_note/home.rs
+msgid "Deleting its files from cloud backup. The note moves once that's done."
+msgstr "Удаляем файлы заметки из облачной копии. Заметка переместится, когда это закончится."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Disabled or removed calendar"
+msgstr "Календарь отключён или удалён"
+
+#: src/product/navigation.rs
+msgid "Edit in Contacts"
+msgstr "Изменить в контактах"
+
+#: src/chat/tools_view.rs
+msgid "Edit summary"
+msgstr "Изменение конспекта"
+
+#: src/product/local/developers_view.rs
+msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
+msgstr "При включении на сервер загружается отдельная копия, которую сервер может прочитать: названия встреч, заметки, конспекты, участники, задачи и транскрипции. Заметки, которые хранятся только на этом устройстве, не загружаются и не обновляются; копия, загруженная до переноса заметки на устройство, может остаться на сервере, пока вы не удалите заметку или не выключите эту функцию. Обычная облачная синхронизация по-прежнему защищена сквозным шифрованием. При выключении копии, доступные серверу, удаляются."
+
+#: src/product/providers.rs
+msgid "Enter a model ID…"
+msgstr "Введите ID модели…"
+
+#: src/workspace/folders_view.rs
+msgid "Folder settings"
+msgstr "Настройки папки"
+
+#: src/workspace/folders_view.rs
+msgid "Folder actions"
+msgstr "Действия с папкой"
+
+#: src/chat/tools_view.rs
+msgid "Hide changes"
+msgstr "Скрыть изменения"
+
+#: src/workspace/open_note/home.rs
+msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
+msgstr "Если облачный API включён, уже созданная им копия может остаться на сервере Anarlog, пока вы не удалите заметку или не выключите облачный API."
+
+#: src/workspace/open_note/home.rs
+msgid "Keep in Personal"
+msgstr "Оставить в «Личном»"
+
+#: src/product/providers.rs
+msgid "Key saved"
+msgstr "Ключ сохранён"
+
+#: src/product/providers.rs
+msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+msgstr "Ключи хранятся в системной связке ключей и передаются напрямую провайдеру. Модели, доступные по сохранённому ключу, появятся в списке выбора модели."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Apple Calendar"
+msgstr "Встречи из Календаря Apple"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Google Calendar"
+msgstr "Встречи из Google Календаря"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Outlook"
+msgstr "Встречи из Outlook"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from this calendar"
+msgstr "Встречи из этого календаря"
+
+#: src/workspace/open_note/home.rs
+msgid "Move to Personal"
+msgstr "Перенести в «Личное»"
+
+#: src/workspace/open_note/home.rs
+msgid "Moved to Personal."
+msgstr "Перенесено в «Личное»."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "New notes"
+msgstr "Новые заметки"
+
+#: src/product/providers.rs
+msgid "No models found."
+msgstr "Модели не найдены."
+
+#: src/workspace/folders_view.rs
+msgid "No notes"
+msgstr "Нет заметок"
+
+#: src/product/mod.rs
+msgid "No on-device models to add."
+msgstr "Нет локальных моделей для добавления."
+
+#: src/product/pages.rs
+msgid "No shortcuts match your search."
+msgstr "Нет сочетаний клавиш, соответствующих запросу."
+
+#: src/product/providers.rs
+msgid "Not listed for your key"
+msgstr "Нет в списке для вашего ключа"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes and recordings you start yourself."
+msgstr "Заметки и записи, которые вы создаёте сами."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes you create inside a folder or its subfolders."
+msgstr "Заметки, которые вы создаёте в папке или её подпапках."
+
+#: src/product/provider_catalog.rs
+msgid "On device"
+msgstr "На устройстве"
+
+#: src/chat/tools_view.rs
+msgid "Open this summary to see its changes."
+msgstr "Откройте этот конспект, чтобы увидеть изменения."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal"
+msgstr "Личное"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
+msgstr "Пока синхронизация включена, заметки в разделе «Личное» синхронизируются между вашими устройствами со сквозным шифрованием. Заметки, которые хранятся только на {device}, не синхронизируются и не попадают в резервную копию, но включённые вами ИИ, распознавание речи и интеграции по-прежнему их используют. Изменение этих настроек не перемещает существующие заметки."
+
+#: src/product/providers.rs
+msgid "Remove key"
+msgstr "Удалить ключ"
+
+#: src/chat/tools_view.rs
+msgid "Reverted"
+msgstr "Отменено"
+
+#: src/product/providers.rs
+msgid "Search models"
+msgstr "Поиск моделей"
+
+#: src/product/mod.rs
+msgid "Search shortcuts"
+msgstr "Поиск сочетаний клавиш"
+
+#: src/product/providers.rs
+msgid "Set up"
+msgstr "Настроить"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "Share this folder"
+msgstr "Поделиться папкой"
+
+#: src/chat/tools_view.rs
+msgid "Show changes"
+msgstr "Показать изменения"
+
+#: src/workspace/folders_view.rs
+msgid "Show more"
+msgstr "Показать ещё"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Войдите с подпиской, за которую вы уже платите. Запросы учитываются в лимитах этой подписки."
+
+#: src/workspace/open_note/home.rs
+msgid "Stop sharing this note first."
+msgstr "Сначала закройте общий доступ к заметке."
+
+#: src/meeting/subscription.rs
+msgid "Subscription"
+msgstr "Подписка"
+
+#: src/product/providers.rs
+msgid "Subscriptions"
+msgstr "Подписки"
+
+#: src/product/navigation.rs
+msgid "Summarize meetings automatically"
+msgstr "Автоматически создавать конспекты встреч"
+
+#: src/product/pages.rs
+msgid "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
+msgstr "Применяется к записям, а также к импортированному аудио и транскрипциям. Конспект по-прежнему можно создать вручную."
+
+#: src/chat/tools_view.rs
+msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+msgstr "После этой правки конспект изменился, поэтому показать изменения нельзя. Предыдущие версии сохранены в истории версий."
+
+#: src/chat/tools_view.rs
+msgid "These changes are no longer available."
+msgstr "Эти изменения больше недоступны."
+
+#: src/chat/tools_view.rs
+msgid "This edit has no visible changes to show."
+msgstr "В этой правке нет видимых изменений."
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal."
+msgstr "Заметка остаётся в «Личном»."
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
+msgstr "Заметка остаётся в «Личном». Резервное копирование её файлов снова включено, а уже удалённые файлы загрузятся заново."
+
+#: src/chat/tools_view.rs
+msgid "Updated"
+msgstr "Обновлено"
+
+#: src/product/providers.rs
+msgid "Use Intelligence key"
+msgstr "Использовать ключ из раздела «Модели ИИ»"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Where notes are kept"
+msgstr "Где хранятся заметки"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
+msgstr "Ваш тариф не включает синхронизацию. Заметки, которые хранятся только на {device}, не синхронизируются и не попадают в резервную копию. Можно снова выбрать «Личное» для новых заметок — это не включит синхронизацию и не переместит существующие заметки."
+
+#: src/workspace/open_note/header.rs
+msgid "and {count} more"
+msgstr "и ещё {count}"
+
+#: src/workspace/open_note/header.rs
+msgid "at {time}"
+msgstr "· {time}"
+
+#: src/workspace/open_note/header.rs
+msgid "with"
+msgstr "с"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "Для сохранения чата встречи нужна шина специальных возможностей рабочего стола"
+
+#: src/meeting/schedule/capture.rs
+msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
+msgstr "Запись началась, но Anarlog не удалось отправить в чат встречи уведомление о записи."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as account"
+msgstr "Как для учётной записи"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as new notes"
+msgstr "Как для новых заметок"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as parent folder"
+msgstr "Как у родительской папки"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Not set"
+msgstr "Не задано"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This Mac"
+msgstr "Этот Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This PC"
+msgstr "Этот ПК"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This computer"
+msgstr "Этот компьютер"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this Mac"
+msgstr "этом Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this PC"
+msgstr "этом ПК"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this computer"
+msgstr "этом компьютере"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "Поделиться встречей"
+
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "Экспорт встречи"
+
+#: src/product/navigation.rs
+msgid "Automatic summary"
+msgstr "Автоматический конспект"
+
+#: src/product/sharing/popover.rs
+msgid "Could not update shared audio."
+msgstr "Не удалось обновить общий доступ к аудио."
+
+#: src/product/cloud/sharing.rs
+msgid "Could not invite everyone, so the meeting notes were not sent."
+msgstr "Не удалось пригласить всех, поэтому заметки о встрече не отправлены."
+
+#: src/product/cloud/sharing.rs
+msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
+msgstr "У некоторых получателей пока нет доступа к этой заметке. Пригласите их, а затем отправьте заметки по почте."
+
+#: src/product/cloud/sharing.rs
+msgid "You've reached today's email limit. Try again tomorrow."
+msgstr "Вы достигли дневного лимита писем. Попробуйте завтра."
+
+#: src/product/cloud/sharing.rs
+msgid "Notes kept on this device can't be shared. Move it to Personal first."
+msgstr "Заметками, которые хранятся только на этом устройстве, нельзя поделиться. Сначала перенесите заметку в «Личное»."
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this Mac"
+msgstr "Хранить только на этом Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this PC"
+msgstr "Хранить только на этом ПК"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this computer"
+msgstr "Хранить только на этом компьютере"
+
+#: src/workspace/open_note/home.rs
+msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
+msgstr "Часть записей или файлов этой заметки отсутствует на этом устройстве, поэтому она остаётся в «Личном»."
+
+#: src/workspace/open_note/home.rs
+msgid "Not synced to your other devices or backed up."
+msgstr "Не синхронизируется с другими вашими устройствами и не попадает в резервную копию."
+
+#: src/workspace/open_note/home.rs
+msgid "Remove this note's attachments from cloud backup first."
+msgstr "Сначала удалите вложения этой заметки из облачной копии."
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this Mac"
+msgstr "Перенос на этот Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this PC"
+msgstr "Перенос на этот ПК"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this computer"
+msgstr "Перенос на этот компьютер"
+
+#: src/workspace/open_note/home.rs
+msgid "Waiting for its files to leave cloud backup."
+msgstr "Ожидаем удаления файлов заметки из облачной копии."
+
+#: src/workspace/open_note/home.rs
+msgid "Synced to your devices, end-to-end encrypted."
+msgstr "Синхронизируется между вашими устройствами со сквозным шифрованием."
+
+#: src/workspace/open_note/home.rs
+msgid "Syncs to your devices when Cloud Sync is on."
+msgstr "Синхронизируется между вашими устройствами, когда включена облачная синхронизация."
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this Mac?"
+msgstr "Хранить эту заметку только на этом Mac?"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this PC?"
+msgstr "Хранить эту заметку только на этом ПК?"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this computer?"
+msgstr "Хранить эту заметку только на этом компьютере?"
+
+#: src/workspace/open_note/home.rs
+msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "Сначала записи и файлы заметки будут удалены из облачной копии — это нельзя отменить. Копии на этом устройстве останутся, а заметка переместится, когда удаление закончится. После этого она перестанет синхронизироваться и будет удалена с других ваших устройств. Ранее созданные зашифрованные копии могут ещё какое-то время храниться в истории синхронизации. Включённые вами ИИ, распознавание речи и интеграции по-прежнему будут её использовать."
+
+#: src/workspace/open_note/home.rs
+msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "Заметка перестанет синхронизироваться и будет удалена с других ваших устройств. Ранее созданные зашифрованные копии могут ещё какое-то время храниться в истории синхронизации. Включённые вами ИИ, распознавание речи и интеграции по-прежнему будут её использовать."
