@@ -25,10 +25,6 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
         Ok(())
     }
 
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
-
     fn provider_name(&self) -> &'static str {
         "zoom_scribe"
     }
