@@ -4,10 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, test } from "node:test";
 
 import {
+  mapSearchSuggestionRows,
   MAX_RECENT_SESSIONS,
-  RECENT_SESSIONS_SQL,
+  MAX_SUGGESTED_NOTES,
   recentSessionsKey,
   REMEMBER_RECENT_SESSION_SQL,
+  SEARCH_SUGGESTIONS_SQL,
 } from "./recent-sessions-query.ts";
 
 const alice = "11111111-1111-1111-1111-111111111111";
@@ -34,20 +36,28 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
+let created = 0;
 function insert(id, owner = alice) {
+  created += 1;
   db.prepare(
-    "INSERT INTO sessions (id, title, created_at, owner_user_id) VALUES (?, ?, '2026-12-01T00:00:00.000Z', ?)",
-  ).run(id, id, owner);
+    "INSERT INTO sessions (id, title, created_at, owner_user_id) VALUES (?, ?, ?, ?)",
+  ).run(
+    id,
+    id,
+    new Date(Date.UTC(2026, 0, 1, 0, created)).toISOString(),
+    owner,
+  );
 }
 const open = (id, account = alice) =>
   db
     .prepare(REMEMBER_RECENT_SESSION_SQL)
     .run(recentSessionsKey(account), id, "2026-12-22T00:00:00.000Z");
-const recent = (account = alice) =>
-  db
-    .prepare(RECENT_SESSIONS_SQL)
-    .all(account, recentSessionsKey(account))
-    .map((row) => row.title);
+const suggestions = (account = alice) =>
+  mapSearchSuggestionRows(
+    db.prepare(SEARCH_SUGGESTIONS_SQL).all(account, recentSessionsKey(account)),
+  );
+const titles = (sessions) => sessions.map((session) => session.title);
+const recent = (account = alice) => titles(suggestions(account).recent);
 const stored = (account = alice) =>
   JSON.parse(
     db
@@ -83,7 +93,31 @@ test("recent notes stay within the account that can see them", () => {
   open("theirs", alice);
   open("theirs", bob);
   assert.deepEqual(recent(alice), ["mine"]);
+  assert.deepEqual(titles(suggestions(alice).notes), []);
   assert.deepEqual(recent(bob), ["theirs"]);
+  assert.deepEqual(titles(suggestions(bob).notes), []);
+});
+
+test("all notes follow recent notes newest first without repeating them", () => {
+  const ids = Array.from(
+    { length: MAX_SUGGESTED_NOTES + 3 },
+    (_, index) => `n${index}`,
+  );
+  for (const id of ids) insert(id);
+  const fresh = suggestions();
+  assert.deepEqual(fresh.recent, []);
+  assert.equal(fresh.notes[0].title, ids.at(-1));
+  assert.equal(fresh.notes.length, MAX_SUGGESTED_NOTES);
+  assert.equal(fresh.hasMore, true);
+  for (const id of ["n0", "n1", "n2", "n3", "n4", "n5"]) open(id);
+  const { recent: shown, notes } = suggestions();
+  assert.deepEqual(titles(shown), ["n5", "n4", "n3", "n2", "n1"]);
+  assert.equal(notes.length, ids.length - shown.length);
+  assert.equal(
+    notes.some((note) => ["n1", "n2", "n3", "n4", "n5"].includes(note.title)),
+    false,
+  );
+  assert.deepEqual(titles(notes.slice(-2)), ["n6", "n0"]);
 });
 
 test("a malformed recent list is replaced instead of breaking search", () => {

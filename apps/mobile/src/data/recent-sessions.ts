@@ -2,15 +2,12 @@ import { executeTransaction, useLiveQuery } from "@/db";
 import { nowIso } from "@/lib/ids";
 
 import {
-  RECENT_SESSIONS_SQL,
+  mapSearchSuggestionRows,
   recentSessionsKey,
   REMEMBER_RECENT_SESSION_SQL,
+  SEARCH_SUGGESTIONS_SQL,
 } from "./recent-sessions-query";
-import {
-  mapTimelineRows,
-  type TimelineRow,
-  type TimelineSession,
-} from "./timeline-model";
+import type { TimelineRow } from "./timeline-model";
 
 export async function rememberRecentSession(
   sessionId: string,
@@ -24,14 +21,13 @@ export async function rememberRecentSession(
   ]);
 }
 
-export function useRecentSessions(accountUserId: string | null): {
-  sessions: TimelineSession[];
-  isLoading: boolean;
-} {
-  const { data, isLoading } = useLiveQuery<TimelineRow, TimelineSession[]>({
-    sql: RECENT_SESSIONS_SQL,
+export function useSearchSuggestions(accountUserId: string | null) {
+  return useLiveQuery<
+    TimelineRow & { recent: number },
+    ReturnType<typeof mapSearchSuggestionRows>
+  >({
+    sql: SEARCH_SUGGESTIONS_SQL,
     params: [accountUserId, recentSessionsKey(accountUserId)],
-    mapRows: mapTimelineRows,
+    mapRows: mapSearchSuggestionRows,
   });
-  return { sessions: data ?? [], isLoading };
 }

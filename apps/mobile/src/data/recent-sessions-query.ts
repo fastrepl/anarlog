@@ -1,7 +1,13 @@
 import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "./account-scope.ts";
+import {
+  mapTimelineRows,
+  type TimelineRow,
+  type TimelineSession,
+} from "./timeline-model.ts";
 
 export const MAX_RECENT_SESSIONS = 10;
 export const MAX_RECENT_SESSIONS_DISPLAY = 5;
+export const MAX_SUGGESTED_NOTES = 50;
 
 export function recentSessionsKey(accountUserId: string | null): string {
   return `mobile_recent_sessions:${accountUserId ?? "local"}`;
@@ -35,8 +41,20 @@ ON CONFLICT(id) DO UPDATE SET
   updated_at = excluded.updated_at
 `;
 
-export const RECENT_SESSIONS_SQL = `
-WITH ${ACCOUNT_SCOPE_CTE}, recent AS (${storedIds("?")})
+export const SEARCH_SUGGESTIONS_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}, recent AS (${storedIds("?")}),
+visible AS (
+  SELECT id, title, created_at, event_json, folder_path
+  FROM sessions
+  WHERE deleted_at IS NULL AND ${visibleToAccount("sessions")}
+),
+shown_recent AS (
+  SELECT visible.id, recent.position
+  FROM recent
+  JOIN visible ON visible.id = recent.id
+  ORDER BY recent.position
+  LIMIT ${MAX_RECENT_SESSIONS_DISPLAY}
+)
 SELECT
   sessions.id,
   sessions.title,
@@ -55,11 +73,23 @@ SELECT
         AND trim(tags.name) <> ''
       ORDER BY tags.name COLLATE NOCASE
     )
-  ), '[]') AS tags_json
-FROM recent
-JOIN sessions ON sessions.id = recent.id
-WHERE sessions.deleted_at IS NULL
-  AND ${visibleToAccount("sessions")}
-ORDER BY recent.position
-LIMIT ${MAX_RECENT_SESSIONS_DISPLAY}
+  ), '[]') AS tags_json,
+  shown_recent.position IS NOT NULL AS recent
+FROM visible AS sessions
+LEFT JOIN shown_recent ON shown_recent.id = sessions.id
+ORDER BY shown_recent.position IS NULL, shown_recent.position,
+  sessions.created_at DESC, sessions.id DESC
+LIMIT ${MAX_RECENT_SESSIONS_DISPLAY + MAX_SUGGESTED_NOTES + 1}
 `;
+
+export function mapSearchSuggestionRows(
+  rows: (TimelineRow & { recent: number })[],
+): { recent: TimelineSession[]; notes: TimelineSession[]; hasMore: boolean } {
+  const recent = mapTimelineRows(rows.filter((row) => row.recent));
+  const notes = mapTimelineRows(rows.filter((row) => !row.recent));
+  return {
+    recent,
+    notes: notes.slice(0, MAX_SUGGESTED_NOTES),
+    hasMore: notes.length > MAX_SUGGESTED_NOTES,
+  };
+}

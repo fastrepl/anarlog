@@ -26,7 +26,7 @@ import {
   Spacing,
   Typography,
 } from "@/constants/theme";
-import { useRecentSessions } from "@/data/recent-sessions";
+import { useSearchSuggestions } from "@/data/recent-sessions";
 import { useSessionSearch } from "@/data/search";
 import { useSidebarItemPreferences } from "@/data/sidebar-preferences";
 import type { TimelineSession } from "@/data/timeline";
@@ -76,47 +76,44 @@ export function SearchPalette({
   const auth = useAuth();
   const accountUserId = auth.session?.user.id ?? null;
   const search = useSessionSearch(isSettled ? settledQuery : "", accountUserId);
-  const recent = useRecentSessions(accountUserId);
+  const suggestions = useSearchSuggestions(accountUserId);
   const inputRef = useRef<TextInput>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasQuery = query.trim() !== "";
   const hasGlass = useGlass();
-  const rows: PaletteRow[] = hasQuery
-    ? search.results.map((session) => ({
-        key: session.id,
+  const recent = suggestions.data?.recent ?? [];
+  const notes = suggestions.data?.notes ?? [];
+  const sessionRows = (sessions: TimelineSession[], prefix: string) =>
+    sessions.map(
+      (session): PaletteRow => ({
+        key: `${prefix}${session.id}`,
         type: "session",
         session,
-      }))
-    : recent.isLoading
+      }),
+    );
+  const heading = (label: string, separator: boolean): PaletteRow => ({
+    key: `heading-${label}`,
+    type: "heading",
+    label,
+    separator,
+  });
+  const rows: PaletteRow[] = hasQuery
+    ? sessionRows(search.results, "")
+    : suggestions.isLoading
       ? []
       : [
-          ...(recent.sessions.length > 0
-            ? [
-                {
-                  key: "heading-recent",
-                  type: "heading" as const,
-                  label: "Recent",
-                  separator: false,
-                },
-                ...recent.sessions.map((session) => ({
-                  key: `recent-${session.id}`,
-                  type: "session" as const,
-                  session,
-                })),
-              ]
+          ...(recent.length > 0
+            ? [heading("Recent", false), ...sessionRows(recent, "recent-")]
             : []),
-          {
-            key: "heading-go-to",
-            type: "heading",
-            label: "Go to",
-            separator: recent.sessions.length > 0,
-          },
-          {
-            key: "page-settings",
-            type: "page",
-            label: "Settings",
-          },
+          heading("Go to", recent.length > 0),
+          { key: "page-settings", type: "page", label: "Settings" },
+          ...(notes.length > 0
+            ? [heading("All Notes", true), ...sessionRows(notes, "")]
+            : []),
         ];
+  const hasMore = hasQuery
+    ? search.hasMore
+    : Boolean(suggestions.data?.hasMore);
 
   useMountEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -224,10 +221,11 @@ export function SearchPalette({
                 style={styles.results}
                 contentContainerStyle={styles.resultContent}
                 ListFooterComponent={
-                  search.hasMore ? (
+                  hasMore ? (
                     <Text style={styles.empty}>
-                      Showing the first 50 matches. Narrow your search to find
-                      more.
+                      {hasQuery
+                        ? "Showing the first 50 matches. Narrow your search to find more."
+                        : "Search to find older notes."}
                     </Text>
                   ) : null
                 }
