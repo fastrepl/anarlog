@@ -3907,7 +3907,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 127.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
