@@ -160,6 +160,7 @@ pub enum BarEvent {
 
 pub struct DictationBar {
     panel: Panel,
+    requested: Option<Size<gpui::Pixels>>,
     hovered: bool,
     stop_hovered: bool,
     pinned: bool,
@@ -321,6 +322,7 @@ impl DictationBar {
     pub fn new(panel: Panel) -> Self {
         Self {
             panel,
+            requested: None,
             hovered: false,
             stop_hovered: false,
             pinned: true,
@@ -722,10 +724,10 @@ impl Render for DictationBar {
         let colors = Colors::new(&theme(window), dark);
         let font = TextStyle::default().font();
         let container = size(&self.panel, cx);
-        let current = window.viewport_size();
-        if current != container {
-            let grow =
-                f64::from(f32::from(container.height - current.height) * window.scale_factor());
+        let from = self.requested.unwrap_or_else(|| window.viewport_size());
+        if from != container {
+            self.requested = Some(container);
+            let grow = f64::from(f32::from(container.height - from.height) * window.scale_factor());
             window.defer(cx, move |window, cx| {
                 window.resize(container);
                 crate::platform::windows::shift_floating_panel(window, -grow, cx);
