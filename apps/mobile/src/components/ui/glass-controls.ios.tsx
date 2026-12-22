@@ -84,7 +84,7 @@ export function GlassIconButtonGroup({
   const colorScheme = useAppColorScheme();
   return (
     <Host matchContents colorScheme={colorScheme}>
-      <GlassEffectContainer spacing={Spacing.sm}>
+      <GlassEffectContainer spacing={Spacing.xs}>
         <HStack spacing={Spacing.xs}>
           {buttons.map((button) => (
             <GlassIconButtonContent
