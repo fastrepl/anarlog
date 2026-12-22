@@ -41,7 +41,7 @@ export function SiteShell({
           {children}
         </main>
       </div>
-      <SiteFooter className="wide:pl-[160px] xl:pl-[120px]" />
+      <SiteFooter linksClassName="wide:pl-[160px] xl:pl-[120px]" />
     </div>
   );
 }
