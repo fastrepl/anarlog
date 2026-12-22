@@ -2294,12 +2294,21 @@ impl SharePopover {
                 .rounded(px(ROW / 2.))
         };
         div()
+            .relative()
             .p_3()
+            .pt(px(13.))
             .flex()
             .items_center()
             .gap_1()
-            .border_t_1()
-            .border_color(colors.border.opacity(0.6))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.))
+                    .bg(colors.border.opacity(0.6)),
+            )
             .child(
                 div().flex_1().min_w_0().flex().items_center().child(
                     div()
