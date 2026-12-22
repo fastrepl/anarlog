@@ -8444,3 +8444,44 @@ msgstr "系统会先从云端备份中删除它的录音和文件，此操作无
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "它将停止同步，并从你的其他设备上移除。较早的加密副本可能会在同步历史中保留一段时间。你已开启的 AI、转录和集成功能仍会使用它。"
+
+msgid "Transcription isn't set up. Choose a provider in Settings."
+msgstr "尚未设置转录。请在设置中选择服务商。"
+
+msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+msgstr "使用 Anarlog 转录需要登录。请登录，或在设置中选择其他服务商。"
+
+msgid "Your transcription provider needs an API key. Add it in Settings."
+msgstr "你的转录服务商需要 API 密钥。请在设置中添加。"
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "音频和转录文本会在 Anarlog 位于美国的服务器上处理，并由其 AI 服务商处理。"
+
+msgid "Use my own provider"
+msgstr "使用我自己的服务商"
+
+msgid "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
+msgstr "在“设置”中选择转录和 AI 服务商，包括在欧盟处理数据的服务商。"
+
+msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+msgstr "使用 Anarlog 转录需要有效的订阅方案或试用。请在设置中选择设备端转录或你自己的 API 密钥。"
+
+#: src/product/pages.rs
+msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
+msgstr "你的桌面未分配键盘取消快捷键。请使用“取消”按钮取消听写。"
+
+#: src/product/trial.rs
+msgid "Where should your meetings be processed?"
+msgstr "你希望在哪里处理会议？"
+
+#: src/product/trial.rs
+msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+msgstr "Pro 版包含在 Anarlog Cloud 上进行的转录和摘要，该服务运行在美国。除非你选择，否则不会向其发送任何内容。"
+
+msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+msgstr "转录和摘要在此 Mac 上运行，因此不会发送任何内容进行处理。接下来你将选择并下载设备端模型。"
+
+#: src/product/trial.rs
+msgid "You can change this later in Settings."
+msgstr "你可以稍后在“设置”中更改。"

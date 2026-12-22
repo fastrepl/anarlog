@@ -750,7 +750,7 @@ msgstr "Исключённые приложения"
 
 #: src/product/pages.rs
 msgid "Ask after the microphone is in use for"
-msgstr "Предлагать запись через"
+msgstr "Предлагать запись, если микрофон используется дольше"
 
 #: src/chat/components/input/index.tsx
 #: src/shared/chat-cta.tsx
@@ -1235,7 +1235,7 @@ msgstr "Облачный API отключён, читаемые копии уд�
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — {uploaded} meetings uploaded"
-msgstr "Cloud API включён. Загружено встреч — {uploaded}"
+msgstr "Облачный API включён — загружено встреч: {uploaded}"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — 1 meeting uploaded"
@@ -2713,7 +2713,7 @@ msgstr "Пригласить"
 
 #: src/settings/referrals.tsx
 msgid "Invite {slot}"
-msgstr "Пригласить {slot}"
+msgstr "Приглашение {slot}"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 #: src/settings/referrals.tsx
@@ -2774,11 +2774,11 @@ msgstr "Подключаться к запланированным встреч�
 #. placeholder {0}: invitation.workspaceName
 #: src/settings/team/index.tsx
 msgid "Joined {0}"
-msgstr "Присоединился(ась) {0}"
+msgstr "Вы присоединились к «{0}»"
 
 #: src/onboarding/account/after-login.tsx
 msgid "Keep {PRO_TRIAL_DAYS} days"
-msgstr "Хранить {PRO_TRIAL_DAYS} дн."
+msgstr "Оставить пробный период ({PRO_TRIAL_DAYS} дн.)"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Keep desktop edits"
@@ -3720,7 +3720,7 @@ msgstr "Открыть раздел «Команда»"
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/general/billing.tsx
 msgid "Open Teams"
-msgstr "Открыть Teams"
+msgstr "Открыть раздел «Команда»"
 
 #: src/product/pages.rs
 msgid "Open the meeting link when recording starts"
@@ -4095,7 +4095,7 @@ msgstr "Нужно заново подключить календарь {0}"
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "Reconnect your calendar account to resume syncing."
-msgstr "Подключите аккаунт календаря заново, чтобы возобновить синхронизацию."
+msgstr "Подключите учётную запись календаря заново, чтобы возобновить синхронизацию."
 
 #: src/session/components/outer-header/index.tsx
 msgid "Record"
@@ -4190,7 +4190,7 @@ msgstr "Удалить {0} из {workspaceName}? Доступ к этому ра
 
 #: src/settings/automations/index.tsx
 msgid "Remove automation"
-msgstr "Убрать сценарий"
+msgstr "Удалить сценарий"
 
 #: src/contacts/details.tsx
 msgid "Remove email"
@@ -4513,7 +4513,7 @@ msgstr "Найти или создать папку"
 
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
-msgstr "Найдите или введите владелец/репозиторий"
+msgstr "Найдите или введите owner/repo"
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search pages shared with Anarlog…"
@@ -4736,7 +4736,7 @@ msgstr "Общий конспект"
 
 #: src/product/pages.rs
 msgid "Shared with Anarlog"
-msgstr "Данные, передаваемые Anarlog"
+msgstr "Данные, передаваемые в Anarlog"
 
 #: src/shared-notes/index.tsx
 msgid "Shared with me · Can comment"
@@ -5054,7 +5054,7 @@ msgstr "Начать голосовой ввод"
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Start when meeting begins"
-msgstr "Начать, когда начнется собрание"
+msgstr "Начинать запись, когда начинается встреча"
 
 #: src/session/components/note-input/raw.tsx
 msgid "Start with a favorite template"
@@ -5415,7 +5415,7 @@ msgstr "Для этого аккаунта Outlook нужен действующ
 
 #: src/meeting/live.rs
 msgid "This recording started with on-device transcription."
-msgstr "Эта запись началась с расшифровкой на устройстве."
+msgstr "Для этой записи используется распознавание речи на устройстве."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
@@ -5587,7 +5587,7 @@ msgstr "Разблокировать синхронизацию"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Unlock the Team library"
-msgstr "Открыть библиотеку Team"
+msgstr "Получите доступ к библиотеке Team"
 
 #: src/contacts/details.tsx
 #: src/contacts/organization-details.tsx
@@ -6545,3 +6545,46 @@ msgstr "Сначала записи и файлы заметки будут уд
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "Заметка перестанет синхронизироваться и будет удалена с других ваших устройств. Ранее созданные зашифрованные копии могут ещё какое-то время храниться в истории синхронизации. Включённые вами ИИ, распознавание речи и интеграции по-прежнему будут её использовать."
+
+msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+msgstr "Для распознавания речи в Anarlog нужно войти в учётную запись. Войдите или выберите другого провайдера в настройках."
+
+msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+msgstr "Для распознавания речи в Anarlog нужен активный тариф или пробный период. Выберите в настройках распознавание на устройстве или собственный API-ключ."
+
+msgid "Your transcription provider needs an API key. Add it in Settings."
+msgstr "Вашему провайдеру распознавания речи нужен API-ключ. Добавьте его в настройках."
+
+msgid "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+msgstr "Модель распознавания речи на устройстве ещё не загружена. Загрузите её в настройках."
+
+#: src/application/notifications.rs
+msgid "Recording without a transcript"
+msgstr "Запись без транскрипции"
+
+#: src/application/notifications.rs
+msgid "Recording saved without a transcript"
+msgstr "Запись сохранена без транскрипции"
+
+#: src/editor/transcript.rs
+msgid "Transcribe this audio, or upload a transcript file."
+msgstr "Распознайте речь в этом аудио или загрузите файл транскрипции."
+
+#: src/meeting/config.rs
+msgid "{0} The audio is saved, so you can transcribe it after the meeting."
+msgstr "{0} Аудио сохраняется, поэтому речь можно распознать после встречи."
+
+#: src/product/trial.rs
+msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+msgstr "В Pro входят распознавание речи и конспекты в Anarlog Cloud, который работает в США. Туда ничего не отправляется, если вы сами этого не выберете."
+
+msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+msgstr "Распознавание речи и создание конспектов выполняются на этом Mac, поэтому ничего не отправляется на обработку. Далее вы выберете и скачаете модели для устройства."
+
+#: src/product/account_view.rs
+msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
+msgstr "Также удалить ключ восстановления с этого устройства. Чтобы снова включить синхронизацию, понадобится этот ключ или другое устройство, на котором выполнен вход в учётную запись."
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "Аудио и транскрипции обрабатываются на серверах Anarlog в США и его ИИ-провайдерами."
