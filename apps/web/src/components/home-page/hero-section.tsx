@@ -27,6 +27,7 @@ import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 import { useAnalytics } from "@/providers/posthog";
 
+import { ctaFillClassName, ctaFrameClassName } from "./cta";
 import { CredibilityLogoMarquee } from "./social-proof-sections";
 
 export function HeroSection({
@@ -57,7 +58,7 @@ export function HeroSection({
               href="https://github.com/fastrepl/anarlog"
               target="_blank"
               rel="noopener noreferrer"
-              className="border-color-brand text-fg hover:bg-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm whitespace-nowrap transition-colors hover:text-white sm:h-14 sm:px-8 sm:text-base"
+              className="border-color-brand text-fg hover:bg-brand-dark focus-visible:outline-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm whitespace-nowrap transition-[background-color,color,scale] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[98%] sm:h-14 sm:px-8 sm:text-base"
             >
               <Icon
                 icon={simpleIconsGithub}
@@ -361,38 +362,43 @@ function DownloadButton() {
   });
 
   return (
-    <div
-      ref={containerRef}
-      className="relative inline-flex h-12 text-sm whitespace-nowrap sm:h-14 sm:text-base"
-    >
-      <a
-        href={preferredDownload.url}
-        onClick={(event) =>
-          track(
-            "download_clicked",
-            {
-              platform: preferredSection.platform,
-              spec: toAnalyticsToken(preferredDownload.name),
-              source: "homepage",
-            },
-            event,
-          )
-        }
-        className="surface-dark inline-flex items-center gap-2 rounded-l-full pr-2 pl-4 text-white sm:pr-3 sm:pl-6"
-      >
-        {getPlatformIcon(preferredSection.platform, 16)}
-        <span>{preferredLabel}</span>
-      </a>
-      <button
-        type="button"
-        aria-label="Choose download platform"
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((previous) => !previous)}
-        className="surface-dark inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-3 pl-2 text-white sm:pr-5 sm:pl-3"
-      >
-        <CaretDown size={17} weight="bold" aria-hidden="true" />
-      </button>
+    <div ref={containerRef} className="relative inline-flex">
+      <div className={ctaFrameClassName}>
+        <a
+          href={preferredDownload.url}
+          onClick={(event) =>
+            track(
+              "download_clicked",
+              {
+                platform: preferredSection.platform,
+                spec: toAnalyticsToken(preferredDownload.name),
+                source: "homepage",
+              },
+              event,
+            )
+          }
+          className={cn([
+            ctaFillClassName,
+            "inline-flex h-full items-center gap-2 rounded-l-full pr-3 pl-6 sm:pl-8",
+          ])}
+        >
+          {getPlatformIcon(preferredSection.platform, 16)}
+          <span>{preferredLabel}</span>
+        </a>
+        <button
+          type="button"
+          aria-label="Choose download platform"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          onClick={() => setOpen((previous) => !previous)}
+          className={cn([
+            ctaFillClassName,
+            "inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-4 pl-3 sm:pr-5",
+          ])}
+        >
+          <CaretDown size={17} weight="bold" aria-hidden="true" />
+        </button>
+      </div>
       {open && (
         <div
           role="menu"

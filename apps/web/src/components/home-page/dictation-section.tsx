@@ -8,6 +8,8 @@ import { cn } from "@anlg/utils";
 import { useMotionInView } from "@/hooks/use-motion-in-view";
 import { useMountEffect } from "@/hooks/useMountEffect";
 
+import { primaryCtaClassName } from "./cta";
+
 const rawSpeechParts = [
   { text: "um ", filler: true },
   { text: "thanks for making time today. ", filler: false },
@@ -150,7 +152,10 @@ function SpeechFlowVisual() {
         />
       </svg>
 
-      <Link className="speech-flow-control" to="/download/">
+      <Link
+        className={cn(["speech-flow-control", primaryCtaClassName])}
+        to="/download/"
+      >
         <span
           className="speech-flow-bars"
           data-playing={playing}

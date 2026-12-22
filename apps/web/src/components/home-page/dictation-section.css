@@ -67,36 +67,8 @@
   position: absolute;
   top: 49%;
   left: 50%;
-  display: inline-flex;
   width: max-content;
-  min-width: 252px;
-  height: 76px;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  border: 3px solid var(--color-fg);
-  border-radius: 999px;
-  background: var(--color-surface);
-  padding: 0 24px 0 22px;
-  color: var(--color-fg);
-  font-size: 1rem;
-  font-weight: 750;
-  text-decoration: none;
   transform: translate(-50%, -50%);
-  transition-property: background-color, color;
-  transition-duration: var(--default-transition-duration);
-  transition-timing-function: var(--ease-smooth);
-}
-
-#dictation .speech-flow-control:hover,
-#dictation .speech-flow-control:focus-visible {
-  color: var(--color-surface);
-  background: var(--color-fg);
-}
-
-#dictation .speech-flow-control:focus-visible {
-  outline: 3px solid var(--color-brand-dark);
-  outline-offset: 4px;
 }
 
 #dictation .speech-flow-control__label {
@@ -106,14 +78,14 @@
 
 #dictation .speech-flow-bars {
   display: flex;
-  height: 34px;
+  height: 18px;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
 }
 
 #dictation .speech-flow-bars span {
   display: block;
-  width: 4px;
+  width: 3px;
   border-radius: 999px;
   background: currentColor;
   animation: speech-flow-pulse 920ms ease-in-out infinite;
@@ -125,11 +97,11 @@
 
 #dictation .speech-flow-bars span:nth-child(1),
 #dictation .speech-flow-bars span:nth-child(3) {
-  height: 18px;
+  height: 10px;
 }
 
 #dictation .speech-flow-bars span:nth-child(2) {
-  height: 32px;
+  height: 18px;
   animation-delay: 120ms;
 }
 
@@ -175,13 +147,5 @@
 
   #dictation .speech-flow-text--polished {
     font-size: 22px;
-  }
-
-  #dictation .speech-flow-control {
-    min-width: 232px;
-    height: 74px;
-    gap: 12px;
-    padding: 0 22px 0 20px;
-    font-size: 0.94rem;
   }
 }
