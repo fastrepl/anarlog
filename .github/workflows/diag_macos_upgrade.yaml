@@ -1,0 +1,36 @@
+# Diagnostic only (diag/macos-titlebar-verify): after a stable release is published, installs the
+# previous stable macOS build from its GitHub Release and checks that its own updater moves it to the new
+# version from the live stable feed. Publishes nothing.
+name: diag_macos_upgrade
+on:
+  push:
+    branches: [diag/macos-titlebar-verify]
+    paths: [.github/workflows/diag_macos_upgrade.yaml, .github/diag/upgrade/**]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OLD_VERSION: "2.0.20"
+      NEW_VERSION: "2.0.21"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/upgrade
+      - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
+      - run: |
+          gh release download "desktop_v$OLD_VERSION" -R fastrepl/anarlog -p 'anarlog-macos-aarch64.dmg*' -D "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl" && shasum -a 256 -c anarlog-macos-aarch64.dmg.sha256
+      - run: bash .diag/.github/diag/upgrade/upgrade-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$OLD_VERSION" "$NEW_VERSION" "$RUNNER_TEMP/out"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-upgrade-macos
+          path: ${{ runner.temp }}/out
+          retention-days: 3
