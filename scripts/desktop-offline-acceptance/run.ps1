@@ -383,12 +383,12 @@ try {
     Invoke-Phase 'meeting' 120 {
       Wait-Operator 'Start a new recording in Anarlog. A synthetic meeting plays through the speakers after you press Enter.'
       Invoke-SyntheticMeeting
-      Wait-Operator "Stop the recording. Wait for the transcript and summary, search for 'Heron', then export the meeting to a file.`nIn a normal Command Prompt, also run: `"$cliExe`" meetings list"
+      Wait-Operator "Stop the recording. Wait for the transcript and summary, then search for 'Heron'.`nAdd the two Chinese tasks from the README to the memo and tick only the first. Export the meeting as PDF with Memo included. Do not open the file yet.`nIn a normal Command Prompt, also run: `"$cliExe`" meetings list"
       Confirm-Step 'recorded' 'Was the meeting recorded, and does it play back?'
       Confirm-Step 'transcribed' 'Did a transcript of the synthetic meeting appear?'
       Confirm-Step 'summarized' 'Did a summary of the synthetic meeting appear?'
       Confirm-Step 'searched' "Did searching for 'Heron' find the meeting?"
-      Confirm-Step 'exported' 'Did the export create a file with the meeting in it?'
+      Confirm-Step 'exported' 'Did the export create a PDF file?'
     }
 
     Invoke-Phase 'idle' 2100 { Write-Host 'Leave Anarlog open and idle for 35 minutes.' }
@@ -428,6 +428,10 @@ try {
     dns = Export-Log $dnsChannel @(3006, 3008) 'dns'
   }
   $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
+  if (-not $run.stopped) {
+    Confirm-Step 'pdf-readable' 'Recording of network activity is over. Open the exported PDF. Does it show a ticked box on the first task, an empty box on the second, and the same Chinese text as the README?'
+    $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
+  }
 } finally {
   try { if ($watcher -and -not $watcher.HasExited) { Stop-Watcher } } catch { Write-Host "The network sampler did not stop cleanly: $($_.Exception.Message)" }
   [void](Restore-Settings)

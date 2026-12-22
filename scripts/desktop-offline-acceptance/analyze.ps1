@@ -24,6 +24,7 @@ $requiredSteps = [ordered]@{
   summarized = 'The meeting was summarized on the device'
   searched = 'Search found the meeting'
   exported = 'The meeting was exported to a file'
+  'pdf-readable' = 'The exported PDF showed a ticked box, an empty box and readable Chinese'
   exited = 'Anarlog quit when asked'
   reopened = 'The meeting was still there after a restart'
   'recording-kept' = 'The recording was kept when the models were missing'

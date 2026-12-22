@@ -220,6 +220,7 @@ function syntheticRun() {
         "summarized",
         "searched",
         "exported",
+        "pdf-readable",
         "exited",
         "reopened",
         "recording-kept",

@@ -63,11 +63,20 @@ The script checks the machine first and changes nothing if it is not ready. It t
 | baseline      | Nothing. Records what Windows does on its own                                                              | 10 minutes                   |
 | install       | You deploy the machine files, policy and app                                                               |                              |
 | first-launch  | You open Anarlog, only after the policy and the build's device-only support are confirmed                  | 2 minutes                    |
-| meeting       | A synthetic voice plays; you record, transcribe, summarize, search and export, and run the bundled command | 2 minutes                    |
+| meeting       | A synthetic voice plays; you record, transcribe, summarize, search, export a PDF and run the bundled command | 2 minutes                    |
 | idle          | Anarlog stays open, long enough for one of its 30-minute background checks                                 | 35 minutes                   |
 | exit          | You quit Anarlog                                                                                           | 2 minutes                    |
 | restart       | You reopen it and check the meeting                                                                        | 5 minutes                    |
 | missing-model | The script sets the models aside; you record again                                                         | 2 minutes                    |
+
+In the meeting phase, type `[ ]` and a space in the memo to start a task, and paste this text. Tick only the first task, then export as PDF with **Memo** included:
+
+| Task | Text               |
+| ---- | ------------------ |
+| Done | 已完成：确认预算   |
+| Open | 待办：更新场地清单 |
+
+Open the PDF only when the script asks, after network recording has ended, because a PDF viewer can go online. It must show one ticked box, one empty box and the same Chinese text.
 
 Before the first phase and after every phase, a control process makes one DNS lookup, one IPv4 and one IPv6 connection, one UDP send and one loopback connection, using reserved test addresses and a reserved name. If the logs miss any of them, the run is INCONCLUSIVE.
 
