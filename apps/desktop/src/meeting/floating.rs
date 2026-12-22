@@ -4,9 +4,9 @@ use anlg_listener_core::LiveTranscriptSegment;
 use anlg_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 use desktop_runtime::SessionId;
 use gpui::{
-    Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString, Size, Subscription, Window,
-    canvas, div, point, prelude::*, px, rgb, size, svg,
+    BorderStyle, Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString, Size,
+    Subscription, Window, canvas, div, point, prelude::*, px, quad, rgb, size, svg,
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState, NoteSpeakers};
@@ -30,6 +30,8 @@ const HANDLE_TOP_PADDING: f32 = 7.;
 const HANDLE_HEIGHT: f32 = 12.;
 pub const HANDLE_RESERVED: f32 = HANDLE_TOP_PADDING + HANDLE_HEIGHT + 2.;
 const BUBBLE_LIMIT: usize = 200;
+const BUBBLE_LINE_HEIGHT: f32 = 17.;
+const BUBBLE_PADDING_Y: f32 = 8.;
 const OVERLAP_MS: i64 = 300;
 const OPACITY: f32 = 0.78;
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
@@ -671,6 +673,8 @@ pub(crate) struct Palette {
     bubble_overlap_icon: Hsla,
     bubble_text: Hsla,
     bubble_self: Hsla,
+    bubble_self_text: Hsla,
+    bubble_self_overlap: Hsla,
     bubble_other: Hsla,
     overlap: Hsla,
 }
@@ -696,11 +700,9 @@ pub(crate) fn palette_with(dark: bool, opacity: f32) -> Palette {
         bubble_speaker: content.opacity(pick(0.88, 0.78)),
         bubble_overlap_icon: content.opacity(pick(0.72, 0.62)),
         bubble_text: content,
-        bubble_self: if dark {
-            gpui::black().opacity(0.36)
-        } else {
-            gpui::white().opacity(0.62)
-        },
+        bubble_self: rgb(0x2563eb).into(),
+        bubble_self_text: gpui::white(),
+        bubble_self_overlap: gpui::white().opacity(0.6),
         bubble_other: if dark {
             gpui::black().opacity(0.24)
         } else {
@@ -721,17 +723,64 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
+fn bubble_shape(background: Hsla, border: Option<Hsla>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let single_line =
+                bounds.size.height < px(1.5 * BUBBLE_LINE_HEIGHT + 2. * BUBBLE_PADDING_Y);
+            window.paint_quad(
+                quad(
+                    bounds,
+                    radius::clamped_quad_radii(
+                        if single_line {
+                            radius::FULL
+                        } else {
+                            radius::XL
+                        },
+                        bounds.size,
+                    ),
+                    background,
+                    px(if border.is_some() { 1. } else { 0. }),
+                    border.unwrap_or_default(),
+                    BorderStyle::Solid,
+                )
+                .corner_smoothing(radius::SMOOTHING),
+            );
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoElement {
     let overlapping = bubble.overlaps_previous || bubble.overlaps_next;
+    let (background, text, overlap) = if bubble.is_self {
+        (
+            palette.bubble_self,
+            palette.bubble_self_text,
+            palette.bubble_self_overlap,
+        )
+    } else {
+        (palette.bubble_other, palette.bubble_text, palette.overlap)
+    };
     let content = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(4.))
+        .map(|view| {
+            if bubble.is_self {
+                view.items_end()
+            } else {
+                view.items_start()
+            }
+        })
         .when(label || overlapping, |view| {
             view.child(
                 div()
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -762,21 +811,15 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
         })
         .child(
             div()
-                .w_full()
-                .px(px(11.))
-                .py(px(8.))
-                .rounded(radius::LG)
-                .bg(if bubble.is_self {
-                    palette.bubble_self
-                } else {
-                    palette.bubble_other
-                })
-                .when(overlapping, |view| {
-                    view.border_1().border_color(palette.overlap)
-                })
+                .relative()
+                .min_w_0()
+                .max_w_full()
+                .px(px(12.))
+                .py(px(BUBBLE_PADDING_Y))
                 .text_size(px(13.))
-                .line_height(px(17.))
-                .text_color(palette.bubble_text)
+                .line_height(px(BUBBLE_LINE_HEIGHT))
+                .text_color(text)
+                .child(bubble_shape(background, overlapping.then_some(overlap)))
                 .child(bubble.text.clone()),
         );
     div()
@@ -1534,6 +1577,63 @@ mod tests {
         approve.store(true, Ordering::SeqCst);
         cx.update(|_, cx| crate::application::lock::unlock_app(cx).detach());
         assert!(transcript_drawn(cx));
+    }
+
+    #[gpui::test]
+    fn live_bubble_pill_becomes_a_squircle_when_its_caption_wraps(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            FloatingBar::new(live, cx)
+        });
+        cx.simulate_resize(container_size(true, true));
+        let mut painted = |words: &[&str]| {
+            bar.update(cx, |bar, cx| {
+                let mut meeting = LiveMeeting::new(
+                    SessionId("live-bubbles".into()),
+                    super::super::live::SessionMode::Active,
+                );
+                meeting.segments = Arc::from([
+                    segment("a", ChannelProfile::DirectMic, None, (0, 1000), words),
+                    segment(
+                        "b",
+                        ChannelProfile::RemoteParty,
+                        Some(1),
+                        (2000, 3000),
+                        words,
+                    ),
+                ]);
+                bar.live
+                    .update(cx, |state, cx| state.set(Some(meeting), cx));
+            });
+            cx.run_until_parked();
+            bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let colors = palette(false);
+                [colors.bubble_self, colors.bubble_other].map(|background| {
+                    window
+                        .painted_quads()
+                        .into_iter()
+                        .find(|quad| {
+                            quad.background == background.into()
+                                && quad.corner_radii.top_left.as_f32() > 0.
+                        })
+                        .expect("painted bubble")
+                })
+            })
+        };
+
+        let short = painted(&["네,", "좋아요"]);
+        let long = painted(&["금요일에", "디자인", "검토를", "같이", "진행해요"].repeat(3));
+        for (single, wrapped) in short.into_iter().zip(long) {
+            let radius = single.corner_radii.top_left.as_f32();
+            assert_eq!(radius * 2., single.bounds.size.height.as_f32());
+            assert!(wrapped.bounds.size.height > single.bounds.size.height);
+            assert!(wrapped.corner_radii.top_left.as_f32() < radius);
+            assert!(wrapped.corner_smoothing > 0.);
+        }
     }
 
     #[test]
