@@ -660,6 +660,36 @@ impl crate::platform::spellcheck::SpellChecker for StubSpellChecker {
 }
 
 #[gpui::test]
+fn misspelled_words_paint_no_squiggle_and_keep_underlines(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "speling and "},
+            {"type": "text", "text": "underlined", "marks": [{"type": "underline"}]},
+        ]})],
+    );
+    let editor = fixture.editor.clone();
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling"]));
+    editor.update(cx, |editor, cx| editor.set_spell_checker(stub, cx));
+    let id = editor.read_with(cx, |editor, _| {
+        let root = &editor.model.as_ref().unwrap().document.root;
+        root.children.get(0).unwrap().id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(id).len() == 1)
+    });
+    frame(cx);
+    let wavy: Vec<_> = cx.update(|window, _| {
+        window
+            .painted_underlines()
+            .iter()
+            .map(|underline| underline.wavy.as_bool())
+            .collect()
+    });
+    assert_eq!(wavy, [false]);
+}
+
+#[gpui::test]
 fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
