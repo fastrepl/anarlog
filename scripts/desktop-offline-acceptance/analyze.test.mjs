@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const analyzer = fileURLToPath(new URL("analyze.ps1", import.meta.url));
+const user = "C:\\Users\\tester\\AppData\\Local\\Anarlog";
+const machine = "C:\\Program Files\\Anarlog";
+const app = `${user}\\anarlog.exe`;
+const cli = `${user}\\anarlog-cli.exe`;
+const engine = `${machine}\\engine\\llama-server.exe`;
+const installer = "C:\\AnarlogKit\\anarlog-setup.exe";
+const explorer = "C:\\Windows\\explorer.exe";
+const svchost = "C:\\Windows\\System32\\svchost.exe";
+const shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const epoch = Date.UTC(2026, 0, 5, 9);
+const at = (seconds) => new Date(epoch + seconds * 1000).toISOString();
+const device = (path) =>
+  path.replace(/^C:/, "\\device\\harddiskvolume3").toLowerCase();
+
+const phaseSeconds = [
+  ["baseline", 600],
+  ["install", 60],
+  ["first-launch", 130],
+  ["meeting", 300],
+  ["idle", 2100],
+  ["exit", 130],
+  ["restart", 310],
+  ["missing-model", 200],
+];
+
+function syntheticRun() {
+  const events = { security: [], dns: [] };
+  const started = {};
+  const add = (log, id, time, data, pid = 4) =>
+    events[log].push({ id, time, data, pid });
+  const run = {
+    started,
+    start(pid, path, parent, time) {
+      add("security", 4688, time, {
+        NewProcessId: `0x${pid.toString(16)}`,
+        NewProcessName: path,
+        ProcessId: `0x${parent.toString(16)}`,
+      });
+    },
+    stop(pid, time) {
+      add("security", 4689, time, { ProcessId: `0x${pid.toString(16)}` });
+    },
+    flow(pid, path, time, remote, options = {}) {
+      const { protocol = 6, id = 5156, direction = "%%14593" } = options;
+      const { local = "10.77.0.2:50000" } = options;
+      const split = (value) => [
+        value.slice(0, value.lastIndexOf(":")),
+        value.slice(value.lastIndexOf(":") + 1),
+      ];
+      const [SourceAddress, SourcePort] = split(local);
+      const [DestAddress, DestPort] = split(remote);
+      add("security", id, time, {
+        ProcessID: pid,
+        Application: device(path),
+        Direction: direction,
+        SourceAddress,
+        SourcePort,
+        DestAddress,
+        DestPort,
+        Protocol: protocol,
+      });
+    },
+    listen(pid, path, time, address, port) {
+      add("security", 5154, time, {
+        ProcessId: pid,
+        Application: device(path),
+        SourceAddress: address,
+        SourcePort: port,
+        Protocol: 6,
+      });
+    },
+    loopback(client, server, time, port, localPort) {
+      run.flow(...client, time, `127.0.0.1:${port}`, {
+        local: `127.0.0.1:${localPort}`,
+      });
+      run.flow(...server, time + 0.01, `127.0.0.1:${localPort}`, {
+        local: `127.0.0.1:${port}`,
+        direction: "%%14592",
+      });
+    },
+    lookup(pid, time, QueryName, id = 3006) {
+      add("dns", id, time, { QueryName, QueryType: 1 }, pid);
+    },
+    log(id, time) {
+      add("security", id, time, {});
+    },
+    events,
+  };
+
+  const phases = [];
+  const controls = [];
+  let clock = 0;
+  const control = (name) => {
+    const pid = 9000 + controls.length;
+    const port = 61000 + controls.length;
+    const dns = `probe${controls.length}.anarlog-control.invalid`;
+    const start = clock + 1;
+    run.start(pid, shell, 900, start);
+    run.listen(pid, shell, start + 0.5, "127.0.0.1", port);
+    run.loopback([pid, shell], [pid, shell], start + 0.6, port, port + 500);
+    run.flow(pid, shell, start + 1, "192.0.2.1:443");
+    run.flow(pid, shell, start + 2, "2001:db8::1:443", {
+      local: "fd77::2:50001",
+    });
+    run.flow(pid, shell, start + 3, "192.0.2.1:9", { protocol: 17 });
+    run.lookup(pid, start + 4, dns);
+    run.stop(pid, start + 8);
+    controls.push({
+      name,
+      pid,
+      start: at(start),
+      end: at(start + 9),
+      dns,
+      tcp4: "192.0.2.1",
+      tcp6: "2001:db8::1",
+      udp4: "192.0.2.1",
+      loopbackPort: port,
+      reached: false,
+    });
+    clock += 15;
+  };
+  control("start");
+  for (const [name, seconds] of phaseSeconds) {
+    started[name] = clock;
+    phases.push({ name, start: at(clock), end: at(clock + seconds), seconds });
+    clock += seconds;
+    control(`after-${name}`);
+  }
+
+  run.lookup(800, started.baseline + 30, "time.contoso.example");
+  run.flow(800, svchost, started.baseline + 31, "10.77.0.1:53", {
+    protocol: 17,
+  });
+  run.start(2000, installer, 700, started.install + 5);
+  run.stop(2000, started.install + 20);
+  run.start(2010, cli, 900, started.install + 50);
+  run.stop(2010, started.install + 51);
+  run.start(3000, app, 700, started["first-launch"] + 5);
+  run.start(3010, engine, 3000, started.meeting + 100);
+  run.flow(3000, app, started.meeting + 101, "127.0.0.1:49500", {
+    local: "127.0.0.1:52000",
+  });
+  run.listen(3010, engine, started.meeting + 103, "127.0.0.1", 49500);
+  run.loopback(
+    [3000, app],
+    [3010, engine],
+    started.meeting + 105,
+    49500,
+    52001,
+  );
+  run.lookup(800, started.idle + 60, "settings-win.data.microsoft.com");
+  run.lookup(800, started.idle + 90, "time.contoso.example");
+  run.stop(3010, started.exit + 10);
+  run.stop(3000, started.exit + 11);
+  run.start(4000, app, 700, started.restart + 5);
+  run.stop(4000, started["missing-model"] + 5);
+  run.start(5000, app, 700, started["missing-model"] + 15);
+  run.stop(5000, clock);
+
+  run.document = {
+    schema: 1,
+    id: "synthetic",
+    os: "Synthetic fixture, not Windows",
+    installer: { path: installer, sha256: "synthetic", signature: "NotSigned" },
+    mainExe: app,
+    roots: [user, machine, "C:\\AnarlogKit"],
+    policy: {
+      path: `${machine}\\managed_settings.json`,
+      sha256: "synthetic",
+      verified: at(started.install + 55),
+      deviceOnly: true,
+      unchanged: true,
+    },
+    helpers: [cli, engine],
+    conditions: Object.fromEntries(
+      [
+        "administrator",
+        "clean",
+        "isolated",
+        "routed",
+        "hostsClean",
+        "outboundUnblocked",
+        "commandLinesOff",
+        "auditing",
+        "dnsLogging",
+        "supported",
+      ].map((name) => [name, true]),
+    ),
+    phases,
+    controls,
+    steps: Object.fromEntries(
+      [
+        "recorded",
+        "transcribed",
+        "summarized",
+        "searched",
+        "exported",
+        "exited",
+        "reopened",
+        "recording-kept",
+        "setup-guidance",
+      ].map((name) => [name, "pass"]),
+    ),
+    snapshot: [
+      { pid: 4, path: "System" },
+      { pid: 700, path: explorer },
+      { pid: 800, path: svchost },
+      { pid: 900, path: shell },
+    ],
+    start: at(0),
+    end: at(clock + 5),
+  };
+  return run;
+}
+
+function xml(events) {
+  const rows = [...events]
+    .sort((a, b) => a.time - b.time)
+    .map(({ id, time, data, pid }, index) => {
+      const fields = Object.entries(data)
+        .map(([name, value]) => `<Data Name='${name}'>${value}</Data>`)
+        .join("");
+      return `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>${id}</EventID><TimeCreated SystemTime='${at(time)}'/><EventRecordID>${index + 1}</EventRecordID><Execution ProcessID='${pid}' ThreadID='1'/></System><EventData>${fields}</EventData></Event>`;
+    });
+  return `<Events>\n${rows.join("\n")}\n</Events>\n`;
+}
+
+function analyze(t, change = () => {}, corrupt = () => {}) {
+  const run = syntheticRun();
+  change(run);
+  const directory = mkdtempSync(join(tmpdir(), "anarlog-offline-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  run.document.exported = {
+    security: run.events.security.length,
+    dns: run.events.dns.length,
+  };
+  writeFileSync(join(directory, "run.json"), JSON.stringify(run.document));
+  writeFileSync(join(directory, "security.xml"), xml(run.events.security));
+  writeFileSync(join(directory, "dns.xml"), xml(run.events.dns));
+  corrupt(directory);
+  const result = spawnSync(
+    "pwsh",
+    ["-NoProfile", "-File", analyzer, "-Evidence", directory],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.error, undefined);
+  const read = (name) =>
+    readFileSync(join(directory, name), "utf8").replace(/^\uFEFF/, "");
+  const report = JSON.parse(read("report.json"));
+  const codes = { PASS: 0, FAIL: 1, INCONCLUSIVE: 2 };
+  assert.equal(result.status, codes[report.verdict], result.stdout);
+  assert.match(read("report.md"), new RegExp(`^# ${report.verdict}`));
+  return report;
+}
+
+test("a fully observed quiet run passes and lists engine traffic as on-device IPC", (t) => {
+  const report = analyze(t);
+  assert.deepEqual(report.gaps, []);
+  assert.deepEqual(report.attempts, []);
+  assert.equal(report.verdict, "PASS");
+  assert.equal(
+    report.loopback[`${device(app)} to ${device(engine)}, port 49500`],
+    1,
+  );
+  assert.deepEqual(report.newWindowsNames, ["settings-win.data.microsoft.com"]);
+});
+
+const attempts = {
+  "a DNS lookup by a helper's child process": [
+    (run) => {
+      run.start(
+        3100,
+        "C:\\Windows\\System32\\curl.exe",
+        3010,
+        run.started.idle + 5,
+      );
+      run.lookup(3100, run.started.idle + 6, "example.org");
+    },
+    { phase: "idle", kind: "DNS lookup", target: "example.org" },
+  ],
+  "a connection Windows blocked": [
+    (run) =>
+      run.flow(3000, app, run.started.idle + 5, "203.0.113.9:443", {
+        id: 5157,
+      }),
+    { phase: "idle", kind: "connection", outcome: "blocked by Windows" },
+  ],
+  "a UDP route check that sends nothing": [
+    (run) =>
+      run.flow(3000, app, run.started.meeting + 50, "1.1.1.1:53", {
+        protocol: 17,
+      }),
+    { phase: "meeting", target: "UDP 1.1.1.1 port 53 (internet)" },
+  ],
+  "a LAN connection by the installer": [
+    (run) =>
+      run.flow(2000, installer, run.started.install + 9, "192.168.1.5:445"),
+    { phase: "install", target: "TCP 192.168.1.5 port 445 (lan)" },
+  ],
+  "a listener open to the LAN": [
+    (run) =>
+      run.listen(3010, engine, run.started.meeting + 110, "0.0.0.0", 49600),
+    { kind: "listener" },
+  ],
+  "a loopback connection to a program that could relay": [
+    (run) =>
+      run.loopback(
+        [3000, app],
+        [800, "C:\\Program Files\\Ollama\\ollama.exe"],
+        run.started.meeting + 120,
+        11434,
+        52100,
+      ),
+    { kind: "local program" },
+  ],
+  "a loopback connection to a port Anarlog never opened": [
+    (run) =>
+      run.flow(3000, app, run.started.meeting + 120, "127.0.0.1:1234", {
+        local: "127.0.0.1:52100",
+      }),
+    { kind: "local program", outcome: "allowed by Windows, nothing accepted" },
+  ],
+  "a Windows service looking up an Anarlog service": [
+    (run) => run.lookup(800, run.started.idle + 5, "api.anarlog.so"),
+    { target: "api.anarlog.so" },
+  ],
+};
+for (const [name, [change, expected]] of Object.entries(attempts)) {
+  test(`${name} fails the run`, (t) => {
+    const report = analyze(t, change);
+    assert.equal(report.verdict, "FAIL");
+    assert.equal(report.attempts.length, 1);
+    for (const [key, value] of Object.entries(expected)) {
+      assert.equal(report.attempts[0][key], value);
+    }
+  });
+}
+
+test("an attempt still fails when observation was incomplete", (t) => {
+  const report = analyze(t, (run) => {
+    run.lookup(3000, run.started.idle + 5, "example.org");
+    run.log(1101, run.started.idle + 6);
+  });
+  assert.equal(report.verdict, "FAIL");
+  assert.equal(report.gaps.length, 1);
+});
+
+const gaps = {
+  "a control the logs missed": [
+    (run) => {
+      run.events.security = run.events.security.filter(
+        (event) => event.data.ProcessID !== 9005 || event.id !== 5156,
+      );
+    },
+    /'after-idle' control made .*IPv4 TCP connection/,
+  ],
+  "a control that got an answer": [
+    (run) => (run.document.controls[0].reached = true),
+    /not isolated/,
+  ],
+  "cleared logs": [(run) => run.log(1102, 5000), /security log was cleared/],
+  "a short idle phase": [
+    (run) => {
+      const idle = run.document.phases.find(({ name }) => name === "idle");
+      idle.seconds = 60;
+      idle.end = at(run.started.idle + 60);
+    },
+    /'idle' phase lasted 60 seconds/,
+  ],
+  "a skipped workflow step": [
+    (run) => delete run.document.steps.summarized,
+    /Not checked: The meeting was summarized/,
+  ],
+  "a helper that never ran": [
+    (run) => run.document.helpers.push(`${machine}\\engine\\other.exe`),
+    /other\.exe never ran/,
+  ],
+  "a process with no known origin": [
+    (run) => run.lookup(7777, run.started.idle + 5, "example.org"),
+    /process 7777 .* could not be attributed/,
+  ],
+  "a new name from a Windows service": [
+    (run) => run.lookup(800, run.started.idle + 5, "example.org"),
+    /looked up example\.org during 'idle'/,
+  ],
+  "an unfamiliar program on the LAN": [
+    (run) => {
+      const path = "C:\\Tools\\relay.exe";
+      run.start(3200, path, 700, run.started.idle + 5);
+      run.flow(3200, path, run.started.idle + 6, "192.168.1.5:443");
+    },
+    /relay\.exe contacted TCP 192\.168\.1\.5/,
+  ],
+  "a launch before the policy was confirmed": [
+    (run) => (run.document.policy.verified = at(run.started.meeting)),
+    /started before the admin policy/,
+  ],
+  "a build without device-only support": [
+    (run) => (run.document.conditions.supported = false),
+    /reported that it enforces device-only/,
+  ],
+};
+for (const [name, [change, expected]] of Object.entries(gaps)) {
+  test(`${name} makes the run inconclusive`, (t) => {
+    const report = analyze(t, change);
+    assert.equal(report.verdict, "INCONCLUSIVE");
+    assert.equal(report.gaps.length, 1, report.gaps.join("\n"));
+    assert.match(report.gaps[0], expected);
+  });
+}
+
+test("a failed workflow step fails the run", (t) => {
+  const report = analyze(t, (run) => (run.document.steps.exported = "fail"));
+  assert.equal(report.verdict, "FAIL");
+  assert.equal(report.network, "no attempts recorded");
+});
+
+test("unreadable evidence is inconclusive", (t) => {
+  const report = analyze(t, undefined, (directory) =>
+    writeFileSync(join(directory, "dns.xml"), "<Events><Event>"),
+  );
+  assert.equal(report.verdict, "INCONCLUSIVE");
+});
+
+test("traffic after an Anarlog process ID is reused is not blamed on Anarlog", (t) => {
+  const report = analyze(t, (run) => {
+    run.start(
+      3000,
+      "C:\\Windows\\System32\\sihclient.exe",
+      800,
+      run.started.restart + 50,
+    );
+    run.lookup(3000, run.started.restart + 51, "sls.update.microsoft.com");
+  });
+  assert.equal(report.verdict, "PASS");
+});
