@@ -132,12 +132,10 @@ impl WorkspaceView {
 
     fn click_drawer_toggle(&mut self, pointer: bool, cx: &mut Context<Self>) {
         match self.drawer {
-            Drawer::Pinned { pressed: true } => {
+            Drawer::Pinned { pressed: true } if pointer => {
                 self.set_drawer(Drawer::Pinned { pressed: false }, cx)
             }
-            Drawer::Pinned { pressed: false } => {
-                self.set_drawer(Drawer::Closed { held: pointer }, cx)
-            }
+            Drawer::Pinned { .. } => self.set_drawer(Drawer::Closed { held: pointer }, cx),
             Drawer::Closed { .. } | Drawer::Peek => self.toggle_sidebar(cx),
         }
     }
