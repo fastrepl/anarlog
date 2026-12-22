@@ -136,7 +136,15 @@ pub fn load_startup_consent(database: &Path) -> (bool, bool) {
     };
 
     let mut rows = if database.is_file() {
-        let Some(rows) = read_database_consent_rows(database) else {
+        let Some(rows) = read_stored_settings(
+            database,
+            &[
+                "telemetry_consent",
+                "crash_reporting_consent",
+                "legacy_settings_document",
+                "legacy_main_values_document",
+            ],
+        ) else {
             return (false, false);
         };
         rows
@@ -199,7 +207,7 @@ fn consent_rows_valid(rows: &[Value]) -> bool {
     true
 }
 
-fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
+pub(crate) fn read_stored_settings(database: &Path, ids: &[&str]) -> Option<Vec<Value>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -223,8 +231,9 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
             return Some(Vec::new());
         }
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, value_json FROM app_settings WHERE id IN ('telemetry_consent', 'crash_reporting_consent', 'legacy_settings_document', 'legacy_main_values_document')",
+            "SELECT id, value_json FROM app_settings WHERE id IN (SELECT value FROM json_each(?))",
         )
+        .bind(json!(ids).to_string())
         .fetch_all(&pool)
         .await
         .ok()?;

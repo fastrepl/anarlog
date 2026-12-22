@@ -79,10 +79,14 @@ fn main() -> anyhow::Result<()> {
     let Some(_instance) =
         desktop_gpui::platform::macos_instance::claim(&storage.database_dir, package::channel())
             .inspect_err(|error| {
+                let language = desktop_gpui::application::saved_language(&database);
                 rfd::MessageDialog::new()
                     .set_level(rfd::MessageLevel::Error)
-                    .set_title("Anarlog can't open your notes yet")
-                    .set_description(error.to_string())
+                    .set_title(desktop_gpui::i18n::t_static(
+                        &language,
+                        "Anarlog can't open your notes yet",
+                    ))
+                    .set_description(desktop_gpui::i18n::t_for(&language, &error.to_string()))
                     .show();
             })?
     else {
@@ -125,6 +129,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
     let managed_settings = database.with_file_name("managed_settings.json");
+    let language = desktop_gpui::application::saved_language(&database);
     #[cfg(not(target_os = "macos"))]
     if urls.is_empty()
         && let Some(restart) = desktop_gpui::platform::updater::install_pending(
@@ -195,7 +200,7 @@ fn main() -> anyhow::Result<()> {
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
-        cx.set_global(desktop_gpui::i18n::LocaleState::default());
+        desktop_gpui::i18n::set_locale(&language, cx);
         UiFonts::init(cx);
         cx.set_corner_smoothing(radius::SMOOTHING);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};

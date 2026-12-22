@@ -42,7 +42,8 @@ pub struct NoteWindow {
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
     paused: bool,
-    status: String,
+    status: &'static str,
+    status_error: String,
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
@@ -132,7 +133,7 @@ impl NoteWindow {
                     }
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
                         this.close_state = CloseState::Open;
-                        this.status = "Close paused; the title was not saved.".into();
+                        this.status = "Close paused; the title was not saved.";
                         cx.notify();
                     }
                     NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
@@ -168,7 +169,8 @@ impl NoteWindow {
             restore_focus: None,
             close_state: CloseState::Open,
             paused: false,
-            status: String::new(),
+            status: "",
+            status_error: String::new(),
             widened: None,
             title,
             editor_subscriptions: Vec::new(),
@@ -356,7 +358,7 @@ impl NoteWindow {
 
     #[cfg(test)]
     pub(crate) fn status(&self) -> &str {
-        &self.status
+        self.status
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,13 +366,13 @@ impl NoteWindow {
             return;
         }
         if self.note.read(cx).is_versions_busy() {
-            self.status = "Close paused; finish resolving or restoring this note first.".into();
+            self.status = "Close paused; finish resolving or restoring this note first.";
             cx.notify();
             return;
         }
         if self.note.read(cx).has_unsaved_title(cx) {
             if self.paused {
-                self.status = "Close paused; writers are paused with an unsaved title.".into();
+                self.status = "Close paused; writers are paused with an unsaved title.";
                 cx.notify();
                 return;
             }
@@ -380,7 +382,7 @@ impl NoteWindow {
         }
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
-        self.status.clear();
+        self.status = "";
         cx.notify();
         let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -397,10 +399,11 @@ impl NoteWindow {
                         this.sync_input_blocked(cx);
                         let revealed_transcript = this.reveal_transcript_conflict(cx);
                         this.status = if revealed_transcript {
-                            format!("Close paused; review transcript draft: {error}")
+                            "Close paused; review transcript draft: {error}"
                         } else {
-                            format!("Close paused; draft retained: {error}")
+                            "Close paused; draft retained: {error}"
                         };
+                        this.status_error = error.to_string();
                         cx.notify();
                     }
                 }
@@ -550,13 +553,19 @@ impl Render for NoteWindow {
                                 })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
                                 .when(!self.status.is_empty(), |card| {
+                                    let locale = crate::i18n::current_locale(cx);
+                                    let error = crate::i18n::t_for(locale, &self.status_error);
                                     card.child(
                                         div()
                                             .px_3()
                                             .py_1()
                                             .text_xs()
                                             .text_color(colors.muted_foreground)
-                                            .child(self.status.clone()),
+                                            .child(crate::i18n::tf_for(
+                                                locale,
+                                                self.status,
+                                                &[("error", &error)],
+                                            )),
                                     )
                                 })
                                 .children(overlay),
