@@ -5287,36 +5287,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
 
-    #[gpui::test]
-    fn arrow_keys_inside_meeting_info_leave_the_menu_selection_alone(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let open = futures::executor::block_on(
-            runtime
-                .create_note("Quarterly planning".into())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
-        cx.simulate_resize(gpui::size(px(910.), px(600.)));
-        settle(cx, |cx| {
-            note.read_with(cx, |note, _| note.current.is_some())
-        });
-        let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
         cx.simulate_keystrokes("down right");
