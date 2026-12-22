@@ -418,7 +418,8 @@ impl RuntimeHandle {
                 EXISTS(SELECT 1 FROM transcripts LIMIT 1) AS has_transcripts,
                 EXISTS(SELECT 1 FROM session_attachments LIMIT 1) AS has_attachments,
                 EXISTS(SELECT 1 FROM session_participants LIMIT 1) AS has_participants,
-                EXISTS(SELECT 1 FROM events LIMIT 1) AS has_events
+                EXISTS(SELECT 1 FROM events LIMIT 1) AS has_events,
+                EXISTS(SELECT 1 FROM calendars LIMIT 1) AS has_calendars
              FROM sessions WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1"
                 .into(),
             vec![],
