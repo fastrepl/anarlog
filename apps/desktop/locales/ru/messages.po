@@ -5411,7 +5411,7 @@ msgstr "Эта заметка уже записывается."
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
-msgstr "Для этого аккаунта Outlook нужен действующий облачный почтовый ящик. Попросите администратора Microsoft 365 включить Exchange Online или подключите другой аккаунт."
+msgstr "Для этой учётной записи Outlook нужен действующий облачный почтовый ящик. Попросите администратора Microsoft 365 включить Exchange Online или подключите другую учётную запись."
 
 #: src/meeting/live.rs
 msgid "This recording started with on-device transcription."
@@ -7029,3 +7029,10 @@ msgstr "«{title}» скопировано в буфер обмена"
 #: src/workspace/open_note/meeting_info.rs
 msgid "{day}, {time}"
 msgstr "{day}, {time}"
+
+msgid "Transcription isn't set up. Choose a provider in Settings."
+msgstr "Распознавание речи не настроено. Выберите провайдера в настройках."
+
+#: src/editor/transcript.rs
+msgid "Transcribe now"
+msgstr "Распознать сейчас"
