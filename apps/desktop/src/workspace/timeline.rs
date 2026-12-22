@@ -1437,9 +1437,10 @@ mod tests {
             event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
             event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
         ]);
-        for (locale, upcoming, today) in
-            [("ko", "## 예정", "# 오늘"), ("es", "## Próximos", "# Hoy")]
-        {
+        for (locale, upcoming, today, week_ago) in [
+            ("ko", "## 예정", "# 오늘", "# a week ago"),
+            ("es", "## Próximos", "# Hoy", "# hace una semana"),
+        ] {
             let timeline = build_for_locale(&sessions, &events, now, UTC, locale, false, |_| false);
             assert_eq!(
                 labels(&timeline, &sessions, &events),
@@ -1449,7 +1450,7 @@ mod tests {
                     "11-17 Standup",
                     today,
                     "Morning notes",
-                    "# a week ago",
+                    week_ago,
                     "Last week",
                 ]
             );

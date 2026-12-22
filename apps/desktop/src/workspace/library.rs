@@ -1980,8 +1980,9 @@ mod tests {
             Some("es")
         );
         assert_eq!(
-            tree.find(Role::Heading, "a week ago").effective_language(),
-            Some("en")
+            tree.find(Role::Heading, "hace una semana")
+                .effective_language(),
+            Some("es")
         );
 
         window.set_locale("ko");
