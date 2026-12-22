@@ -263,10 +263,12 @@ function TestimonialTweetCard({
   );
 }
 
+const logoTrackCopies = 6;
+
 export function CredibilityLogoMarquee() {
   return (
     <section
-      className="mt-6 pb-2 text-center md:mt-10 md:pb-0"
+      className="wide:-translate-x-[calc(50%+80px)] relative left-1/2 mt-6 w-screen -translate-x-1/2 pb-2 text-center md:mt-10 md:pb-0 xl:-translate-x-[calc(50%+60px)]"
       aria-labelledby="credibility-heading"
     >
       <h2
@@ -279,20 +281,20 @@ export function CredibilityLogoMarquee() {
         {credibilityLogos.map((logo) => logo.name).join(", ")}
       </p>
 
-      <div className="relative left-1/2 w-[100cqw] -translate-x-1/2 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
+      <div className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
         <div
           className="animate-scroll-left flex w-max items-center motion-reduce:mx-auto motion-reduce:w-full motion-reduce:max-w-6xl motion-reduce:animate-none motion-reduce:justify-center motion-reduce:px-6"
-          style={{ animationDuration: "36s" }}
+          style={{ animationDuration: `${logoTrackCopies * 18}s` }}
           aria-hidden="true"
         >
-          {[0, 1].map((trackIndex) => (
+          {Array.from({ length: logoTrackCopies }, (_, trackIndex) => (
             <div
               key={trackIndex}
               className={cn([
                 "flex shrink-0 items-center gap-14 px-7 md:gap-20 md:px-10",
                 trackIndex === 0 &&
                   "motion-reduce:w-full motion-reduce:shrink motion-reduce:flex-wrap motion-reduce:justify-center motion-reduce:gap-x-12 motion-reduce:gap-y-6 motion-reduce:px-0 md:motion-reduce:gap-x-16",
-                trackIndex === 1 && "motion-reduce:hidden",
+                trackIndex > 0 && "motion-reduce:hidden",
               ])}
             >
               {credibilityLogos.map((logo) => (
