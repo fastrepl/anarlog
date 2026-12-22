@@ -1883,6 +1883,7 @@ fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
                 && a.event_start == b.event_start
                 && a.event_end == b.event_end
                 && a.event_all_day == b.event_all_day
+                && a.event_color == b.event_color
                 && a.has_event == b.has_event
                 && a.has_content == b.has_content
         })
@@ -1907,6 +1908,7 @@ mod tests {
                 event_start: "2026-12-10T00:00:00Z".into(),
                 event_end: "2026-12-11T00:00:00Z".into(),
                 event_all_day,
+                event_color: "".into(),
                 has_event: true,
                 has_content: false,
             }]
