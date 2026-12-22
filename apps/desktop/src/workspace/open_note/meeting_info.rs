@@ -1656,7 +1656,11 @@ impl MeetingInfo {
                                     .map(|pending| {
                                         div()
                                             .id(("pending-participant", pending.key))
-                                            .a11y_text(format!("Adding {}", pending.name))
+                                            .a11y_text(crate::i18n::tf(
+                                                "Adding {name}",
+                                                &[("name", pending.name.as_ref())],
+                                                cx,
+                                            ))
                                             .h(px(PERSON_ROW_HEIGHT))
                                             .flex()
                                             .items_center()

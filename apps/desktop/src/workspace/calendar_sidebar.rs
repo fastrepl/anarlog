@@ -1539,6 +1539,9 @@ impl CalendarSidebar {
                             .a11y_text(SharedString::from(format!("{label}, {identity}")))
                             .tooltip(crate::ui::components::tooltip(identity))
                             .child(label),
+                        None if &*group.source == SUBSCRIBED => {
+                            title.child(crate::i18n::t(SUBSCRIBED, cx))
+                        }
                         None => title.child(SharedString::from(group.source.clone())),
                     }),
             )
