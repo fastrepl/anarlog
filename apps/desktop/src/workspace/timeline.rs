@@ -673,11 +673,10 @@ pub fn build_for_locale(
     for index in past.iter().copied() {
         let (label, resolved_locale, precision) = match items[index].start {
             Some(start) => bucket_for_locale(date(&items[index], start), today, locale),
-            None => (
-                "Undated".into(),
-                crate::i18n::SOURCE_LOCALE,
-                Precision::Date,
-            ),
+            None => {
+                let undated = crate::i18n::t_resolved_for(locale, "Undated");
+                (undated.text.into(), undated.locale, Precision::Date)
+            }
         };
         items[index].precision = precision;
         match buckets.last_mut() {

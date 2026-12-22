@@ -606,9 +606,10 @@ impl TaskView {
                                                 .font_weight(MEDIUM)
                                                 .child(comment.author.clone().unwrap_or_default()),
                                         )
-                                        .child(format!(
-                                            "commented on {}",
-                                            date(&comment.created_at)
+                                        .child(crate::i18n::tf(
+                                            "commented on {date}",
+                                            &[("date", date(&comment.created_at).as_str())],
+                                            cx,
                                         )),
                                 )
                                 .child(div().px_4().py_3().map(|view| {

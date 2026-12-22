@@ -32,16 +32,6 @@ impl Human {
             .unwrap_or_default()
     }
 
-    pub fn display_name(&self) -> SharedString {
-        if !self.name.is_empty() {
-            self.name.clone()
-        } else if !self.email.is_empty() {
-            self.email.clone()
-        } else {
-            "Unnamed".into()
-        }
-    }
-
     pub fn localized_display_name(&self, cx: &gpui::App) -> SharedString {
         if !self.name.is_empty() {
             self.name.clone()

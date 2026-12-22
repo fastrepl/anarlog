@@ -70,13 +70,16 @@ pub struct ContactsList {
 impl ContactsList {
     pub fn new(contacts: WeakEntity<Contacts>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            sidebar_input(crate::i18n::t("Search contacts...", cx), cx).label("Search contacts")
+            sidebar_input(crate::i18n::t("Search contacts...", cx), cx)
+                .label(crate::i18n::t("Search contacts", cx))
         });
         let subscription = cx.observe(&search, |_, _, cx| cx.notify());
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let search_placeholder = crate::i18n::t("Search contacts...", cx);
+            let search_label = crate::i18n::t("Search contacts", cx);
             this.search.update(cx, |input, cx| {
                 input.set_placeholder(search_placeholder);
+                input.set_label(search_label);
                 cx.notify();
             });
             if let Some((input, _)) = &this.new_person {
@@ -222,13 +225,15 @@ impl ContactsList {
         let is_hovered = self.hovered.as_ref() == Some(&(kind, id.clone()));
         let is_pressing_pin = self.pressing_pin.as_ref() == Some(&(kind, id.clone()));
         let show_pin = pinned || is_hovered || is_pressing_pin;
-        let pin_label: SharedString = match (kind, pinned) {
-            (Kind::Human, true) => "Unpin contact",
-            (Kind::Human, false) => "Pin contact",
-            (Kind::Organization, true) => "Unpin organization",
-            (Kind::Organization, false) => "Pin organization",
-        }
-        .into();
+        let pin_label = crate::i18n::t_shared(
+            match (kind, pinned) {
+                (Kind::Human, true) => "Unpin contact",
+                (Kind::Human, false) => "Pin contact",
+                (Kind::Organization, true) => "Unpin organization",
+                (Kind::Organization, false) => "Pin organization",
+            },
+            cx,
+        );
         let pin_color = if pinned {
             rgb(BLUE_600).into()
         } else {
@@ -564,7 +569,7 @@ impl ContactsList {
                 .into_any_element()
         });
         let add = icon_button("contacts-add", "workspace/PlusIcon.svg", 16., colors)
-            .a11y_button("Add contact")
+            .a11y_button(crate::i18n::t("Add contact", cx))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
             .into_any_element();
         list::sidebar_header(
@@ -654,15 +659,15 @@ impl ContactsList {
     }
 
     fn menu_actions(menu: &Menu, cx: &gpui::App) -> Vec<(MenuAction, MenuItem)> {
-        let noun = match menu.kind {
-            Kind::Human => "Contact",
-            Kind::Organization => crate::i18n::t("Organization", cx),
+        let (pin, delete) = match (menu.kind, menu.pinned) {
+            (Kind::Human, true) => ("Unpin Contact", "Delete Contact"),
+            (Kind::Human, false) => ("Pin Contact", "Delete Contact"),
+            (Kind::Organization, true) => ("Unpin Organization", "Delete Organization"),
+            (Kind::Organization, false) => ("Pin Organization", "Delete Organization"),
         };
-        let pin = crate::i18n::t(if menu.pinned { "Unpin" } else { "Pin" }, cx);
-        let delete = crate::i18n::t("Delete", cx);
         let mut items = vec![(
             MenuAction::TogglePin,
-            MenuItem::new(format!("{pin} {noun}")),
+            MenuItem::new(crate::i18n::t(pin, cx)),
         )];
         if menu.kind == Kind::Human {
             let self_label = crate::i18n::t(if menu.is_self { "Not me" } else { "This is me" }, cx);
@@ -670,7 +675,7 @@ impl ContactsList {
         }
         items.push((
             MenuAction::Delete,
-            MenuItem::new(format!("{delete} {noun}")),
+            MenuItem::new(crate::i18n::t(delete, cx)),
         ));
         items
     }
@@ -754,7 +759,7 @@ impl Render for ContactsList {
                                     return row;
                                 }
                                 let label = match item {
-                                    Item::Person(human) => human.display_name(),
+                                    Item::Person(human) => human.localized_display_name(cx),
                                     Item::Organization(organization) => organization.name.clone(),
                                 };
                                 let keys = pinned_keys.clone();

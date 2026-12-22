@@ -2159,7 +2159,13 @@ impl CalendarView {
                     )
                 })
                 .child(
-                    primary_button("calendar-open-note", "Open note", false, colors).on_click(open),
+                    primary_button(
+                        "calendar-open-note",
+                        crate::i18n::t("Open note", cx),
+                        false,
+                        colors,
+                    )
+                    .on_click(open),
                 )
         } else {
             let when = parse_instant(&item.start).map(|start| {
@@ -2221,13 +2227,15 @@ impl CalendarView {
                             .gap_2()
                             .child(muted_row("workspace/Video01Icon.svg").child(
                                 div().min_w_0().truncate().child(
-                                    meeting_domain(&link).unwrap_or_else(|| "Meeting link".into()),
+                                    meeting_domain(&link).unwrap_or_else(|| {
+                                        crate::i18n::t("Meeting link", cx).into()
+                                    }),
                                 ),
                             ))
                             .child(
                                 div()
                                     .id("calendar-join")
-                                    .a11y_button("Join")
+                                    .a11y_button(crate::i18n::t("Join", cx))
                                     .h(px(28.))
                                     .px_3()
                                     .rounded(radius::FULL)
@@ -2240,7 +2248,7 @@ impl CalendarView {
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                                    .child("Join")
+                                    .child(crate::i18n::t("Join", cx))
                                     .on_click(move |_, _, cx: &mut App| cx.open_url(&target)),
                             ),
                     )
@@ -2268,8 +2276,13 @@ impl CalendarView {
                     view.child(self.template_button(item, colors, cx))
                 })
                 .child(
-                    primary_button("calendar-open-note", "Open note", self.opening, colors)
-                        .on_click(open),
+                    primary_button(
+                        "calendar-open-note",
+                        crate::i18n::t("Open note", cx),
+                        self.opening,
+                        colors,
+                    )
+                    .on_click(open),
                 )
         };
         div()
@@ -2777,7 +2790,11 @@ impl CalendarView {
                         list.child(
                             div()
                                 .id(SharedString::from(format!("calendar-more:{day}")))
-                                .a11y_button(format!("{hidden} more"))
+                                .a11y_button(crate::i18n::tf(
+                                    "{count} more",
+                                    &[("count", hidden.to_string().as_str())],
+                                    cx,
+                                ))
                                 .relative()
                                 .flex_shrink_0()
                                 .pl_1()
@@ -2785,7 +2802,11 @@ impl CalendarView {
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
                                 .cursor_pointer()
-                                .child(format!("+{hidden} more"))
+                                .child(crate::i18n::tf(
+                                    "+{count} more",
+                                    &[("count", hidden.to_string().as_str())],
+                                    cx,
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.toggle_popover(popover.clone(), window, cx)
                                 }))
@@ -2844,7 +2865,7 @@ impl CalendarView {
                         if self.showing_refresh || self.sync.read(cx).status() != SyncStatus::Idle {
                             div()
                                 .id("calendar-syncing")
-                                .a11y_status("Syncing calendars", false)
+                                .a11y_status(crate::i18n::t("Syncing calendars", cx), false)
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -2887,7 +2908,7 @@ impl CalendarView {
                     .bg(colors.card)
                     .child(
                         segment("calendar-previous")
-                            .a11y_button("Previous")
+                            .a11y_button(crate::i18n::t("Previous", cx))
                             .w(px(28.))
                             .rounded_l(radius::FULL)
                             .child(icon(
@@ -2913,7 +2934,7 @@ impl CalendarView {
                     .child(divider())
                     .child(
                         segment("calendar-next")
-                            .a11y_button("Next")
+                            .a11y_button(crate::i18n::t("Next", cx))
                             .w(px(28.))
                             .rounded_r(radius::FULL)
                             .child(icon(

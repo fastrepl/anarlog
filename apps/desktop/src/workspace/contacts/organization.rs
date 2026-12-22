@@ -179,8 +179,16 @@ impl Contacts {
                                             .font_weight(gpui::FontWeight::NORMAL)
                                             .whitespace_nowrap()
                                             .child(format!(
-                                                "\u{a0}· {count} {}",
-                                                if count == 1 { "member" } else { "members" }
+                                                "\u{a0}· {}",
+                                                crate::i18n::tf(
+                                                    if count == 1 {
+                                                        "{count} member"
+                                                    } else {
+                                                        "{count} members"
+                                                    },
+                                                    &[("count", count.to_string().as_str())],
+                                                    cx,
+                                                )
                                             )),
                                     ),
                             )
@@ -200,6 +208,16 @@ impl Contacts {
                                             let id = human.id.clone();
                                             let email = human.email.clone();
                                             let linkedin = human.linkedin.clone();
+                                            let email_label = crate::i18n::tf(
+                                                "Email {name}",
+                                                &[("name", human.name.as_ref())],
+                                                cx,
+                                            );
+                                            let linkedin_label = crate::i18n::tf(
+                                                "LinkedIn: {name}",
+                                                &[("name", human.name.as_ref())],
+                                                cx,
+                                            );
                                             div()
                                                 .id(SharedString::from(format!("member-{}", human.id)))
                                                 .a11y_button(if human.job_title.is_empty() {
@@ -266,7 +284,7 @@ impl Contacts {
                                                                     view.child(
                                                                         div()
                                                                             .id(SharedString::from(format!("email-{}", human.id)))
-                                                                            .a11y_link(format!("Email {}", human.name))
+                                                                            .a11y_link(email_label)
                                                                             .size(px(28.))
                                                                             .rounded(radius::FULL)
                                                                             .flex()
@@ -290,7 +308,7 @@ impl Contacts {
                                                                     view.child(
                                                                         div()
                                                                             .id(SharedString::from(format!("linkedin-{}", human.id)))
-                                                                            .a11y_link(format!("LinkedIn: {}", human.name))
+                                                                            .a11y_link(linkedin_label)
                                                                             .size(px(28.))
                                                                             .rounded(radius::FULL)
                                                                             .flex()

@@ -1055,7 +1055,7 @@ impl CalendarSidebar {
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child("or"),
+                            .child(crate::i18n::t("or", cx)),
                     )
                     .child(crate::i18n::locale_scope(
                         SharedString::from(format!("calendar-disconnect-locale:{}", connection.id)),

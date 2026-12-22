@@ -105,17 +105,21 @@ impl PersonPage {
         let notes_search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Search...", cx), cx).inline());
         subscriptions.push(cx.observe(&notes_search, |_, _, cx| cx.notify()));
-        let locale_fields: Vec<(Field, &'static str, Entity<TextInput>)> = fields
+        let locale_fields: Vec<(Field, &'static str, &'static str, Entity<TextInput>)> = fields
             .iter()
             .zip(FIELDS.iter())
-            .map(|((field, input), &(_, _, placeholder))| (*field, placeholder, input.clone()))
+            .map(|((field, input), &(_, label, placeholder))| {
+                (*field, label, placeholder, input.clone())
+            })
             .collect();
         let locale_notes_search = notes_search.clone();
         subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(move |_, cx| {
-            for &(field, placeholder, ref input) in &locale_fields {
+            for &(field, label, placeholder, ref input) in &locale_fields {
                 let localized = field_placeholder(field, placeholder, cx);
+                let label = crate::i18n::t(label, cx);
                 input.update(cx, |input, cx| {
                     input.set_placeholder(localized);
+                    input.set_label(label);
                     cx.notify();
                 });
             }
@@ -648,7 +652,7 @@ impl Contacts {
                 organization
                     .filter(|o| !o.name.is_empty())
                     .map(|o| o.name.clone())
-                    .unwrap_or_else(|| "Select company".into()),
+                    .unwrap_or_else(|| crate::i18n::t_shared("Select company", cx)),
             )
             .ml(px(-12.))
             .px_3()
@@ -673,7 +677,7 @@ impl Contacts {
                         .child(
                             div()
                                 .id("remove-company")
-                                .a11y_button("Remove company")
+                                .a11y_button(crate::i18n::t("Remove company", cx))
                                 .ml_2()
                                 .group("remove-company")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -798,7 +802,11 @@ impl Contacts {
                 let label = name.clone();
                 list.child(
                     option(index, cx)
-                        .aria_label(format!("Create {label}"))
+                        .aria_label(crate::i18n::tf(
+                            "Create {name}",
+                            &[("name", label.as_ref())],
+                            cx,
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.create_organization(name.clone(), cx)
                         }))
@@ -933,21 +941,28 @@ impl Contacts {
                     .mb_1()
                     .font(crate::ui::theme::heading_font())
                     .text_color(red(900))
-                    .child(if many {
-                        "Duplicate Contacts Found"
-                    } else {
-                        "Duplicate Contact Found"
-                    }),
+                    .child(crate::i18n::t(
+                        if many {
+                            "Duplicate Contacts Found"
+                        } else {
+                            "Duplicate Contact Found"
+                        },
+                        cx,
+                    )),
             )
-            .child(text_sm(div()).mb_3().text_color(red(800)).child(format!(
-                "{} with the same name or email {}. Merge to consolidate all related notes and information.",
-                if many {
-                    format!("{} contacts", duplicates.len())
-                } else {
-                    "Another contact".into()
-                },
-                if many { "exist" } else { "exists" },
-            )))
+            .child(text_sm(div()).mb_3().text_color(red(800)).child(if many {
+                crate::i18n::tf(
+                    "{count} contacts exist with the same name or email. Merge to consolidate all related notes and information.",
+                    &[("count", duplicates.len().to_string().as_str())],
+                    cx,
+                )
+            } else {
+                crate::i18n::t(
+                    "Another contact exists with the same name or email. Merge to consolidate all related notes and information.",
+                    cx,
+                )
+                .to_owned()
+            }))
             .child(div().flex().flex_col().gap_2().children(duplicates.iter().map(|duplicate| {
                 let duplicate_id = duplicate.id.to_string();
                 let selected = selected.clone();
@@ -973,7 +988,7 @@ impl Contacts {
                                             .font_weight(crate::ui::theme::MEDIUM)
                                             .text_color(colors.foreground)
                                             .child(if duplicate.name.is_empty() {
-                                                SharedString::from("Unnamed Contact")
+                                                crate::i18n::t_shared("Unnamed Contact", cx)
                                             } else {
                                                 duplicate.name.clone()
                                             }),

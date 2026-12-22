@@ -146,11 +146,8 @@ impl Focusable for NotePicker {
 impl NotePicker {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search notes and pages...", cx);
-        let input = cx.new(|cx| {
-            TextInput::new(placeholder, cx)
-                .inline()
-                .label("Search notes and pages")
-        });
+        let label = crate::i18n::t("Search notes and pages", cx);
+        let input = cx.new(|cx| TextInput::new(placeholder, cx).inline().label(label));
         let subscription = cx.subscribe(&input, |this, _, event, cx| {
             if let InputEvent::Changed = event {
                 this.refilter(false, cx);
@@ -158,8 +155,10 @@ impl NotePicker {
         });
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let placeholder = crate::i18n::t("Search notes and pages...", cx);
+            let label = crate::i18n::t("Search notes and pages", cx);
             this.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder);
+                input.set_label(label);
                 cx.notify();
             });
             this.refilter(true, cx);
@@ -831,7 +830,7 @@ impl Render for NotePicker {
             let height = self.rows.iter().map(row_height).sum::<f32>() + 16.;
             div()
                 .id("open-note-results")
-                .a11y_group(gpui::Role::ListBox, "Notes and pages")
+                .a11y_group(gpui::Role::ListBox, crate::i18n::t("Notes and pages", cx))
                 .w_full()
                 .child(
                     list(

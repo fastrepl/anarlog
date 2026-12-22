@@ -122,7 +122,7 @@ impl Route {
             Self::Session(_) => {
                 let resolved = crate::i18n::t_resolved("note", cx);
                 if resolved.locale == crate::i18n::SOURCE_LOCALE {
-                    crate::i18n::LocalizedText::english("Note")
+                    crate::i18n::t_resolved("Note", cx)
                 } else {
                     resolved
                 }
@@ -138,12 +138,12 @@ impl Route {
             | Self::Calendar
             | Self::Settings(_)
             | Self::Edit(_)
-            | Self::Home => crate::i18n::t_resolved(self.label(), cx),
-            Self::SharedPreview(_)
+            | Self::Home
+            | Self::SharedPreview(_)
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
-            | Self::DailySummary(_) => crate::i18n::LocalizedText::english(self.label()),
+            | Self::DailySummary(_) => crate::i18n::t_resolved(self.label(), cx),
         }
     }
 

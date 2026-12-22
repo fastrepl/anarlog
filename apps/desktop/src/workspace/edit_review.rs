@@ -743,7 +743,7 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
                     .h(px(20.))
                     .pl(px(49.))
                     .text_color(rgb(0x696969))
-                    .child("No newline at end of file"),
+                    .child(crate::i18n::t("No newline at end of file", cx)),
             )
         })
 }
