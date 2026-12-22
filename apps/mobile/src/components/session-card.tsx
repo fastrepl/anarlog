@@ -4,16 +4,17 @@ import MenuView, {
 } from "@expo/ui/community/menu";
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
-import ReanimatedSwipeable, {
-  SwipeDirection,
-  type SwipeableMethods,
-} from "react-native-gesture-handler/ReanimatedSwipeable";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   useAnimatedStyle,
+  useSharedValue,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
+import { fullSwipeAction } from "@/components/full-swipe";
 import {
   ControlSize,
   CornerCurve,
@@ -24,7 +25,7 @@ import {
 import { relativeLabel, type TimelineSession } from "@/data/timeline";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
-type SessionActions = {
+export type SessionActions = {
   rename: () => void;
   moveToFolder: () => void;
   delete: () => void;
@@ -46,7 +47,7 @@ const ACCESSIBILITY_ACTIONS = MENU_ACTIONS.map(({ id, title }) => ({
   label: title,
 }));
 
-const FULL_SWIPE_RATIO = 0.6;
+const SWIPE_TAP_GUARD_MS = 300;
 
 export function SessionCard({
   session,
@@ -66,8 +67,10 @@ export function SessionCard({
   const styles = useStyles();
   const Colors = useColors();
   const [width, setWidth] = useState<number>();
-  const swipeableRef = useRef<SwipeableMethods>(null);
   const menuRef = useRef<MenuComponentRef>(null);
+  const translateX = useSharedValue(0);
+  const swiping = useSharedValue(false);
+  const swipeRef = useRef({ active: false, endedAt: 0 });
   const title = session.title || "Untitled";
   const folder = showFolder ? session.folderPath : "";
   const tags = showTags ? session.tags.map((tag) => `#${tag}`).join(" ") : "";
@@ -102,7 +105,12 @@ export function SessionCard({
             }
           : undefined
       }
-      onPress={onPress}
+      onPress={() => {
+        const swipe = swipeRef.current;
+        if (swipe.active || Date.now() - swipe.endedAt < SWIPE_TAP_GUARD_MS)
+          return;
+        onPress();
+      }}
       testID="note-card"
       style={({ pressed }) => [
         styles.card,
@@ -160,58 +168,71 @@ export function SessionCard({
     </View>
   );
 
+  const startSwipe = () => {
+    swipeRef.current.active = true;
+  };
+  const finishSwipe = () => {
+    swipeRef.current = { active: false, endedAt: Date.now() };
+  };
+  const completeSwipe = (travel: number) => {
+    const action = fullSwipeAction(travel, width ?? 0);
+    if (action) actions?.[action]();
+  };
+  const pan = Gesture.Pan()
+    .enabled(width != null)
+    .activeOffsetX([-10, 10])
+    .failOffsetY([-10, 10])
+    .onStart(() => {
+      swiping.set(true);
+      scheduleOnRN(startSwipe);
+    })
+    .onUpdate((event) => {
+      const limit = width ?? 0;
+      translateX.set(Math.max(-limit, Math.min(limit, event.translationX)));
+    })
+    .onEnd((event, success) => {
+      if (success) scheduleOnRN(completeSwipe, event.translationX);
+    })
+    .onFinalize(() => {
+      translateX.set(withTiming(0, { duration: 200 }));
+      if (!swiping.get()) return;
+      swiping.set(false);
+      scheduleOnRN(finishSwipe);
+    });
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.get() }],
+  }));
+
   if (!actions) return row;
 
   return (
-    <ReanimatedSwipeable
-      ref={swipeableRef}
-      friction={1}
-      overshootLeft={false}
-      overshootRight={false}
-      leftThreshold={width != null ? width * FULL_SWIPE_RATIO : undefined}
-      rightThreshold={width != null ? width * FULL_SWIPE_RATIO : undefined}
-      onSwipeableWillOpen={(direction) => {
-        swipeableRef.current?.close();
-        if (direction === SwipeDirection.LEFT) actions.delete();
-        else actions.moveToFolder();
-      }}
-      renderLeftActions={(_progress, translation) =>
-        width != null && (
-          <SwipeAction
-            side="left"
-            width={width}
-            translation={translation}
-            icon="folder-outline"
-            label="Move"
-          />
-        )
-      }
-      renderRightActions={(_progress, translation) =>
-        width != null && (
-          <SwipeAction
-            side="right"
-            width={width}
-            translation={translation}
-            icon="trash-outline"
-            label="Delete"
-          />
-        )
-      }
-    >
-      {row}
-    </ReanimatedSwipeable>
+    <GestureDetector gesture={pan}>
+      <View style={styles.swipeContainer}>
+        <SwipeAction
+          side="left"
+          translation={translateX}
+          icon="folder-outline"
+          label="Move"
+        />
+        <SwipeAction
+          side="right"
+          translation={translateX}
+          icon="trash-outline"
+          label="Delete"
+        />
+        <Animated.View style={rowStyle}>{row}</Animated.View>
+      </View>
+    </GestureDetector>
   );
 }
 
 function SwipeAction({
   side,
-  width,
   translation,
   icon,
   label,
 }: {
   side: "left" | "right";
-  width: number;
   translation: SharedValue<number>;
   icon: "folder-outline" | "trash-outline";
   label: string;
@@ -219,12 +240,13 @@ function SwipeAction({
   const styles = useStyles();
   const Colors = useColors();
   const destructive = side === "right";
-  const fill = useAnimatedStyle(() => ({
-    width: Math.max(
-      0,
-      (side === "left" ? translation.value : -translation.value) - Spacing.sm,
-    ),
-  }));
+  const fill = useAnimatedStyle(() => {
+    const travel = side === "left" ? translation.get() : -translation.get();
+    return {
+      opacity: travel > 0 ? 1 : 0,
+      width: Math.max(0, travel - Spacing.sm),
+    };
+  });
   const foreground = destructive
     ? Colors.destructiveForeground
     : Colors.primaryForeground;
@@ -234,7 +256,6 @@ function SwipeAction({
       accessibilityElementsHidden
       style={[
         styles.swipeTrack,
-        { width },
         side === "left" ? styles.swipeTrackLeft : styles.swipeTrackRight,
       ]}
     >
@@ -278,7 +299,11 @@ const useStyles = createStyleHook((Colors) => ({
   cardPressed: {
     backgroundColor: Colors.accentSurface,
   },
+  swipeContainer: {
+    overflow: "hidden",
+  },
   swipeTrack: {
+    ...StyleSheet.absoluteFill,
     flexDirection: "row",
   },
   swipeTrackLeft: {
