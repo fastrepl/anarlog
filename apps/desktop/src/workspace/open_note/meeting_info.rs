@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -440,7 +440,8 @@ pub struct MeetingInfo {
     date_error: Option<&'static str>,
     message: Option<String>,
     window: gpui::AnyWindowHandle,
-    enhancing: Option<Arc<str>>,
+    enriched: HashSet<Arc<str>>,
+    enriching: Option<Task<()>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
     _input: Subscription,
@@ -505,7 +506,8 @@ impl MeetingInfo {
             date_error: None,
             message: None,
             window,
-            enhancing: None,
+            enriched: HashSet::new(),
+            enriching: None,
             cancel: CancellationToken::new(),
             _watch: None,
             _input: subscription,
@@ -592,6 +594,43 @@ impl MeetingInfo {
                 .as_ref()
                 .is_none_or(|human| !added.contains(human))
         });
+        self.enrich(cx);
+    }
+
+    fn enrich(&mut self, cx: &mut Context<Self>) {
+        let described = self.event.as_ref().is_some_and(|event| {
+            !event.title.trim().is_empty() || !event.description.trim().is_empty()
+        });
+        if self.enriching.is_some() || !described {
+            return;
+        }
+        let humans: Vec<Arc<str>> = self
+            .participants
+            .iter()
+            .filter(|participant| !participant.is_me && !participant.human.is_empty())
+            .map(|participant| participant.human.clone())
+            .collect();
+        let humans: Vec<Arc<str>> = humans
+            .into_iter()
+            .filter(|human| self.enriched.insert(human.clone()))
+            .collect();
+        if humans.is_empty() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let session = self.session.clone();
+        self.enriching = Some(cx.spawn(async move |this, cx| {
+            for human in humans {
+                crate::log_err!(
+                    super::event_contacts::enhance(&runtime, session.clone(), human.to_string())
+                        .await
+                );
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.enriching = None;
+                this.enrich(cx);
+            });
+        }));
     }
 
     fn load_series_templates(&mut self, cx: &mut Context<Self>) {
@@ -809,32 +848,6 @@ impl MeetingInfo {
         })
         .detach();
         cx.notify();
-    }
-
-    fn enhance(&mut self, human: Arc<str>, cx: &mut Context<Self>) {
-        if self.enhancing.is_some() {
-            return;
-        }
-        self.enhancing = Some(human.clone());
-        cx.notify();
-        let runtime = self.runtime.clone();
-        let session = self.session.clone();
-        cx.spawn(async move |this, cx| {
-            let result = super::event_contacts::enhance(&runtime, session, human.to_string()).await;
-            let _ = this.update(cx, |this, cx| {
-                this.enhancing = None;
-                let toast = match result {
-                    Ok(outcome) => outcome
-                        .toast()
-                        .id(format!("event-contact-enhancement-{human}")),
-                    Err(_) => toasts::Toast::error("Could not enhance contact")
-                        .id("event-contact-enhancement"),
-                };
-                toasts::show(toast, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn remove(&mut self, participant: Participant, cx: &mut Context<Self>) {
@@ -1366,9 +1379,6 @@ impl MeetingInfo {
         let typed = !self.input.read(cx).buffer.text.trim().is_empty();
         let selected = self.selected.min(options.len().saturating_sub(1));
         let chip_bg = colors.foreground.opacity(0.1);
-        let enhanceable = self.event.as_ref().is_some_and(|event| {
-            !event.title.trim().is_empty() || !event.description.trim().is_empty()
-        });
         div()
             .flex()
             .flex_col()
@@ -1397,8 +1407,6 @@ impl MeetingInfo {
                                 |participant| {
                                     let open = participant.human.clone();
                                     let removed = participant.clone();
-                                    let enhancing =
-                                        self.enhancing.as_ref() == Some(&participant.human);
                                     let name: SharedString = if participant.is_me {
                                         let own = participant.own_name.as_ref();
                                         self_display_label(
@@ -1430,32 +1438,12 @@ impl MeetingInfo {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(colors.secondary_foreground)
                                         .cursor_pointer()
-                                        .when(enhancing, |chip| {
-                                            chip.shadow(vec![gpui::BoxShadow {
-                                                color: colors.ring.opacity(0.2),
-                                                offset: gpui::point(px(0.), px(0.)),
-                                                blur_radius: px(0.),
-                                                spread_radius: px(1.),
-                                                inset: false,
-                                            }])
-                                        })
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             if !open.is_empty() {
                                                 cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
                                             }
                                         }))
                                         .child(name.clone())
-                                        .when(
-                                            enhanceable && !participant.human.is_empty(),
-                                            |chip| {
-                                                chip.child(self.enhance_button(
-                                                    participant,
-                                                    enhancing,
-                                                    colors,
-                                                    cx,
-                                                ))
-                                            },
-                                        )
                                         .child(
                                             div()
                                                 .id(SharedString::from(format!(
@@ -1542,63 +1530,6 @@ impl MeetingInfo {
                     }),
             )
             .into_any_element()
-    }
-
-    fn enhance_button(
-        &self,
-        participant: &Participant,
-        enhancing: bool,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let human = participant.human.clone();
-        let disabled = self.enhancing.is_some();
-        div()
-            .id(SharedString::from(format!(
-                "enhance-participant:{}",
-                participant.id
-            )))
-            .a11y_button(crate::i18n::tf(
-                "Enhance contact {label}",
-                &[("label", participant.name.as_ref())],
-                cx,
-            ))
-            .a11y_disabled(disabled && !enhancing)
-            .group("enhance-contact")
-            .ml(px(2.))
-            .size(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(disabled && !enhancing, |button| button.opacity(0.5))
-            .when(!disabled, |button| {
-                button
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.enhance(human.clone(), cx);
-                    }))
-            })
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(if enhancing {
-                spinner(
-                    SharedString::from(format!("enhancing-{}", participant.id)),
-                    10.,
-                    colors.muted_foreground,
-                )
-                .into_any_element()
-            } else {
-                gpui::svg()
-                    .path("editor/SparkleIcon.svg")
-                    .size(px(10.))
-                    .text_color(colors.muted_foreground)
-                    .when(!disabled, |icon| {
-                        icon.group_hover("enhance-contact", move |style| {
-                            style.text_color(colors.foreground)
-                        })
-                    })
-                    .into_any_element()
-            })
     }
 
     fn dropdown_view(
@@ -2130,6 +2061,68 @@ mod tests {
             );
             runtime.shutdown().await.unwrap();
         });
+    }
+
+    #[test]
+    fn opening_meeting_info_enriches_event_participants_without_a_button() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("meeting_info_enrich.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql(
+            r#"INSERT INTO sessions(id,title,owner_user_id,event_id,event_json) VALUES ('s','Pricing','me','e','{"title":"Pricing sync between Ana Lima and Jordan"}')"#,
+        );
+        sql(
+            r#"INSERT INTO events(id,title,participants_json) VALUES ('e','Pricing sync','[{"name":"Ana L.","email":"ana.lima@initech.com"}]')"#,
+        );
+        sql("INSERT INTO humans(id,owner_user_id,name) VALUES ('ana','me','')");
+        sql(
+            "INSERT INTO session_participants(id,session_id,human_id,owner_user_id,display_name,source) VALUES ('p','s','ana','me','Ana Lima','auto')",
+        );
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock::default(),
+                    window.window_handle(),
+                    cx,
+                )
+            },
+        );
+        let enriched = || sql("SELECT name, email FROM humans WHERE id = 'ana'");
+        crate::test_support::block_until("the contact enriched", || {
+            window.platform.dispatcher.run_until_parked();
+            enriched()[0]["email"] != ""
+        });
+        assert_eq!(
+            (&enriched()[0]["name"], &enriched()[0]["email"]),
+            (&json!("Ana Lima"), &json!("ana.lima@initech.com"))
+        );
+        window.update_view(|view, _, _| assert!(view.enriched.contains("ana")));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]

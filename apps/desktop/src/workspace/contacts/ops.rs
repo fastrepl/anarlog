@@ -83,7 +83,7 @@ pub enum Write {
     Enhance {
         id: String,
         owner: String,
-        create: bool,
+        seen: [String; 3],
         name: Option<String>,
         email: Option<String>,
         company: Option<String>,
@@ -199,22 +199,21 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         Write::Enhance {
             id,
             owner,
-            create,
+            seen,
             name,
             email,
             company,
         } => {
-            if create {
-                db::upsert_revived_human(
-                    conn,
-                    &id,
-                    &owner,
-                    name.as_deref().unwrap_or_default(),
-                    email.as_deref().unwrap_or_default(),
-                    now,
-                )
-                .await
-                .map_err(failure)?;
+            let current: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT name, email, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
+            )
+            .bind(&id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(failure)?;
+            let [seen_name, seen_email, seen_organization] = seen;
+            if current != Some((seen_name, seen_email, seen_organization)) {
+                return Ok(());
             }
             let company = company.unwrap_or_default();
             if !company.is_empty() {
