@@ -7,9 +7,7 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::MeetingServices;
-use super::floating::{
-    FloatingBar, FloatingEvent, container_size, shows_expand, transcript_allowed,
-};
+use super::floating::{FloatingBar, FloatingEvent, Surface, shows_expand, transcript_allowed};
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
@@ -18,8 +16,9 @@ type Reply<T = ()> = oneshot::Receiver<Result<T>>;
 struct SavedFloating {
     session: SessionId,
     display_id: Option<DisplayId>,
-    origin: Point<Pixels>,
+    stop: Point<Pixels>,
     expanded: bool,
+    surface: Surface,
 }
 
 pub fn start(services: &MeetingServices, session: SessionId) -> Result<Reply> {
@@ -129,11 +128,13 @@ impl MeetingHost {
         origin: Point<Pixels>,
         expanded: bool,
     ) {
+        let surface = Surface::new(expanded, true, 1.);
         self.saved_floating = Some(SavedFloating {
             session,
             display_id,
-            origin,
+            stop: origin + surface.stop_in_window(),
             expanded,
+            surface,
         });
     }
 
@@ -176,25 +177,34 @@ impl MeetingHost {
                 let expanded =
                     saved.as_ref().is_some_and(|saved| saved.expanded) && shows_expand(live);
                 let allowed = transcript_allowed(live, cx);
-                let size =
-                    crate::zoom::window_size(container_size(expanded && allowed, allowed), cx);
+                let surface = saved
+                    .as_ref()
+                    .map(|saved| saved.surface)
+                    .filter(|surface| expanded && allowed && surface.fits(cx))
+                    .unwrap_or_else(|| Surface::for_app(false, allowed, cx));
+                let zoom = crate::zoom::factor(cx);
+                let size = crate::zoom::window_size(surface.window_size(), cx);
                 let saved_placement = saved.filter(|saved| {
                     saved
                         .display_id
                         .is_none_or(|id| cx.find_display(id).is_some())
                 });
                 let (bounds, display_id) = match saved_placement {
-                    Some(saved) => (Bounds::new(saved.origin, size), saved.display_id),
+                    Some(saved) => {
+                        let stop = surface.stop_in_window().map(|length| length * zoom);
+                        (Bounds::new(saved.stop - stop, size), saved.display_id)
+                    }
                     None => {
                         let primary = cx.primary_display();
+                        let compact = crate::zoom::window_size(surface.size(), cx);
                         let bounds = match &primary {
                             Some(display) => {
                                 let visible = display.visible_bounds();
                                 Bounds::new(
                                     point(
-                                        visible.center().x - size.width / 2.,
-                                        visible.bottom() - size.height - px(8.),
-                                    ),
+                                        visible.center().x - compact.width / 2.,
+                                        visible.bottom() - compact.height - px(8.),
+                                    ) - surface.origin().map(|length| length * zoom),
                                     size,
                                 )
                             }
@@ -227,6 +237,7 @@ impl MeetingHost {
                             .observe_window_appearance(|window, _| window.refresh())
                             .detach();
                         let bar = cx.new(|cx| FloatingBar::new(state, cx));
+                        bar.update(cx, |bar, cx| bar.restore(surface, cx));
                         if expanded {
                             bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
                         }
@@ -253,20 +264,25 @@ impl MeetingHost {
                     let saved = handle
                         .update(cx, |bar, window, cx| {
                             let display_id = window.display(cx).map(|display| display.id());
-                            let origin = window.bounds().origin;
+                            let surface = bar.surface();
+                            let stop = surface
+                                .stop_in_window()
+                                .map(|length| length * crate::zoom::factor(cx))
+                                + window.bounds().origin;
                             let expanded = bar.expanded();
                             window.remove_window();
-                            (display_id, origin, expanded)
+                            (display_id, stop, expanded, surface)
                         })
                         .ok();
-                    if let (Some(live), Some((display_id, origin, expanded))) =
+                    if let (Some(live), Some((display_id, stop, expanded, surface))) =
                         (live.as_ref(), saved)
                     {
                         self.saved_floating = Some(SavedFloating {
                             session: live.session.clone(),
                             display_id,
-                            origin,
+                            stop,
                             expanded,
+                            surface,
                         });
                     } else {
                         self.saved_floating = None;
