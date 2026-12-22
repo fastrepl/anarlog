@@ -26,6 +26,7 @@ import {
   PencilIcon,
   ArrowTurnBackwardIcon,
   Home03Icon,
+  Tag01Icon,
   Unlink02Icon,
 } from "@hugeicons/core-free-icons";
 import { writeFileSync } from "node:fs";
@@ -64,6 +65,7 @@ for (const [name, data] of Object.entries({
   PencilIcon,
   ArrowTurnBackwardIcon,
   Home03Icon,
+  Tag01Icon,
   Unlink02Icon,
 })) {
   for (const variant of ["", ...(variants[name] ?? [])]) {
