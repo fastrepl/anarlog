@@ -157,6 +157,15 @@ pub(crate) async fn open(
     Ok(db)
 }
 
+pub(crate) fn move_from_elsewhere(
+    startup: &Startup,
+) -> Option<anlg_desktop_identity::vault::UnfinishedMove> {
+    startup.channel.as_ref()?;
+    let permits_folder = startup.permits_folder?;
+    anlg_desktop_identity::vault::recorded_move(startup.vault.as_deref()?)
+        .filter(|recorded| !permits_folder(&recorded.from))
+}
+
 pub(crate) fn unfinished_move(
     startup: &Startup,
 ) -> Option<anlg_desktop_identity::vault::UnfinishedMove> {

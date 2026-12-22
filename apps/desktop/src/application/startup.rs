@@ -19,6 +19,7 @@ use crate::{
 const DELAY: Duration = Duration::from_millis(400);
 const NEEDS_UPDATE: &str = "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up.";
 const POLICY_UNREADABLE: &str = "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json.";
+const FOLDER_ELSEWHERE: &str = "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it.";
 const SUPPORT_EMAIL: &str = "team@fastrepl.com";
 const SUPPORT_DISCORD_URL: &str = "https://anarlog.so/discord";
 
@@ -69,6 +70,7 @@ enum Notice {
     Loading(SharedString),
     NeedsUpdate(SharedString),
     UnfinishedMove(UnfinishedMove),
+    MoveFromElsewhere(UnfinishedMove),
     ManagedPolicy(&'static str),
 }
 
@@ -151,6 +153,9 @@ fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
         (RuntimeState::Closed(Err(_)), StartupStatus::UnfinishedMove(pending)) => {
             return Some(Notice::UnfinishedMove(pending.clone()));
         }
+        (RuntimeState::Closed(Err(_)), StartupStatus::MoveFromElsewhere(recorded)) => {
+            return Some(Notice::MoveFromElsewhere(recorded.clone()));
+        }
         (RuntimeState::Starting, StartupStatus::Opening) => {
             "Checking your local database. This is taking longer than expected.".into()
         }
@@ -167,7 +172,9 @@ fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
 }
 
 fn show_in_system_language(notice: &Notice, system: Option<&str>, cx: &mut App) {
-    if let (Notice::ManagedPolicy(_), Some(locale)) = (notice, system) {
+    if let (Notice::ManagedPolicy(_) | Notice::MoveFromElsewhere(_), Some(locale)) =
+        (notice, system)
+    {
         crate::i18n::set_locale(locale, cx);
     }
 }
@@ -202,6 +209,22 @@ fn refusal_for(notice: &Notice, cx: &App) -> Option<Refusal> {
                 copy_text: format!(
                     "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
                 ),
+            })
+        }
+        Notice::MoveFromElsewhere(recorded) => {
+            let from = recorded.from.display().to_string();
+            let to = recorded.to.display().to_string();
+            let title = crate::i18n::t_resolved("Anarlog can't open on this computer yet", cx);
+            Some(Refusal {
+                title: title.text,
+                detail: crate::i18n::t(FOLDER_ELSEWHERE, cx).into(),
+                locale: title.locale,
+                email_url: None,
+                copy_text: format!(
+                    "Issue: Recorded storage folder is not on this computer\nVersion: {version}\nOS: {os}\nSetting: vault_path in {}\nPrevious folder: {from}\nCurrent folder: {to}",
+                    recorded.to.join("global.json").display()
+                ),
+                paths: Some((from, to)),
             })
         }
         Notice::UnfinishedMove(pending) => {
@@ -397,8 +420,18 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     .flex()
                                     .flex_col()
                                     .gap_2()
-                                    .child(path_row("Previous folder", from, mono.clone(), &colors))
-                                    .child(path_row("Current folder", to, mono.clone(), &colors)),
+                                    .child(path_row(
+                                        crate::i18n::t("Previous folder", cx),
+                                        from,
+                                        mono.clone(),
+                                        &colors,
+                                    ))
+                                    .child(path_row(
+                                        crate::i18n::t("Current folder", cx),
+                                        to,
+                                        mono.clone(),
+                                        &colors,
+                                    )),
                             )
                         })
                         .children(refusal.email_url.map(|email_url| {

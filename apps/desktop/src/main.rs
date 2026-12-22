@@ -159,6 +159,7 @@ fn main() -> anyhow::Result<()> {
     };
     if desktop_gpui::device_only::is_enforced() {
         startup.refusal = desktop_gpui::device_only::policy_error().map(str::to_owned);
+        startup.permits_folder = Some(desktop_gpui::device_only::permits_folder);
         startup.extra_service_jobs = desktop_gpui::meeting::device_queue::PLACES;
     }
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;

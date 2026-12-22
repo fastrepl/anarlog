@@ -249,6 +249,56 @@ async fn shipping_data_with_an_unfinished_storage_move_stays_closed_and_untouche
 }
 
 #[tokio::test]
+async fn a_storage_folder_off_this_computer_is_refused_whether_or_not_it_can_be_reached() {
+    for reachable in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&base).unwrap();
+        if reachable {
+            std::fs::create_dir_all(elsewhere.join("sessions/s1")).unwrap();
+            std::fs::write(elsewhere.join("sessions/s1/audio.wav"), "custom").unwrap();
+        }
+        let config = json!({ "vault_path": elsewhere, "theme": "dark" }).to_string();
+        std::fs::write(base.join("global.json"), &config).unwrap();
+        let start = |permits_folder| {
+            RuntimeHandle::start_with(
+                Profile {
+                    database: base.join("app.db"),
+                },
+                Startup {
+                    permits_folder,
+                    ..Startup::shipping(base.clone(), "com.hyprnote.stable")
+                },
+            )
+            .unwrap()
+        };
+
+        let (runtime, ready) = start(Some(|_| false));
+        assert!(ready.receive().await.is_err());
+        assert_eq!(
+            *runtime.startup().borrow(),
+            StartupStatus::MoveFromElsewhere(anlg_desktop_identity::vault::UnfinishedMove {
+                from: elsewhere.clone(),
+                to: base.clone(),
+            })
+        );
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(base.join("global.json")).unwrap(),
+            config
+        );
+        assert_eq!(elsewhere.join("sessions/s1/audio.wav").exists(), reachable);
+
+        let (runtime, ready) = start(Some(|_| true));
+        assert_eq!(ready.receive().await.is_err(), reachable);
+        if !reachable {
+            runtime.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn dropping_the_last_handle_releases_the_profile_while_a_service_waits() {
     let dir = tempfile::tempdir().unwrap();
     let profile = Profile {

@@ -727,6 +727,11 @@ msgstr "Also edited on another device"
 msgid "Always on Top"
 msgstr "Always on Top"
 
+#. Startup screen text under "Anarlog can't open on this computer yet". Shown under a company policy. The "Previous folder" and "Current folder" rows appear below it.
+#: src/application/startup.rs
+msgid "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
+msgstr "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
+
 #: src/product/pages.rs
 msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 msgstr "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
@@ -1937,6 +1942,11 @@ msgstr "Current default"
 #: src/settings/team/index.tsx
 msgid "Current domain"
 msgstr "Current domain"
+
+#. Startup screen label above the folder path Anarlog uses now.
+#: src/application/startup.rs
+msgid "Current folder"
+msgstr "Current folder"
 
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
@@ -4109,6 +4119,11 @@ msgstr "Press shortcut…"
 #: src/settings/general/notification.tsx
 msgid "Preview"
 msgstr "Preview"
+
+#. Startup screen label above the folder path an earlier version of Anarlog used.
+#: src/application/startup.rs
+msgid "Previous folder"
+msgstr "Previous folder"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"

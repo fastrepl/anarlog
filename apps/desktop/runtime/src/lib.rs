@@ -16,7 +16,7 @@ use std::{
     collections::HashMap,
     future::Future,
     panic::AssertUnwindSafe,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -59,6 +59,7 @@ pub struct Startup {
     pub channel: Option<String>,
     pub takeover: Option<anlg_desktop_identity::takeover::Takeover>,
     pub refusal: Option<String>,
+    pub permits_folder: Option<fn(&Path) -> bool>,
     pub extra_service_jobs: usize,
 }
 
@@ -71,6 +72,7 @@ impl Startup {
             channel: Some(identifier.to_owned()),
             takeover: None,
             refusal: None,
+            permits_folder: None,
             extra_service_jobs: 0,
         }
     }
@@ -82,6 +84,7 @@ pub enum StartupStatus {
     WaitingForLock,
     Migrating { current: usize, total: usize },
     UnfinishedMove(anlg_desktop_identity::vault::UnfinishedMove),
+    MoveFromElsewhere(anlg_desktop_identity::vault::UnfinishedMove),
 }
 
 #[derive(Clone, Debug)]
@@ -422,6 +425,11 @@ impl RuntimeHandle {
                     let startup = async {
                         if let Some(refusal) = &startup.refusal {
                             return Err(types::failure(refusal));
+                        }
+                        if let Some(recorded) = startup::move_from_elsewhere(&startup) {
+                            let error = ServiceError::Unsupported(recorded.to_string().into());
+                            status_tx.send_replace(StartupStatus::MoveFromElsewhere(recorded));
+                            return Err(error);
                         }
                         let lease = tokio::select! {
                             biased;
