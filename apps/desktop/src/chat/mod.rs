@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod composer;
+mod dock;
 pub mod markdown;
 pub mod search;
 pub mod state;
@@ -141,6 +142,7 @@ pub struct ChatView {
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    dock: dock::Dock,
     focus_composer: bool,
     voice: voice::VoicePhase,
     toasts: Option<Entity<crate::application::toasts::Toasts>>,
@@ -240,6 +242,7 @@ impl ChatView {
             revealed_at: None,
             reveals: 0,
             panel_bounds: Default::default(),
+            dock: Default::default(),
             focus_composer: false,
             voice: voice::VoicePhase::Idle,
             toasts: None,
@@ -311,6 +314,9 @@ impl ChatView {
     pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
         let mode = self.mode.after_navigation(&self.route, &route);
         self.context = state::context_session(self.context.take(), &route);
+        if self.route != route {
+            self.dock = dock::Dock::default();
+        }
         self.route = route;
         self.set_mode(mode, cx);
         cx.notify();
