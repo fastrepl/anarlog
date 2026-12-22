@@ -501,13 +501,18 @@ impl Dictation {
             return;
         }
         let message = message(error);
-        if self.controller.phase() != Phase::Idle
-            && matches!(self.overlay, OverlayState::Open { .. })
-        {
-            self.overlay_error = Some(message.to_string());
-        }
         self.update_status(cx, |status| status.error = Some(message.clone()));
         cx.emit(DictationFailed(message));
+    }
+
+    fn fail_run(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if !matches!(error, ServiceError::Cancelled)
+            && self.controller.phase() != Phase::Idle
+            && matches!(self.overlay, OverlayState::Open { .. })
+        {
+            self.overlay_error = Some(message(error).to_string());
+        }
+        self.fail(error, cx);
     }
 
     fn fail_registration(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
@@ -948,6 +953,7 @@ impl Dictation {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.overlay_error = None;
         if let Some(run) = &self.run {
             run.cancellation.cancel();
         }
@@ -971,6 +977,7 @@ impl Dictation {
         self.controller.reset();
         self.overlay_error = None;
         self.sync_phase(cx);
+        self.close_overlay(cx);
     }
 
     fn finish_now(&mut self, cx: &mut Context<Self>) {
@@ -1001,8 +1008,13 @@ impl Dictation {
         if phase == Phase::Idle {
             self.run = None;
             self.timer = None;
+            let showing_error = matches!(
+                &self.overlay,
+                OverlayState::Open { panel, .. } if panel.error.is_some()
+            );
             match self.overlay_error.take() {
                 Some(error) => self.show_overlay_error(error, cx),
+                None if showing_error => {}
                 None => self.close_overlay(cx),
             }
         } else {
@@ -1226,7 +1238,7 @@ impl Dictation {
             }
             Err(error) => {
                 if !self.controller.cancelled() {
-                    self.fail(&error, cx);
+                    self.fail_run(&error, cx);
                 }
                 let effect = self.controller.started(false);
                 self.after(effect, cx);
@@ -1326,7 +1338,7 @@ impl Dictation {
                     return;
                 }
                 if let Err(error) = result {
-                    this.fail(&error, cx);
+                    this.fail_run(&error, cx);
                 }
                 this.controller.released();
                 this.sync_phase(cx);
@@ -1484,7 +1496,7 @@ impl Dictation {
                 if let Err(error) = inserted
                     && deliverable
                 {
-                    this.fail(&error, cx);
+                    this.fail_run(&error, cx);
                 }
                 if let Some(path) = path
                     && let Err(error) = this.services.recorder.discard(&path)
@@ -1546,30 +1558,32 @@ impl Dictation {
 
     fn open_overlay(&mut self, panel: Panel, cx: &mut Context<Self>) -> bool {
         self.overlay_hide = None;
-        match &mut self.overlay {
-            OverlayState::Open {
-                panel: current,
-                window,
-                ..
-            } => {
-                *current = panel.clone();
-                let _ = window.update(cx, |bar, _, cx| bar.set(panel, cx));
+        if let OverlayState::Open {
+            panel: current,
+            window,
+            ..
+        } = &mut self.overlay
+        {
+            *current = panel.clone();
+            let next = panel.clone();
+            if window.update(cx, |bar, _, cx| bar.set(next, cx)).is_ok() {
+                return true;
+            }
+            self.overlay = OverlayState::Closed;
+        }
+        match (self.overlay_opener)(panel.clone(), cx) {
+            Some((window, subscription)) => {
+                self.overlay = OverlayState::Open {
+                    panel,
+                    window,
+                    _subscription: subscription,
+                };
                 true
             }
-            OverlayState::Closed => match (self.overlay_opener)(panel.clone(), cx) {
-                Some((window, subscription)) => {
-                    self.overlay = OverlayState::Open {
-                        panel,
-                        window,
-                        _subscription: subscription,
-                    };
-                    true
-                }
-                None => {
-                    tracing::warn!("dictation panel could not open");
-                    false
-                }
-            },
+            None => {
+                tracing::warn!("dictation panel could not open");
+                false
+            }
         }
     }
 
@@ -3250,6 +3264,9 @@ mod tests {
         let no_speech = Some("No speech detected. Please try again.".to_owned());
 
         fail_once(cx);
+        assert_eq!(shown(cx).map(|(_, error)| error), Some(no_speech.clone()));
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+        cx.run_until_parked();
         assert_eq!(shown(cx).map(|(_, error)| error), Some(no_speech.clone()));
         assert_eq!(
             status

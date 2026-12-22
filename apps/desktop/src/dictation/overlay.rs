@@ -64,9 +64,9 @@ impl Panel {
     }
 
     fn words(&self) -> String {
-        [self.text.as_str(), self.partial.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
+        self.text
+            .split_whitespace()
+            .chain(self.partial.split_whitespace())
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -127,11 +127,16 @@ fn error_lines(panel: &Panel, cx: &App) -> usize {
     let mut wrapper = cx
         .text_system()
         .line_wrapper(TextStyle::default().font(), px(TEXT_SIZE));
-    let fragments = [LineFragment::text(error)];
-    let lines = wrapper
-        .wrap_line(&fragments, px(text_width()), IndentAdjustment::NoIndent)
-        .count()
-        + 1;
+    let lines: usize = error
+        .lines()
+        .map(|line| {
+            let fragments = [LineFragment::text(line)];
+            wrapper
+                .wrap_line(&fragments, px(text_width()), IndentAdjustment::NoIndent)
+                .count()
+                + 1
+        })
+        .sum();
     lines.clamp(1, ERROR_LINES)
 }
 
@@ -368,7 +373,7 @@ impl DictationBar {
 
     fn live_words(&self, overflowing: bool, colors: &Colors) -> impl IntoElement {
         let words = self.panel.words();
-        let parts: Vec<&str> = words.split(' ').filter(|part| !part.is_empty()).collect();
+        let parts: Vec<&str> = words.split(' ').collect();
         let mut line = String::new();
         let mut highlights = Vec::new();
         for (index, word) in parts.iter().enumerate() {
@@ -381,7 +386,7 @@ impl DictationBar {
             highlights.push((
                 start..line.len(),
                 HighlightStyle {
-                    color: Some(colors.content.opacity((1. - age * 0.1).max(0.3))),
+                    fade_out: Some((age * 0.1).min(0.7)),
                     ..HighlightStyle::default()
                 },
             ));
@@ -399,6 +404,7 @@ impl DictationBar {
             .child(
                 div()
                     .flex_shrink_0()
+                    .text_color(colors.content)
                     .whitespace_nowrap()
                     .child(StyledText::new(line).with_highlights(highlights)),
             )
@@ -601,8 +607,6 @@ impl DictationBar {
                 cx.emit(BarEvent::Cancel);
             }));
         let center = div()
-            .id("dictation-status")
-            .a11y_status(hint.clone(), failed)
             .flex_1()
             .min_w_0()
             .h_full()
@@ -610,31 +614,41 @@ impl DictationBar {
             .flex()
             .items_center()
             .gap(px(4.))
-            .map(|view| {
-                if failed {
-                    view.py(px(TEXT_INSET - 2.)).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(colors.error)
-                            .line_clamp(ERROR_LINES)
-                            .child(hint),
-                    )
-                } else if panel.shows_words() && !expanded {
-                    view.child(self.live_words(overflowing, colors))
-                } else {
-                    view.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(colors.muted)
-                            .truncate()
-                            .child(hint),
-                    )
-                }
-            })
+            .child(
+                div()
+                    .id("dictation-status")
+                    .a11y_status(hint.clone(), failed)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .map(|view| {
+                        if failed {
+                            view.py(px(TEXT_INSET - 2.)).child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(colors.error)
+                                    .line_clamp(ERROR_LINES)
+                                    .child(hint),
+                            )
+                        } else if panel.shows_words() && !expanded {
+                            view.child(self.live_words(overflowing, colors))
+                        } else {
+                            view.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(colors.muted)
+                                    .truncate()
+                                    .child(hint),
+                            )
+                        }
+                    }),
+            )
             .when(
-                panel.can_expand() && (self.hovered || panel.expanded || panel.shows_words()),
+                panel.can_expand() && (self.hovered || panel.expanded || !panel.words().is_empty()),
                 |view| view.child(self.expand_button(colors, cx)),
             );
         let stop_hovered = self.stop_hovered && recording;
