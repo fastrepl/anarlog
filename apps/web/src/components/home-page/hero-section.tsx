@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useHydrated } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
 import { ArrowRight, CaretDown } from "@anlg/ui/components/icons";
@@ -328,8 +328,9 @@ function DownloadButton() {
   const [open, setOpen] = useState(false);
   const [iphoneOpen, setIphoneOpen] = useState(false);
   const iphoneReturnFocusRef = useRef<HTMLElement | null>(null);
-  const [preferredPlatform, setPreferredPlatform] =
-    useState<DownloadPlatform>("macos");
+  const preferredPlatform: DownloadPlatform = useHydrated()
+    ? detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints)
+    : "macos";
   const containerRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const iphoneAvailable = useIphoneDownloadAvailable();
@@ -357,10 +358,6 @@ function DownloadButton() {
     preferredPlatform !== "android";
 
   useMountEffect(() => {
-    setPreferredPlatform(
-      detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints),
-    );
-
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
       if (
         containerRef.current &&
@@ -389,16 +386,19 @@ function DownloadButton() {
         <div className={ctaFrameClassName}>
           <a
             href={preferredDownload.url}
-            onClick={(event) =>
-              track(
-                "download_clicked",
-                {
-                  platform: primaryPlatform,
-                  spec: toAnalyticsToken(preferredDownload.name),
-                  source: "homepage",
-                },
-                event,
-              )
+            onClick={
+              preferredPlatform === "ios"
+                ? undefined
+                : (event) =>
+                    track(
+                      "download_clicked",
+                      {
+                        platform: preferredSection.platform,
+                        spec: toAnalyticsToken(preferredDownload.name),
+                        source: "homepage",
+                      },
+                      event,
+                    )
             }
             className={cn([
               ctaFillClassName,
