@@ -6639,7 +6639,7 @@ msgstr "Продолжить слушать"
 
 #: src/application.rs
 msgid "A note you left was not saved; reopen it to retry."
-msgstr "Заметка, которую вы покинули, не сохранена. Откройте её снова, чтобы повторить попытку."
+msgstr "Заметка, из которой вы вышли, не сохранена. Откройте её снова, чтобы повторить попытку."
 
 #: src/meeting/schedule/capture.rs
 msgid "A participant declined recording. Anarlog stopped listening."
@@ -6719,7 +6719,7 @@ msgstr "Не удалось открыть событие: {error}"
 
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
-msgstr "Не удалось открыть место назначения. Текущая вкладка не изменилась."
+msgstr "Не удалось открыть выбранный раздел. Текущая вкладка не изменилась."
 
 #: src/workspace/shell.rs
 msgid "Could not open the isolated library: {error}"
@@ -6779,15 +6779,15 @@ msgstr "Дождитесь завершения текущих операций,
 
 #: src/workspace/open_note.rs
 msgid "Finish resolving or restoring this note before changing tabs."
-msgstr "Сначала разрешите конфликт или восстановите эту заметку, а затем переключайте вкладки."
+msgstr "Дождитесь завершения обработки конфликта или восстановления этой заметки, прежде чем переключать вкладки."
 
 #: src/workspace/open_note.rs
 msgid "Finish resolving or restoring this note before deleting it."
-msgstr "Сначала разрешите конфликт или восстановите эту заметку, а затем удаляйте её."
+msgstr "Дождитесь завершения обработки конфликта или восстановления этой заметки, прежде чем удалять её."
 
 #: src/meeting/automation/notify.rs
 msgid "Ignore it"
-msgstr "Игнорировать его"
+msgstr "Игнорировать"
 
 #: src/meeting/automation/notify.rs
 msgid "Ignore them"
@@ -6835,11 +6835,11 @@ msgstr "Не удалось обновить библиотеку: {error}. Пр
 
 #: src/workspace/shell.rs
 msgid "Library watch failed: {error}"
-msgstr "Не удалось отслеживать библиотеку: {error}"
+msgstr "Не удалось отслеживать изменения в библиотеке: {error}"
 
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
-msgstr "Для сохранения чата встречи разрешите «Универсальный доступ» в настройках"
+msgstr "Для сохранения чата встречи предоставьте разрешение «Универсальный доступ» в настройках"
 
 #: src/application.rs
 msgid "Meeting services are still starting. Try again shortly."
@@ -6851,19 +6851,19 @@ msgstr "Не удалось запустить службы встреч: {error
 
 #: src/application.rs
 msgid "Meeting startup failed: {error}"
-msgstr "Не удалось начать встречу: {error}"
+msgstr "Не удалось запустить службы встреч: {error}"
 
 #: src/workspace/open_note.rs
 msgid "Memo copied to clipboard"
-msgstr "Мои заметки скопированы в буфер обмена"
+msgstr "Раздел «Мои заметки» скопирован в буфер обмена"
 
 #: src/application.rs
 msgid "Native services failed to start: {error}"
-msgstr "Не удалось запустить системные службы: {error}"
+msgstr "Не удалось запустить встроенные службы: {error}"
 
 #: src/product/cloud/device_approval_view.rs
 msgid "New device approved"
-msgstr "Новое устройство подтверждено"
+msgstr "Новое устройство одобрено"
 
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
@@ -6879,15 +6879,15 @@ msgstr "Закреплённые вкладки ещё сохраняются. �
 
 #: src/application.rs
 msgid "Pins not saved: {error}"
-msgstr "Закрепления не сохранены: {error}"
+msgstr "Закреплённые вкладки не сохранены: {error}"
 
 #: src/application.rs
 msgid "Pins not saved; in-memory tabs retained: {error}"
-msgstr "Закрепления не сохранены; открытые вкладки сохранены в памяти: {error}"
+msgstr "Закреплённые вкладки не сохранены; открытые вкладки сохранены в памяти: {error}"
 
 #: src/application.rs
 msgid "Quit Anyway"
-msgstr "Всё равно завершить"
+msgstr "Всё равно выйти"
 
 #: src/application.rs
 msgid "Quit paused: {error}"
@@ -6937,7 +6937,7 @@ msgid "The new note was created and is available in the library. Save current ed
 msgstr "Новая заметка создана и доступна в библиотеке. Сохраните текущие изменения, прежде чем открывать её."
 
 msgid "The record changed or was removed. Reload before saving."
-msgstr "Запись данных изменилась или удалена. Перезагрузите её перед сохранением."
+msgstr "Запись данных изменилась или удалена. Загрузите её заново перед сохранением."
 
 msgid "The runtime is closed."
 msgstr "Среда выполнения закрыта."
@@ -6986,7 +6986,7 @@ msgstr "Не удалось проверить обновления"
 
 #: src/application/lifecycle.rs
 msgid "Update Failed"
-msgstr "Не удалось обновить"
+msgstr "Ошибка обновления"
 
 #: src/application/lifecycle.rs
 msgid "Update v{version} is available!"
@@ -7009,22 +7009,22 @@ msgid "Your Anarlog data is ready on this device."
 msgstr "Ваши данные Anarlog готовы на этом устройстве."
 
 msgid "{command} replaced; previous file kept at {path}"
-msgstr "{command} заменена; прежний файл сохранён в {path}"
+msgstr "Команда {command} заменена; прежний файл сохранён в {path}"
 
 msgid "{message} Previous file kept at {path}."
 msgstr "{message} Прежний файл сохранён в {path}."
 
 msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
-msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется облачное распознавание Pro."
+msgstr "Модель {model} недоступна для пакетного распознавания речи. Вместо неё используется облачное распознавание Pro."
 
 msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
-msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется пакетное распознавание Soniqo."
+msgstr "Модель {model} недоступна для пакетного распознавания речи. Вместо неё используется пакетное распознавание Soniqo."
 
 msgid "{model} is not available for batch transcription. Using on-device transcription instead."
-msgstr "{model} недоступна для пакетного распознавания речи. Вместо неё используется распознавание на устройстве."
+msgstr "Модель {model} недоступна для пакетного распознавания речи. Вместо неё используется распознавание на устройстве."
 
 msgid "{title} copied to clipboard"
-msgstr "«{title}» скопировано в буфер обмена"
+msgstr "Содержимое «{title}» скопировано в буфер обмена"
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "{day}, {time}"

@@ -8536,7 +8536,7 @@ msgstr "继续聆听"
 
 #: src/application.rs
 msgid "A note you left was not saved; reopen it to retry."
-msgstr "你离开的笔记未保存；重新打开即可重试。"
+msgstr "刚才离开的笔记未保存；重新打开即可重试。"
 
 #: src/meeting/schedule/capture.rs
 msgid "A participant declined recording. Anarlog stopped listening."
@@ -8572,7 +8572,7 @@ msgstr "你现在在参加“{title}”吗？"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you talking to {name} and {other} right now?"
-msgstr "你现在在和 {name} 及 {other} 通话吗？"
+msgstr "你现在在和 {name}、{other} 通话吗？"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you talking to {name} right now?"
@@ -8604,7 +8604,7 @@ msgstr "无法添加参会者：{error}"
 
 #: src/workspace/shell.rs
 msgid "Could not delete event: {error}"
-msgstr "无法删除事件：{error}"
+msgstr "无法删除日程：{error}"
 
 #: src/workspace/shell.rs
 msgid "Could not move the note: {error}"
@@ -8612,7 +8612,7 @@ msgstr "无法移动笔记：{error}"
 
 #: src/workspace/calendar.rs
 msgid "Could not open event: {error}"
-msgstr "无法打开事件：{error}"
+msgstr "无法打开日程：{error}"
 
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
@@ -8672,7 +8672,7 @@ msgstr "安装更新失败：{error}"
 
 #: src/application.rs
 msgid "Finish pending work before starting capture."
-msgstr "请先完成待处理的操作，再开始捕获。"
+msgstr "请先完成待处理的操作，再开始录音。"
 
 #: src/workspace/open_note.rs
 msgid "Finish resolving or restoring this note before changing tabs."
@@ -8732,7 +8732,7 @@ msgstr "刷新资料库失败：{error}。已保留之前的笔记。"
 
 #: src/workspace/shell.rs
 msgid "Library watch failed: {error}"
-msgstr "监视资料库失败：{error}"
+msgstr "监听资料库失败：{error}"
 
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
@@ -8748,7 +8748,7 @@ msgstr "会议服务启动失败：{error}"
 
 #: src/application.rs
 msgid "Meeting startup failed: {error}"
-msgstr "会议启动失败：{error}"
+msgstr "会议服务启动失败：{error}"
 
 #: src/workspace/open_note.rs
 msgid "Memo copied to clipboard"
@@ -8756,7 +8756,7 @@ msgstr "备忘录已复制到剪贴板"
 
 #: src/application.rs
 msgid "Native services failed to start: {error}"
-msgstr "系统服务启动失败：{error}"
+msgstr "原生服务启动失败：{error}"
 
 #: src/product/cloud/device_approval_view.rs
 msgid "New device approved"
@@ -8768,19 +8768,19 @@ msgstr "笔记已删除，但无法移除其共享链接。"
 
 #: src/application/lifecycle.rs
 msgid "Note not created: {error}"
-msgstr "未创建笔记：{error}"
+msgstr "无法创建笔记：{error}"
 
 #: src/application.rs
 msgid "Pinned tabs are still saving; retry quit after the save completes."
-msgstr "固定的标签页仍在保存；保存完成后请重新退出。"
+msgstr "固定的标签页仍在保存；保存完成后请重试退出。"
 
 #: src/application.rs
 msgid "Pins not saved: {error}"
-msgstr "固定项未保存：{error}"
+msgstr "固定标签页未保存：{error}"
 
 #: src/application.rs
 msgid "Pins not saved; in-memory tabs retained: {error}"
-msgstr "固定项未保存；已保留内存中的标签页：{error}"
+msgstr "固定标签页未保存；已保留内存中的标签页：{error}"
 
 #: src/application.rs
 msgid "Quit Anyway"
@@ -8827,7 +8827,7 @@ msgstr "无法丢弃中断的录音：{error}"
 
 #: src/application.rs
 msgid "The interrupted recording in “{title}” could not be recovered"
-msgstr "无法恢复“{title}”中中断的录音"
+msgstr "无法恢复“{title}”里中断的录音"
 
 #: src/workspace/shell.rs
 msgid "The new note was created and is available in the library. Save current edits before opening it."
