@@ -30,6 +30,7 @@ use overlay::{BarEvent, DictationBar, Panel};
 use recorder::{Recorder, Update};
 use shortcut::{ConfigureOutcome, ShortcutEvent, Shortcuts};
 
+const OVERLAY_ERROR_VISIBLE: std::time::Duration = std::time::Duration::from_secs(4);
 const MISSING_PORTAL_TRIGGER_ERROR: &str = "Your desktop did not assign a key for the dictation shortcut. Retry setup and approve it in the system prompt.";
 
 #[derive(Default)]
@@ -140,10 +141,8 @@ fn open_overlay_window(
     panel: Panel,
     cx: &mut Context<Dictation>,
 ) -> Option<(WindowHandle<DictationBar>, Subscription)> {
-    let options = window::options(
-        crate::zoom::window_size(overlay::size(panel.expanded), cx),
-        cx,
-    );
+    let size = overlay::size(&panel, cx);
+    let options = window::options(crate::zoom::window_size(size, cx), cx);
     let opened = cx.open_window(options, |window, cx| {
         crate::platform::windows::configure_floating_panel(window);
         window::keep_focus_elsewhere(window);
@@ -152,12 +151,7 @@ fn open_overlay_window(
     let (handle, bar) = opened
         .ok()
         .and_then(|handle| Some((handle, handle.entity(cx).ok()?)))?;
-    let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
-        BarEvent::Finish => this.finish_now(cx),
-        BarEvent::ToggleExpanded => {
-            this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
-        }
-    });
+    let subscription = cx.subscribe(&bar, |this, _, event, cx| this.bar_event(event, cx));
     Some((handle, subscription))
 }
 
@@ -285,6 +279,8 @@ pub struct Dictation {
     status: Entity<DictationStatus>,
     run: Option<Run>,
     overlay: OverlayState,
+    overlay_error: Option<String>,
+    overlay_hide: Option<Task<()>>,
     timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
@@ -430,6 +426,8 @@ impl Dictation {
             status,
             run: None,
             overlay: OverlayState::Closed,
+            overlay_error: None,
+            overlay_hide: None,
             timer: None,
             _subscriptions: subscriptions,
             _tasks: tasks,
@@ -505,6 +503,16 @@ impl Dictation {
         let message = message(error);
         self.update_status(cx, |status| status.error = Some(message.clone()));
         cx.emit(DictationFailed(message));
+    }
+
+    fn fail_run(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if !matches!(error, ServiceError::Cancelled)
+            && self.controller.phase() != Phase::Idle
+            && matches!(self.overlay, OverlayState::Open { .. })
+        {
+            self.overlay_error = Some(message(error).to_string());
+        }
+        self.fail(error, cx);
     }
 
     fn fail_registration(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
@@ -945,6 +953,7 @@ impl Dictation {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.overlay_error = None;
         if let Some(run) = &self.run {
             run.cancellation.cancel();
         }
@@ -966,7 +975,9 @@ impl Dictation {
             }
         }
         self.controller.reset();
+        self.overlay_error = None;
         self.sync_phase(cx);
+        self.close_overlay(cx);
     }
 
     fn finish_now(&mut self, cx: &mut Context<Self>) {
@@ -997,7 +1008,15 @@ impl Dictation {
         if phase == Phase::Idle {
             self.run = None;
             self.timer = None;
-            self.close_overlay(cx);
+            let showing_error = matches!(
+                &self.overlay,
+                OverlayState::Open { panel, .. } if panel.error.is_some()
+            );
+            match self.overlay_error.take() {
+                Some(error) => self.show_overlay_error(error, cx),
+                None if showing_error => {}
+                None => self.close_overlay(cx),
+            }
         } else {
             self.update_overlay(cx, |panel| panel.phase = phase);
         }
@@ -1011,6 +1030,7 @@ impl Dictation {
         let owner = format!("system-dictation:{}", uuid::Uuid::new_v4());
         let live_preview = self.flag("dictation_live_preview");
         let microphone = self.text("microphone_device");
+        self.overlay_error = None;
         let panel = Panel {
             owner: owner.clone(),
             phase: Phase::Starting,
@@ -1023,7 +1043,8 @@ impl Dictation {
             preview_unavailable: live_preview
                 && (self.text("current_stt_provider").is_empty()
                     || self.text("current_stt_model").is_empty()),
-            expanded: live_preview,
+            shortcut: self.shortcut_label(cx),
+            hands_free: self.flag("dictation_hands_free"),
             ..Panel::default()
         };
         self.update_status(cx, |status| status.error = None);
@@ -1217,7 +1238,7 @@ impl Dictation {
             }
             Err(error) => {
                 if !self.controller.cancelled() {
-                    self.fail(&error, cx);
+                    self.fail_run(&error, cx);
                 }
                 let effect = self.controller.started(false);
                 self.after(effect, cx);
@@ -1317,7 +1338,7 @@ impl Dictation {
                     return;
                 }
                 if let Err(error) = result {
-                    this.fail(&error, cx);
+                    this.fail_run(&error, cx);
                 }
                 this.controller.released();
                 this.sync_phase(cx);
@@ -1475,7 +1496,7 @@ impl Dictation {
                 if let Err(error) = inserted
                     && deliverable
                 {
-                    this.fail(&error, cx);
+                    this.fail_run(&error, cx);
                 }
                 if let Some(path) = path
                     && let Err(error) = this.services.recorder.discard(&path)
@@ -1495,31 +1516,74 @@ impl Dictation {
         .detach();
     }
 
+    fn shortcut_label(&self, cx: &App) -> String {
+        let labels = match &self.status.read(cx).assigned_shortcut {
+            Some(trigger) => crate::product::dictation_shortcut::portal_labels(trigger),
+            None => crate::product::dictation_shortcut::labels(&self.text("dictation_shortcut")),
+        };
+        labels.join(if cfg!(target_os = "macos") { "" } else { "+" })
+    }
+
+    fn bar_event(&mut self, event: &BarEvent, cx: &mut Context<Self>) {
+        match event {
+            BarEvent::Cancel if self.controller.phase() == Phase::Idle => self.close_overlay(cx),
+            BarEvent::Cancel => self.cancel(cx),
+            BarEvent::Finish => self.finish_now(cx),
+            BarEvent::ToggleExpanded => {
+                self.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
+            }
+        }
+    }
+
+    fn show_overlay_error(&mut self, error: String, cx: &mut Context<Self>) {
+        let OverlayState::Open { panel, .. } = &self.overlay else {
+            return;
+        };
+        let owner = panel.owner.clone();
+        self.update_overlay(cx, |panel| panel.error = Some(error));
+        self.overlay_hide = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OVERLAY_ERROR_VISIBLE).await;
+            let _ = this.update(cx, |this, cx| {
+                let showing = matches!(
+                    &this.overlay,
+                    OverlayState::Open { panel, .. }
+                        if panel.owner == owner && panel.error.is_some()
+                );
+                if showing && this.controller.phase() == Phase::Idle {
+                    this.close_overlay(cx);
+                }
+            });
+        }));
+    }
+
     fn open_overlay(&mut self, panel: Panel, cx: &mut Context<Self>) -> bool {
-        match &mut self.overlay {
-            OverlayState::Open {
-                panel: current,
-                window,
-                ..
-            } => {
-                *current = panel.clone();
-                let _ = window.update(cx, |bar, _, cx| bar.set(panel, cx));
+        self.overlay_hide = None;
+        if let OverlayState::Open {
+            panel: current,
+            window,
+            ..
+        } = &mut self.overlay
+        {
+            *current = panel.clone();
+            let next = panel.clone();
+            if window.update(cx, |bar, _, cx| bar.set(next, cx)).is_ok() {
+                return true;
+            }
+            self.overlay = OverlayState::Closed;
+        }
+        match (self.overlay_opener)(panel.clone(), cx) {
+            Some((window, subscription)) => {
+                self.overlay = OverlayState::Open {
+                    panel,
+                    window,
+                    _subscription: subscription,
+                };
                 true
             }
-            OverlayState::Closed => match (self.overlay_opener)(panel.clone(), cx) {
-                Some((window, subscription)) => {
-                    self.overlay = OverlayState::Open {
-                        panel,
-                        window,
-                        _subscription: subscription,
-                    };
-                    true
-                }
-                None => {
-                    tracing::warn!("dictation panel could not open");
-                    false
-                }
-            },
+            None => {
+                tracing::warn!("dictation panel could not open");
+                false
+            }
         }
     }
 
@@ -1532,6 +1596,7 @@ impl Dictation {
     }
 
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay_hide = None;
         if let OverlayState::Open { window, .. } =
             std::mem::replace(&mut self.overlay, OverlayState::Closed)
         {
@@ -2395,12 +2460,7 @@ mod tests {
                 })
                 .ok()?;
             let bar = handle.entity(cx).ok()?;
-            let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
-                BarEvent::Finish => this.finish_now(cx),
-                BarEvent::ToggleExpanded => {
-                    this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
-                }
-            });
+            let subscription = cx.subscribe(&bar, |this, _, event, cx| this.bar_event(event, cx));
             Some((handle, subscription))
         })
     }
@@ -2433,6 +2493,67 @@ mod tests {
         }
     }
 
+    fn ready_dictation(
+        cx: &mut gpui::TestAppContext,
+        insertion: Arc<dyn Insertion>,
+        transcribe: TranscribeAudio,
+        overlay_opener: OverlayOpener,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<DictationStatus>,
+        Entity<Dictation>,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion,
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe,
+        });
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(ReadyShortcuts),
+                overlay_opener,
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+        (directory, runtime, status, dictation)
+    }
+
     #[gpui::test]
     fn failed_overlay_open_cancels_controller_without_spawning_capture_work(
         cx: &mut gpui::TestAppContext,
@@ -2454,59 +2575,16 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
-        save_setting(
-            &runtime,
-            "dictation_shortcut",
-            serde_json::json!("Control+Alt+Space"),
-        );
-
         let captures = Arc::new(AtomicUsize::new(0));
         let allow_open = Arc::new(AtomicBool::new(false));
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let services = Arc::new(Services {
-            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
-            releasing: Arc::new(tokio::sync::watch::channel(0).0),
-            runtime: tokio,
-            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
-            insertion: Arc::new(CountingInsertion {
+        let (_directory, runtime, status, dictation) = ready_dictation(
+            cx,
+            Arc::new(CountingInsertion {
                 captures: captures.clone(),
             }),
-            authorize_microphone: Arc::new(|| Ok(())),
-            transcribe: default_transcribe(),
-        });
-
-        let status = cx.update(|cx| {
-            crate::product::account::set(pro_account(), cx);
-            cx.set_global(test_providers(runtime.clone()));
-            DictationStatus::install(cx)
-        });
-        let dictation = cx.new(|cx| {
-            Dictation::new_with_overlay(
-                runtime.clone(),
-                services,
-                Box::new(ReadyShortcuts),
-                test_overlay_opener(allow_open.clone()),
-                None,
-                None,
-                status.clone(),
-                cx,
-            )
-        });
-        settle_until(cx, "dictation did not become ready", |cx| {
-            status.read_with(cx, |status, _| status.ready)
-        });
+            default_transcribe(),
+            test_overlay_opener(allow_open.clone()),
+        );
 
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
         cx.run_until_parked();
@@ -3058,6 +3136,178 @@ mod tests {
         );
         assert_eq!(error, None);
         assert_eq!(typed, "Hello from dictation");
+    }
+
+    #[gpui::test]
+    fn clicking_stop_on_the_bar_types_into_the_field_that_kept_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |cx, field, focus, overlay| {
+                let overlay = overlay.expect("the dictation panel is open while recording");
+                for _ in 0..2 {
+                    cx.update(|cx| {
+                        cx.update_window(overlay, |_, window, cx| window.draw(cx).clear(cx))
+                            .unwrap()
+                    });
+                    cx.run_until_parked();
+                }
+                let stop = cx.update(|cx| {
+                    cx.update_window(overlay, |_, window, _| {
+                        let size = window.viewport_size();
+                        gpui::point(
+                            size.width / 2. + gpui::px(overlay::BAR_WIDTH / 2. - 32.),
+                            size.height
+                                - gpui::px(overlay::SHADOW_BOTTOM + overlay::BAR_HEIGHT / 2.),
+                        )
+                    })
+                    .unwrap()
+                });
+                cx.update(|cx| {
+                    cx.update_window(overlay, |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position: stop,
+                                pressed_button: None,
+                                modifiers: gpui::Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                button: gpui::MouseButton::Left,
+                                position: stop,
+                                modifiers: gpui::Modifiers::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            cx,
+                        );
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button: gpui::MouseButton::Left,
+                                position: stop,
+                                modifiers: gpui::Modifiers::default(),
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
+                    })
+                    .unwrap()
+                });
+                settle_until(
+                    cx,
+                    "clicking stop on the bar did not finish dictation",
+                    |cx| {
+                        cx.read(|cx| {
+                            DictationStatus::global(cx)
+                                .is_some_and(|status| status.read(cx).phase != Phase::Recording)
+                        })
+                    },
+                );
+                let focused = cx.update(|cx| {
+                    cx.update_window(field, |_, window, _| focus.is_focused(window))
+                        .unwrap()
+                });
+                assert!(focused, "the field lost focus to the dictation bar");
+            },
+        );
+        assert_eq!(error, None);
+        assert_eq!(typed, "Hello from dictation");
+    }
+
+    #[gpui::test]
+    fn a_failed_dictation_shows_on_the_bar_until_it_hides_without_touching_the_next_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::AtomicBool;
+
+        struct PlatformInsertion;
+
+        impl Insertion for PlatformInsertion {
+            fn capture(&self) -> Result<String> {
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let (_directory, runtime, status, dictation) = ready_dictation(
+            cx,
+            Arc::new(PlatformInsertion),
+            Arc::new(|_, _, _, _, _| Box::pin(async { Ok(String::new()) })),
+            test_overlay_opener(Arc::new(AtomicBool::new(true))),
+        );
+        let shown = |cx: &mut gpui::TestAppContext| {
+            dictation.read_with(cx, |this, _| match &this.overlay {
+                OverlayState::Open { panel, .. } => {
+                    Some((panel.owner.clone(), panel.error.clone()))
+                }
+                OverlayState::Closed => None,
+            })
+        };
+        let fail_once = |cx: &mut gpui::TestAppContext| {
+            dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+            settle_until(cx, "dictation did not reach Recording", |cx| {
+                status.read_with(cx, |status, _| status.phase == Phase::Recording)
+            });
+            dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+            settle_until(cx, "the empty dictation did not settle", |cx| {
+                status.read_with(cx, |status, _| status.phase == Phase::Idle)
+            });
+        };
+        let no_speech = Some("No speech detected. Please try again.".to_owned());
+
+        fail_once(cx);
+        assert_eq!(shown(cx).map(|(_, error)| error), Some(no_speech.clone()));
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx).map(|(_, error)| error), Some(no_speech.clone()));
+        assert_eq!(
+            status
+                .read_with(cx, |status, _| status.error.clone())
+                .as_deref(),
+            no_speech.as_deref()
+        );
+        cx.executor().advance_clock(OVERLAY_ERROR_VISIBLE);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), None);
+
+        fail_once(cx);
+        let (failed_owner, _) = shown(cx).expect("the failure stays on the bar");
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(cx, "the next dictation did not reach Recording", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Recording)
+        });
+        let (owner, error) = shown(cx).expect("the next dictation has the bar");
+        assert_ne!(owner, failed_owner);
+        assert_eq!(error, None);
+        cx.executor().advance_clock(OVERLAY_ERROR_VISIBLE * 2);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Some((owner, None)));
+        assert_eq!(
+            status.read_with(cx, |status, _| status.phase),
+            Phase::Recording
+        );
+
+        dictation.update(cx, |this, cx| this.bar_event(&BarEvent::Cancel, cx));
+        settle_until(cx, "cancelling from the bar did not settle", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Idle)
+        });
+        assert_eq!(shown(cx), None);
+
+        fail_once(cx);
+        assert!(shown(cx).is_some_and(|(_, error)| error.is_some()));
+        dictation.update(cx, |this, cx| this.bar_event(&BarEvent::Cancel, cx));
+        assert_eq!(shown(cx), None);
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
