@@ -579,7 +579,7 @@ impl Contacts {
             .child(match &page.new_email {
                 Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
                 None => field_row(None, colors).child(
-                    div().flex_1().child(
+                    div().flex_1().flex().child(
                         Button::new("add-email", ButtonVariant::Muted, &colors)
                             .label(add_email.text)
                             .a11y_language(add_email.locale)
