@@ -36,7 +36,8 @@ struct PlanTier {
     id: Tier,
     name: &'static str,
     price: &'static str,
-    period: &'static str,
+    price_line: &'static str,
+    yearly_price: &'static str,
     subtitle: Option<&'static str>,
     description: &'static str,
     features: &'static [&'static str],
@@ -47,7 +48,8 @@ const PLAN_TIERS: [PlanTier; 3] = [
         id: Tier::Free,
         name: "Free",
         price: "$0",
-        period: "/month",
+        price_line: "<0>{price}</0>/month",
+        yearly_price: "",
         subtitle: None,
         description: "Private, local meeting notes with on-device models or your own API keys.",
         features: &[
@@ -64,8 +66,9 @@ const PLAN_TIERS: [PlanTier; 3] = [
         id: Tier::Pro,
         name: "Pro",
         price: "$14",
-        period: "/person/month",
-        subtitle: Some("or $140/person/year"),
+        price_line: "<0>{price}</0>/person/month",
+        yearly_price: "$140",
+        subtitle: Some("or {price}/person/year"),
         description: "Hosted transcription, AI, dictation, sync, and collaboration for individuals and teams.",
         features: &[
             "Everything in Free",
@@ -94,7 +97,8 @@ const PLAN_TIERS: [PlanTier; 3] = [
         id: Tier::Enterprise,
         name: "Enterprise",
         price: "Custom",
-        period: "",
+        price_line: "",
+        yearly_price: "",
         subtitle: Some("Founder-led rollout"),
         description: "Organization-wide security, policy, and deployment controls with a founder-led rollout.",
         features: &[
@@ -115,6 +119,20 @@ fn date(seconds: i64) -> String {
         .single()
         .map(|date| date.format("%b %-d, %Y").to_string())
         .unwrap_or_default()
+}
+
+fn price_segments(plan: &PlanTier, cx: &gpui::App) -> Vec<crate::i18n::RichSegment> {
+    if plan.price_line.is_empty() {
+        return vec![crate::i18n::RichSegment::Tagged {
+            index: 0,
+            text: crate::i18n::t(plan.price, cx).to_owned(),
+        }];
+    }
+    crate::i18n::rich_segments(&crate::i18n::tf(
+        plan.price_line,
+        &[("price", plan.price)],
+        cx,
+    ))
 }
 
 fn days_left(days: i64, cx: &gpui::App) -> String {
@@ -1098,7 +1116,7 @@ impl ProductPane {
         let busy = self.account_ui.busy;
         let label = match tier {
             Some(Tier::Pro) => crate::i18n::t("Pro", cx),
-            Some(Tier::Enterprise) => "Enterprise",
+            Some(Tier::Enterprise) => crate::i18n::t("Enterprise", cx),
             _ => crate::i18n::t("Free", cx),
         };
         let pro = tier == Some(Tier::Pro);
@@ -1113,19 +1131,29 @@ impl ProductPane {
                 ))
             }
             Some(Tier::Pro) if paid => None,
-            Some(tier) => PLAN_TIERS
-                .iter()
-                .find(|plan| plan.id == tier)
-                .map(|plan| format!("{}{}", plan.price, plan.period)),
+            Some(tier) => PLAN_TIERS.iter().find(|plan| plan.id == tier).map(|plan| {
+                price_segments(plan, cx)
+                    .into_iter()
+                    .map(|segment| match segment {
+                        crate::i18n::RichSegment::Text(text)
+                        | crate::i18n::RichSegment::Tagged { text, .. } => text,
+                    })
+                    .collect::<String>()
+            }),
             None => None,
         };
         let status: Option<AnyElement> = match tier {
             None => None,
             Some(Tier::Pro) if trialing => {
-                let mut text = crate::i18n::t("Pro trial", cx).to_owned();
-                if let Some(days) = billing.trial_days_remaining {
-                    text.push_str(&format!(" - {}", days_left(days, cx)));
-                }
+                let mut text = match billing.trial_days_remaining {
+                    Some(1) => crate::i18n::t("Pro trial - 1 day left", cx).to_owned(),
+                    Some(days) => crate::i18n::tf(
+                        "Pro trial - {remaining} days left",
+                        &[("remaining", &days.to_string())],
+                        cx,
+                    ),
+                    None => crate::i18n::t("Pro trial", cx).to_owned(),
+                };
                 if let Some(end) = billing.trial_end {
                     let formatted = date(end);
                     let ends = crate::i18n::tf(
@@ -1329,7 +1357,11 @@ impl ProductPane {
                                         .text_base()
                                         .line_height(px(24.))
                                         .font(crate::ui::theme::heading_font())
-                                        .child(format!("Anarlog {label}")),
+                                        .child(crate::i18n::tf(
+                                            "Anarlog {planLabel}",
+                                            &[("planLabel", label)],
+                                            cx,
+                                        )),
                                 )
                                 .child(
                                     text_sm(colors, true)
@@ -1716,7 +1748,7 @@ impl ProductPane {
                                 .text_xs()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .child(tier.description),
+                                .child(crate::i18n::t(tier.description, cx)),
                         )
                         .child(div().flex().flex_col().gap(px(6.)).children(
                             tier.features.iter().map(|feature| {
@@ -1738,7 +1770,7 @@ impl ProductPane {
                                             .min_h(px(16.))
                                             .text_xs()
                                             .line_height(px(16.))
-                                            .child(*feature),
+                                            .child(crate::i18n::t(feature, cx)),
                                     )
                             }),
                         ))
@@ -1781,29 +1813,29 @@ impl ProductPane {
                         div()
                             .mb_2()
                             .text_color(colors.muted_foreground)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_baseline()
-                                    .child(div().text_xl().line_height(px(28.)).child(tier.price))
-                                    .when(!tier.period.is_empty(), |view| {
-                                        view.child(
-                                            div()
-                                                .ml_1()
-                                                .text_sm()
-                                                .line_height(px(20.))
-                                                .child(tier.period),
-                                        )
-                                    }),
-                            )
+                            .child(div().flex().items_baseline().children(
+                                price_segments(tier, cx).into_iter().filter_map(|segment| {
+                                    match segment {
+                                        crate::i18n::RichSegment::Tagged { text, .. } => {
+                                            Some(div().text_xl().line_height(px(28.)).child(text))
+                                        }
+                                        crate::i18n::RichSegment::Text(text) => {
+                                            let text = text.trim();
+                                            (!text.is_empty()).then(|| {
+                                                div()
+                                                    .mx_1()
+                                                    .text_sm()
+                                                    .line_height(px(20.))
+                                                    .child(text.to_owned())
+                                            })
+                                        }
+                                    }
+                                }),
+                            ))
                             .when_some(tier.subtitle, |view, subtitle| {
-                                view.child(
-                                    div()
-                                        .mt(px(2.))
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .child(subtitle),
-                                )
+                                view.child(div().mt(px(2.)).text_xs().line_height(px(16.)).child(
+                                    crate::i18n::tf(subtitle, &[("price", tier.yearly_price)], cx),
+                                ))
                             }),
                     )
                     .child(details)

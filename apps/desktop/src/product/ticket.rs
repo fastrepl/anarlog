@@ -703,23 +703,49 @@ impl PreferencesView {
                 })),
             );
         }
+        let help = crate::i18n::tf(
+            "You can <0>Request</0> or <1>Open</1> permission panel.",
+            &[],
+            cx,
+        );
+        let requesting = self.ticket.requesting;
         row.flex()
             .flex_wrap()
             .gap_1()
-            .child(crate::i18n::t("You can", cx))
-            .child(
-                link("ticket-reminders-request", crate::i18n::t("Request", cx))
-                    .when(self.ticket.requesting, |link| link.opacity(0.5))
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.request_reminders(cx)),
-                    ),
+            .children(
+                crate::i18n::rich_segments(&help)
+                    .into_iter()
+                    .filter_map(|segment| match segment {
+                        crate::i18n::RichSegment::Text(text) => {
+                            let text = text.trim();
+                            (!text.is_empty())
+                                .then(|| div().child(text.to_owned()).into_any_element())
+                        }
+                        crate::i18n::RichSegment::Tagged { index: 0, text } => Some(
+                            div()
+                                .id("ticket-reminders-request")
+                                .underline()
+                                .cursor_pointer()
+                                .hover(move |style| style.text_color(foreground))
+                                .child(text)
+                                .when(requesting, |link| link.opacity(0.5))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.request_reminders(cx)
+                                }))
+                                .into_any_element(),
+                        ),
+                        crate::i18n::RichSegment::Tagged { text, .. } => Some(
+                            div()
+                                .id("ticket-reminders-open")
+                                .underline()
+                                .cursor_pointer()
+                                .hover(move |style| style.text_color(foreground))
+                                .child(text)
+                                .on_click(|_: &ClickEvent, _, cx| open_reminders_settings(cx))
+                                .into_any_element(),
+                        ),
+                    }),
             )
-            .child("or")
-            .child(
-                link("ticket-reminders-open", crate::i18n::t("Open", cx))
-                    .on_click(|_: &ClickEvent, _, cx| open_reminders_settings(cx)),
-            )
-            .child(crate::i18n::t("permission panel.", cx))
             .child(
                 link("ticket-reminders-back", crate::i18n::t("Back", cx)).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {

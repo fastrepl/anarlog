@@ -945,7 +945,7 @@ impl ProviderView {
                 let placeholder = key_placeholder(info.id)
                     .map(str::to_owned)
                     .unwrap_or_else(|| crate::i18n::t("API key", cx).to_owned());
-                let label = format!("{} {}", info.name, crate::i18n::t("API key", cx));
+                let label = crate::i18n::tf("{provider} API key", &[("provider", info.name)], cx);
                 let input = cx.new(|cx| {
                     TextInput::new(placeholder, cx)
                         .inline()
@@ -966,9 +966,10 @@ impl ProviderView {
                 .secret()
                 .label(crate::i18n::t("API Key", cx))
         });
-        let subscription_input = cx.new(|cx| TextInput::new("Paste the authorization code", cx));
+        let subscription_input =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Paste the authorization code", cx), cx));
         let subscription_secret_input =
-            cx.new(|cx| TextInput::new("Kimi Code API key", cx).secret());
+            cx.new(|cx| TextInput::new(crate::i18n::t("Kimi Code API key", cx), cx).secret());
         let mut subscriptions: Vec<Subscription> = [&model, &base, &secret]
             .into_iter()
             .map(|input| {
@@ -1046,6 +1047,41 @@ impl ProviderView {
                 input.set_placeholder(secret_ph);
                 input.set_label(secret_label);
             });
+            let key_ph = crate::i18n::t("API key", cx);
+            let keys: Vec<_> = this
+                .keys
+                .iter()
+                .map(|((kind, id), input)| (*kind, *id, input.clone()))
+                .collect();
+            for (kind, id, input) in keys {
+                let Some(info) = catalog(kind).iter().find(|info| info.id == id) else {
+                    continue;
+                };
+                let label = crate::i18n::tf("{provider} API key", &[("provider", info.name)], cx);
+                input.update(cx, |input, _| {
+                    if key_placeholder(id).is_none() {
+                        input.set_placeholder(key_ph);
+                    }
+                    input.set_label(label);
+                });
+            }
+            let code_ph = crate::i18n::t(
+                if this
+                    .subscription_connect
+                    .as_ref()
+                    .is_some_and(|active| active.provider_id == "chatgpt")
+                {
+                    "Paste the 127.0.0.1 redirect URL"
+                } else {
+                    "Paste the authorization code"
+                },
+                cx,
+            );
+            this.subscription_input
+                .update(cx, |input, _| input.set_placeholder(code_ph));
+            let kimi_ph = crate::i18n::t("Kimi Code API key", cx);
+            this.subscription_secret_input
+                .update(cx, |input, _| input.set_placeholder(kimi_ph));
             cx.notify();
         }));
         let mut view = Self {
@@ -1690,10 +1726,18 @@ impl ProviderView {
                             }
                         } else if let Some(error) = &failed {
                             this.downloading = None;
-                            this.status = format!("Couldn't download {label}: {error}");
+                            this.status = crate::i18n::tf(
+                                "Couldn't download {label}: {error}",
+                                &[("label", &label), ("error", &error.to_string())],
+                                cx,
+                            );
                         } else if gave_up {
                             this.downloading = None;
-                            this.status = format!("{label} didn't start downloading. Try again.");
+                            this.status = crate::i18n::tf(
+                                "{label} didn't start downloading. Try again.",
+                                &[("label", &label)],
+                                cx,
+                            );
                         }
                     })
                     .is_ok();
@@ -1757,44 +1801,54 @@ impl ProviderView {
         &self,
         kind: ProviderKind,
         provider: &ProviderInfo,
+        cx: &gpui::App,
     ) -> Option<String> {
+        let tr = |msgid: &'static str| crate::i18n::t(msgid, cx).to_owned();
         if provider.id == crate::meeting::antigravity::PROVIDER && self.antigravity.managed_off {
-            return Some(crate::meeting::antigravity::MANAGED_OFF.into());
+            return Some(tr(crate::meeting::antigravity::MANAGED_OFF));
         }
         if provider.subscription {
             return match self.subscription_state(provider.id) {
                 SubscriptionStatus::Connected | SubscriptionStatus::Outdated => None,
-                SubscriptionStatus::NeedsReauth(_) => Some(format!(
-                    "Session expired. Reconnect {} below.",
-                    provider.name
+                SubscriptionStatus::NeedsReauth(_) => Some(crate::i18n::tf(
+                    "Session expired. Reconnect {name} below.",
+                    &[("name", provider.name)],
+                    cx,
                 )),
-                SubscriptionStatus::Disconnected | SubscriptionStatus::CleanupRequired => Some(
-                    format!("Connect {} below to use this subscription.", provider.name),
-                ),
+                SubscriptionStatus::Disconnected | SubscriptionStatus::CleanupRequired => {
+                    Some(crate::i18n::tf(
+                        "Connect {name} below to use this subscription.",
+                        &[("name", provider.name)],
+                        cx,
+                    ))
+                }
             };
         }
         match (kind, provider.id) {
             (ProviderKind::Stt, "soniqo") => match &self.on_device {
                 Some(status) if status.soniqo_available => None,
-                Some(_) => Some("Requires Apple Silicon.".into()),
-                None => Some("Checking on-device availability…".into()),
+                Some(_) => Some(tr("Requires Apple Silicon.")),
+                None => Some(tr("Checking on-device availability…")),
             },
             (ProviderKind::Stt, "apple_speech") => match &self.on_device {
                 Some(status) if status.apple_speech_available => None,
-                Some(_) => Some("Requires macOS 26 or later.".into()),
-                None => Some("Checking on-device availability…".into()),
+                Some(_) => Some(tr("Requires macOS 26 or later.")),
+                None => Some(tr("Checking on-device availability…")),
             },
-            (ProviderKind::Stt, "local_file") => {
-                super::local::whisper::unavailable().map(str::to_owned)
-            }
+            (ProviderKind::Stt, "local_file") => super::local::whisper::unavailable().map(tr),
             (ProviderKind::Llm, "apple_foundation") => match &self.on_device {
-                Some(status) => status.apple_foundation_unavailable.clone(),
-                None => Some("Checking Apple Intelligence availability…".into()),
+                Some(status) => status
+                    .apple_foundation_unavailable
+                    .as_deref()
+                    .map(|reason| {
+                        crate::i18n::t_for(crate::i18n::current_locale(cx), reason).into_owned()
+                    }),
+                None => Some(tr("Checking Apple Intelligence availability…")),
             },
             (ProviderKind::Stt, litellm::PROVIDER) => self
                 .discovery_base(litellm::PROVIDER)
                 .is_empty()
-                .then(|| litellm::NEEDS_GATEWAY.into()),
+                .then(|| tr(litellm::NEEDS_GATEWAY)),
             _ => None,
         }
     }
@@ -1809,7 +1863,7 @@ impl ProviderView {
             return;
         }
         if let Some(info) = catalog(self.kind).iter().find(|info| info.id == provider)
-            && let Some(reason) = self.provider_unavailable_reason(self.kind, info)
+            && let Some(reason) = self.provider_unavailable_reason(self.kind, info, cx)
         {
             self.status = reason;
             cx.notify();
@@ -1832,7 +1886,7 @@ impl ProviderView {
             self.model
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             self.model_menu = true;
-            self.status = "Pick a model to download.".into();
+            self.status = crate::i18n::t("Pick a model to download.", cx).into();
             cx.notify();
             return;
         }
@@ -1864,7 +1918,8 @@ impl ProviderView {
         } else {
             self.saved_from_catalog
                 .insert((self.kind, provider.to_owned()), false);
-            self.status = "Enter a model and press Return to use this provider.".into();
+            self.status =
+                crate::i18n::t("Enter a model and press Return to use this provider.", cx).into();
         }
         cx.notify();
     }
@@ -1903,8 +1958,11 @@ impl ProviderView {
 
     fn use_model_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         if self.operation.is_some() || self.busy(cx) {
-            self.status =
-                "Wait for the current change to finish, then choose the model again.".into();
+            self.status = crate::i18n::t(
+                "Wait for the current change to finish, then choose the model again.",
+                cx,
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -1945,13 +2003,18 @@ impl ProviderView {
                     Ok(()) => {
                         this.draft = None;
                         this.dirty_choice = false;
-                        this.status = "Model file saved. Meetings are transcribed on this device after recording.".into();
+                        this.status = crate::i18n::t(
+                            "Model file saved. Meetings are transcribed on this device after recording.",
+                            cx,
+                        )
+                        .into();
                         this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
                     }
                     Err(error) => {
-                        this.status = format!(
-                            "{}: {error}",
-                            crate::i18n::t("Could not use the selected model", cx)
+                        this.status = crate::i18n::tf(
+                            "Could not use the selected model: {error}",
+                            &[("error", &error.to_string())],
+                            cx,
                         );
                         this.advance(Step::Done(None), cx);
                     }
@@ -2296,9 +2359,11 @@ impl ProviderView {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
                         } else if self.downloads_on_pick(provider, &entry.id) {
                             Some(SharedString::from(match self.download_percent(&entry.id) {
-                                Some(percent) => {
-                                    format!("{} {percent}%", crate::i18n::t("Downloading", cx))
-                                }
+                                Some(percent) => crate::i18n::tf(
+                                    "Downloading {percent}%",
+                                    &[("percent", &percent.to_string())],
+                                    cx,
+                                ),
                                 None => crate::i18n::t("Download", cx).to_owned(),
                             }))
                         } else {
@@ -2316,8 +2381,13 @@ impl ProviderView {
                 provider_catalog::APPLE_FOUNDATION_MODEL.to_owned(),
                 self.on_device
                     .as_ref()
-                    .and_then(|status| status.apple_foundation_unavailable.clone())
-                    .map(SharedString::from),
+                    .and_then(|status| status.apple_foundation_unavailable.as_deref())
+                    .map(|reason| {
+                        SharedString::from(
+                            crate::i18n::t_for(crate::i18n::current_locale(cx), reason)
+                                .into_owned(),
+                        )
+                    }),
             )],
             ProviderKind::Llm if self.openrouter_listed(provider, &signature).is_some() => self
                 .openrouter_listed(provider, &signature)
@@ -2362,7 +2432,11 @@ impl ProviderView {
             }
         }
         if self.has_unsaved_card_edits(cx) {
-            self.status = "Press Return to save the provider, or clear the API key field.".into();
+            self.status = crate::i18n::t(
+                "Press Return to save the provider, or clear the API key field.",
+                cx,
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -2388,7 +2462,7 @@ impl ProviderView {
         let provider = self.provider();
         let model = self.model.read(cx).buffer.text.clone();
         if let Some(info) = catalog(self.kind).iter().find(|info| info.id == provider)
-            && let Some(reason) = self.provider_unavailable_reason(self.kind, info)
+            && let Some(reason) = self.provider_unavailable_reason(self.kind, info, cx)
         {
             self.status = reason;
             self.restore_choice(cx);
@@ -2398,7 +2472,7 @@ impl ProviderView {
         if is_local_stt_provider(self.kind, &provider)
             && !self.is_local_model_installed(model.trim())
         {
-            self.status = "Download this model before selecting it.".into();
+            self.status = crate::i18n::t("Download this model before selecting it.", cx).into();
             self.restore_choice(cx);
             cx.notify();
             return;
@@ -2466,7 +2540,7 @@ impl ProviderView {
         if self.adding == Some(provider)
             && let Some(missing) = missing_field(self.kind, provider, &base, &secret)
         {
-            self.status = missing.into();
+            self.status = crate::i18n::t(missing, cx).into();
             cx.notify();
             return;
         }
@@ -2489,7 +2563,7 @@ impl ProviderView {
             return;
         }
         if !secret.is_ascii() || secret.contains(['\r', '\n']) || secret.len() > 8192 {
-            self.status = "Enter an ASCII API key.".into();
+            self.status = crate::i18n::t("Enter an ASCII API key.", cx).into();
             cx.notify();
             return;
         }
@@ -2511,7 +2585,8 @@ impl ProviderView {
             match litellm::bind_key(&base, &secret) {
                 Some(bound) => bound,
                 None => {
-                    self.status = "Enter the LiteLLM gateway URL before its key.".into();
+                    self.status =
+                        crate::i18n::t("Enter the LiteLLM gateway URL before its key.", cx).into();
                     cx.notify();
                     return;
                 }
@@ -2747,7 +2822,7 @@ impl ProviderView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        this.status = saved.into();
+                        this.status = crate::i18n::t(saved, cx).into();
                         if this.generation == generation {
                             match part {
                                 Saved::Choice => this.dirty_choice = false,
@@ -2811,8 +2886,10 @@ impl ProviderView {
                         {
                             error.to_string()
                         } else {
-                            format!(
-                                "{error}. Draft retained; reload to resolve a concurrent change."
+                            crate::i18n::tf(
+                                "{error}. Draft retained; reload to resolve a concurrent change.",
+                                &[("error", &error.to_string())],
+                                cx,
                             )
                         };
                         if let Saved::Card {
@@ -2887,7 +2964,18 @@ impl ProviderView {
             if let Ok(outcome) = reply.receive().await {
                 let _ = this.update(cx, |this, cx| {
                     if this.subscription_connect.is_none() && this.status == status {
-                        this.status = format!("ChatGPT sign-in cancelled. {outcome}");
+                        let template =
+                            crate::i18n::t_resolved("ChatGPT sign-in cancelled. {outcome}", cx);
+                        let outcome = if outcome.is_empty() {
+                            "".into()
+                        } else {
+                            crate::i18n::t_for(template.locale, outcome)
+                        };
+                        this.status = crate::i18n::tf_for(
+                            template.locale,
+                            template.text,
+                            &[("outcome", &outcome)],
+                        );
                         cx.notify();
                     }
                 });
@@ -2963,9 +3051,9 @@ impl ProviderView {
             let session = subscription::start_claude_connect();
             let auth_url = session.url.clone();
             let expected_state = session.state.clone();
-            self.subscription_input.update(cx, |input, _| {
-                input.set_placeholder("Paste the authorization code")
-            });
+            let placeholder = crate::i18n::t("Paste the authorization code", cx);
+            self.subscription_input
+                .update(cx, |input, _| input.set_placeholder(placeholder));
             self.subscription_connect = Some(ActiveSubscriptionConnect {
                 provider_id,
                 provider_name: info.name,
@@ -3102,9 +3190,9 @@ impl ProviderView {
                     if active.generation != generation {
                         return false;
                     }
-                    this.subscription_input.update(cx, |input, _| {
-                        input.set_placeholder("Paste the 127.0.0.1 redirect URL")
-                    });
+                    let placeholder = crate::i18n::t("Paste the 127.0.0.1 redirect URL", cx);
+                    this.subscription_input
+                        .update(cx, |input, _| input.set_placeholder(placeholder));
                     active.phase = ConnectPhase::AwaitingCode {
                         session,
                         listening_loopback,
@@ -3330,7 +3418,8 @@ impl ProviderView {
                     || key.contains(['\r', '\n'])
                     || key.len() > 8192
                 {
-                    active.error = Some("Paste a valid Kimi Code API key.".into());
+                    active.error =
+                        Some(crate::i18n::t("Paste a valid Kimi Code API key.", cx).into());
                     cx.notify();
                     return;
                 }
@@ -3425,7 +3514,11 @@ impl ProviderView {
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                         let name = subscription::provider_display_name(provider_id);
-                        this.status = format!("Restored previous {name} settings.");
+                        this.status = crate::i18n::tf(
+                            "Restored previous {name} settings.",
+                            &[("name", name)],
+                            cx,
+                        );
                         this.reload(ReloadRestore::PreserveDirtyCard, cx);
                         if provider_id == "chatgpt" {
                             this.chatgpt_connect_account = None;
@@ -3671,8 +3764,9 @@ impl ProviderView {
                             this.chatgpt_connect_account = None;
                         }
                         let name = subscription::provider_display_name(provider_id);
-                        this.status =
-                            notice.unwrap_or_else(|| format!("Connected {name} subscription."));
+                        this.status = notice.unwrap_or_else(|| {
+                            crate::i18n::tf("Connected {name} subscription.", &[("name", name)], cx)
+                        });
                         crate::telemetry::track(
                             "ai_provider_configured",
                             &[
@@ -3818,10 +3912,16 @@ impl ProviderView {
                         }
                         let name = subscription::provider_display_name(provider_id);
                         this.status = if revoked {
-                            format!("Disconnected {name} subscription.")
+                            crate::i18n::tf(
+                                "Disconnected {name} subscription.",
+                                &[("name", name)],
+                                cx,
+                            )
                         } else {
-                            format!(
-                                "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
+                            crate::i18n::tf(
+                                "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings.",
+                                &[("name", name)],
+                                cx,
                             )
                         };
                         this.advance(Step::Done(Some(ReloadRestore::PreserveDirtyCard)), cx);
@@ -3863,7 +3963,11 @@ impl ProviderView {
     fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
         self.drop_draft(cx);
         if self.has_unsaved_card_edits(cx) {
-            self.status = "Press Return to save the provider, or clear the API key field.".into();
+            self.status = crate::i18n::t(
+                "Press Return to save the provider, or clear the API key field.",
+                cx,
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -3928,9 +4032,17 @@ impl ProviderView {
     ) -> Stateful<Div> {
         let name = subscription::provider_display_name(provider_id);
         let detail = if reason.trim().is_empty() {
-            format!("Reconnect {name} to resume summaries and chat.")
+            crate::i18n::tf(
+                "Reconnect {name} to resume summaries and chat.",
+                &[("name", name)],
+                cx,
+            )
         } else {
-            format!("{reason}. Reconnect {name} to resume summaries and chat.")
+            crate::i18n::tf(
+                "{reason}. Reconnect {name} to resume summaries and chat.",
+                &[("reason", reason), ("name", name)],
+                cx,
+            )
         };
         let active_here = self
             .subscription_connect
@@ -3980,7 +4092,11 @@ impl ProviderView {
                                             .text_sm()
                                             .font(crate::ui::theme::heading_font())
                                             .text_color(colors.foreground)
-                                            .child(format!("{name} session expired")),
+                                            .child(crate::i18n::tf(
+                                                "{name} session expired",
+                                                &[("name", name)],
+                                                cx,
+                                            )),
                                     )
                                     .child(
                                         div()
@@ -3993,7 +4109,7 @@ impl ProviderView {
                     )
                     .child(primary_pill_button(
                         SharedString::from(format!("banner-reconnect-{provider_id}")),
-                        format!("Reconnect {name}"),
+                        crate::i18n::tf("Reconnect {0}", &[("0", name)], cx),
                         can_start_reconnect,
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4038,7 +4154,10 @@ impl ProviderView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(controls::description(subscription_description(id), colors))
+            .child(controls::description(
+                crate::i18n::t(subscription_description(id), cx),
+                colors,
+            ))
             .when_some(active_flow, |view, flow| {
                 view.child(self.render_connect_flow(flow, colors, cx))
             })
@@ -4055,7 +4174,7 @@ impl ProviderView {
                                 outline_pill_button_with_icon(
                                     SharedString::from(format!("subscription-connect-{id}-{index}")),
                                     provider_logo(info, 12., colors),
-                                    format!("Continue as {label}"),
+                                    crate::i18n::tf("Continue as {label}", &[("label", label)], cx),
                                     !self.has_pending_subscription_save(),
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4066,7 +4185,7 @@ impl ProviderView {
                         ))
                         .child(outline_pill_button(
                             SharedString::from(format!("subscription-connect-{id}-new")),
-                            "Use another account",
+                            crate::i18n::t("Use another account", cx),
                             !self.has_pending_subscription_save(),
                             colors,
                             Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4080,9 +4199,9 @@ impl ProviderView {
                             SharedString::from(format!("subscription-connect-{id}")),
                             provider_logo(info, 12., colors),
                             if id == "chatgpt" {
-                                format!("Continue with {name}")
+                                crate::i18n::tf("Continue with {name}", &[("name", name)], cx)
                             } else {
-                                format!("Connect {name}")
+                                crate::i18n::tf("Connect {0}", &[("0", name)], cx)
                             },
                             !self.has_pending_subscription_save(),
                             colors,
@@ -4107,8 +4226,10 @@ impl ProviderView {
                                 .text_xs()
                                 .line_height(px(16.))
                                 .text_color(colors.foreground)
-                                .child(format!(
-                                    "{name} was removed from settings, but its saved credential is still in secure storage. Clear the saved credential to finish disconnecting, or connect again."
+                                .child(crate::i18n::tf(
+                                    "{name} was removed from settings, but its saved credential is still in secure storage. Clear the saved credential to finish disconnecting, or connect again.",
+                                    &[("name", name)],
+                                    cx,
                                 )),
                         )
                         .child(
@@ -4119,7 +4240,7 @@ impl ProviderView {
                                 .child(outline_pill_button_with_icon(
                                     SharedString::from(format!("subscription-connect-{id}")),
                                     provider_logo(info, 12., colors),
-                                    format!("Connect {name}"),
+                                    crate::i18n::tf("Connect {0}", &[("0", name)], cx),
                                     !self.has_pending_subscription_save(),
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4128,7 +4249,7 @@ impl ProviderView {
                                 ))
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
-                                    "Clear saved credential",
+                                    crate::i18n::t("Clear saved credential", cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4159,8 +4280,16 @@ impl ProviderView {
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(match &chatgpt_label {
-                                            Some(label) => format!("Connected as {label}."),
-                                            None => format!("Connected with your {name} subscription."),
+                                            Some(label) => crate::i18n::tf(
+                                                "Connected as {label}.",
+                                                &[("label", label)],
+                                                cx,
+                                            ),
+                                            None => crate::i18n::tf(
+                                                "Connected with your {name} subscription.",
+                                                &[("name", name)],
+                                                cx,
+                                            ),
                                         }),
                                 ),
                         )
@@ -4172,7 +4301,7 @@ impl ProviderView {
                                 .when(!is_current, |row| {
                                     row.child(outline_pill_button(
                                         SharedString::from(format!("subscription-use-{id}")),
-                                        format!("Use {name}"),
+                                        crate::i18n::tf("Use {name}", &[("name", name)], cx),
                                         can_mutate,
                                         colors,
                                         Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4182,7 +4311,7 @@ impl ProviderView {
                                 })
                                 .child(outline_pill_button(
                                     SharedString::from(format!("subscription-reconnect-{id}")),
-                                    "Reconnect",
+                                    crate::i18n::t("Reconnect", cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4192,7 +4321,7 @@ impl ProviderView {
                                 .when(chatgpt_label.is_some(), |row| {
                                     row.child(outline_pill_button(
                                         SharedString::from(format!("subscription-switch-{id}")),
-                                        "Use another account",
+                                        crate::i18n::t("Use another account", cx),
                                         can_mutate,
                                         colors,
                                         Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4202,7 +4331,7 @@ impl ProviderView {
                                 })
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
-                                    "Disconnect",
+                                    crate::i18n::t("Disconnect", cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4225,8 +4354,10 @@ impl ProviderView {
                                 .text_xs()
                                 .line_height(px(16.))
                                 .text_color(colors.foreground)
-                                .child(format!(
-                                    "Connected with an older {name} sign-in. Continue with {name} to connect through OpenAI's Sign in with ChatGPT, which shows Anarlog's usage in {name} Settings."
+                                .child(crate::i18n::tf(
+                                    "Connected with an older {name} sign-in. Continue with {name} to connect through OpenAI's Sign in with ChatGPT, which shows Anarlog's usage in {name} Settings.",
+                                    &[("name", name)],
+                                    cx,
                                 )),
                         )
                         .child(
@@ -4237,7 +4368,7 @@ impl ProviderView {
                                 .gap_2()
                                 .child(primary_pill_button(
                                     SharedString::from(format!("subscription-reconnect-{id}")),
-                                    format!("Continue with {name}"),
+                                    crate::i18n::tf("Continue with {name}", &[("name", name)], cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4247,7 +4378,7 @@ impl ProviderView {
                                 .when(!is_current, |row| {
                                     row.child(outline_pill_button(
                                         SharedString::from(format!("subscription-use-{id}")),
-                                        format!("Use {name}"),
+                                        crate::i18n::tf("Use {name}", &[("name", name)], cx),
                                         can_mutate,
                                         colors,
                                         Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4257,7 +4388,7 @@ impl ProviderView {
                                 })
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
-                                    "Disconnect",
+                                    crate::i18n::t("Disconnect", cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4295,8 +4426,10 @@ impl ProviderView {
                                         .text_xs()
                                         .line_height(px(16.))
                                         .text_color(colors.foreground)
-                                        .child(format!(
-                                            "Session expired ({reason}). Reconnect {name} to keep using it."
+                                        .child(crate::i18n::tf(
+                                            "Session expired ({reason}). Reconnect {name} to keep using it.",
+                                            &[("reason", &reason), ("name", name)],
+                                            cx,
                                         )),
                                 ),
                         )
@@ -4307,7 +4440,7 @@ impl ProviderView {
                                 .gap_2()
                                 .child(primary_pill_button(
                                     SharedString::from(format!("subscription-reconnect-{id}")),
-                                    format!("Reconnect {name}"),
+                                    crate::i18n::tf("Reconnect {0}", &[("0", name)], cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4316,7 +4449,7 @@ impl ProviderView {
                                 ))
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
-                                    "Disconnect",
+                                    crate::i18n::t("Disconnect", cx),
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4350,7 +4483,11 @@ impl ProviderView {
         match &flow.phase {
             ConnectPhase::Starting => container
                 .child(controls::description(
-                    format!("Opening {name} sign-in in your browser…"),
+                    crate::i18n::tf(
+                        "Opening {name} sign-in in your browser…",
+                        &[("name", name)],
+                        cx,
+                    ),
                     colors,
                 ))
                 .when_some(flow.error.clone(), |view, err| {
@@ -4370,7 +4507,7 @@ impl ProviderView {
                         .when(flow.error.is_some(), |row| {
                             row.child(outline_pill_button(
                                 SharedString::from(format!("subscription-retry-{id}")),
-                                "Try again",
+                                crate::i18n::t("Try again", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4380,7 +4517,7 @@ impl ProviderView {
                         })
                         .child(ghost_pill_button(
                             SharedString::from(format!("subscription-cancel-{id}")),
-                            "Cancel",
+                            crate::i18n::t("Cancel", cx),
                             true,
                             colors,
                             Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4412,29 +4549,37 @@ impl ProviderView {
                         .trim()
                         .is_empty();
                 container
-                    .child(controls::description(instruction, colors))
+                    .child(controls::description(
+                        crate::i18n::t(instruction, cx),
+                        colors,
+                    ))
                     .when(*exchanging, |view| {
-                        view.child(controls::description("Finishing connection…", colors))
+                        view.child(controls::description(
+                            crate::i18n::t("Finishing connection…", cx),
+                            colors,
+                        ))
                     })
                     .when(*listening_loopback && !*exchanging, |view| {
                         view.child(controls::description(
-                            "Waiting for authorization in your browser…",
+                            crate::i18n::t("Waiting for authorization in your browser…", cx),
                             colors,
                         ))
                     })
                     .when(
                         *listening_loopback && !*show_paste_input && !*exchanging,
                         |view| {
+                            let label =
+                                crate::i18n::t("Having trouble? Paste the redirect URL", cx);
                             view.child(
                                 div()
                                     .id("subscription-paste-fallback")
-                                    .a11y_button("Having trouble? Paste the redirect URL")
+                                    .a11y_button(label)
                                     .self_start()
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
                                     .hover(|style| style.text_color(colors.foreground))
                                     .cursor_pointer()
-                                    .child("Having trouble? Paste the redirect URL")
+                                    .child(label)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(active) = this.subscription_connect.as_mut()
                                             && let ConnectPhase::AwaitingCode {
@@ -4470,11 +4615,10 @@ impl ProviderView {
                             .when(*show_paste_input, |row| {
                                 row.child(primary_pill_button(
                                     SharedString::from(format!("subscription-submit-{id}")),
-                                    if *exchanging {
-                                        "Connecting…"
-                                    } else {
-                                        "Connect"
-                                    },
+                                    crate::i18n::t(
+                                        if *exchanging { "Connecting..." } else { "Connect" },
+                                        cx,
+                                    ),
                                     can_submit,
                                     colors,
                                     Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4484,14 +4628,14 @@ impl ProviderView {
                             })
                             .child(outline_pill_button(
                                 SharedString::from(format!("subscription-reopen-{id}")),
-                                "Open browser again",
+                                crate::i18n::t("Open browser again", cx),
                                 !*exchanging,
                                 colors,
                                 Some(Box::new(move |_, _, cx| cx.open_url(&auth_url))),
                             ))
                             .child(ghost_pill_button(
                                 SharedString::from(format!("subscription-cancel-{id}")),
-                                "Cancel",
+                                crate::i18n::t("Cancel", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4510,7 +4654,10 @@ impl ProviderView {
                     "Sign in with SuperGrok or X Premium+ in your browser and enter this code:"
                 };
                 container
-                    .child(controls::description(instruction, colors))
+                    .child(controls::description(
+                        crate::i18n::t(instruction, cx),
+                        colors,
+                    ))
                     .child(
                         div()
                             .px_3()
@@ -4536,7 +4683,7 @@ impl ProviderView {
                             )
                             .child(outline_pill_button(
                                 SharedString::from(format!("subscription-copy-code-{id}")),
-                                if *copied { "Copied" } else { "Copy" },
+                                crate::i18n::t(if *copied { "Copied" } else { "Copy" }, cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4554,7 +4701,7 @@ impl ProviderView {
                             )),
                     )
                     .child(controls::description(
-                        "Waiting for authorization in your browser…",
+                        crate::i18n::t("Waiting for authorization in your browser…", cx),
                         colors,
                     ))
                     .when_some(flow.error.clone(), |view, err| {
@@ -4574,7 +4721,7 @@ impl ProviderView {
                             .gap_2()
                             .child(outline_pill_button(
                                 SharedString::from(format!("subscription-reopen-{id}")),
-                                "Open browser again",
+                                crate::i18n::t("Open browser again", cx),
                                 true,
                                 colors,
                                 Some(Box::new(move |_, _, cx| cx.open_url(&verify_url))),
@@ -4582,7 +4729,7 @@ impl ProviderView {
                             .when(flow.error.is_some(), |row| {
                                 row.child(outline_pill_button(
                                     SharedString::from(format!("subscription-retry-{id}")),
-                                    "Try again",
+                                    crate::i18n::t("Try again", cx),
                                     true,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -4592,7 +4739,7 @@ impl ProviderView {
                             })
                             .child(ghost_pill_button(
                                 SharedString::from(format!("subscription-cancel-{id}")),
-                                "Cancel",
+                                crate::i18n::t("Cancel", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4612,20 +4759,23 @@ impl ProviderView {
                     .is_empty();
                 container
                     .child(controls::description(
-                        "Paste the coding API key from your Kimi Code membership.",
+                        crate::i18n::t(
+                            "Paste the coding API key from your Kimi Code membership.",
+                            cx,
+                        ),
                         colors,
                     ))
                     .child(self.subscription_secret_input.clone())
                     .child(
                         div()
                             .id("kimi-code-docs-link")
-                            .a11y_button("How to get a Kimi Code key")
+                            .a11y_button(crate::i18n::t("How to get a Kimi Code key", cx))
                             .self_start()
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .hover(|style| style.text_color(colors.foreground))
                             .cursor_pointer()
-                            .child("How to get a Kimi Code key")
+                            .child(crate::i18n::t("How to get a Kimi Code key", cx))
                             .on_click(move |_, _, cx| cx.open_url(docs)),
                     )
                     .when_some(flow.error.clone(), |view, err| {
@@ -4644,7 +4794,7 @@ impl ProviderView {
                             .gap_2()
                             .child(primary_pill_button(
                                 SharedString::from(format!("subscription-submit-{id}")),
-                                "Connect",
+                                crate::i18n::t("Connect", cx),
                                 can_submit,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4653,7 +4803,7 @@ impl ProviderView {
                             ))
                             .child(ghost_pill_button(
                                 SharedString::from(format!("subscription-cancel-{id}")),
-                                "Cancel",
+                                crate::i18n::t("Cancel", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4664,7 +4814,7 @@ impl ProviderView {
             }
             ConnectPhase::Saving => container
                 .child(controls::description(
-                    format!("Saving {name} credentials…"),
+                    crate::i18n::tf("Saving {name} credentials…", &[("name", name)], cx),
                     colors,
                 ))
                 .child(
@@ -4674,14 +4824,14 @@ impl ProviderView {
                         .gap_2()
                         .child(primary_pill_button(
                             SharedString::from(format!("subscription-submit-{id}")),
-                            "Saving…",
+                            crate::i18n::t("Saving...", cx),
                             false,
                             colors,
                             None,
                         ))
                         .child(ghost_pill_button(
                             SharedString::from(format!("subscription-cancel-{id}")),
-                            "Cancel",
+                            crate::i18n::t("Cancel", cx),
                             false,
                             colors,
                             None,
@@ -4689,7 +4839,11 @@ impl ProviderView {
                 ),
             ConnectPhase::Repairing => container
                 .child(controls::description(
-                    format!("Restoring previous {name} settings…"),
+                    crate::i18n::tf(
+                        "Restoring previous {name} settings…",
+                        &[("name", name)],
+                        cx,
+                    ),
                     colors,
                 ))
                 .child(
@@ -4699,7 +4853,7 @@ impl ProviderView {
                         .gap_2()
                         .child(outline_pill_button(
                             SharedString::from(format!("subscription-repair-{id}")),
-                            "Restoring…",
+                            crate::i18n::t("Restoring…", cx),
                             false,
                             colors,
                             None,
@@ -4708,12 +4862,16 @@ impl ProviderView {
             ConnectPhase::SaveRetry { settings_dirty, .. } => container
                 .child(controls::description(
                     if *settings_dirty {
-                        format!(
-                            "{name} sign-in succeeded, but saving credentials to secure storage failed and previous settings could not be restored automatically. Retry saving, or restore previous settings."
+                        crate::i18n::tf(
+                            "{name} sign-in succeeded, but saving credentials to secure storage failed and previous settings could not be restored automatically. Retry saving, or restore previous settings.",
+                            &[("name", name)],
+                            cx,
                         )
                     } else {
-                        format!(
-                            "{name} sign-in succeeded, but saving credentials failed. Retry saving without signing in again, or cancel."
+                        crate::i18n::tf(
+                            "{name} sign-in succeeded, but saving credentials failed. Retry saving without signing in again, or cancel.",
+                            &[("name", name)],
+                            cx,
                         )
                     },
                     colors,
@@ -4735,7 +4893,7 @@ impl ProviderView {
                         .gap_2()
                         .child(primary_pill_button(
                             SharedString::from(format!("subscription-submit-{id}")),
-                            "Retry save",
+                            crate::i18n::t("Retry save", cx),
                             true,
                             colors,
                             Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4745,7 +4903,7 @@ impl ProviderView {
                         .when(*settings_dirty, |row| {
                             row.child(outline_pill_button(
                                 SharedString::from(format!("subscription-repair-{id}")),
-                                "Restore previous settings",
+                                crate::i18n::t("Restore previous settings", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4756,7 +4914,7 @@ impl ProviderView {
                         .when(!*settings_dirty, |row| {
                             row.child(ghost_pill_button(
                                 SharedString::from(format!("subscription-cancel-{id}")),
-                                "Cancel",
+                                crate::i18n::t("Cancel", cx),
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -4819,8 +4977,11 @@ impl ProviderView {
         let host = subscription_card_host(provider, true);
         if host != provider && self.expanded == Some(host) && self.address_open {
             if self.has_unsaved_card_edits(cx) {
-                self.status =
-                    "Press Return to save the provider, or clear the API key field.".into();
+                self.status = crate::i18n::t(
+                    "Press Return to save the provider, or clear the API key field.",
+                    cx,
+                )
+                .into();
             } else {
                 self.address_open = false;
             }
@@ -4853,7 +5014,11 @@ impl ProviderView {
         }
         let inline = !(self.kind == ProviderKind::Llm && provider == litellm::PROVIDER);
         if !inline && self.has_unsaved_card_edits(cx) {
-            self.status = "Save or undo the gateway changes before removing the key.".into();
+            self.status = crate::i18n::t(
+                "Save or undo the gateway changes before removing the key.",
+                cx,
+            )
+            .into();
             cx.notify();
             return;
         }
@@ -4926,10 +5091,10 @@ impl ProviderView {
         } else if id == litellm::PROVIDER {
             Some(
                 match (self.kind, connected) {
-                    (ProviderKind::Stt, true) => "Uses the LiteLLM gateway and key saved in Intelligence. After recording, your gateway receives the meeting audio, language and hints such as the meeting title, participant names and dictionary terms.".into(),
-                    (ProviderKind::Stt, false) => litellm::NEEDS_GATEWAY.into(),
+                    (ProviderKind::Stt, true) => crate::i18n::tf("Uses the {provider} gateway and key saved in Intelligence. After recording, your gateway receives the meeting audio, language and hints such as the meeting title, participant names and dictionary terms.", &[("provider", info.name)], cx).into(),
+                    (ProviderKind::Stt, false) => crate::i18n::t(litellm::NEEDS_GATEWAY, cx).into(),
                     (ProviderKind::Llm, true) => host_of(&self.stored_base(id)).into(),
-                    (ProviderKind::Llm, false) => "Enter your LiteLLM proxy URL, including any path prefix, and a virtual key if your gateway needs one. The key is sent only to this gateway. Your gateway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
+                    (ProviderKind::Llm, false) => crate::i18n::tf("Enter your {provider} proxy URL, including any path prefix, and a virtual key if your gateway needs one. The key is sent only to this gateway. Your gateway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms.", &[("provider", info.name)], cx).into(),
                 },
             )
         } else if connected && !inline && !info.needs_api_key {
@@ -4938,14 +5103,19 @@ impl ProviderView {
             Some(crate::i18n::t("Key saved", cx).into())
         } else if id == "scaleway" {
             Some(
-                match self.kind {
-                    ProviderKind::Stt => "Anarlog uses your API key to list models at api.scaleway.ai. During and after recording, Scaleway receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
-                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.scaleway.ai. Scaleway receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
-                }
+                crate::i18n::tf(
+                    match self.kind {
+                        ProviderKind::Stt => "Anarlog uses your API key to list models at {host}. During and after recording, {provider} receives audio, language and hints such as the meeting title, participant names and dictionary terms.",
+                        ProviderKind::Llm => "Anarlog uses your API key to list models at {host}. {provider} receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
+                    },
+                    &[("host", "api.scaleway.ai"), ("provider", info.name)],
+                    cx,
+                )
                 .into(),
             )
         } else if self.kind == ProviderKind::Stt {
-            provider_catalog::stt_description(id).map(SharedString::from)
+            provider_catalog::stt_description(id)
+                .map(|description| SharedString::from(crate::i18n::t(description, cx)))
         } else {
             None
         };
@@ -5130,7 +5300,7 @@ impl ProviderView {
                                             .child(info.name),
                                     )
                                     .when_some(info.badge, |view, badge| {
-                                        view.child(row_tag(badge, colors))
+                                        view.child(row_tag(crate::i18n::t(badge, cx), colors))
                                     }),
                             )
                             .when_some(detail, |view, detail| {
@@ -5175,7 +5345,10 @@ impl ProviderView {
                                 cx,
                             ))
                         })
-                        .child(controls::description("Press Return to save.", colors))
+                        .child(controls::description(
+                            crate::i18n::t("Press Return to save.", cx),
+                            colors,
+                        ))
                         .when(gateway_key, |view| {
                             view.child(
                                 div()
@@ -5185,7 +5358,10 @@ impl ProviderView {
                                     .gap_3()
                                     .child(div().flex_1().min_w_0().child(
                                         controls::description(
-                                            "Removing the saved virtual key also stops Voice from using it. This gateway is then called without a key.",
+                                            crate::i18n::t(
+                                                "Removing the saved virtual key also stops Voice from using it. This gateway is then called without a key.",
+                                                cx,
+                                            ),
                                             colors,
                                         ),
                                     ))
@@ -5227,32 +5403,55 @@ impl ProviderView {
         shareable: bool,
         cx: &gpui::App,
     ) -> Option<SharedString> {
-        const AUDIO: &str = "After recording, OpenRouter and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.";
         let (llm, stt) = self.openrouter_rows();
         let llm_official = openrouter::official_endpoint(openrouter::row_base(&llm)).is_some();
+        let tr = |msgid: &'static str| crate::i18n::t(msgid, cx).to_owned();
+        let provider = catalog(self.kind)
+            .iter()
+            .find(|info| info.id == openrouter::PROVIDER)
+            .map_or(openrouter::PROVIDER, |info| info.name);
+        let disclose = |msgid: &str| crate::i18n::tf(msgid, &[("provider", provider)], cx);
         let text = match self.kind {
-            ProviderKind::Stt if connected && voice_shared => format!(
-                "Uses the key and region from Intelligence ({}). {AUDIO}",
-                host_of(&openrouter::base(self.kind, &llm, &stt))
+            ProviderKind::Stt if connected && voice_shared => crate::i18n::tf(
+                "Uses the key and region from Intelligence ({host}). After recording, {provider} and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
+                &[
+                    ("host", &host_of(&openrouter::base(self.kind, &llm, &stt))),
+                    ("provider", provider),
+                ],
+                cx,
             ),
-            ProviderKind::Stt if connected => crate::i18n::t("Key saved", cx).to_owned(),
-            ProviderKind::Stt if voice_shared && !llm_official => openrouter::NOT_OFFICIAL.into(),
-            ProviderKind::Stt if shareable => {
-                format!("Use the key from Intelligence, or enter a separate key that Voice alone uses. {AUDIO}")
-            }
+            ProviderKind::Stt if connected => tr("Key saved"),
+            ProviderKind::Stt if voice_shared && !llm_official => tr(openrouter::NOT_OFFICIAL),
+            ProviderKind::Stt if shareable => disclose(
+                "Use the key from Intelligence, or enter a separate key that Voice alone uses. After recording, {provider} and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
+            ),
             ProviderKind::Stt
                 if self
                     .openrouter_voice_save(&self.stored_base(openrouter::PROVIDER), true, false)
                     .new_connection =>
             {
-                format!("A key saved here also connects OpenRouter for Intelligence, so one key serves both. {AUDIO}")
+                disclose(
+                    "A key saved here also connects {provider} for Intelligence, so one key serves both. After recording, {provider} and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
+                )
             }
-            ProviderKind::Stt => format!("A key saved here is used by Voice alone. {AUDIO}"),
-            ProviderKind::Llm if connected && openrouter::shares_intelligence(&stt) && llm_official => {
-                "Key saved. Voice also uses this key and region.".into()
+            ProviderKind::Stt => disclose(
+                "A key saved here is used by Voice alone. After recording, {provider} and the model's provider receive the meeting audio, its language and, for some models, dictionary terms.",
+            ),
+            ProviderKind::Llm
+                if connected && openrouter::shares_intelligence(&stt) && llm_official =>
+            {
+                tr("Key saved. Voice also uses this key and region.")
             }
-            ProviderKind::Llm if connected => crate::i18n::t("Key saved", cx).to_owned(),
-            ProviderKind::Llm => "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set https://eu.openrouter.ai/api/v1 or https://us.openrouter.ai/api/v1 as the base URL under ⋯ before entering your key. OpenRouter and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms.".into(),
+            ProviderKind::Llm if connected => tr("Key saved"),
+            ProviderKind::Llm => crate::i18n::tf(
+                "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set {eu_url} or {us_url} as the base URL under ⋯ before entering your key. {provider} and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms.",
+                &[
+                    ("eu_url", "https://eu.openrouter.ai/api/v1"),
+                    ("us_url", "https://us.openrouter.ai/api/v1"),
+                    ("provider", provider),
+                ],
+                cx,
+            ),
         };
         Some(text.into())
     }
@@ -5321,7 +5520,9 @@ impl ProviderView {
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .child(info.name),
                             )
-                            .when_some(info.badge, |view, badge| view.child(row_tag(badge, colors)))
+                            .when_some(info.badge, |view, badge| {
+                                view.child(row_tag(crate::i18n::t(badge, cx), colors))
+                            })
                             .when_some(tag, |view, (label, alert)| {
                                 view.child(
                                     div()
@@ -5339,7 +5540,7 @@ impl ProviderView {
                                         } else {
                                             colors.muted_foreground
                                         })
-                                        .child(label),
+                                        .child(crate::i18n::t(label, cx)),
                                 )
                             }),
                     )
@@ -5862,7 +6063,7 @@ impl ProviderView {
             .map_or(EFFORTS[0].0, |(value, _)| value)
     }
 
-    fn picker_providers(&self) -> Vec<&'static ProviderInfo> {
+    fn picker_providers(&self, cx: &gpui::App) -> Vec<&'static ProviderInfo> {
         let current = self.provider();
         let locked = self.provider_locked();
         catalog(self.kind)
@@ -5876,7 +6077,9 @@ impl ProviderView {
                 }
                 if info.built_in {
                     info.id == "anarlog"
-                        || self.provider_unavailable_reason(self.kind, info).is_none()
+                        || self
+                            .provider_unavailable_reason(self.kind, info, cx)
+                            .is_none()
                 } else if info.subscription {
                     self.subscription_visible_in_menu(info.id, &current)
                 } else {
@@ -5899,7 +6102,7 @@ impl ProviderView {
             self.picker_search
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
             self.refresh_on_device(cx);
-            for info in self.picker_providers() {
+            for info in self.picker_providers(cx) {
                 self.ensure_models(info.id.to_owned(), false, cx);
             }
         }
@@ -5943,7 +6146,7 @@ impl ProviderView {
         }
         if provider != current {
             if let Some(info) = catalog(self.kind).iter().find(|info| info.id == provider)
-                && let Some(reason) = self.provider_unavailable_reason(self.kind, info)
+                && let Some(reason) = self.provider_unavailable_reason(self.kind, info, cx)
             {
                 self.status = reason;
                 cx.notify();
@@ -6027,13 +6230,13 @@ impl ProviderView {
                         div()
                             .id("model-presets")
                             .debug_selector(|| "model-presets".into())
-                            .a11y_button("Choose from model list")
+                            .a11y_button(crate::i18n::t("Choose from model list", cx))
                             .cursor_pointer()
                             .px_1()
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .hover(|style| style.text_color(colors.foreground))
-                            .child("List")
+                            .child(crate::i18n::t("List", cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.manual_model = false;
                                 this.model_menu = false;
@@ -6056,7 +6259,11 @@ impl ProviderView {
             .as_deref()
             .filter(|_| is_local_stt_provider(self.kind, provider));
         let progress = downloading.map(|model| match self.download_percent(model) {
-            Some(percent) => format!("{} {percent}%", crate::i18n::t("Downloading", cx)),
+            Some(percent) => crate::i18n::tf(
+                "Downloading {percent}%",
+                &[("percent", &percent.to_string())],
+                cx,
+            ),
             None => crate::i18n::t("Downloading", cx).to_owned(),
         });
         let display = downloading
@@ -6210,7 +6417,7 @@ impl ProviderView {
             .text
             .trim()
             .to_lowercase();
-        self.picker_providers()
+        self.picker_providers(cx)
             .into_iter()
             .map(|info| {
                 let mut models = self.models(info.id, cx);
@@ -6511,7 +6718,9 @@ impl ProviderView {
                                     .child(tag),
                             )
                         })
-                        .when(pro, |view| view.child(row_tag("Pro", colors)))
+                        .when(pro, |view| {
+                            view.child(row_tag(crate::i18n::t("Pro", cx), colors))
+                        })
                         .when(efforts, |view| {
                             view.child(
                                 div()
@@ -6584,7 +6793,10 @@ impl ProviderView {
             div()
                 .id("model-rail")
                 .debug_selector(|| "model-rail".into())
-                .a11y_group(gpui::Role::Navigation, "Model providers")
+                .a11y_group(
+                    gpui::Role::Navigation,
+                    crate::i18n::t("Model providers", cx),
+                )
                 .w(px(40.))
                 .flex_shrink_0()
                 .py(px(6.))
@@ -6996,7 +7208,10 @@ impl Render for ProviderView {
                             && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
                         |view| {
                             view.child(controls::description(
-                                "Picking a model downloads it. Downloaded models are listed under On-device models.",
+                                crate::i18n::t(
+                                    "Picking a model downloads it. Downloaded models are listed under On-device models.",
+                                    cx,
+                                ),
                                 &colors,
                             ))
                         },
@@ -10990,10 +11205,10 @@ mod tests {
         });
         fixture.settle(cx);
 
-        fixture.view.read_with(cx, |view, _| {
+        fixture.view.read_with(cx, |view, cx| {
             let chatgpt_info = subscription_info("chatgpt").unwrap();
             let reason = view
-                .provider_unavailable_reason(ProviderKind::Llm, chatgpt_info)
+                .provider_unavailable_reason(ProviderKind::Llm, chatgpt_info, cx)
                 .unwrap();
             assert!(reason.contains("Connect ChatGPT"), "{reason}");
             assert!(!reason.contains("does not have yet"), "{reason}");

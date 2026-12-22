@@ -147,6 +147,8 @@ impl LocalServices {
         let mut actions = Vec::new();
         let mut fields = Vec::new();
         let mut permissions_ready = false;
+        let locale = crate::i18n::active_locale();
+        let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
         match surface {
             Surface::Permissions => {
                 let permissions = self.permissions.clone();
@@ -166,13 +168,13 @@ impl LocalServices {
                     rows.push(row(&id, title, &detail));
                     actions.push(operation(
                         &format!("{id}:request"),
-                        "Allow access",
+                        tr("Allow access"),
                         Action::RequestPermission,
                         Some(&id),
                     ));
                     actions.push(operation(
                         &format!("{id}:settings"),
-                        "Open System Settings",
+                        tr("Open System Settings"),
                         Action::OpenPermissionSettings,
                         Some(&id),
                     ));
@@ -185,32 +187,32 @@ impl LocalServices {
                 )
                 .await?
                     == Some(serde_json::Value::Bool(false));
-                rows.push(row("welcome", "Welcome to Anarlog", if complete { "Setup complete. Your welcome meeting is saved." } else { "Your private AI notepad for meetings. Set up permissions, connect your calendar, and bring your notes." }));
+                rows.push(row("welcome", tr("Welcome to Anarlog"), tr(if complete { "Setup complete. Your welcome meeting is saved." } else { "Your private AI notepad for meetings. Set up permissions, connect your calendar, and bring your notes." })));
                 actions.push(operation(
                     "complete",
-                    "Open Anarlog",
+                    tr("Open Anarlog"),
                     Action::CompleteOnboarding,
                     None,
                 ));
             }
             Surface::Imports => {
-                rows.push(row("files", "Import from files", "Choose meeting JSON, CSV, Markdown, text, SRT or VTT. Up to 20 MB per file and 100 MB total. All selected meetings are committed together."));
+                rows.push(row("files", tr("Import from files"), tr("Choose meeting JSON, CSV, Markdown, text, SRT or VTT. Up to 20 MB per file and 100 MB total. All selected meetings are committed together.")));
                 actions.push(operation(
                     "import",
-                    "Choose files",
+                    tr("Choose files"),
                     Action::ImportFiles,
                     None,
                 ));
             }
             Surface::Exports => {
-                rows.push(row("formats", "Export meeting", "Export your summary, memo and transcript. Canonical JSON preserves unknown document nodes and original transcript data."));
+                rows.push(row("formats", tr("Export meeting"), tr("Export your summary, memo and transcript. Canonical JSON preserves unknown document nodes and original transcript data.")));
                 fields.extend([
-                    field("format", "Format", "pdf"),
-                    field("memo", "Include memo", "false"),
-                    field("summary", "Include summary", "true"),
-                    field("transcript", "Include transcript", "false"),
+                    field("format", tr("Format"), "pdf"),
+                    field("memo", tr("Include memo"), "false"),
+                    field("summary", tr("Include summary"), "true"),
+                    field("transcript", tr("Include transcript"), "false"),
                 ]);
-                actions.push(operation("export", "Export", Action::Export, None));
+                actions.push(operation("export", tr("Export"), Action::Export, None));
             }
             Surface::Models => {
                 let prefs = crate::meeting::config::preferences(&self.runtime).await?;
@@ -251,7 +253,14 @@ impl LocalServices {
                     };
                     let progress = match &state.progress {
                         Some(anlg_model_downloader::DownloadStatus::Downloading(percent)) => {
-                            format!(" · Downloading {percent}%")
+                            format!(
+                                " · {}",
+                                crate::i18n::tf_for(
+                                    locale,
+                                    "Downloading {percent}%",
+                                    &[("percent", &percent.to_string())],
+                                )
+                            )
                         }
                         Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
                             format!(" · {error}")
@@ -263,45 +272,49 @@ impl LocalServices {
                         &model.display_name(),
                         &format!(
                             "{} · {}{}{}",
-                            model.description(),
-                            if let Some(reason) = state.unavailable {
+                            crate::i18n::t_for(locale, &model.description()),
+                            tr(if let Some(reason) = state.unavailable {
                                 reason
                             } else if state.installed {
                                 "Downloaded"
                             } else {
                                 "Not downloaded"
-                            },
+                            }),
                             if in_process && state.in_use {
-                                " · In use"
+                                format!(" · {}", tr("In use"))
                             } else if in_process && state.installed && selected {
-                                " · Active"
+                                format!(" · {}", tr("Active"))
                             } else if state.running {
-                                " · Running"
+                                format!(" · {}", tr("Running"))
                             } else {
-                                ""
+                                String::new()
                             },
                             progress
                         ),
                     ));
                     let mut available = Vec::new();
                     if state.running {
-                        available.push(("stop", "Stop", Action::StopModel));
+                        available.push(("stop", tr("Stop"), Action::StopModel));
                     } else if state.installed {
                         if !in_process || !selected {
                             available.push((
                                 if in_process { "use" } else { "start" },
-                                if in_process { "Use" } else { "Start" },
+                                tr(if in_process { "Use" } else { "Start" }),
                                 Action::StartModel,
                             ));
                         }
-                        available.push(("delete", "Delete", Action::DeleteModel));
+                        available.push(("delete", tr("Delete"), Action::DeleteModel));
                     } else {
-                        available.push(("download", "Download", Action::DownloadModel));
+                        available.push(("download", tr("Download"), Action::DownloadModel));
                         if matches!(
                             state.progress,
                             Some(anlg_model_downloader::DownloadStatus::Downloading(_))
                         ) {
-                            available.push(("cancel", "Cancel download", Action::CancelDownload));
+                            available.push((
+                                "cancel",
+                                tr("Cancel download"),
+                                Action::CancelDownload,
+                            ));
                         }
                     }
                     for (suffix, label, action) in available {
@@ -309,7 +322,7 @@ impl LocalServices {
                         if let Some(reason) = state.unavailable
                             && op.action != Action::DeleteModel
                         {
-                            op.disabled_reason = Some(reason.into());
+                            op.disabled_reason = Some(tr(reason).into());
                         } else if state.in_use
                             && matches!(
                                 op.action,
@@ -317,7 +330,7 @@ impl LocalServices {
                             )
                         {
                             op.disabled_reason = Some(
-                                "Finish the active recording before changing or deleting this model"
+                                tr("Finish the active recording before changing or deleting this model")
                                     .into(),
                             );
                         }
@@ -346,7 +359,7 @@ impl LocalServices {
                             );
                             rows.push(row(
                                 &format!("retirement-status:{}", provider_id(provider)),
-                                "Calendar account",
+                                tr("Calendar account"),
                                 &error.to_string(),
                             ));
                         }
@@ -356,7 +369,7 @@ impl LocalServices {
                     Err(error) => {
                         rows.push(row(
                             "connection-status",
-                            "Calendar account",
+                            tr("Calendar account"),
                             &error.to_string(),
                         ));
                         Vec::new()
@@ -371,11 +384,11 @@ impl LocalServices {
                             CalendarProviderType::Google => "Google Calendar",
                             CalendarProviderType::Outlook => "Outlook Calendar",
                         },
-                        "Connect your calendar to see upcoming meetings",
+                        tr("Connect your calendar to see upcoming meetings"),
                     ));
                     actions.push(operation(
                         &format!("{id}:connect"),
-                        "Connect",
+                        tr("Connect"),
                         Action::ConnectCalendar,
                         Some(id),
                     ));
@@ -409,7 +422,7 @@ impl LocalServices {
                                     &calendars,
                                 );
                                 if calendars.is_empty() && id != "apple" {
-                                    discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":format!("{id} account"),"connection_only":true,"provider":id,"connection":connection}));
+                                    discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":crate::i18n::tf_for(locale, "{provider} account", &[("provider", match provider { CalendarProviderType::Apple => "Apple", CalendarProviderType::Google => "Google", CalendarProviderType::Outlook => "Outlook" })]),"connection_only":true,"provider":id,"connection":connection}));
                                 }
                                 discovered.extend(calendars);
                             }
@@ -423,7 +436,7 @@ impl LocalServices {
                                 );
                                 rows.push(row(
                                     &format!("{id}:{connection}"),
-                                    "Calendar connection",
+                                    tr("Calendar connection"),
                                     issue.message(),
                                 ));
                             }
@@ -467,7 +480,7 @@ impl LocalServices {
                                 }
                                 rows.push(row(
                                     &format!("calendar-error:{key}"),
-                                    calendar["name"].as_str().unwrap_or("Calendar"),
+                                    calendar["name"].as_str().unwrap_or(tr("Calendar")),
                                     issue.message(),
                                 ));
                             }
@@ -475,13 +488,13 @@ impl LocalServices {
                     }
                     rows.push(row(
                         key,
-                        calendar["name"].as_str().unwrap_or("Untitled"),
-                        if enabled { "Enabled" } else { "Disabled" },
+                        calendar["name"].as_str().unwrap_or(tr("Untitled")),
+                        tr(if enabled { "Enabled" } else { "Disabled" }),
                     ));
                     if calendar["connection_only"] != true {
                         actions.push(operation(
                             key,
-                            if enabled { "Disable" } else { "Enable" },
+                            tr(if enabled { "Disable" } else { "Enable" }),
                             Action::SelectProvider,
                             Some(key),
                         ));
@@ -497,7 +510,7 @@ impl LocalServices {
                 for connection in connections {
                     actions.push(operation(
                         &format!("disconnect:{connection}"),
-                        "Disconnect account",
+                        tr("Disconnect account"),
                         Action::DisconnectCalendar,
                         Some(&connection),
                     ));
@@ -505,7 +518,7 @@ impl LocalServices {
                 if offset > 0 {
                     actions.push(operation(
                         "previous-calendars",
-                        "Previous",
+                        tr("Previous"),
                         Action::NextPage,
                         Some(&offset.saturating_sub(24).to_string()),
                     ));
@@ -513,7 +526,7 @@ impl LocalServices {
                 if offset + 24 < discovered.len() {
                     actions.push(operation(
                         "next-calendars",
-                        "Next",
+                        tr("Next"),
                         Action::NextPage,
                         Some(&(offset + 24).to_string()),
                     ));
@@ -522,12 +535,12 @@ impl LocalServices {
             Surface::Storage => {
                 rows.push(row(
                     "storage",
-                    "Where your notes and recordings are stored",
+                    tr("Where your notes and recordings are stored"),
                     &self.storage_root.display().to_string(),
                 ));
                 if self.storage_pointer.is_some() {
-                    rows.push(row("safe-copy","Change storage location","Copies and validates your data before switching. Original files remain available for rollback."));
-                    actions.push(operation("move", "Change", Action::MoveStorage, None));
+                    rows.push(row("safe-copy",tr("Change storage location"),tr("Copies and validates your data before switching. Original files remain available for rollback.")));
+                    actions.push(operation("move", tr("Change"), Action::MoveStorage, None));
                 }
             }
             _ => return Err(ServiceError::Conflict),
@@ -578,11 +591,14 @@ impl LocalServices {
                 .map_err(failure)??;
             }
             (Surface::Imports, Action::ImportFiles | Action::RetryImport) => {
+                let locale = crate::i18n::active_locale();
+                let title = crate::i18n::t_static(locale, "Import meetings");
+                let filter = crate::i18n::t_static(locale, "Meeting exports");
                 let files = crate::platform::os::dialog(|| {
                     crate::platform::os::file_dialog()
-                        .set_title("Import meetings")
+                        .set_title(title)
                         .add_filter(
-                            "Meeting exports",
+                            filter,
                             &["json", "csv", "md", "markdown", "txt", "srt", "vtt"],
                         )
                         .pick_files()
@@ -620,15 +636,18 @@ impl LocalServices {
                     summary_id: None,
                 };
                 let meeting = data::snapshot(&self.runtime, id).await?;
+                let locale = crate::i18n::active_locale();
+                let title = crate::i18n::t_static(locale, "Export meeting");
+                let filter = crate::i18n::t_static(locale, "Export");
                 let file = crate::platform::os::dialog(|| {
                     crate::platform::os::file_dialog()
-                        .set_title("Export meeting")
+                        .set_title(title)
                         .set_file_name(format!(
                             "{}.{}",
                             anlg_meeting_import::safe_file_component(meeting.title()),
                             options.format.extension()
                         ))
-                        .add_filter("Export", &[options.format.extension()])
+                        .add_filter(filter, &[options.format.extension()])
                         .save_file()
                 })
                 .await
@@ -702,9 +721,13 @@ impl LocalServices {
             }
             (Surface::Storage, Action::MoveStorage) => {
                 let pointer = self.storage_pointer.clone().ok_or(ServiceError::Conflict)?;
+                let title = crate::i18n::t_static(
+                    crate::i18n::active_locale(),
+                    "Choose empty storage location",
+                );
                 let target = crate::platform::os::dialog(|| {
                     crate::platform::os::file_dialog()
-                        .set_title("Choose empty storage location")
+                        .set_title(title)
                         .pick_folder()
                 })
                 .await
@@ -760,7 +783,12 @@ fn field_value<'a>(mutation: &'a Mutation, key: &str) -> &'a str {
 
 pub fn operation(id: &str, label: &str, action: Action, target: Option<&str>) -> Operation {
     let confirmation = action.requires_confirmation().then(|| {
-        format!("{label}? This changes your local installation or stored settings.").into()
+        crate::i18n::tf_for(
+            crate::i18n::active_locale(),
+            "{label}? This changes your local installation or stored settings.",
+            &[("label", label)],
+        )
+        .into()
     });
     Operation {
         id: id.into(),

@@ -33,7 +33,7 @@ impl Core {
                 return Err(desktop_runtime::ServiceError::Conflict);
             }
             panel.status = tr("Sign in to Anarlog").into();
-            panel.operations = Arc::from([operation(Action::SignIn, "Continue with browser")]);
+            panel.operations = Arc::from([operation(Action::SignIn, tr("Continue with browser"))]);
             return Ok(panel);
         }
         let lease = self.lease(&request.scope).await?;
@@ -44,12 +44,16 @@ impl Core {
             Surface::Account => {
                 rows.push(row(
                     "account",
-                    lease.identity.email.as_deref().unwrap_or("Anarlog account"),
+                    lease
+                        .identity
+                        .email
+                        .as_deref()
+                        .unwrap_or(tr("Anarlog account")),
                     account(&lease)?,
                 ));
-                panel.status = "Your account".into();
+                panel.status = tr("Your account").into();
                 actions.extend([
-                    operation(Action::RefreshAccount, "Refresh account"),
+                    operation(Action::RefreshAccount, tr("Refresh account")),
                     operation(Action::SignOut, tr("Sign out")),
                 ]);
             }
@@ -58,28 +62,29 @@ impl Core {
                 let plan = if claims.is_pro() {
                     tr("Pro")
                 } else if claims.is_lite() {
-                    "Lite"
+                    tr("Lite")
                 } else {
                     tr("Free")
                 };
-                panel.status = format!("Your plan: {plan}").into();
+                panel.status =
+                    crate::i18n::tf_for(locale, "Your plan: {plan}", &[("plan", plan)]).into();
                 rows.push(row(
                     "plan",
                     plan,
                     if claims.has_active_trial() {
-                        "Free trial active"
+                        tr("Free trial active")
                     } else {
-                        "Current subscription"
+                        tr("Current subscription")
                     },
                 ));
                 if let Some(end) = claims.trial_end {
-                    rows.push(row("trial-end", "Trial ends", &end.to_rfc3339()));
+                    rows.push(row("trial-end", tr("Trial ends"), &end.to_rfc3339()));
                 }
                 if claims.has_payment_method == Some(false) && claims.has_active_trial() {
                     rows.push(row(
                         "payment",
-                        "Add a payment method",
-                        "Your subscription pauses when the trial ends without a payment method",
+                        tr("Add a payment method"),
+                        tr("Your subscription pauses when the trial ends without a payment method"),
                     ));
                 }
                 let eligibility = self
@@ -92,11 +97,11 @@ impl Core {
                 actions.extend([
                     operation(Action::Checkout, tr("Get Pro")),
                     operation(Action::BillingPortal, tr("Manage billing")),
-                    operation(Action::RefreshAccount, "Refresh subscription"),
+                    operation(Action::RefreshAccount, tr("Refresh subscription")),
                 ]);
             }
             Surface::Teams => {
-                panel.status = "Workspaces".into();
+                panel.status = tr("Workspaces").into();
                 let memberships = self.memberships(&lease).await?;
                 for item in bounded_rows(&memberships, 64)? {
                     rows.push(row(
@@ -114,19 +119,19 @@ impl Core {
                     rows.push(row(
                         &format!("invitation:{}", text(invitation, "invitation_id")?),
                         text(invitation, "workspace_name")?,
-                        "Invitation",
+                        tr("Invitation"),
                     ));
                 }
                 fields.extend([
                     input("name", tr("Workspace name"), ""),
-                    input("target", "Selected member or invitation", ""),
-                    input("email", "Invite by email", ""),
-                    input("role", "Member role", "member"),
+                    input("target", tr("Selected member or invitation"), ""),
+                    input("email", tr("Invite by email"), ""),
+                    input("role", tr("Member role"), "member"),
                 ]);
                 actions.extend([
-                    operation(Action::CreateWorkspace, "Create workspace"),
-                    operation(Action::AcceptInvitation, "Accept invitation"),
-                    operation(Action::DeclineInvitation, "Decline invitation"),
+                    operation(Action::CreateWorkspace, tr("Create workspace")),
+                    operation(Action::AcceptInvitation, tr("Accept invitation")),
+                    operation(Action::DeclineInvitation, tr("Decline invitation")),
                 ]);
                 if let Some(workspace) = request.scope.workspace_id.as_deref() {
                     let access = self
@@ -166,16 +171,16 @@ impl Core {
                             rows.push(row(
                                 &format!("invitation:{}", text(invitation, "invitation_id")?),
                                 text(invitation, "invitee_email")?,
-                                "Pending invitation",
+                                tr("Pending invitation"),
                             ));
                         }
                         actions.extend([
-                            operation(Action::InviteMember, "Invite member"),
+                            operation(Action::InviteMember, tr("Invite member")),
                             operation(Action::ResendInvitation, tr("Resend invitation")),
-                            operation(Action::RevokeInvitation, "Revoke invitation"),
-                            operation(Action::SetMemberRole, "Change member role"),
-                            operation(Action::SetSharingSlug, "Save sharing URL"),
-                            operation(Action::SetWorkspacePolicy, "Save sharing policy"),
+                            operation(Action::RevokeInvitation, tr("Revoke invitation")),
+                            operation(Action::SetMemberRole, tr("Change member role")),
+                            operation(Action::SetSharingSlug, tr("Save sharing URL")),
+                            operation(Action::SetWorkspacePolicy, tr("Save sharing policy")),
                         ]);
                         let policy = self
                             .rpc(
@@ -193,16 +198,16 @@ impl Core {
                             .collect::<Vec<_>>()
                             .join(", ");
                         fields.extend([
-                            input("slug", "Sharing URL slug", ""),
-                            input("allowed_scopes", "Allowed sharing scopes", &scopes),
+                            input("slug", tr("Sharing URL slug"), ""),
+                            input("allowed_scopes", tr("Allowed sharing scopes"), &scopes),
                             input(
                                 "default_scope",
-                                "Default sharing scope",
+                                tr("Default sharing scope"),
                                 text(policy, "default_share_scope")?,
                             ),
                             input(
                                 "retention_days",
-                                "Retention days (empty means unlimited)",
+                                tr("Retention days (empty means unlimited)"),
                                 &policy["retention_days"]
                                     .as_u64()
                                     .map(|value| value.to_string())
@@ -210,7 +215,7 @@ impl Core {
                             ),
                             input(
                                 "training_opt_out",
-                                "Opt out of model training",
+                                tr("Opt out of model training"),
                                 if policy["model_training_opt_out"] == false {
                                     "false"
                                 } else {
@@ -219,7 +224,7 @@ impl Core {
                             ),
                             input(
                                 "consent",
-                                "Consent notifications",
+                                tr("Consent notifications"),
                                 if policy["consent_notification_enabled"] == false {
                                     "false"
                                 } else {
@@ -239,7 +244,7 @@ impl Core {
                     }
                     if role == "owner" {
                         actions.extend([
-                            operation(Action::TransferOwnership, "Transfer ownership"),
+                            operation(Action::TransferOwnership, tr("Transfer ownership")),
                             operation(Action::DeleteWorkspace, tr("Delete workspace")),
                         ]);
                     } else {
@@ -250,26 +255,26 @@ impl Core {
             Surface::CloudSync => {
                 let status = self.sync.replica_status();
                 panel.status = if status.syncing {
-                    "Syncing encrypted changes"
+                    tr("Syncing encrypted changes")
                 } else if self.sync.is_configured_for(account(&lease)?) {
-                    "Encrypted sync connected"
+                    tr("Encrypted sync connected")
                 } else {
                     tr("Sync paused")
                 }
                 .into();
                 rows.push(row(
                     "sync-status",
-                    "End-to-end encryption",
+                    tr("End-to-end encryption"),
                     if status.pending_changes {
-                        "Local changes pending"
+                        tr("Local changes pending")
                     } else {
-                        "No pending changes reported"
+                        tr("No pending changes reported")
                     },
                 ));
                 if let Some(last) = status.last_sync_at_ms {
                     rows.push(row(
                         "last-sync",
-                        "Last successful sync (Unix ms)",
+                        tr("Last successful sync (Unix ms)"),
                         &last.to_string(),
                     ));
                 }
@@ -277,41 +282,41 @@ impl Core {
                     rows.push(row(
                         "sync-error",
                         tr("Sync needs attention"),
-                        "Changes are retained. Check your connection and retry",
+                        tr("Changes are retained. Check your connection and retry"),
                     ));
                 }
                 let devices = self.api(&lease, Method::GET, "/sync/devices", None).await?;
                 for device in bounded_rows(&devices["devices"], 32)? {
                     rows.push(row(
                         &format!("device:{}", text(device, "deviceFingerprint")?),
-                        device["deviceName"].as_str().unwrap_or("Device"),
+                        device["deviceName"].as_str().unwrap_or(tr("Device")),
                         text(device, "lastSeenAt")?,
                     ));
                 }
                 for device in bounded_rows(&devices["pendingDevices"], 32)? {
                     rows.push(row(
                         &format!("enrollment:{}", text(device, "requestId")?),
-                        device["deviceName"].as_str().unwrap_or("New device"),
+                        device["deviceName"].as_str().unwrap_or(tr("New device")),
                         text(device, "status")?,
                     ));
                 }
-                fields.push(input("target", "Selected device", ""));
+                fields.push(input("target", tr("Selected device"), ""));
                 actions.extend([
-                    operation(Action::SetupEncryption, "Set up encryption"),
-                    operation(Action::ImportRecoveryKey, "Import recovery key"),
-                    operation(Action::ExportRecoveryKey, "Save recovery key"),
+                    operation(Action::SetupEncryption, tr("Set up encryption")),
+                    operation(Action::ImportRecoveryKey, tr("Import recovery key")),
+                    operation(Action::ExportRecoveryKey, tr("Save recovery key")),
                     operation(Action::CopyRecoveryKey, tr("Copy recovery key")),
-                    operation(Action::ReplaceDevice, "Enroll / replace device"),
-                    operation(Action::RemoveDevice, "Remove device"),
-                    operation(Action::PauseSync, "Pause sync"),
-                    operation(Action::ResumeSync, "Resume sync"),
+                    operation(Action::ReplaceDevice, tr("Enroll / replace device")),
+                    operation(Action::RemoveDevice, tr("Remove device")),
+                    operation(Action::PauseSync, tr("Pause sync")),
+                    operation(Action::ResumeSync, tr("Resume sync")),
                     operation(Action::SyncNow, tr("Sync now")),
-                    operation(Action::ConnectLocalLibrary, "Connect this library"),
-                    operation(Action::RepairKeychain, "Retry secure storage"),
+                    operation(Action::ConnectLocalLibrary, tr("Connect this library")),
+                    operation(Action::RepairKeychain, tr("Retry secure storage")),
                 ]);
             }
             Surface::Sharing => {
-                panel.status = "Share meeting".into();
+                panel.status = tr("Share meeting").into();
                 let session = request
                     .scope
                     .session_id
@@ -320,21 +325,21 @@ impl Core {
                 if let Some(publication) = self.share_state(services, &lease, session).await? {
                     rows.push(row(
                         &publication.share_id,
-                        "Published revision",
+                        tr("Published revision"),
                         &publication.revision.to_string(),
                     ));
                     if publication.pending.is_some() {
                         rows.push(row(
                             "pending",
-                            "Publication pending",
-                            "Retry uses the same mutation ID; the local draft is preserved",
+                            tr("Publication pending"),
+                            tr("Retry uses the same mutation ID; the local draft is preserved"),
                         ));
                     }
                     if publication.conflict.is_some() {
                         rows.push(row(
                             "conflict",
-                            "The web copy changed",
-                            "Review both copies in the publication conflict view",
+                            tr("The web copy changed"),
+                            tr("Review both copies in the publication conflict view"),
                         ));
                     }
                     let management = self
@@ -347,7 +352,7 @@ impl Core {
                     let management = super::transport::first(&management)?;
                     rows.push(row(
                         "scope",
-                        "Who can access",
+                        tr("Who can access"),
                         text(management, "general_scope")?,
                     ));
                     let access = self
@@ -364,68 +369,79 @@ impl Core {
                                 text(entry, "entry_type")?,
                                 text(entry, "entry_id")?
                             ),
-                            entry["user_email"].as_str().unwrap_or("Access request"),
+                            entry["user_email"].as_str().unwrap_or(tr("Access request")),
                             text(entry, "capability")?,
                         ));
                     }
                     let comments = self.share_comments(&lease, &publication.share_id).await?;
+                    let comment_title = match crate::i18n::t_resolved_for(locale, "Comment entry") {
+                        entry if entry.locale == crate::i18n::SOURCE_LOCALE => tr("Comment"),
+                        entry => entry.text,
+                    };
                     for comment in bounded_rows(&comments, 30)? {
                         rows.push(row(
                             &format!("comment:{}", text(comment, "comment_id")?),
-                            tr("Comment"),
+                            comment_title,
                             text(comment, "body")?,
                         ));
                     }
                     fields.extend([
-                        input("email", "Invite by email", ""),
-                        input("role", "Permission", "viewer"),
+                        input("email", tr("Invite by email"), ""),
+                        input("role", tr("Permission"), "viewer"),
                         input(
                             "scope",
                             tr("General access"),
                             text(management, "general_scope")?,
                         ),
                         input("workspace", tr("Workspace"), &publication.workspace_id),
-                        input("target", "Selected access entry or comment", ""),
-                        input("comment", "Add a comment", ""),
-                        input("decision", "Access request decision", "approved"),
+                        input("target", tr("Selected access entry or comment"), ""),
+                        input("comment", tr("Add a comment"), ""),
+                        input("decision", tr("Access request decision"), "approved"),
                     ]);
                     actions.extend([
-                        operation(Action::PublishShare, "Publish changes"),
+                        operation(Action::PublishShare, tr("Publish changes")),
                         operation(Action::InviteToShare, tr("Invite")),
                         operation(Action::ResendInvitation, tr("Resend invitation")),
-                        operation(Action::RevokeInvitation, "Revoke invitation"),
-                        operation(Action::SetShareRole, "Change permission"),
-                        operation(Action::SetShareScope, "Save general access"),
-                        operation(Action::EnableShareLink, "Enable link"),
+                        operation(Action::RevokeInvitation, tr("Revoke invitation")),
+                        operation(Action::SetShareRole, tr("Change permission")),
+                        operation(Action::SetShareScope, tr("Save general access")),
+                        operation(Action::EnableShareLink, tr("Enable link")),
                         operation(Action::CopyShareLink, tr("Copy link")),
-                        operation(Action::RotateShareLink, "Rotate link"),
-                        operation(Action::RevokeShareLink, "Turn off link access"),
-                        operation(Action::RespondShareRequest, "Respond to access request"),
-                        operation(Action::AddComment, "Post comment"),
+                        operation(Action::RotateShareLink, tr("Rotate link")),
+                        operation(Action::RevokeShareLink, tr("Turn off link access")),
+                        operation(Action::RespondShareRequest, tr("Respond to access request")),
+                        operation(Action::AddComment, tr("Post comment")),
                         operation(Action::DeleteComment, tr("Delete comment")),
-                        operation(Action::DeleteShare, "Delete share"),
+                        operation(Action::DeleteShare, tr("Delete share")),
                     ]);
                 } else {
-                    actions.push(operation(Action::CreateShare, "Create and publish share"));
+                    actions.push(operation(
+                        Action::CreateShare,
+                        tr("Create and publish share"),
+                    ));
                 }
             }
             _ => return Err(failure("This page belongs to another product service")),
         }
         lease.check()?;
         if let Some(notice) = self.notice.lock().await.as_ref() {
-            panel.status = format!("{} · {notice}", panel.status).into();
+            panel.status =
+                format!("{} · {}", panel.status, crate::i18n::t_for(locale, notice)).into();
         }
         let mut seen = std::collections::HashSet::new();
         rows.retain(|row| seen.insert(row.id.clone()));
         let total = rows.len();
         let offset = page.saturating_mul(128);
         if total > 128 {
-            panel.status = format!(
-                "{} · {}–{} of {}",
-                panel.status,
-                (offset + 1).min(total),
-                (offset + 128).min(total),
-                total
+            panel.status = crate::i18n::tf_for(
+                locale,
+                "{status} · {start}–{end} of {total}",
+                &[
+                    ("status", panel.status.as_ref()),
+                    ("start", &(offset + 1).min(total).to_string()),
+                    ("end", &(offset + 128).min(total).to_string()),
+                    ("total", &total.to_string()),
+                ],
             )
             .into();
         }
@@ -449,8 +465,10 @@ pub(super) fn operation(action: Action, label: &str) -> Operation {
             Action::SignOut | Action::ConnectLocalLibrary | Action::RotateShareLink
         ))
     .then(|| {
-        format!(
-            "{label}? This changes access or account state. Unsaved local documents are retained."
+        crate::i18n::tf_for(
+            crate::i18n::active_locale(),
+            "{label}? This changes access or account state. Unsaved local documents are retained.",
+            &[("label", label)],
         )
         .into()
     });

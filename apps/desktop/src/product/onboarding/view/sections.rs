@@ -7,6 +7,7 @@ use gpui::{
     linear_color_stop, linear_gradient, percentage, point, prelude::FluentBuilder, px, relative,
     rgb, rgba,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::OnboardingView;
 use crate::i18n;
@@ -53,7 +54,13 @@ fn text(size: f32, line: f32) -> Div {
 }
 
 pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
-    i18n::tf_resolved_for(locale, "Open {pane} in System Settings", &[("pane", pane)])
+    let template = i18n::t_resolved_for(locale, "Open {pane} in System Settings");
+    let pane = i18n::t_for(template.locale, pane);
+    i18n::tf_resolved_for(
+        template.locale,
+        "Open {pane} in System Settings",
+        &[("pane", &pane)],
+    )
 }
 
 fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
@@ -163,6 +170,7 @@ enum StepStatus {
 
 fn offer_card(
     days: u32,
+    days_label: &str,
     icon_path: Option<&'static str>,
     title: impl Into<SharedString>,
     subtitle: Option<SharedString>,
@@ -220,7 +228,7 @@ fn offer_card(
                         .flex()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(amber.opacity(0.7))
-                        .children("DAYS".chars().map(|letter| {
+                        .children(days_label.graphemes(true).map(|letter| {
                             div()
                                 .mr(px(2.2))
                                 .child(SharedString::from(letter.to_string()))
@@ -596,6 +604,7 @@ impl OnboardingView {
                 .gap_4()
                 .child(offer_card(
                     PRO_TRIAL_DAYS,
+                    i18n::t("DAYS", cx),
                     None,
                     i18n::t("Personal email", cx),
                     email.clone().map(SharedString::from),
@@ -652,6 +661,7 @@ impl OnboardingView {
             let ends_on = ends.format("%b %-d").to_string();
             return offer_card(
                 days,
+                i18n::t("DAYS", cx),
                 Some("product/CheckmarkCircle02Icon.svg"),
                 i18n::t("Pro trial started", cx),
                 Some(i18n::tf("Until {endsOn}", &[("endsOn", &ends_on)], cx).into()),
@@ -1033,24 +1043,52 @@ impl OnboardingView {
                 )),
             );
         }
+        let (help, help_locale) = i18n::tf_resolved(
+            "You can <0>Request</0> or <1>Open</1> permission panel.",
+            &[],
+            cx,
+        );
         row.flex()
             .flex_wrap()
             .gap_1()
-            .child(i18n::t("You can", cx))
-            .child(
-                link("onboarding-calendar-request", "Request", cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        if this.live && this.state.pending.is_none() {
-                            this.request_calendar(cx)
+            .children(
+                i18n::rich_segments(&help)
+                    .into_iter()
+                    .filter_map(|segment| match segment {
+                        i18n::RichSegment::Text(text) => {
+                            let text = text.trim();
+                            (!text.is_empty())
+                                .then(|| div().child(text.to_owned()).into_any_element())
                         }
-                    },
-                )),
+                        i18n::RichSegment::Tagged { index, text } => {
+                            let (id, request) = if index == 0 {
+                                ("onboarding-calendar-request", true)
+                            } else {
+                                ("onboarding-calendar-open", false)
+                            };
+                            Some(
+                                div()
+                                    .id(id)
+                                    .a11y_button(text.clone())
+                                    .a11y_language(help_locale)
+                                    .underline()
+                                    .cursor_pointer()
+                                    .hover(move |style| style.text_color(foreground))
+                                    .child(text)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        if request {
+                                            if this.live && this.state.pending.is_none() {
+                                                this.request_calendar(cx)
+                                            }
+                                        } else {
+                                            this.open_calendar_settings(cx)
+                                        }
+                                    }))
+                                    .into_any_element(),
+                            )
+                        }
+                    }),
             )
-            .child(i18n::t("or", cx))
-            .child(link("onboarding-calendar-open", "Open", cx).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.open_calendar_settings(cx)),
-            ))
-            .child(i18n::t("permission panel.", cx))
             .child(
                 link("onboarding-calendar-back", "Back", cx).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
@@ -1302,7 +1340,12 @@ impl OnboardingView {
                                 .child(
                                     self.state
                                         .imported
-                                        .clone()
+                                        .as_ref()
+                                        .map(|imported| {
+                                            i18n::t_for(i18n::current_locale(cx), imported)
+                                                .into_owned()
+                                                .into()
+                                        })
                                         .unwrap_or_else(|| i18n::t_shared("No imports yet.", cx)),
                                 ),
                         )
@@ -1477,12 +1520,12 @@ impl Render for OnboardingView {
         let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {
-            i18n::tf(
+            let template = i18n::t_resolved(
                 "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
-                &[("pane", *ACCESSIBILITY_PANE)],
                 cx,
-            )
-            .into_any_element()
+            );
+            let pane = i18n::t_for(template.locale, *ACCESSIBILITY_PANE);
+            i18n::tf_for(template.locale, template.text, &[("pane", &pane)]).into_any_element()
         });
         let login_description = i18n::t(
             "New accounts start with a free Pro trial for transcripts and summaries.",

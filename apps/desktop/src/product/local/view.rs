@@ -508,7 +508,7 @@ impl LocalSettingsView {
         };
         let audio = group(
             "audio-permissions",
-            "AUDIO",
+            i18n::t("AUDIO", cx),
             [row("microphone", cx), row("system_audio", cx)]
                 .into_iter()
                 .flatten()
@@ -526,7 +526,7 @@ impl LocalSettingsView {
                 ))
                 .child(group(
                     "other-permissions",
-                    "OTHERS",
+                    i18n::t("OTHERS", cx),
                     [row("calendar", cx), row("screen_recording", cx)]
                         .into_iter()
                         .flatten()
@@ -577,13 +577,14 @@ impl Render for LocalSettingsView {
             .when(
                 self.load_state == LoadState::Foreground && self.model_tab.is_none(),
                 |view| {
+                    let loading = i18n::t_resolved("Loading...", cx);
                     view.child(
                         div()
                             .id("local-settings-loading")
-                            .a11y_status("Loading…", false)
+                            .a11y_status_language(loading.text, false, loading.locale)
                             .text_sm()
                             .text_color(colors.muted_foreground)
-                            .child("Loading…"),
+                            .child(loading.text),
                     )
                 },
             );
@@ -709,6 +710,7 @@ impl Render for LocalSettingsView {
                     ("transcript", "Include transcript"),
                 ] {
                     let selected = self.fields.get(key).is_some_and(|v| v.as_ref() == "true");
+                    let label = i18n::t(label, cx);
                     view = view.child(
                         div()
                             .id(key)
@@ -980,7 +982,7 @@ mod tests {
 
         let initial_tree = window.draw_tree();
         assert!(tree_has_text(&initial_tree, "Installed"));
-        assert!(initial_tree.try_find(Role::Status, "Loading…").is_none());
+        assert!(initial_tree.try_find(Role::Status, "Loading...").is_none());
         notifications.store(0, Ordering::SeqCst);
 
         let release_poll = services.block_next_load();
@@ -991,7 +993,7 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
         let during_poll = window.draw_tree();
-        assert!(during_poll.try_find(Role::Status, "Loading…").is_none());
+        assert!(during_poll.try_find(Role::Status, "Loading...").is_none());
         release_poll.send(()).unwrap();
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
@@ -1012,19 +1014,19 @@ mod tests {
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
         let updated_tree = window.draw_tree();
         assert!(tree_has_text(&updated_tree, "Downloading 42%"));
-        assert!(updated_tree.try_find(Role::Status, "Loading…").is_none());
+        assert!(updated_tree.try_find(Role::Status, "Loading...").is_none());
 
         notifications.store(0, Ordering::SeqCst);
         let release_refresh = services.block_next_load();
         window.press(updated_tree.find(Role::Button, "Refresh").id);
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
         let loading_tree = window.draw_tree();
-        assert!(loading_tree.try_find(Role::Status, "Loading…").is_some());
+        assert!(loading_tree.try_find(Role::Status, "Loading...").is_some());
         release_refresh.send(()).unwrap();
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 2);
         let cleared_tree = window.draw_tree();
-        assert!(cleared_tree.try_find(Role::Status, "Loading…").is_none());
+        assert!(cleared_tree.try_find(Role::Status, "Loading...").is_none());
         assert!(tree_has_text(&cleared_tree, "Downloading 42%"));
 
         window.update_view(|view, _, _| view.suspend());

@@ -83,7 +83,13 @@ impl PreferencesView {
             .unwrap_or(main);
         let languages = locale::LANGUAGES
             .iter()
-            .map(|(code, name)| SelectOption::new(*code, *name))
+            .map(|(code, name)| {
+                let label = i18n::t_resolved(name, cx);
+                SelectOption {
+                    detail: (label.text != *name).then(|| (*name).into()),
+                    ..SelectOption::localized(*code, label)
+                }
+            })
             .collect();
         let timezone = Some(self.text("timezone"))
             .filter(|zone| !zone.is_empty())
@@ -446,6 +452,9 @@ impl PreferencesView {
         let query = self.spoken_input.read(cx).buffer.text.clone();
         let focused = self.spoken_input.focus_handle(cx).is_focused(window);
         let matches = locale::spoken_matches(&query, &main, &selected);
+        let ui_locale = i18n::current_locale(cx);
+        let language =
+            |code: &str| i18n::tf_resolved_for(ui_locale, &locale::language_name(code), &[]);
         let open = focused && !query.trim().is_empty();
         let field = div()
             .id("spoken-languages")
@@ -486,12 +495,16 @@ impl PreferencesView {
                     .gap_1()
                     .rounded(radius::FULL)
                     .bg(colors.muted)
-                    .child(locale::language_name(code))
+                    .child(language(code).0)
                     .child({
-                        let (remove_label, remove_locale) = i18n::tf_resolved(
+                        let remove = i18n::t_resolved("Remove {0}", cx);
+                        let (remove_label, remove_locale) = i18n::tf_resolved_for(
+                            remove.locale,
                             "Remove {0}",
-                            &[("0", &locale::language_name(code))],
-                            cx,
+                            &[(
+                                "0",
+                                &i18n::t_for(remove.locale, &locale::language_name(code)),
+                            )],
                         );
                         i18n::locale_scope(
                             SharedString::from(format!("locale:remove-language-{code}")),
@@ -583,13 +596,11 @@ impl PreferencesView {
                     .children(matches.iter().enumerate().map(|(index, code)| {
                         let code = *code;
                         let hover = colors.accent;
+                        let (name, name_locale) = language(code);
                         div()
                             .id(SharedString::from(format!("language-option-{code}")))
-                            .a11y_option(
-                                locale::language_name(code),
-                                self.spoken_index == Some(index),
-                            )
-                            .a11y_language(i18n::SOURCE_LOCALE)
+                            .a11y_option(name.clone(), self.spoken_index == Some(index))
+                            .a11y_language(name_locale)
                             .w_full()
                             .px_3()
                             .py_2()
@@ -600,7 +611,7 @@ impl PreferencesView {
                             .when(self.spoken_index == Some(index), |view| view.bg(hover))
                             .hover(move |style| style.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| this.push_spoken(code, cx)))
-                            .child(locale::language_name(code))
+                            .child(name)
                     })),
             )
             .with_priority(1)
@@ -1965,11 +1976,14 @@ impl PreferencesView {
             devices.insert(0, stored.clone());
         }
         let current_default = i18n::t_resolved("Current default", cx);
-        let unavailable_suffix = i18n::t("(Unavailable — using current default)", cx);
         let options = std::iter::once(SelectOption::localized("", current_default))
             .chain(devices.into_iter().map(|device| {
                 let label = if unavailable && device == stored {
-                    format!("{device} {unavailable_suffix}")
+                    i18n::tf(
+                        "{device} (Unavailable — using current default)",
+                        &[("device", &device)],
+                        cx,
+                    )
                 } else {
                     device.clone()
                 };

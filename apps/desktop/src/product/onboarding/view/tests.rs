@@ -114,6 +114,14 @@ fn settings_retry_keeps_the_pane_in_the_fallback_language() {
 }
 
 #[test]
+fn settings_retry_translates_the_pane_with_a_translated_sentence() {
+    let (label, locale) = sections::settings_label("Microphone", "ru");
+    assert_eq!(locale, "ru");
+    assert!(label.contains(crate::i18n::t_static("ru", "Microphone")));
+    assert!(!label.contains("Microphone"));
+}
+
+#[test]
 fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {

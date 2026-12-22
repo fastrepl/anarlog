@@ -364,7 +364,7 @@ pub struct SharedNoteView {
 
 impl SharedNoteView {
     pub fn new(runtime: RuntimeHandle, id: String, preview: bool, cx: &mut Context<Self>) -> Self {
-        let title_input = cx.new(|cx| TextInput::new("Untitled", cx));
+        let title_input = cx.new(|cx| TextInput::new(i18n::t("Untitled", cx), cx));
         let title_sub = cx.subscribe(&title_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Changed) && !this.suppress_title_event {
                 this.mark_local_edit(cx);
@@ -1612,7 +1612,13 @@ impl SharedNoteView {
                         let _ = this.update(cx, |this, cx| {
                             this.update_attachment_item(&attachment_id, "pending".into(), None, cx);
                         });
-                        Err(Some("Attachment is downloading again.".into()))
+                        Err(Some(
+                            i18n::t_static(
+                                i18n::active_locale(),
+                                "Attachment is downloading again.",
+                            )
+                            .into(),
+                        ))
                     }
                     Err(error) => Err(Some(error.to_string())),
                 }
@@ -1661,7 +1667,15 @@ impl SharedNoteView {
                     }
                 }
             } else {
-                fallback_path.ok_or_else(|| Some("Attachment is not available locally.".into()))
+                fallback_path.ok_or_else(|| {
+                    Some(
+                        i18n::t_static(
+                            i18n::active_locale(),
+                            "Attachment is not available locally.",
+                        )
+                        .into(),
+                    )
+                })
             };
 
             let path = match resolved_path {
@@ -1746,19 +1760,25 @@ impl SharedNoteView {
             let filename = item.filename.clone();
             let local_path = item.local_path.clone();
             let is_audio = item.is_audio();
-            let status_label = match item.availability.as_str() {
-                "present" if local_path.is_some() => "Downloaded",
-                "downloading" => "Downloading…",
-                "pending" => "Pending download",
-                _ => "Unavailable",
-            };
+            let status_label = i18n::t(
+                match item.availability.as_str() {
+                    "present" if local_path.is_some() => "Downloaded",
+                    "downloading" => "Downloading...",
+                    "pending" => "Pending download",
+                    _ => "Unavailable",
+                },
+                cx,
+            );
             let can_open_non_audio = !is_audio
                 && (local_path.is_some() || (preview && item.availability == "unavailable"));
-            let open_label = if local_path.is_some() {
-                "Open"
-            } else {
-                "Retry"
-            };
+            let open_label = i18n::t(
+                if local_path.is_some() {
+                    "Open"
+                } else {
+                    "Retry"
+                },
+                cx,
+            );
             let audio_player = if is_audio {
                 local_path
                     .clone()
@@ -1864,7 +1884,7 @@ impl SharedNoteView {
                     .text_sm()
                     .line_height(px(20.))
                     .font(crate::ui::theme::heading_font())
-                    .child("Attachments"),
+                    .child(i18n::t("Attachments", cx)),
             )
             .when_some(error, |section, error| {
                 section.child(
@@ -2497,8 +2517,11 @@ impl Render for SharedNoteView {
                 );
                 surface.child(unavailable(
                     "sharing/Login03Icon.svg",
-                    "Sign in to view this shared note",
-                    "Shared notes are tied to the account they were shared with.",
+                    i18n::t("Sign in to view this shared note", cx),
+                    i18n::t(
+                        "Shared notes are tied to the account they were shared with.",
+                        cx,
+                    ),
                     Some(
                         Button::new("shared-note-sign-in", ButtonVariant::Primary, &colors)
                             .disabled(self.signing_in)
@@ -2522,7 +2545,13 @@ impl Render for SharedNoteView {
                 icon,
                 title,
                 description,
-            } => surface.child(unavailable(icon, title, description, None, colors)),
+            } => surface.child(unavailable(
+                icon,
+                i18n::t(title, cx),
+                i18n::t(description, cx),
+                None,
+                colors,
+            )),
             State::Ready(note) => {
                 self.ensure_editor(&note, window, cx);
                 self.ensure_comments_popover(window, cx);
@@ -2543,15 +2572,31 @@ impl Render for SharedNoteView {
                     None
                 } else {
                     match &self.web_edit.save_state {
-                        DraftSaveState::Conflict { .. } => Some("Conflict"),
-                        DraftSaveState::Saving { .. } => Some("Saving…"),
+                        DraftSaveState::Conflict { .. } => Some(i18n::t("Conflict", cx)),
+                        DraftSaveState::Saving { .. } => Some(i18n::t("Saving...", cx)),
                         DraftSaveState::Dirty { .. } | DraftSaveState::Failed { .. } => {
-                            Some("Unsaved")
+                            Some(i18n::t("Unsaved", cx))
                         }
                         DraftSaveState::Clean => Some(i18n::t("Saved", cx)),
                     }
                 };
                 let editor = self.editor.clone();
+                let comments_label = i18n::t_resolved("Comments", cx);
+                let comments_text = if comment_count > 0 {
+                    i18n::tf(
+                        "Comments ({count})",
+                        &[("count", &comment_count.to_string())],
+                        cx,
+                    )
+                } else {
+                    comments_label.text.to_owned()
+                };
+                let subtitle = i18n::t(note.subtitle, cx);
+                let conflict_message = i18n::t(
+                    "This shared note changed elsewhere. Reload the latest version before editing again.",
+                    cx,
+                );
+                let reload_latest = i18n::t("Reload latest", cx);
                 let show_attachments = !note.attachments.is_empty();
                 let attachments_section = show_attachments
                     .then(|| self.render_attachments_section(&note.attachments, colors, cx));
@@ -2599,7 +2644,7 @@ impl Render for SharedNoteView {
                                                 .text_xs()
                                                 .line_height(px(16.))
                                                 .text_color(colors.muted_foreground)
-                                                .child(note.subtitle)
+                                                .child(subtitle)
                                                 .when_some(save_status, |row, status| {
                                                     row.child(format!("· {status}"))
                                                 }),
@@ -2613,7 +2658,8 @@ impl Render for SharedNoteView {
                                             .child(
                                                 div()
                                                     .id("shared-note-comments-toggle")
-                                                    .a11y_button("Comments")
+                                                    .a11y_button(comments_label.text)
+                                                    .a11y_language(comments_label.locale)
                                                     .aria_expanded(comments_open)
                                                     .h(px(28.))
                                                     .px(px(10.))
@@ -2648,11 +2694,7 @@ impl Render for SharedNoteView {
                                                             colors.muted_foreground
                                                         },
                                                     ))
-                                                    .child(if comment_count > 0 {
-                                                        format!("Comments ({comment_count})")
-                                                    } else {
-                                                        "Comments".into()
-                                                    }),
+                                                    .child(comments_text),
                                             )
                                             .when_some(comments_popover, |holder, popover| {
                                                 holder.child(anchor_comments(popover))
@@ -2685,19 +2727,21 @@ impl Render for SharedNoteView {
                                             15.,
                                             colors.foreground,
                                         ))
-                                        .child(
-                                            "This shared note changed elsewhere. Reload the latest version before editing again.",
-                                        ),
+                                        .child(conflict_message),
                                 )
                                 .child(
-                                    Button::new("shared-note-reload-conflict", ButtonVariant::Primary, &colors)
-                                        .h(px(26.))
-                                        .px_3()
-                                        .text_xs()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.reload_from_conflict(cx)
-                                        }))
-                                        .child("Reload latest"),
+                                    Button::new(
+                                        "shared-note-reload-conflict",
+                                        ButtonVariant::Primary,
+                                        &colors,
+                                    )
+                                    .h(px(26.))
+                                    .px_3()
+                                    .text_xs()
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.reload_from_conflict(cx)),
+                                    )
+                                    .child(reload_latest),
                                 ),
                         )
                     })
@@ -2713,24 +2757,27 @@ impl Render for SharedNoteView {
                                 .border_y_1()
                                 .border_color(colors.destructive.opacity(0.3))
                                 .bg(colors.destructive.opacity(0.1))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.destructive)
-                                        .child(format!("Could not save edit: {error}")),
-                                )
+                                .child(div().text_xs().text_color(colors.destructive).child(
+                                    i18n::tf(
+                                        "Could not save edit: {error}",
+                                        &[("error", error.as_ref())],
+                                        cx,
+                                    ),
+                                ))
                                 .child({
                                     let retry = i18n::t_resolved("Retry", cx);
-                                    Button::new("shared-note-retry-save", ButtonVariant::Outline, &colors)
-                                        .a11y_button(retry.text)
-                                        .a11y_language(retry.locale)
-                                        .h(px(24.))
-                                        .px_2()
-                                        .text_xs()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.flush_web_edit(cx)
-                                        }))
-                                        .child(retry.text)
+                                    Button::new(
+                                        "shared-note-retry-save",
+                                        ButtonVariant::Outline,
+                                        &colors,
+                                    )
+                                    .a11y_button(retry.text)
+                                    .a11y_language(retry.locale)
+                                    .h(px(24.))
+                                    .px_2()
+                                    .text_xs()
+                                    .on_click(cx.listener(|this, _, _, cx| this.flush_web_edit(cx)))
+                                    .child(retry.text)
                                 }),
                         )
                     })

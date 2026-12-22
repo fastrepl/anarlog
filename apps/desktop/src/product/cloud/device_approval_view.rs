@@ -247,30 +247,46 @@ impl DeviceApproval {
     }
 }
 
-fn device_name(request: &DeviceRequest) -> String {
-    request.name.as_deref().unwrap_or("A new device").to_owned()
-}
-
-fn asked(request: &DeviceRequest, use_24_hour_time: bool, timezone: Option<Tz>) -> String {
-    let mut text = device_name(request);
-    if let Some(platform) = request.platform {
-        text.push_str(&format!(" ({platform})"));
-    }
-    text.push_str(" asked to sync");
-    if let Some(at) = request.created_at {
+fn asked(
+    request: &DeviceRequest,
+    locale: &str,
+    use_24_hour_time: bool,
+    timezone: Option<Tz>,
+) -> String {
+    let time = request.created_at.map(|at| {
         let format = if use_24_hour_time {
             "%H:%M"
         } else {
             "%-I:%M %p"
         };
-        let time = match timezone {
+        match timezone {
             Some(zone) => at.with_timezone(&zone).format(format).to_string(),
             None => at.with_timezone(&Local).format(format).to_string(),
-        };
-        text.push_str(&format!(" at {time}"));
-    }
-    text.push('.');
-    text
+        }
+    });
+    let msgid = match (
+        request.name.is_some(),
+        request.platform.is_some(),
+        time.is_some(),
+    ) {
+        (true, true, true) => "{name} ({platform}) asked to sync at {time}.",
+        (true, true, false) => "{name} ({platform}) asked to sync.",
+        (true, false, true) => "{name} asked to sync at {time}.",
+        (true, false, false) => "{name} asked to sync.",
+        (false, true, true) => "A new device ({platform}) asked to sync at {time}.",
+        (false, true, false) => "A new device ({platform}) asked to sync.",
+        (false, false, true) => "A new device asked to sync at {time}.",
+        (false, false, false) => "A new device asked to sync.",
+    };
+    crate::i18n::tf_for(
+        locale,
+        msgid,
+        &[
+            ("name", request.name.as_deref().unwrap_or_default()),
+            ("platform", request.platform.unwrap_or_default()),
+            ("time", time.as_deref().unwrap_or_default()),
+        ],
+    )
 }
 
 fn muted(text: impl Into<SharedString>, colors: &Theme) -> gpui::Div {
@@ -288,8 +304,15 @@ impl Render for DeviceApproval {
         };
         let colors = theme(window);
         let pending = prompt.pending;
-        let name = device_name(&prompt.request);
-        let asked = asked(&prompt.request, self.use_24_hour_time, self.timezone);
+        let locale = crate::i18n::current_locale(cx);
+        let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
+        let name = prompt.request.name.as_deref();
+        let asked = asked(
+            &prompt.request,
+            locale,
+            self.use_24_hour_time,
+            self.timezone,
+        );
         let action = |id: &'static str,
                       label: &'static str,
                       variant: Variant,
@@ -304,7 +327,7 @@ impl Render for DeviceApproval {
         let deny = |cx: &mut Context<Self>| {
             action(
                 "device-approval-deny",
-                "Deny",
+                tr("Deny"),
                 Variant::OutlineDestructive,
                 Self::deny,
                 cx,
@@ -312,14 +335,14 @@ impl Render for DeviceApproval {
         };
         let (title, body, buttons): (String, AnyElement, Vec<AnyElement>) = match &prompt.step {
             Step::Ask => (
-                "Approve new device?".into(),
+                tr("Approve new device?").into(),
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(div().text_sm().line_height(px(20.)).child(asked))
                     .child(muted(
-                        "Only continue if you're setting up this device.",
+                        tr("Only continue if you're setting up this device."),
                         &colors,
                     ))
                     .into_any_element(),
@@ -327,14 +350,14 @@ impl Render for DeviceApproval {
                     deny(cx),
                     action(
                         "device-approval-later",
-                        "Not now",
+                        tr("Not now"),
                         Variant::Ghost,
                         Self::close,
                         cx,
                     ),
                     action(
                         "device-approval-continue",
-                        "Continue",
+                        tr("Continue"),
                         Variant::Primary,
                         Self::proceed,
                         cx,
@@ -342,14 +365,21 @@ impl Render for DeviceApproval {
                 ],
             ),
             Step::Waiting => (
-                "Approve new device?".into(),
+                tr("Approve new device?").into(),
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(spinner(16., colors.muted_foreground))
                     .child(muted(
-                        format!("Waiting for {name} to show a code…"),
+                        match name {
+                            Some(name) => crate::i18n::tf_for(
+                                locale,
+                                "Waiting for {name} to show a code…",
+                                &[("name", name)],
+                            ),
+                            None => tr("Waiting for the new device to show a code…").to_owned(),
+                        },
                         &colors,
                     ))
                     .into_any_element(),
@@ -357,7 +387,7 @@ impl Render for DeviceApproval {
                     deny(cx),
                     action(
                         "device-approval-cancel",
-                        "Cancel",
+                        tr("Cancel"),
                         Variant::Outline,
                         Self::close,
                         cx,
@@ -365,7 +395,14 @@ impl Render for DeviceApproval {
                 ],
             ),
             Step::Code(code) => (
-                format!("Check that {name} shows this code"),
+                match name {
+                    Some(name) => crate::i18n::tf_for(
+                        locale,
+                        "Check that {name} shows this code",
+                        &[("name", name)],
+                    ),
+                    None => tr("Check that the new device shows this code").to_owned(),
+                },
                 div()
                     .flex()
                     .flex_col()
@@ -383,20 +420,20 @@ impl Render for DeviceApproval {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(grouped(code)),
                     )
-                    .child(muted("Only approve if the codes match.", &colors))
+                    .child(muted(tr("Only approve if the codes match."), &colors))
                     .into_any_element(),
                 vec![
                     deny(cx),
                     action(
                         "device-approval-not-now",
-                        "Not now",
+                        tr("Not now"),
                         Variant::Ghost,
                         Self::close,
                         cx,
                     ),
                     action(
                         "device-approval-approve",
-                        "Approve",
+                        tr("Approve"),
                         Variant::Primary,
                         Self::approve,
                         cx,
@@ -413,7 +450,7 @@ impl Render for DeviceApproval {
                 }
                 buttons.push(action(
                     "device-approval-close",
-                    "Close",
+                    tr("Close"),
                     Variant::Outline,
                     Self::close,
                     cx,

@@ -127,10 +127,14 @@ impl CloudHost for NativeHost {
     fn export_recovery(&self, code: Zeroizing<String>) -> BoxFuture<'static, Result<()>> {
         Box::pin(async move {
             let file = crate::platform::os::dialog(|| {
+                let locale = crate::i18n::active_locale();
                 crate::platform::os::file_dialog()
-                    .set_title("Save your Anarlog recovery key securely")
+                    .set_title(crate::i18n::t_static(
+                        locale,
+                        "Save your Anarlog recovery key securely",
+                    ))
                     .set_file_name("anarlog-recovery-key.txt")
-                    .add_filter("Text files", &["txt"])
+                    .add_filter(crate::i18n::t_static(locale, "Text files"), &["txt"])
                     .save_file()
             })
             .await
@@ -160,9 +164,10 @@ impl CloudHost for NativeHost {
 pub fn import_recovery() -> BoxFuture<'static, Result<Zeroizing<String>>> {
     Box::pin(async {
         let file = crate::platform::os::dialog(|| {
+            let locale = crate::i18n::active_locale();
             crate::platform::os::file_dialog()
-                .set_title("Import Anarlog recovery key")
-                .add_filter("Text files", &["txt"])
+                .set_title(crate::i18n::t_static(locale, "Import Anarlog recovery key"))
+                .add_filter(crate::i18n::t_static(locale, "Text files"), &["txt"])
                 .pick_file()
         })
         .await
