@@ -506,13 +506,18 @@ class Resolver:
 
     def local_binding(
         self, source: SourceFile, index: int, name: str
-    ) -> tuple[list[Token], int] | None:
+    ) -> tuple[list[Token], int, int] | None:
         tokens = source.tokens
         scopes = source.enclosing(index)
         lower = scopes[0].body[0] if scopes else 0
+        closed = 0
         for position in range(index - 1, lower, -1):
             token = tokens[position]
-            if not (token.kind == "id" and token.value == "let"):
+            if is_punct(token, "}"):
+                closed += 1
+            elif is_punct(token, "{") and closed:
+                closed -= 1
+            if closed or not (token.kind == "id" and token.value == "let"):
                 continue
             end = position + 1
             depth = 0
@@ -545,12 +550,12 @@ class Resolver:
                 and pattern[0].value == name
                 and (len(pattern) == 1 or colon == 1)
             ):
-                return tokens[end + 1 : statement_end], -1
+                return tokens[end + 1 : statement_end], -1, position
             if pattern and is_punct(pattern[0], "("):
                 parts = split_top_level(pattern[1 : matching(pattern, 0)])
                 for slot, part in enumerate(parts):
                     if len(part) == 1 and part[0].value == name:
-                        return tokens[end + 1 : statement_end], slot
+                        return tokens[end + 1 : statement_end], slot, position
         return None
 
     def resolve(
@@ -673,12 +678,12 @@ class Resolver:
         if len(tokens) == 1:
             binding = self.local_binding(source, index, name)
             if binding is not None:
-                expression, binding_slot = binding
+                expression, binding_slot, position = binding
                 origins.append(f"let {name}")
                 for value in values(expression):
                     self.collect(
                         source,
-                        index,
+                        position,
                         value,
                         found,
                         unresolved,
@@ -853,8 +858,8 @@ def parse_po(
 
     def flush():
         nonlocal msgid, msgstr, flags, comments, special
-        if msgid is not None and msgstr is not None:
-            if msgid == "":
+        if msgid is not None and (msgstr is not None or special):
+            if msgid == "" and msgstr is not None:
                 match = re.search(r"^Language: *(\S*)", msgstr, re.M)
                 nonlocal language
                 language = match.group(1) if match else None
@@ -987,6 +992,21 @@ def structure(text: str) -> tuple[list[str], list[str]]:
     return sorted(set(PLACEHOLDER.findall(text))), sorted(RICH_TAG.findall(text))
 
 
+def tags_paired(text: str) -> bool:
+    open_tags: set[str] = set()
+    for tag in RICH_TAG.findall(text):
+        index = tag.strip("</>")
+        if tag.startswith("</"):
+            if index not in open_tags:
+                return False
+            open_tags.remove(index)
+        elif index in open_tags:
+            return False
+        else:
+            open_tags.add(index)
+    return not open_tags
+
+
 def check(desktop: Path) -> list[str]:
     catalogs, _, languages = load_catalogs(desktop)
     errors = list(catalogs.errors)
@@ -1038,6 +1058,10 @@ def check(desktop: Path) -> list[str]:
             if expected != actual:
                 errors.append(
                     f"{locale} translation of {msgid!r} has placeholders/tags {actual}, expected {expected}"
+                )
+            elif not tags_paired(msgstr):
+                errors.append(
+                    f"{locale} translation of {msgid!r} closes a rich tag before opening it"
                 )
     return errors
 

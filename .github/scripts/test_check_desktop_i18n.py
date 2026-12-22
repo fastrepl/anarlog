@@ -121,6 +121,53 @@ class DesktopI18nCheckTests(unittest.TestCase):
             ],
         )
 
+    def test_resolves_only_bindings_in_scope_at_the_call_and_initializer(
+        self,
+    ) -> None:
+        self.write(
+            "locales/en/messages.po", po("en", {msgid: msgid for msgid in REFERENCED})
+        )
+        self.write(
+            "src/scoped.rs",
+            "fn scoped(cx: &App) {\n"
+            '    let label = "Saved";\n'
+            '    { let label = "Internal"; }\n'
+            "    i18n::t(label, cx);\n"
+            '    let key = "Missing";\n'
+            "    let text = key;\n"
+            '    let key = "Saved";\n'
+            "    i18n::t(text, cx);\n"
+            "}\n",
+        )
+
+        self.assertEqual(
+            check(self.desktop),
+            ["missing from locales/en/messages.po: 'Missing' (src/scoped.rs:8)"],
+        )
+
+    def test_rejects_plural_entries_and_inverted_rich_tags(self) -> None:
+        self.write(
+            "locales/en/messages.po",
+            po(
+                "en",
+                {msgid: msgid for msgid in REFERENCED} | {"<0>Plan</0>": "<0>Plan</0>"},
+            ),
+        )
+        ko = self.desktop / "locales/ko/messages.po"
+        self.write(
+            "locales/ko/messages.po",
+            po("ko", {"<0>Plan</0>": "</0>플랜<0>"})
+            + '\nmsgid "Hello {name}"\nmsgid_plural "Hello {name}"\nmsgstr[0] "안녕하세요 {name}"\n',
+        )
+
+        self.assertEqual(
+            check(self.desktop),
+            [
+                f"{ko}: msgctxt or plural entry 'Hello {{name}}' is ignored by build.rs",
+                "ko translation of '<0>Plan</0>' closes a rich tag before opening it",
+            ],
+        )
+
     def test_rejects_display_locales_without_a_catalog(self) -> None:
         self.write(
             "locales/en/messages.po", po("en", {msgid: msgid for msgid in REFERENCED})
