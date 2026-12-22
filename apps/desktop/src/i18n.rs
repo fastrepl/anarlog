@@ -504,6 +504,18 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     desktop_antigravity::VERSION_UNRECOGNIZED,
     desktop_antigravity::DOWNLOAD_FAILED,
     desktop_antigravity::ARCHIVE_INCOMPLETE,
+    "Could not connect {provider} subscription.",
+    "{provider} sign-in was cancelled, but previous settings could not be restored ({error}).",
+    "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error}).",
+    "Could not restore previous {provider} settings ({error}).",
+    "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error}).",
+    "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}",
+    "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}",
+    "Sign-in callback listener failed: {error}",
+    "Invalid local transcription model: Model file is unavailable: {error}",
+    "Could not load the whisper.cpp model: {error}",
+    "On-device Whisper can't run on this computer: {message}",
+    "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead",
 ];
 
 pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
