@@ -9,11 +9,17 @@ common_derives! {
         pub format_override: String,
         #[serde(default)]
         pub dictionary_terms: Vec<String>,
+        #[serde(default)]
+        pub brief: bool,
     }
 }
 
 pub fn render_enhance_system(input: &EnhanceSystem) -> Result<String, Error> {
-    let default_format = include_str!("../assets/enhance.format.md.jinja");
+    let default_format = if input.brief {
+        include_str!("../assets/enhance.brief.md.jinja")
+    } else {
+        include_str!("../assets/enhance.format.md.jinja")
+    };
     let normalized_override = normalize_format_override(&input.format_override);
     let format_source = if normalized_override.is_empty() {
         default_format
@@ -53,6 +59,7 @@ pub fn render_enhance_system(input: &EnhanceSystem) -> Result<String, Error> {
         language => anlg_askama_utils::language_name(input.language.as_deref()),
         format_requirements => format_requirements.trim(),
         default_format => normalized_override.is_empty(),
+        brief => input.brief,
     })?;
 
     Ok(append_preferred_names(system, &input.dictionary_terms))
@@ -173,6 +180,7 @@ mod tests {
             language: Some("ko".to_string()),
             format_override: String::new(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
 
@@ -186,6 +194,7 @@ mod tests {
             language: Some("ko".to_string()),
             format_override: "Write a concise narrative in {{ language }}.".to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
 
@@ -205,6 +214,7 @@ mod tests {
             language: Some("en".to_string()),
             format_override: format.to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
         assert!(rendered.contains(format));
@@ -220,6 +230,7 @@ mod tests {
             language: Some("en".to_string()),
             format_override: String::new(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
         assert!(rendered.contains("bullet points for content"));
@@ -229,12 +240,40 @@ mod tests {
     }
 
     #[test]
+    fn test_brief_summary_drops_padding_but_keeps_custom_format() {
+        let system = |format_override: &str| {
+            render_enhance_system(&EnhanceSystem {
+                language: Some("ko".to_string()),
+                format_override: format_override.to_string(),
+                dictionary_terms: Vec::new(),
+                brief: true,
+            })
+            .unwrap()
+        };
+
+        let default = system("");
+        assert!(default.contains("Write one to three bullet points without headings."));
+        assert!(default.contains("keep the summary as short as the source material"));
+        assert!(!default.contains("at least 3 detailed bullet points"));
+        assert!(!default.contains("# Next Steps"));
+        assert!(!default.contains("comprehensive"));
+        assert!(default.contains("Korean"));
+        assert!(default.contains("Neither may override accuracy or invent information"));
+
+        let custom = system("Write a concise narrative in {{ language }}.");
+        assert!(custom.contains("Write a concise narrative in Korean."));
+        assert!(!custom.contains("one to three bullet points"));
+        assert!(custom.contains("keep the summary as short as the source material"));
+    }
+
+    #[test]
     fn test_dictionary_terms_append_preferred_names() {
         let system = |dictionary_terms: Vec<String>| {
             render_enhance_system(&EnhanceSystem {
                 language: Some("en".to_string()),
                 format_override: String::new(),
                 dictionary_terms,
+                brief: false,
             })
             .unwrap()
         };
@@ -253,6 +292,7 @@ mod tests {
             language: None,
             format_override: "Summarize {{ transcript }}.".to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap_err();
 
@@ -265,6 +305,7 @@ mod tests {
             language: None,
             format_override: "Group by {{ \"{{\" }} customer_name }}.".to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
 
@@ -277,6 +318,7 @@ mod tests {
             language: Some("ko".to_string()),
             format_override: "Summarize in {{ language|upper }}.".to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
 
@@ -306,6 +348,7 @@ For structure, formatting, tone, and emphasis, these instructions take precedenc
 End with next steps."#
                 .to_string(),
             dictionary_terms: Vec::new(),
+            brief: false,
         })
         .unwrap();
 
