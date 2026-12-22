@@ -8,6 +8,7 @@
     "media:napkin": "node scripts/napkin-figure.mjs",
     "media:figures": "node scripts/napkin-batch.mjs",
     "media:figures:check": "node scripts/napkin-batch.mjs --check && node scripts/static-media-check.mjs",
+    "media:testimonials": "node scripts/render-testimonial-excerpts.mjs",
     "deploy:workspace-share-router": "wrangler deploy --config wrangler.workspace-share.jsonc",
     "serve": "vite preview",
     "test": "node --test",
