@@ -308,12 +308,11 @@ impl WorkspaceView {
             )
         };
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
-        let controls = toggle.into_iter().chain(back_home);
         div()
             .flex()
             .items_center()
             .gap_1()
-            .children(controls.map(|control| {
+            .children(toggle.map(|control| {
                 control.when(upcoming, |control| {
                     control.child(
                         div()
@@ -335,6 +334,7 @@ impl WorkspaceView {
                     )
                 })
             }))
+            .children(back_home)
     }
 
     pub(crate) fn has_toolbar(&self) -> bool {
@@ -514,7 +514,6 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
     crate::ui::components::raised(div(), colors)
         .id("back-home")
         .group("back-home")
-        .relative()
         .h(px(28.))
         .px_2()
         .rounded(radius::FULL)
