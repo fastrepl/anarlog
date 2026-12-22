@@ -1043,24 +1043,52 @@ impl OnboardingView {
                 )),
             );
         }
+        let (help, help_locale) = i18n::tf_resolved(
+            "You can <0>Request</0> or <1>Open</1> permission panel.",
+            &[],
+            cx,
+        );
         row.flex()
             .flex_wrap()
             .gap_1()
-            .child(i18n::t("You can", cx))
-            .child(
-                link("onboarding-calendar-request", "Request", cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        if this.live && this.state.pending.is_none() {
-                            this.request_calendar(cx)
+            .children(
+                i18n::rich_segments(&help)
+                    .into_iter()
+                    .filter_map(|segment| match segment {
+                        i18n::RichSegment::Text(text) => {
+                            let text = text.trim();
+                            (!text.is_empty())
+                                .then(|| div().child(text.to_owned()).into_any_element())
                         }
-                    },
-                )),
+                        i18n::RichSegment::Tagged { index, text } => {
+                            let (id, request) = if index == 0 {
+                                ("onboarding-calendar-request", true)
+                            } else {
+                                ("onboarding-calendar-open", false)
+                            };
+                            Some(
+                                div()
+                                    .id(id)
+                                    .a11y_button(text.clone())
+                                    .a11y_language(help_locale)
+                                    .underline()
+                                    .cursor_pointer()
+                                    .hover(move |style| style.text_color(foreground))
+                                    .child(text)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        if request {
+                                            if this.live && this.state.pending.is_none() {
+                                                this.request_calendar(cx)
+                                            }
+                                        } else {
+                                            this.open_calendar_settings(cx)
+                                        }
+                                    }))
+                                    .into_any_element(),
+                            )
+                        }
+                    }),
             )
-            .child(i18n::t("or", cx))
-            .child(link("onboarding-calendar-open", "Open", cx).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.open_calendar_settings(cx)),
-            ))
-            .child(i18n::t("permission panel.", cx))
             .child(
                 link("onboarding-calendar-back", "Back", cx).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
@@ -1492,12 +1520,12 @@ impl Render for OnboardingView {
         let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {
-            i18n::tf(
+            let template = i18n::t_resolved(
                 "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat.",
-                &[("pane", i18n::t(*ACCESSIBILITY_PANE, cx))],
                 cx,
-            )
-            .into_any_element()
+            );
+            let pane = i18n::t_for(template.locale, *ACCESSIBILITY_PANE);
+            i18n::tf_for(template.locale, template.text, &[("pane", &pane)]).into_any_element()
         });
         let login_description = i18n::t(
             "New accounts start with a free Pro trial for transcripts and summaries.",
