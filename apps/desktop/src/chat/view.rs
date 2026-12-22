@@ -122,6 +122,7 @@ pub fn dock_button(
     live: bool,
     enabled: bool,
     on_mic: Option<&str>,
+    shortcut: Option<String>,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
@@ -213,15 +214,29 @@ pub fn dock_button(
                 .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
         .child(div().min_w_0().truncate().child(label.text))
-        .when_some(on_mic, |button, app| {
-            let hint: SharedString = crate::i18n::tf(
-                "{0} is using the mic. Click to start recording.",
-                &[("0", app)],
-                cx,
-            )
-            .into();
-            button.tooltip(crate::ui::components::tooltip(hint))
+        .when_some(shortcut.clone(), |button, keys| {
+            button.aria_keyshortcuts(keys)
         })
+        .when_some(
+            match (on_mic, shortcut) {
+                (Some(app), keys) => Some(
+                    [
+                        Some(crate::i18n::tf(
+                            "{0} is using the mic. Click to start recording.",
+                            &[("0", app)],
+                            cx,
+                        )),
+                        keys,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                ),
+                (None, keys) => keys,
+            },
+            |button, hint| button.tooltip(crate::ui::components::tooltip(hint)),
+        )
 }
 
 fn level(color: Hsla, cx: &App) -> AnyElement {
@@ -356,6 +371,7 @@ pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
     button: Option<Stateful<Div>>,
+    shortcut: Option<String>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -426,6 +442,9 @@ pub fn overlay(
                                         .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)
+                                        .when_some(shortcut.clone(), |field, keys| {
+                                            field.aria_keyshortcuts(keys)
+                                        })
                                         .flex_1()
                                         .min_w_0()
                                         .flex()
@@ -442,7 +461,11 @@ pub fn overlay(
                                                 chat.event(ChatEvent::Open, window, cx)
                                             })
                                         })
-                                        .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                                        .child(div().flex_1().min_w_0().truncate().child(cta.text))
+                                        .children(
+                                            shortcut
+                                                .map(|keys| div().flex_none().pl_2().child(keys)),
+                                        ),
                                 )
                             }),
                     )

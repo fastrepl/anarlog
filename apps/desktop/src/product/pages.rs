@@ -3128,6 +3128,34 @@ fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn binding_label(binding: &gpui::KeyBinding) -> Option<String> {
+    let [keystroke] = binding.keystrokes() else {
+        return None;
+    };
+    let modifiers = keystroke.modifiers();
+    let mac = cfg!(target_os = "macos");
+    let (secondary, other) = if mac {
+        (modifiers.platform, modifiers.control)
+    } else {
+        (modifiers.control, modifiers.platform)
+    };
+    if other || modifiers.function {
+        return None;
+    }
+    let mask = [
+        (secondary, SECONDARY),
+        (modifiers.alt, ALT),
+        (modifiers.shift, SHIFT),
+    ]
+    .into_iter()
+    .filter(|(held, _)| *held)
+    .fold(0, |mask, (_, bit)| mask | bit);
+    Some(shortcut_label(&fixed_keys(
+        mask,
+        &keystroke.key().to_uppercase(),
+    )))
+}
+
 fn shortcut_matches(query: &str, label: &'static str, keys: &[String], cx: &gpui::App) -> bool {
     query.is_empty()
         || [
