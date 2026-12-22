@@ -1047,6 +1047,30 @@ impl ProviderView {
                 input.set_placeholder(secret_ph);
                 input.set_label(secret_label);
             });
+            let key_ph = crate::i18n::t("API key", cx);
+            let keys: Vec<_> = this
+                .keys
+                .iter()
+                .map(|((kind, id), input)| (*kind, *id, input.clone()))
+                .collect();
+            for (kind, id, input) in keys {
+                let Some(info) = catalog(kind).iter().find(|info| info.id == id) else {
+                    continue;
+                };
+                let label = crate::i18n::tf("{provider} API key", &[("provider", info.name)], cx);
+                input.update(cx, |input, _| {
+                    if key_placeholder(id).is_none() {
+                        input.set_placeholder(key_ph);
+                    }
+                    input.set_label(label);
+                });
+            }
+            let code_ph = crate::i18n::t("Paste the authorization code", cx);
+            this.subscription_input
+                .update(cx, |input, _| input.set_placeholder(code_ph));
+            let kimi_ph = crate::i18n::t("Kimi Code API key", cx);
+            this.subscription_secret_input
+                .update(cx, |input, _| input.set_placeholder(kimi_ph));
             cx.notify();
         }));
         let mut view = Self {
@@ -1802,7 +1826,12 @@ impl ProviderView {
             },
             (ProviderKind::Stt, "local_file") => super::local::whisper::unavailable().map(tr),
             (ProviderKind::Llm, "apple_foundation") => match &self.on_device {
-                Some(status) => status.apple_foundation_unavailable.clone(),
+                Some(status) => status
+                    .apple_foundation_unavailable
+                    .as_deref()
+                    .map(|reason| {
+                        crate::i18n::t_for(crate::i18n::current_locale(cx), reason).into_owned()
+                    }),
                 None => Some(tr("Checking Apple Intelligence availability…")),
             },
             (ProviderKind::Stt, litellm::PROVIDER) => self
@@ -2341,8 +2370,13 @@ impl ProviderView {
                 provider_catalog::APPLE_FOUNDATION_MODEL.to_owned(),
                 self.on_device
                     .as_ref()
-                    .and_then(|status| status.apple_foundation_unavailable.clone())
-                    .map(SharedString::from),
+                    .and_then(|status| status.apple_foundation_unavailable.as_deref())
+                    .map(|reason| {
+                        SharedString::from(
+                            crate::i18n::t_for(crate::i18n::current_locale(cx), reason)
+                                .into_owned(),
+                        )
+                    }),
             )],
             ProviderKind::Llm if self.openrouter_listed(provider, &signature).is_some() => self
                 .openrouter_listed(provider, &signature)
@@ -2919,10 +2953,17 @@ impl ProviderView {
             if let Ok(outcome) = reply.receive().await {
                 let _ = this.update(cx, |this, cx| {
                     if this.subscription_connect.is_none() && this.status == status {
-                        this.status = crate::i18n::tf(
-                            "ChatGPT sign-in cancelled. {outcome}",
-                            &[("outcome", outcome)],
-                            cx,
+                        let template =
+                            crate::i18n::t_resolved("ChatGPT sign-in cancelled. {outcome}", cx);
+                        let outcome = if outcome.is_empty() {
+                            "".into()
+                        } else {
+                            crate::i18n::t_for(template.locale, outcome)
+                        };
+                        this.status = crate::i18n::tf_for(
+                            template.locale,
+                            template.text,
+                            &[("outcome", &outcome)],
                         );
                         cx.notify();
                     }

@@ -497,8 +497,15 @@ impl PreferencesView {
                     .bg(colors.muted)
                     .child(language(code).0)
                     .child({
-                        let (remove_label, remove_locale) =
-                            i18n::tf_resolved("Remove {0}", &[("0", &language(code).0)], cx);
+                        let remove = i18n::t_resolved("Remove {0}", cx);
+                        let (remove_label, remove_locale) = i18n::tf_resolved_for(
+                            remove.locale,
+                            "Remove {0}",
+                            &[(
+                                "0",
+                                &i18n::t_for(remove.locale, &locale::language_name(code)),
+                            )],
+                        );
                         i18n::locale_scope(
                             SharedString::from(format!("locale:remove-language-{code}")),
                             remove_locale,

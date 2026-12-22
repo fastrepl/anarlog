@@ -272,7 +272,7 @@ impl LocalServices {
                         &model.display_name(),
                         &format!(
                             "{} · {}{}{}",
-                            model.description(),
+                            crate::i18n::t_for(locale, &model.description()),
                             tr(if let Some(reason) = state.unavailable {
                                 reason
                             } else if state.installed {
@@ -422,7 +422,7 @@ impl LocalServices {
                                     &calendars,
                                 );
                                 if calendars.is_empty() && id != "apple" {
-                                    discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":crate::i18n::tf_for(locale, "{provider} account", &[("provider", id)]),"connection_only":true,"provider":id,"connection":connection}));
+                                    discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":crate::i18n::tf_for(locale, "{provider} account", &[("provider", match provider { CalendarProviderType::Apple => "Apple", CalendarProviderType::Google => "Google", CalendarProviderType::Outlook => "Outlook" })]),"connection_only":true,"provider":id,"connection":connection}));
                                 }
                                 discovered.extend(calendars);
                             }

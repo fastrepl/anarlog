@@ -102,10 +102,15 @@ impl AccessEntry {
             _ => match self.kind {
                 EntryKind::Grant => crate::i18n::t_static(locale, "Anarlog member").into(),
                 EntryKind::Invitation => crate::i18n::t_static(locale, "Invitation pending").into(),
-                EntryKind::Request => {
-                    let capability = self.capability.label().to_lowercase();
-                    crate::i18n::tf_for(locale, "Requested {0}", &[("0", &capability)]).to_string()
-                }
+                EntryKind::Request => crate::i18n::t_static(
+                    locale,
+                    match self.capability {
+                        Capability::Viewer => "Requested can view",
+                        Capability::Commenter => "Requested can comment",
+                        Capability::Editor => "Requested can edit",
+                    },
+                )
+                .into(),
             },
         }
     }

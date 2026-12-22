@@ -247,20 +247,12 @@ impl DeviceApproval {
     }
 }
 
-fn device_name(request: &DeviceRequest, locale: &str) -> String {
-    match request.name.as_deref() {
-        Some(name) => name.to_owned(),
-        None => crate::i18n::t_static(locale, "A new device").to_owned(),
-    }
-}
-
 fn asked(
     request: &DeviceRequest,
     locale: &str,
     use_24_hour_time: bool,
     timezone: Option<Tz>,
 ) -> String {
-    let name = device_name(request, locale);
     let time = request.created_at.map(|at| {
         let format = if use_24_hour_time {
             "%H:%M"
@@ -272,24 +264,29 @@ fn asked(
             None => at.with_timezone(&Local).format(format).to_string(),
         }
     });
-    match (request.platform, time) {
-        (Some(platform), Some(time)) => crate::i18n::tf_for(
-            locale,
-            "{name} ({platform}) asked to sync at {time}.",
-            &[("name", &name), ("platform", platform), ("time", &time)],
-        ),
-        (Some(platform), None) => crate::i18n::tf_for(
-            locale,
-            "{name} ({platform}) asked to sync.",
-            &[("name", &name), ("platform", platform)],
-        ),
-        (None, Some(time)) => crate::i18n::tf_for(
-            locale,
-            "{name} asked to sync at {time}.",
-            &[("name", &name), ("time", &time)],
-        ),
-        (None, None) => crate::i18n::tf_for(locale, "{name} asked to sync.", &[("name", &name)]),
-    }
+    let msgid = match (
+        request.name.is_some(),
+        request.platform.is_some(),
+        time.is_some(),
+    ) {
+        (true, true, true) => "{name} ({platform}) asked to sync at {time}.",
+        (true, true, false) => "{name} ({platform}) asked to sync.",
+        (true, false, true) => "{name} asked to sync at {time}.",
+        (true, false, false) => "{name} asked to sync.",
+        (false, true, true) => "A new device ({platform}) asked to sync at {time}.",
+        (false, true, false) => "A new device ({platform}) asked to sync.",
+        (false, false, true) => "A new device asked to sync at {time}.",
+        (false, false, false) => "A new device asked to sync.",
+    };
+    crate::i18n::tf_for(
+        locale,
+        msgid,
+        &[
+            ("name", request.name.as_deref().unwrap_or_default()),
+            ("platform", request.platform.unwrap_or_default()),
+            ("time", time.as_deref().unwrap_or_default()),
+        ],
+    )
 }
 
 fn muted(text: impl Into<SharedString>, colors: &Theme) -> gpui::Div {
@@ -309,7 +306,7 @@ impl Render for DeviceApproval {
         let pending = prompt.pending;
         let locale = crate::i18n::current_locale(cx);
         let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
-        let name = device_name(&prompt.request, locale);
+        let name = prompt.request.name.as_deref();
         let asked = asked(
             &prompt.request,
             locale,
@@ -375,11 +372,14 @@ impl Render for DeviceApproval {
                     .gap_2()
                     .child(spinner(16., colors.muted_foreground))
                     .child(muted(
-                        crate::i18n::tf_for(
-                            locale,
-                            "Waiting for {name} to show a code…",
-                            &[("name", &name)],
-                        ),
+                        match name {
+                            Some(name) => crate::i18n::tf_for(
+                                locale,
+                                "Waiting for {name} to show a code…",
+                                &[("name", name)],
+                            ),
+                            None => tr("Waiting for the new device to show a code…").to_owned(),
+                        },
                         &colors,
                     ))
                     .into_any_element(),
@@ -395,11 +395,14 @@ impl Render for DeviceApproval {
                 ],
             ),
             Step::Code(code) => (
-                crate::i18n::tf_for(
-                    locale,
-                    "Check that {name} shows this code",
-                    &[("name", &name)],
-                ),
+                match name {
+                    Some(name) => crate::i18n::tf_for(
+                        locale,
+                        "Check that {name} shows this code",
+                        &[("name", name)],
+                    ),
+                    None => tr("Check that the new device shows this code").to_owned(),
+                },
                 div()
                     .flex()
                     .flex_col()
