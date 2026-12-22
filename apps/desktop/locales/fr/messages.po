@@ -6723,7 +6723,7 @@ msgstr "À faire"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Open {pane} in System Settings"
-msgstr "Ouvrir {pane} dans les Réglages Système"
+msgstr ""
 
 #: src/product/onboarding/view/sections.rs
 msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
