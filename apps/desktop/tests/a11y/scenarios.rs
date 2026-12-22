@@ -3343,11 +3343,11 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "ko");
     let tree = app.tree();
     let region_heading = tree.find(Role::Heading, "언어 및 지역");
-    let main_language_group = tree.find(Role::Group, "Language");
+    let main_language_group = tree.find(Role::Group, "언어");
     let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
-    let general_heading = tree.find(Role::Heading, "General");
+    let general_heading = tree.find(Role::Heading, "일반");
     let updates_switch = tree.find(Role::Switch, "업데이트 자동 다운로드");
-    let go_home = tree.find(Role::Button, "Go home");
+    let go_home = tree.find(Role::Button, "홈으로 이동");
     let nav = tree.find(Role::Navigation, "설정");
     assert_eq!(nav.effective_language(), Some("ko"));
     assert_eq!(nav.find(Role::List, "앱").effective_language(), Some("ko"));
@@ -3360,22 +3360,22 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("ko")
     );
     assert_eq!(region_heading.effective_language(), Some("ko"));
-    assert_eq!(main_language_group.effective_language(), Some("en"));
+    assert_eq!(main_language_group.effective_language(), Some("ko"));
     assert_eq!(
         main_language_group.items(Role::ComboBox)[0].effective_language(),
         Some("ko")
     );
     assert_eq!(autostart_switch.effective_language(), Some("ko"));
-    assert_eq!(general_heading.effective_language(), Some("en"));
+    assert_eq!(general_heading.effective_language(), Some("ko"));
     assert_eq!(updates_switch.effective_language(), Some("ko"));
-    assert_eq!(go_home.effective_language(), Some("en"));
+    assert_eq!(go_home.effective_language(), Some("ko"));
 
     app.open(Route::Settings("plan".into()));
     assert_eq!(
         app.tree()
-            .find(Role::Button, "Invite friends, Open")
+            .find(Role::Button, "친구 초대, 열기")
             .effective_language(),
-        Some("en")
+        Some("ko")
     );
 
     app.open(Route::Settings("referrals".into()));
@@ -3403,24 +3403,24 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("ko")
     );
     assert_eq!(
-        tree.find(Role::Switch, "Record scheduled meetings automatically")
+        tree.find(Role::Switch, "예정된 회의 자동 녹음")
             .effective_language(),
-        Some("en")
+        Some("ko")
     );
     #[cfg(not(target_os = "windows"))]
     assert_eq!(
-        tree.find(Role::Switch, "Stop recording when the meeting ends")
+        tree.find(Role::Switch, "회의가 끝나면 녹음 중지")
             .effective_language(),
-        Some("en")
+        Some("ko")
     );
 
-    app.press(tree.find(Role::Button, "Go home").id);
+    app.press(tree.find(Role::Button, "홈으로 이동").id);
     let workspace_tree = app.tree();
     assert_eq!(
         workspace_tree
-            .find(Role::Button, "Hide sidebar")
+            .find(Role::Button, "사이드바 숨기기")
             .effective_language(),
-        Some("en")
+        Some("ko")
     );
 
     let ko_menu_state = MenuState {
@@ -3657,8 +3657,8 @@ fn a11y_disabled_language_and_onboarding_localized_root() {
         Some("ko")
     );
     assert_eq!(
-        tree.find(Role::Heading, "Ready to go").effective_language(),
-        Some("en")
+        tree.find(Role::Heading, "준비 완료").effective_language(),
+        Some("ko")
     );
 }
 
@@ -3783,7 +3783,7 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     });
     app.update(|cx| {
         let (title, title_locale) =
-            i18n::tf_resolved("You've been invited to join {0}", &[("0", "Acme")], cx);
+            i18n::tf_resolved("Untranslated toast title for {0}", &[("0", "Acme")], cx);
         let view_label = i18n::t_resolved("View", cx);
         assert_eq!(title_locale, "en");
         assert_eq!(view_label.locale, "ko");
@@ -3825,7 +3825,7 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
         crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
     };
 
-    let status = tree.find(Role::Status, "You've been invited to join Acme");
+    let status = tree.find(Role::Status, "Untranslated toast title for Acme");
     assert_eq!(status.raw().language(), Some("en"));
     let action = tree.find(Role::Button, "보기");
     assert_eq!(action.raw().language(), Some("ko"));

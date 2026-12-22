@@ -642,7 +642,10 @@ mod tests {
         let override_msgid = "Notes stay in All notes. Materials in this folder will be deleted.";
         let override_expected = "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted.";
         assert_eq!(t_for("en", override_msgid), override_expected);
-        assert_eq!(t_for("ko", override_msgid), override_expected);
+        assert_eq!(
+            t_for("ko", override_msgid),
+            "노트는 ‘모든 노트’에 그대로 남아요. 이 폴더와 하위 폴더, 그 안의 모든 자료가 삭제돼요."
+        );
 
         assert_eq!(t_for("ko", "Main language"), "기본 언어");
         assert_eq!(t_for("ko-KR", "Language & Region"), "언어 및 지역");
@@ -655,7 +658,7 @@ mod tests {
         assert_eq!(t_for("ja", "Language & Region"), "言語と地域");
         assert_eq!(t_for("ja-JP", "Add language"), "言語を追加");
 
-        assert_eq!(t_for("ko", "General"), "General");
+        assert_eq!(t_for("ko", "General"), "일반");
         assert_eq!(t_for("ko", "Nonexistent key"), "Nonexistent key");
 
         assert_eq!(
@@ -673,12 +676,8 @@ mod tests {
             }
         );
         assert_eq!(
-            t_resolved_for("ko", "General"),
-            LocalizedText::english("General")
-        );
-        assert_eq!(
-            t_resolved_for("ko", override_msgid),
-            LocalizedText::english(override_expected)
+            t_resolved_for("ko", "Nonexistent key"),
+            LocalizedText::english("Nonexistent key")
         );
         assert_eq!(
             tf_resolved_for("ko", "Invite {slot}", &[("slot", "2")]),
@@ -686,8 +685,37 @@ mod tests {
         );
         assert_eq!(
             tf_resolved_for("ko", "Remove {0}", &[("0", "Korean")]),
-            ("Remove Korean".into(), "en")
+            ("Korean 제거".into(), "ko")
         );
+        assert_eq!(
+            tf_resolved_for("ko", "Nonexistent {0}", &[("0", "Korean")]),
+            ("Nonexistent Korean".into(), "en")
+        );
+    }
+
+    #[test]
+    fn lookup_falls_back_to_english_when_a_locale_lacks_a_translation() {
+        let catalog: &'static Catalog = Box::leak(Box::new(Catalog {
+            msgids: vec!["Hello".into(), "Override".into(), "Plain".into()],
+            locales: vec![
+                LocaleCatalog {
+                    code: "en".into(),
+                    entries: vec![(1, "Overridden".into())],
+                },
+                LocaleCatalog {
+                    code: "ko".into(),
+                    entries: vec![(0, "안녕".into())],
+                },
+            ],
+            en_index: 0,
+        }));
+        assert_eq!(catalog.lookup_resolved("ko", "Hello"), Some(("안녕", "ko")));
+        assert_eq!(
+            catalog.lookup_resolved("ko", "Override"),
+            Some(("Overridden", "en"))
+        );
+        assert_eq!(catalog.lookup_resolved("ko", "Plain"), None);
+        assert_eq!(catalog.lookup_resolved("ko", "Missing"), None);
     }
 
     #[test]
