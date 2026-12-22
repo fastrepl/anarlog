@@ -118,7 +118,14 @@ fn event_time(start: &str, end: &str, clock: Clock, locale: &str) -> String {
     match parse_time(end) {
         Some(end) => {
             let same_day = clock.day(start) == clock.day(end);
-            format!("{first} to {}", clock.format(end, !same_day, locale))
+            crate::i18n::tf_for(
+                locale,
+                "{start} to {end}",
+                &[
+                    ("start", &first),
+                    ("end", &clock.format(end, !same_day, locale)),
+                ],
+            )
         }
         None => first,
     }

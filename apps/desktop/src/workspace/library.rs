@@ -713,13 +713,14 @@ impl LibraryView {
         let locale = crate::i18n::current_locale(cx);
         let time = match (entry.start, entry.end) {
             _ if all_day => String::new(),
-            (Some(start), Some(end)) if end > start => {
-                format!(
-                    "{} – {}",
-                    self.clock(start, locale),
-                    self.clock(end, locale)
-                )
-            }
+            (Some(start), Some(end)) if end > start => crate::i18n::tf_for(
+                locale,
+                "{start} – {end}",
+                &[
+                    ("start", &self.clock(start, locale)),
+                    ("end", &self.clock(end, locale)),
+                ],
+            ),
             (Some(start), _) => self.clock(start, locale),
             _ => String::new(),
         };
@@ -1501,7 +1502,14 @@ fn upcoming_date(
     use crate::i18n::date::Style;
     let name = crate::i18n::date::date(locale, date, Style::WeekdayMonthDay);
     let name = if date == today {
-        format!("{}, {name}", crate::i18n::t_static(locale, "Today"))
+        crate::i18n::tf_for(
+            locale,
+            "{day}, {date}",
+            &[
+                ("day", crate::i18n::t_static(locale, "Today")),
+                ("date", &name),
+            ],
+        )
     } else {
         name
     };

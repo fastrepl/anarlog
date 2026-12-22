@@ -175,7 +175,7 @@ where
         };
         return crate::i18n::date::format(locale, at.naive_local(), style, false);
     };
-    format!("{day} {time}")
+    crate::i18n::tf_for(locale, "{day}, {time}", &[("day", day), ("time", &time)])
 }
 
 pub fn local_timestamp_for_locale(at: DateTime<Utc>, with_day: bool, locale: &str) -> String {
@@ -314,10 +314,10 @@ mod tests {
         let yesterday = zone.with_ymd_and_hms(2026, 8, 31, 23, 45, 0).unwrap();
         let older = zone.with_ymd_and_hms(2025, 3, 4, 18, 33, 0).unwrap();
         let utc = |at: DateTime<FixedOffset>| at.with_timezone(&Utc);
-        assert_eq!(timestamp_label(utc(today), now, true), "Today 12:15 AM");
+        assert_eq!(timestamp_label(utc(today), now, true), "Today, 12:15 AM");
         assert_eq!(
             timestamp_label(utc(yesterday), now, true),
-            "Yesterday 11:45 PM"
+            "Yesterday, 11:45 PM"
         );
         assert_eq!(
             timestamp_label(utc(older), now, true),
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(timestamp_label(utc(older), now, false), "6:33 PM");
         assert_eq!(
             timestamp_label_for_locale(utc(today), now, true, "ko"),
-            "오늘 오전 12:15"
+            "오늘, 오전 12:15"
         );
         assert_eq!(
             timestamp_label_for_locale(utc(older), now, true, "ja"),

@@ -2176,16 +2176,22 @@ impl CalendarView {
             let locale = crate::i18n::current_locale(cx);
             let when = parse_instant(&item.start).map(|start| {
                 let start = self.clock.local(start);
-                let mut text = self.clock.date_time(start, locale);
-                if let Some(end) = parse_instant(&item.end).map(|end| self.clock.local(end)) {
-                    text.push_str(" to ");
-                    text.push_str(&if end.date() == start.date() {
-                        self.clock.time(end, locale)
-                    } else {
-                        self.clock.date_time(end, locale)
-                    });
+                let text = self.clock.date_time(start, locale);
+                match parse_instant(&item.end).map(|end| self.clock.local(end)) {
+                    Some(end) => {
+                        let end = if end.date() == start.date() {
+                            self.clock.time(end, locale)
+                        } else {
+                            self.clock.date_time(end, locale)
+                        };
+                        crate::i18n::tf_for(
+                            locale,
+                            "{start} to {end}",
+                            &[("start", &text), ("end", &end)],
+                        )
+                    }
+                    None => text,
                 }
-                text
             });
             let location = (!item.location.trim().is_empty()
                 && url::Url::parse(&item.location).is_err())
@@ -2744,7 +2750,14 @@ impl CalendarView {
             .a11y_group(
                 gpui::Role::Group,
                 if today {
-                    format!("{}, {name}", crate::i18n::t_static(locale, "Today"))
+                    crate::i18n::tf_for(
+                        locale,
+                        "{day}, {date}",
+                        &[
+                            ("day", crate::i18n::t_static(locale, "Today")),
+                            ("date", &name),
+                        ],
+                    )
                 } else {
                     name
                 },
