@@ -523,6 +523,15 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     "{message} Anarlog signed out of that ChatGPT sign-in.",
     "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings.",
     "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged.",
+    "Failed to look up contacts in {provider}",
+    "Reconnect {provider} to keep importing",
+    "Couldn't start ChatGPT sign-in on this computer: {error}",
+    "Installed at {path} and managed by Anarlog.",
+    "Install the command at {path}.",
+    "Installed at {path} and available in new terminals.",
+    "Install the command at {path} and add it to your user PATH.",
+    "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup.",
+    "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly.",
 ];
 
 pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
