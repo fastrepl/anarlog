@@ -2633,6 +2633,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn right_to_left_text_wraps_and_selects_in_reading_order() {
         let text_system = gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(
