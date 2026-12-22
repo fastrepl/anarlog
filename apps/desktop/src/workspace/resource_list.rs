@@ -16,7 +16,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::floating,
     input::TextInput,
-    theme::{Theme, is_dark, radius},
+    theme::{Theme, inset, is_dark, radius},
 };
 
 pub fn watch<T: 'static>(
@@ -494,6 +494,7 @@ pub fn drawn_context_menu(
     on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
     let dark = colors.background.l < 0.5;
     let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
@@ -504,8 +505,8 @@ pub fn drawn_context_menu(
                 .id(id)
                 .role(gpui::Role::Menu)
                 .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
+                .p(inset::MENU)
+                .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
                 .bg(colors.card)
                 .border_1()
                 .border_color(colors.border)
@@ -524,7 +525,7 @@ pub fn drawn_context_menu(
                                 .id(index)
                                 .a11y_menu_item(item.label.clone())
                                 .a11y_disabled(item.disabled)
-                                .h(px(30.))
+                                .h(ROW_HEIGHT)
                                 .px_3()
                                 .rounded(radius::FULL)
                                 .flex()
