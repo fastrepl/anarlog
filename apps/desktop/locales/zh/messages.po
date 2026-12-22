@@ -7967,7 +7967,7 @@ msgstr "未授权"
 
 #: src/product/providers.rs
 msgid "Not listed for your key"
-msgstr "你的密钥未列出此模型"
+msgstr "你的密钥未列出"
 
 #: src/workspace/contacts/list.rs
 msgid "Not me"
@@ -8123,7 +8123,7 @@ msgstr "共享此文件夹"
 
 #: src/meeting/schedule/capture.rs
 msgid "Shared screen capture needs Screen Recording permission in Settings"
-msgstr "共享屏幕截取需要在设置中授予“屏幕录制”权限"
+msgstr "捕获共享屏幕需要在设置中授予“屏幕录制”权限"
 
 #: src/chat/tools_view.rs
 msgid "Show changes"
