@@ -1104,9 +1104,7 @@ impl SharePopover {
         } else {
             Some(menu)
         };
-        if self.menu.is_none() {
-            self.areas.menu = None;
-        }
+        self.areas.menu = None;
         cx.notify();
     }
 
@@ -1516,7 +1514,7 @@ impl SharePopover {
         .text_xs()
         .line_height(px(16.))
         .when(!self.advanced && audio.included, |toggle| {
-            toggle.child(
+            toggle.aria_description(i18n::t("Share audio", cx)).child(
                 div()
                     .ml_auto()
                     .flex()
@@ -2278,9 +2276,10 @@ impl SharePopover {
         let open_access = self.menu == Some(Menu::Access);
         let open_more = self.menu == Some(Menu::More);
         let progress = self.more_progress(open_more, cx);
-        if progress > 0. && progress < 1. {
+        if (open_more && progress < 1.) || (!open_more && progress > 0.) {
             window.request_animation_frame();
         }
+        let top = px((ROW / 2. - (ROW + 1.) * progress).max(0.));
         let general_access = i18n::t_resolved("General access", cx);
         let copy_link = i18n::t_resolved("Copy link", cx);
         let more_options = i18n::t_resolved("More options", cx);
@@ -2371,6 +2370,11 @@ impl SharePopover {
                                 .when(progress > 0., |view| {
                                     view.occlude().overflow_hidden().child(
                                         div()
+                                            .id("share-more-menu")
+                                            .when(open_more, |menu| {
+                                                menu.a11y_group(gpui::Role::Menu, more_options.text)
+                                                    .a11y_language(more_options.locale)
+                                            })
                                             .absolute()
                                             .left_0()
                                             .right_0()
@@ -2436,7 +2440,7 @@ impl SharePopover {
                                 .items_center()
                                 .gap_2()
                                 .rounded_bl(px(ROW / 2.))
-                                .when(progress == 0., |b| b.rounded_tl(px(ROW / 2.)))
+                                .rounded_tl(top)
                                 .text_xs()
                                 .line_height(px(16.))
                                 .font_weight(crate::ui::theme::MEDIUM)
@@ -2477,7 +2481,7 @@ impl SharePopover {
                                 .items_center()
                                 .justify_center()
                                 .rounded_br(px(ROW / 2.))
-                                .when(progress == 0., |b| b.rounded_tr(px(ROW / 2.)))
+                                .rounded_tr(top)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(colors.accent))
                                 .on_click(
