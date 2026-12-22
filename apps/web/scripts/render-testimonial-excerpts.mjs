@@ -33,6 +33,12 @@ const workDir = resolve(
 );
 const sourceDir = join(workDir, XEET_COMMIT);
 const vendorDir = join(workDir, "open-vendor");
+const xeetEnv = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("XEET_")),
+  ),
+  XEET_VENDOR_DIR: vendorDir,
+};
 
 const run = (cmd, args, options = {}) =>
   execFileSync(cmd, args, { stdio: "inherit", ...options });
@@ -89,7 +95,7 @@ async function prepareVendor() {
 function build() {
   run("cargo", ["build", "--release", "--locked", "-p", "xeet-cli"], {
     cwd: sourceDir,
-    env: { ...process.env, XEET_VENDOR_DIR: vendorDir },
+    env: xeetEnv,
   });
   return join(sourceDir, "target/release/xeet");
 }
@@ -109,22 +115,26 @@ async function renderExcerpt(xeet, testimonial, name, width) {
       createdAt: testimonial.postedAt,
     }),
   );
-  run(xeet, [
-    "render",
-    post,
-    "--width",
-    String(width + FRAME_INSET),
-    "--font-scale",
-    String(FONT_SCALE),
-    "--svg",
-    svg,
-    "--geometry",
-    geometry,
-    "--report",
-    report,
-    "-o",
-    join(tmp, "post.png"),
-  ]);
+  run(
+    xeet,
+    [
+      "render",
+      post,
+      "--width",
+      String(width + FRAME_INSET),
+      "--font-scale",
+      String(FONT_SCALE),
+      "--svg",
+      svg,
+      "--geometry",
+      geometry,
+      "--report",
+      report,
+      "-o",
+      join(tmp, "post.png"),
+    ],
+    { env: xeetEnv },
+  );
 
   const { text } = JSON.parse(await readFile(report, "utf8"));
   if (text.visible !== testimonial.excerpt || text.truncated) {
