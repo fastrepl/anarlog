@@ -168,7 +168,9 @@ The local server opens no port and sends no meeting data to Anarlog's servers. S
 
 ## Bug reports and feedback
 
-GitHub Issues and Discussions are turned off for this repository. Report bugs and request features on [Discord](https://anarlog.so/discord), and include your operating system and Anarlog version.
+Report bugs in [GitHub Issues](https://github.com/fastrepl/anarlog/issues), and include your operating system and Anarlog version. Ask questions and share ideas in [GitHub Discussions](https://github.com/fastrepl/anarlog/discussions), or join us on [Discord](https://anarlog.so/discord).
+
+Please report security vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/fastrepl/anarlog/security/advisories/new), not in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Repository map
 
@@ -227,7 +229,7 @@ Either way, it's yours.
 Pull requests and docs fixes are welcome.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-- Report bugs on [Discord](https://anarlog.so/discord).
+- Report bugs in [GitHub Issues](https://github.com/fastrepl/anarlog/issues), and ask questions or share ideas in [GitHub Discussions](https://github.com/fastrepl/anarlog/discussions).
 - Join the community on Discord or [r/anarlog](https://www.reddit.com/r/anarlog/).
 
 Contributions outside `enterprise/` are distributed under the MIT license.
