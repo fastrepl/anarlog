@@ -9,7 +9,7 @@ It uses only what ships with Windows: Windows PowerShell 5.1, Security log audit
 | Verdict      | Exit code | Meaning                                                                                                                                                                  |
 | ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PASS         | 0         | Every phase was observed, no attempt was recorded and every workflow step worked                                                                                         |
-| FAIL         | 1         | Anarlog looked up a name, contacted anything beyond the device, listened beyond loopback, used another local program that could relay traffic, or failed a workflow step |
+| FAIL         | 1         | Anarlog looked up a name, contacted anything beyond the device, listened beyond loopback, connected to another local program that could relay traffic, or failed a workflow step |
 | INCONCLUSIVE | 2         | Something was not observed, not attributed or not checked. Treat it as no result                                                                                         |
 
 A blocked call is a FAIL, not a zero. Traffic between Anarlog and the engine it starts on `127.0.0.1` is listed separately and is not an attempt. Windows' own traffic is listed separately too.
@@ -18,7 +18,7 @@ A blocked call is a FAIL, not a zero. Traffic between Anarlog and the engine it 
 
 Use a disposable virtual machine or a spare test computer. Never use a real meeting, a real account or a machine someone works on.
 
-1. Install Windows 10 or 11 x64. Give it speakers and a microphone.
+1. Install Windows 10 or 11 x64. Give it speakers and a microphone; a Hyper-V machine gets them through an enhanced session with audio playback and recording turned on. Turn off sleep and hibernation.
 2. Copy this folder and, in a separate folder of its own, the Anarlog installer with the rest of the deployment files. Do not install anything yet.
 3. Move the machine to a network with nothing else on it. On a Hyper-V host:
 
@@ -42,9 +42,10 @@ Use a disposable virtual machine or a spare test computer. Never use a real meet
 
 ## 2. Run the test
 
-Sign in as the account that will use Anarlog; it must be an administrator on this test machine. Open Windows PowerShell with **Run as administrator**:
+Sign in as the account that will use Anarlog; it must be an administrator on this test machine. Open Windows PowerShell with **Run as administrator** and go to this folder first:
 
 ```powershell
+cd C:\AnarlogTest
 powershell -ExecutionPolicy Bypass -File .\run.ps1 -Installer C:\AnarlogKit\anarlog-windows-x86_64-setup.exe -Out C:\AnarlogEvidence\run-1
 ```
 
@@ -74,6 +75,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1 -Restore -Out C:\AnarlogEvide
 `report.md` in the output folder has the verdict, each attempt (phase, process, target, allowed or blocked, count), anything not observed, the operator's workflow answers, on-device IPC and Windows' background activity.
 
 - **A gap names a Windows process and a new destination.** Windows did something it had not done during the baseline. Run again from the snapshot. If it returns in the same phase, treat it as Anarlog's doing until explained.
+- **An attempt names a prerequisite installer** such as `vc_redist.x64.exe`. Everything in the deployment folder counts as part of the deployment. If the prerequisite needs the network, install it before the snapshot and record that with the evidence.
 - **Names under "first seen after the baseline"** belong to Microsoft. They do not change the verdict; review them.
 - **Analyze again** without repeating the run: `powershell -ExecutionPolicy Bypass -File .\analyze.ps1 -Evidence <folder>`.
 
@@ -92,10 +94,10 @@ The evidence holds process paths, account and computer names, addresses and look
 
 - A result covers one build, policy, Windows version and time window. It is not a general guarantee.
 - The network never answers. Behavior that follows a successful reply is not exercised, though the attempt that must come first is recorded.
-- Work that a Windows service does because an application asked appears under the Windows service. Unfamiliar destinations make the run INCONCLUSIVE; familiar Microsoft names are only listed.
+- Work that a Windows service does because an application asked appears under the Windows service. A destination Windows did not use during the baseline makes the run INCONCLUSIVE; Microsoft's own names are only listed.
 - Software that bypasses the Windows Filtering Platform, such as a kernel driver, is outside this method.
 - Checks that run less than once every 35 minutes are observed only if they also run at launch.
-- It covers closing and reopening Anarlog, not restarting Windows.
+- It covers closing and reopening Anarlog, not restarting Windows or uninstalling Anarlog.
 
 ## Test the analyzer
 

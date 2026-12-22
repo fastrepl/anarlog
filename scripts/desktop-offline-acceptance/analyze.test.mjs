@@ -131,7 +131,13 @@ function syntheticRun() {
   control("start");
   for (const [name, seconds] of phaseSeconds) {
     started[name] = clock;
-    phases.push({ name, start: at(clock), end: at(clock + seconds), seconds });
+    phases.push({
+      name,
+      start: at(clock),
+      end: at(clock + seconds),
+      seconds,
+      longestPause: 1,
+    });
     clock += seconds;
     control(`after-${name}`);
   }
@@ -159,6 +165,8 @@ function syntheticRun() {
   );
   run.lookup(800, started.idle + 60, "settings-win.data.microsoft.com");
   run.lookup(800, started.idle + 90, "time.contoso.example");
+  run.lookup(600, started.install + 6, "wdcp.microsoft.com");
+  run.flow(4, "System", started.idle + 95, "10.77.0.255:138", { protocol: 17 });
   run.stop(3010, started.exit + 10);
   run.stop(3000, started.exit + 11);
   run.start(4000, app, 700, started.restart + 5);
@@ -211,10 +219,11 @@ function syntheticRun() {
       ].map((name) => [name, "pass"]),
     ),
     snapshot: [
-      { pid: 4, path: "System" },
-      { pid: 700, path: explorer },
-      { pid: 800, path: svchost },
-      { pid: 900, path: shell },
+      { pid: 4, path: "System", protected: true },
+      { pid: 600, path: "MsMpEng.exe", protected: true },
+      { pid: 700, path: explorer, protected: false },
+      { pid: 800, path: svchost, protected: false },
+      { pid: 900, path: shell, protected: false },
     ],
     start: at(0),
     end: at(clock + 5),
@@ -271,7 +280,10 @@ test("a fully observed quiet run passes and lists engine traffic as on-device IP
     report.loopback[`${device(app)} to ${device(engine)}, port 49500`],
     1,
   );
-  assert.deepEqual(report.newWindowsNames, ["settings-win.data.microsoft.com"]);
+  assert.deepEqual(report.newWindowsNames, [
+    "settings-win.data.microsoft.com",
+    "wdcp.microsoft.com",
+  ]);
 });
 
 const attempts = {
@@ -322,12 +334,15 @@ const attempts = {
       ),
     { kind: "local program" },
   ],
-  "a loopback connection to a port Anarlog never opened": [
-    (run) =>
-      run.flow(3000, app, run.started.meeting + 120, "127.0.0.1:1234", {
-        local: "127.0.0.1:52100",
-      }),
-    { kind: "local program", outcome: "allowed by Windows, nothing accepted" },
+  "traffic by an Anarlog child whose process ID a control reuses": [
+    (run) => {
+      const next = (Date.parse(run.document.controls[5].start) - epoch) / 1000;
+      const curl = "C:\\Windows\\System32\\curl.exe";
+      run.start(9005, curl, 3000, next - 10);
+      run.flow(9005, curl, next - 9, "203.0.113.9:443");
+      run.stop(9005, next - 5);
+    },
+    { phase: "idle", target: "TCP 203.0.113.9 port 443 (internet)" },
   ],
   "a Windows service looking up an Anarlog service": [
     (run) => run.lookup(800, run.started.idle + 5, "api.anarlog.so"),
@@ -391,6 +406,26 @@ const gaps = {
   "a new name from a Windows service": [
     (run) => run.lookup(800, run.started.idle + 5, "example.org"),
     /looked up example\.org during 'idle'/,
+  ],
+  "a file share opened by Windows": [
+    (run) => run.flow(4, "System", run.started.meeting + 5, "192.168.1.5:445"),
+    /System contacted TCP 192\.168\.1\.5/i,
+  ],
+  "a machine that slept": [
+    (run) => (run.document.phases[4].longestPause = 900),
+    /paused for 900 seconds during the 'idle'/,
+  ],
+  "a loopback port Anarlog never opened": [
+    (run) =>
+      run.flow(3000, app, run.started.meeting + 120, "127.0.0.1:1234", {
+        local: "127.0.0.1:52100",
+      }),
+    /port 1234 .* nothing answered/,
+  ],
+  "a rented cloud host looked up by Windows": [
+    (run) =>
+      run.lookup(800, run.started.idle + 5, "tenant.blob.core.windows.net"),
+    /tenant\.blob\.core\.windows\.net/,
   ],
   "an unfamiliar program on the LAN": [
     (run) => {

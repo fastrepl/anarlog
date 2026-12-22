@@ -75,19 +75,30 @@ function Set-LogSettings([string]$name, [bool]$enabled, [long]$bytes) {
 function Restore-Settings {
   if (-not (Test-Path -LiteralPath $settingsFile)) { throw "$settingsFile does not exist, so there is nothing to restore" }
   $saved = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-  [void](Invoke-Native 'auditpol.exe' @('/restore', "/file:$auditFile"))
-  Set-LogSettings 'Security' $true $saved.security.bytes
-  Set-LogSettings $dnsChannel $saved.dns.enabled $saved.dns.bytes
-  if ($saved.models -and (Test-Path -LiteralPath "$($saved.models).set-aside")) {
-    Move-Item -LiteralPath "$($saved.models).set-aside" -Destination $saved.models
+  $problems = @()
+  try { [void](Invoke-Native 'auditpol.exe' @('/restore', "/file:$auditFile")) } catch { $problems += "audit policy: $($_.Exception.Message)" }
+  try { Set-LogSettings 'Security' $true $saved.security.bytes } catch { $problems += "Security log: $($_.Exception.Message)" }
+  try { Set-LogSettings $dnsChannel $saved.dns.enabled $saved.dns.bytes } catch { $problems += "DNS Client log: $($_.Exception.Message)" }
+  try {
+    if (Test-Path -LiteralPath "$($saved.models).set-aside") {
+      if (Test-Path -LiteralPath $saved.models) { throw "$($saved.models) exists again, so $($saved.models).set-aside was left in place" }
+      Move-Item -LiteralPath "$($saved.models).set-aside" -Destination $saved.models
+    }
+  } catch { $problems += "models: $($_.Exception.Message)" }
+  if ($problems.Count) {
+    Write-Host 'Some original settings were not restored:'
+    $problems | ForEach-Object { Write-Host "  - $_" }
+    Write-Host 'Go back to the clean snapshot, or fix the cause and run again with -Restore.'
+    return $false
   }
   Write-Host 'The original audit policy, log settings and model folder are restored.'
+  return $true
 }
 
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'this test only runs on Windows' }
 $identity = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'open PowerShell with Run as administrator, signed in as the account that will use Anarlog' }
-if ($Restore) { Restore-Settings; exit 0 }
+if ($Restore) { if (Restore-Settings) { exit 0 } else { exit 2 } }
 
 function Test-Auditing {
   $file = Join-Path $Out 'current-audit-policy.csv'
@@ -115,8 +126,13 @@ function Test-HostsClean {
 }
 function Test-OutboundUnblocked {
   $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { "$($_.Enabled)" -eq 'True' -and "$($_.DefaultOutboundAction)" -eq 'Block' }
-  $rules = Get-NetFirewallRule -PolicyStore ActiveStore -Direction Outbound -Action Block -Enabled True -ErrorAction SilentlyContinue
+  $rules = Get-NetFirewallRule -PolicyStore ActiveStore -Direction Outbound -Action Block -Enabled True -ErrorAction SilentlyContinue | Where-Object { "$($_.PolicyStoreSourceType)" -notin 'Generated', 'Hardcoded' }
   return -not $profiles -and -not $rules
+}
+function Test-Audio {
+  Add-Type -AssemblyName System.Speech
+  $voice = New-Object Speech.Synthesis.SpeechSynthesizer
+  try { $voice.SetOutputToDefaultAudioDevice(); return $voice.GetInstalledVoices().Count -gt 0 } catch { return $false } finally { $voice.Dispose() }
 }
 function Test-CommandLinesOff {
   $key = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -ErrorAction SilentlyContinue
@@ -128,7 +144,7 @@ $kitRoot = Split-Path -Parent $Installer
 if ([IO.Path]::GetExtension($Installer) -ne '.exe') { throw 'the supported Windows installer is an .exe' }
 if ($kitRoot -eq [IO.Path]::GetPathRoot($Installer) -or $kitRoot -eq $PSScriptRoot) { throw 'put the installer and the other deployment files in a folder of their own' }
 $roaming = [Environment]::GetFolderPath('ApplicationData')
-$dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ })
+$dataPaths = @('anarlog', 'hyprnote', 'com.hyprnote.stable' | ForEach-Object { Join-Path $roaming $_ }) + (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'com.hyprnote.stable')
 $present = @(@($InstallRoot, $MachineRoot) + $dataPaths | Where-Object { Test-Path -LiteralPath $_ })
 $conditions = [ordered]@{
   administrator = $true
@@ -138,6 +154,7 @@ $conditions = [ordered]@{
   hostsClean = Test-HostsClean
   outboundUnblocked = Test-OutboundUnblocked
   commandLinesOff = Test-CommandLinesOff
+  audio = Test-Audio
 }
 $help = @{
   clean = "start from a clean snapshot; found $($present -join ', ')"
@@ -146,6 +163,7 @@ $help = @{
   hostsClean = 'remove active hosts file entries and name resolution policy rules'
   outboundUnblocked = 'remove outbound firewall blocks; they would hide what Anarlog tries'
   commandLinesOff = 'turn off "Include command line in process creation events"'
+  audio = 'connect speakers and install a Windows text-to-speech voice, so the synthetic meeting can play'
 }
 $blocked = @($conditions.Keys | Where-Object { -not $conditions[$_] })
 if ($blocked.Count) {
@@ -217,13 +235,16 @@ function Test-ControlLogged($entry) {
 }
 function Invoke-Phase([string]$name, [int]$minimum, [scriptblock]$body) {
   Write-Host "`n== $name =="
-  $entry = [ordered]@{ name = $name; start = Get-Now; end = $null; seconds = 0 }
+  $entry = [ordered]@{ name = $name; start = Get-Now; end = $null; seconds = 0; longestPause = 0 }
   $clock = [Diagnostics.Stopwatch]::StartNew()
   & $body
-  $settled = $clock.Elapsed.TotalSeconds + $minimum
+  $tick = $clock.Elapsed.TotalSeconds
+  $settled = $tick + $minimum
   while ($clock.Elapsed.TotalSeconds -lt $settled) {
     Write-Progress -Activity "Observing: $name" -Status 'Leave the machine alone' -SecondsRemaining ([int]($settled - $clock.Elapsed.TotalSeconds))
     Start-Sleep -Seconds 1
+    $entry.longestPause = [Math]::Max($entry.longestPause, $clock.Elapsed.TotalSeconds - $tick)
+    $tick = $clock.Elapsed.TotalSeconds
   }
   Write-Progress -Activity "Observing: $name" -Completed
   $entry.end = Get-Now
@@ -251,11 +272,13 @@ function Get-PolicyState {
 }
 function Test-DeviceOnlySupport {
   if (-not (Test-Path -LiteralPath $cliExe)) { return $false }
+  $encoding = [Console]::OutputEncoding
   try {
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
     $access = ((& $cliExe doctor --json) -join "`n" | ConvertFrom-Json).data.network_access
     $run.support = $access
     return $access.supported -eq $true -and $access.effective -eq 'device_only'
-  } catch { return $false }
+  } catch { return $false } finally { [Console]::OutputEncoding = $encoding }
 }
 function Export-Log([string]$channel, [int[]]$ids, [string]$name) {
   $evtx = Join-Path $Out "$name.evtx"
@@ -283,7 +306,7 @@ try {
   $conditions.supported = $false
   Start-Sleep -Seconds 2
   $run.start = Get-Now
-  $run.snapshot = @(Get-CimInstance Win32_Process | ForEach-Object { [ordered]@{ pid = $_.ProcessId; path = $(if ($_.ExecutablePath) { $_.ExecutablePath } else { "$($_.Name)" }) } })
+  $run.snapshot = @(Get-CimInstance Win32_Process | ForEach-Object { [ordered]@{ pid = $_.ProcessId; path = $(if ($_.ExecutablePath) { $_.ExecutablePath } else { "$($_.Name)" }); protected = -not $_.ExecutablePath } })
   try {
     if (-not (Test-ControlLogged (Invoke-Control 'start'))) { throw 'Windows did not log a test connection and DNS lookup, so Anarlog could not be observed' }
 
@@ -350,7 +373,7 @@ try {
     dns = Export-Log $dnsChannel @(3006, 3008) 'dns'
   }
   $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
-} finally { Restore-Settings }
+} finally { [void](Restore-Settings) }
 
 & (Join-Path $PSScriptRoot 'analyze.ps1') -Evidence $Out
 exit $LASTEXITCODE

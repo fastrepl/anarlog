@@ -46,7 +46,7 @@ $controlTargets = [ordered]@{
   udp4 = 'a UDP send'; loopbackListen = 'a loopback listener'; loopbackOut = 'a loopback connection'; loopbackIn = 'a loopback accept'
 }
 $productNames = 'anarlog.so', 'hyprnote.com', 'char.com', 'posthog.com', 'sentry.io', 'crabnebula.cloud', 'crabnebula.app', 'huggingface.co', 'hf.co', 'github.com', 'githubusercontent.com'
-$windowsNames = 'microsoft.com', 'microsoft.net', 'windows.com', 'windows.net', 'windowsupdate.com', 'msftconnecttest.com', 'msftncsi.com', 'live.com', 'msn.com', 'bing.com', 'msedge.net', 'azureedge.net', 'azure.com', 'office.com', 'office.net', 'skype.com', 'digicert.com', 'onedrive.com', 'microsoftonline.com', 'msauth.net', 'msftauth.net', 's-microsoft.com'
+$windowsNames = 'microsoft.com', 'microsoft.net', 'windows.com', 'windowsupdate.com', 'msftconnecttest.com', 'msftncsi.com', 'live.com', 'msn.com', 'bing.com', 'msedge.net', 'office.com', 'office.net', 'skype.com', 'digicert.com', 'onedrive.com', 'microsoftonline.com', 'msauth.net', 'msftauth.net', 's-microsoft.com'
 
 function Get-Prop($object, [string]$name) {
   if ($null -eq $object) { return $null }
@@ -71,7 +71,7 @@ function Test-NameUnder([string]$name, [string[]]$suffixes) {
 }
 function Test-WindowsPath([string]$path) {
   $key = ConvertTo-PathKey $path
-  return $key -eq 'system' -or $key.StartsWith('\windows\') -or $key.Contains('\microsoft\') -or $key.StartsWith('\program files\windowsapps\microsoft')
+  return $key -eq 'system' -or $key.StartsWith('\windows\') -or $key.StartsWith('\program files\windows ') -or $key.StartsWith('protected windows process\') -or $key.Contains('\microsoft\') -or $key.StartsWith('\program files\windowsapps\microsoft')
 }
 function Get-AddressClass([string]$text) {
   $address = $null
@@ -80,7 +80,7 @@ function Get-AddressClass([string]$text) {
   if ([Net.IPAddress]::IsLoopback($address)) { return 'loopback' }
   $b = $address.GetAddressBytes()
   if ($b.Length -eq 4) {
-    if ($b[0] -ge 224 -or $b[3] -eq 255) { return 'multicast' }
+    if ($b[0] -ge 224) { return 'multicast' }
     if ($b[0] -eq 10 -or ($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)) { return 'lan' }
     return 'internet'
   }
@@ -127,7 +127,7 @@ $installerKey = ConvertTo-PathKey $run.installer.path
 $mainKey = ConvertTo-PathKey $run.mainExe
 $roots = @($run.roots | ForEach-Object { ConvertTo-PathKey $_ })
 $phases = @($run.phases | ForEach-Object {
-    [pscustomobject]@{ Name = $_.name; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Seconds = [double]$_.seconds }
+    [pscustomobject]@{ Name = $_.name; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Seconds = [double]$_.seconds; Pause = [double]$_.longestPause }
   })
 $controls = @($run.controls | ForEach-Object {
     [pscustomobject]@{ Name = $_.name; Pid = [long]$_.pid; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Source = $_; Seen = @{} }
@@ -164,8 +164,9 @@ function Find-ProcessRecord([long]$id, [datetime]$time) {
   return $null
 }
 foreach ($process in $run.snapshot) {
-  $origin = if (Test-SubjectPath (ConvertTo-PathKey $process.path)) { 'anarlog' } else { 'other' }
-  [void](Add-ProcessRecord ([long]$process.pid) $process.path $origin ([datetime]::MinValue))
+  $path = if ($process.protected) { "Protected Windows process\$($process.path)" } else { $process.path }
+  $origin = if (Test-SubjectPath (ConvertTo-PathKey $path)) { 'anarlog' } else { 'other' }
+  [void](Add-ProcessRecord ([long]$process.pid) $path $origin ([datetime]::MinValue))
   if ($origin -eq 'anarlog') { $gaps.Add("Anarlog was already running when the run started: $($process.path).") }
 }
 foreach ($logged in $security) {
@@ -173,14 +174,15 @@ foreach ($logged in $security) {
     $path = $logged.Data['NewProcessName']
     $id = ConvertTo-ProcessId $logged.Data['NewProcessId']
     $parent = Find-ProcessRecord (ConvertTo-ProcessId $logged.Data['ProcessId']) $logged.Time
-    $control = $controls | Where-Object { $_.Pid -eq $id -and $logged.Time -ge $_.Start.AddSeconds(-30) -and $logged.Time -le $_.End } | Select-Object -First 1
+    $control = $controls | Where-Object { $_.Pid -eq $id -and $logged.Time -ge $_.Start -and $logged.Time -le $_.End } | Select-Object -First 1
     $origin = if (Test-SubjectPath (ConvertTo-PathKey $path)) { 'anarlog' }
+    elseif ($parent -and $parent.Origin -eq 'anarlog') { 'anarlog' }
     elseif ($control) { 'control' }
     elseif (-not $parent) { 'unknown' }
     elseif ($parent.Origin -eq 'control') { 'other' }
     else { $parent.Origin }
     $record = Add-ProcessRecord $id $path $origin $logged.Time
-    $record.Control = $control
+    if ($origin -eq 'control') { $record.Control = $control }
     $started.Add($record)
   } elseif ($logged.Id -eq 4689) {
     $record = Find-ProcessRecord (ConvertTo-ProcessId $logged.Data['ProcessId']) $logged.Time
@@ -285,12 +287,13 @@ foreach ($flow in $flows) {
     if ($peer -and $peer.Origin -eq 'anarlog') { Add-Count $loopback "$($flow.Path) to $($peer.Path), port $($flow.RemotePort)" }
     elseif ($peer) { Add-Attempt 'local program' $flow.Path "$($peer.Path) on $($flow.RemoteAddress) port $($flow.RemotePort), which is not part of Anarlog and could relay" $outcome $flow.Time }
     elseif ($ownPorts.ContainsKey("$($flow.Protocol)|$($flow.RemotePort)")) { Add-Count $loopback "$($flow.Path) to its own port $($flow.RemotePort) while nothing was accepting" }
-    else { Add-Attempt 'local program' $flow.Path "$protocol $($flow.RemoteAddress) port $($flow.RemotePort), which Anarlog never opened" "$outcome, nothing accepted" $flow.Time }
+    else { Add-Gap "$($flow.Path) tried $($flow.RemoteAddress) port $($flow.RemotePort) during '$(Get-PhaseName $flow.Time)', but nothing answered and Anarlog never opened that port. Either its engine failed to start or it was looking for another local program." }
     continue
   }
   if ($flow.Direction -ne 'out' -or $remoteClass -eq 'loopback') { continue }
   if ($flow.Origin -eq 'unknown') { Add-Gap "Traffic from $($flow.Path) to $remote during '$(Get-PhaseName $flow.Time)' could not be attributed to Anarlog or Windows."; continue }
-  $newAddress = $remoteClass -in 'internet', 'unreadable' -and -not $baselineAddresses.ContainsKey($flow.RemoteAddress)
+  $broadcast = $flow.RemoteAddress -eq ($flow.LocalAddress -replace '\.\d+$', '.255')
+  $newAddress = $remoteClass -ne 'multicast' -and -not $broadcast -and -not $baselineAddresses.ContainsKey($flow.RemoteAddress)
   $newProgram = -not (Test-WindowsPath $flow.Path) -and -not $baselinePaths.ContainsKey((ConvertTo-PathKey $flow.Path))
   if ($flow.Time -gt $baselineEnd -and ($newAddress -or $newProgram)) {
     Add-Gap "$($flow.Path) contacted $remote during '$(Get-PhaseName $flow.Time)' and never did so during the baseline. Review whether it acted for Anarlog."
@@ -339,6 +342,7 @@ foreach ($name in $minimumSeconds.Keys) {
   $phase = $phases | Where-Object Name -eq $name | Select-Object -First 1
   if (-not $phase) { continue }
   if ($phase.Seconds -lt $minimumSeconds[$name]) { $gaps.Add("The '$name' phase lasted $([int]$phase.Seconds) seconds; it needs $($minimumSeconds[$name]).") }
+  if ($phase.Pause -gt 10) { $gaps.Add("Observation paused for $([int]$phase.Pause) seconds during the '$name' phase, probably because the machine slept.") }
   if ([Math]::Abs(($phase.End - $phase.Start).TotalSeconds - $phase.Seconds) -gt 5) { $gaps.Add("The clock changed during the '$name' phase, so its events cannot be placed.") }
   if ($phase.Start -lt $runStart -or $phase.End -gt $runEnd) { $gaps.Add("The '$name' phase falls outside the exported window.") }
 }
