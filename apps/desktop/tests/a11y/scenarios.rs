@@ -1479,11 +1479,10 @@ fn folder_header_actions_line_up_with_the_note_toolbar() {
             "{width}"
         );
         assert_eq!(
-            (share.x0, more.x0, more.x1),
-            (note_share.x0, note_more.x0, note_more.x1),
+            (center(share), center(more)),
+            (center(note_share), center(note_more)),
             "{width}"
         );
-        assert_eq!(center(share).y, center(more).y, "{width}");
         let name = folder_name(&app.tree()).id;
         app.focus(name);
         app.set_value(name, long);
