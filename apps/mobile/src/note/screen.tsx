@@ -38,6 +38,7 @@ import {
   useSessionNoteHome,
   useShowNoteHomes,
 } from "@/data/note-homes";
+import { rememberRecentSession } from "@/data/recent-sessions";
 import { deleteSession, useSessionDetail } from "@/data/session";
 import { sessionView, type SessionViewSelection } from "@/data/session-view";
 import {
@@ -182,6 +183,10 @@ export function NoteScreen({
   useMountEffect(() => {
     mountedRef.current = true;
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
+    void rememberRecentSession(id, auth.session?.user.id ?? null).catch(
+      (error) =>
+        captureOperationalError(error, { operation: "recent_session_save" }),
+    );
     if (autoListen) {
       void startListeningWithConsent(autoListen, true);
     }
