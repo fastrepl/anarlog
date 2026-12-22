@@ -151,6 +151,10 @@ fn main() {
         list_sidebars(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("dictation") {
+        dictation(&mut cx, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
         toasts(&mut cx, window, &out);
         return;
@@ -726,7 +730,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
         expanded: true,
         ..Panel::default()
     };
-    let size = cx.update(|cx| zoom::window_size(overlay::size(panel.expanded), cx));
+    let size = cx.update(|cx| zoom::window_size(overlay::size(&panel, cx), cx));
     let bar = cx
         .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
         .unwrap();
@@ -2834,18 +2838,19 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         controller::Phase,
         overlay::{self, DictationBar, Panel},
     };
+    cx.update(|cx| cx.set_reduce_motion(true));
     let listening = Panel {
         owner: "system-dictation:screens".into(),
         phase: Phase::Recording,
         amplitude: 0.45,
         microphone: "Default microphone".into(),
         preview_enabled: true,
+        shortcut: "Ctrl+Alt+Space".into(),
         ..Panel::default()
     };
     let words = Panel {
         text: "Let's move the launch review to Thursday so design can join, and".into(),
         partial: "send the agenda to".into(),
-        expanded: true,
         ..listening.clone()
     };
     let states = [
@@ -2860,27 +2865,45 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         ("dictation-listening", listening.clone(), false),
         ("dictation-hover", listening.clone(), true),
         (
-            "dictation-finishing",
+            "dictation-hands-free",
             Panel {
-                phase: Phase::Transcribing,
+                hands_free: true,
                 ..listening.clone()
             },
             false,
         ),
         (
-            "dictation-preview-listening",
+            "dictation-words",
             Panel {
-                expanded: true,
+                text: "Move the review to".into(),
+                partial: "Thursday".into(),
                 ..listening.clone()
             },
             false,
         ),
-        ("dictation-preview-words", words.clone(), false),
+        ("dictation-words-overflow", words.clone(), false),
+        (
+            "dictation-finishing",
+            Panel {
+                phase: Phase::Transcribing,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
+            "dictation-error",
+            Panel {
+                error: Some(
+                    "Dictation is unavailable while Anarlog is recording a meeting.".into(),
+                ),
+                ..words.clone()
+            },
+            false,
+        ),
         (
             "dictation-preview-off",
             Panel {
                 preview_enabled: false,
-                expanded: true,
                 ..listening.clone()
             },
             false,
@@ -2895,23 +2918,41 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
             false,
         ),
         (
+            "dictation-preview-words",
+            Panel {
+                expanded: true,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
             "dictation-preview-finishing",
             Panel {
                 phase: Phase::Transcribing,
+                expanded: true,
                 ..words
             },
             false,
         ),
     ];
     for (name, panel, hover) in states {
-        let size = overlay::size(panel.expanded);
+        let size = cx.update(|cx| overlay::size(&panel, cx));
         let bar = cx
             .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
             .unwrap();
         settle(cx);
         let window: AnyWindowHandle = bar.into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        settle(cx);
+        let size = cx
+            .update_window(window, |_, window, _| window.viewport_size())
+            .unwrap();
         let position = if hover {
-            point(px(39.), size.height - px(23.))
+            point(
+                size.width / 2. + px(overlay::BAR_WIDTH / 2. - 32.),
+                size.height - px(overlay::SHADOW_BOTTOM + overlay::BAR_HEIGHT / 2.),
+            )
         } else {
             point(px(-20.), px(-20.))
         };

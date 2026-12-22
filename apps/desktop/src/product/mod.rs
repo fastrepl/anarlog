@@ -5,7 +5,7 @@ pub mod catalog_remote;
 pub mod cloud;
 mod controls;
 pub mod crm;
-mod dictation_shortcut;
+pub(crate) mod dictation_shortcut;
 mod insights;
 pub mod integrations;
 pub mod local;
