@@ -411,7 +411,7 @@ pub const VOICE_RECORDING_FAILED: &str = "voice recording failed: {error}";
 pub const UPDATE_INSTALL_FAILED: &str = "The update failed to install: {reason}";
 pub const UPDATE_DEPENDENCIES_UNAVAILABLE: &str = "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again.";
 
-const MESSAGE_TEMPLATES: [&str; 14] = [
+const MESSAGE_TEMPLATES: &[&str] = &[
     "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
     INVALID_RECORDING_SHORTCUT,
     RECORDING_SHORTCUT_UNAVAILABLE,
@@ -439,15 +439,129 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
     {
         return (text.to_owned(), resolved);
     }
-    MESSAGE_TEMPLATES
+    if let Some(reason) = message.strip_prefix("Unsupported: ") {
+        return service_error_for(
+            locale,
+            &desktop_runtime::ServiceError::Unsupported(reason.into()),
+        );
+    }
+    if let Some((template, slots)) = match_template(message) {
+        let resolved = t_resolved_for(locale, template).locale;
+        let values: Vec<Cow<str>> = slots
+            .iter()
+            .map(|(name, value)| match *name {
+                "message" if value.len() < message.len() => {
+                    message_resolved_for(resolved, value).0.into()
+                }
+                _ => Cow::Borrowed(*value),
+            })
+            .collect();
+        let args: Vec<(&str, &str)> = slots
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_ref()))
+            .collect();
+        return tf_resolved_for(resolved, template, &args);
+    }
+    (message.to_owned(), SOURCE_LOCALE)
+}
+
+type Slots<'a> = Vec<(&'static str, &'a str)>;
+
+fn match_template(message: &str) -> Option<(&'static str, Slots<'_>)> {
+    let mut best: Option<(usize, &'static str, Slots<'_>)> = None;
+    let mut unclear = false;
+    for template in MESSAGE_TEMPLATES.iter() {
+        let tail = template
+            .rsplit_once('}')
+            .map_or(*template, |(_, tail)| tail);
+        if !message.ends_with(tail) {
+            continue;
+        }
+        let mut first = None;
+        let found = capture_slots(template, message, &mut Vec::new(), &mut first);
+        if found == 0 {
+            continue;
+        }
+        let literal: usize = template
+            .split('{')
+            .map(|part| part.split_once('}').map_or(part, |(_, rest)| rest).len())
+            .sum();
+        match &best {
+            Some((longest, ..)) if *longest > literal => continue,
+            Some((longest, ..)) if *longest == literal => {
+                unclear = true;
+                continue;
+            }
+            _ => {}
+        }
+        unclear = found > 1;
+        best = Some((literal, *template, first.unwrap_or_default()));
+    }
+    best.filter(|_| !unclear)
+        .map(|(_, template, slots)| (template, slots))
+}
+
+fn capture_slots<'a>(
+    template: &'static str,
+    message: &'a str,
+    slots: &mut Slots<'a>,
+    first: &mut Option<Slots<'a>>,
+) -> usize {
+    let Some((literal, rest)) = template.split_once('{') else {
+        if template != message {
+            return 0;
+        }
+        first.get_or_insert_with(|| slots.clone());
+        return 1;
+    };
+    let (Some(message), Some((name, template))) =
+        (message.strip_prefix(literal), rest.split_once('}'))
+    else {
+        return 0;
+    };
+    if let Some(value) = slots
         .iter()
-        .find_map(|template| {
-            let (prefix, rest) = template.split_once('{')?;
-            let (name, suffix) = rest.split_once('}')?;
-            let payload = message.strip_prefix(prefix)?.strip_suffix(suffix)?;
-            Some(tf_resolved_for(locale, template, &[(name, payload)]))
-        })
-        .unwrap_or_else(|| (message.to_owned(), SOURCE_LOCALE))
+        .find_map(|(seen, value)| (*seen == name).then_some(*value))
+    {
+        return message
+            .strip_prefix(value)
+            .map_or(0, |message| capture_slots(template, message, slots, first));
+    }
+    let numeric = matches!(name, "status" | "step" | "created" | "count");
+    let next = template
+        .split_once('{')
+        .map_or(template, |(literal, _)| literal);
+    let mut from = 0;
+    let ends = std::iter::from_fn(|| {
+        if next.len() == template.len() {
+            if from > message.len() {
+                return None;
+            }
+            from = message.len() + 1;
+            return message.strip_suffix(template).map(str::len);
+        }
+        if next.is_empty() || from > message.len() {
+            return None;
+        }
+        let end = from + message[from..].find(next)?;
+        from = end + message[end..].chars().next().map_or(1, char::len_utf8);
+        Some(end)
+    });
+    let mut found = 0;
+    for end in ends {
+        let (value, message) = message.split_at(end);
+        if numeric && (value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit())) {
+            continue;
+        }
+        slots.push((name, value));
+        found += capture_slots(template, message, slots, first);
+        slots.pop();
+        if found > 1 {
+            break;
+        }
+    }
+    found
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
@@ -916,6 +1030,72 @@ mod tests {
         assert_eq!(
             message_resolved_for("ko", foreign),
             (foreign.to_owned(), "en")
+        );
+    }
+
+    #[test]
+    fn template_slots_match_only_one_unambiguous_split() {
+        let capture = |template: &'static str, message: &'static str| {
+            let mut first = None;
+            let found = capture_slots(template, message, &mut Vec::new(), &mut first);
+            (found, first.filter(|_| found == 1).unwrap_or_default())
+        };
+        assert_eq!(
+            capture(
+                "{message} after creating {created} of {count} Linear issues",
+                "Rate limited: retry later after creating 2 of 5 Linear issues"
+            ),
+            (
+                1,
+                vec![
+                    ("message", "Rate limited: retry later"),
+                    ("created", "2"),
+                    ("count", "5")
+                ]
+            )
+        );
+        assert_eq!(capture("{created} of {count} done", "two of 5 done").0, 0);
+        assert_eq!(
+            capture(
+                "Reconnect {provider} ({detail}). Reconnect {provider} now.",
+                "Reconnect Notion (expired). Reconnect Notion now."
+            ),
+            (1, vec![("provider", "Notion"), ("detail", "expired")])
+        );
+        assert_eq!(
+            capture(
+                "Reconnect {provider} ({detail}). Reconnect {provider} now.",
+                "Reconnect Notion (expired). Reconnect Linear now."
+            )
+            .0,
+            0
+        );
+        assert_eq!(
+            capture("Completed: {completed}.", "Completed: ."),
+            (1, vec![("completed", "")])
+        );
+        assert_eq!(
+            capture(
+                "Could not copy the bundled CLI to {path}: {error}",
+                "Could not copy the bundled CLI to /tmp/a: b: Permission denied"
+            )
+            .0,
+            2
+        );
+        let stale = "The update failed to install: E: broken. Run `sudo apt update`, then try the update again.";
+        assert_eq!(
+            match_template(stale),
+            Some((MESSAGE_TEMPLATES[0], vec![("reason", "E: broken.")]))
+        );
+        assert_eq!(
+            match_template("The update failed to install: E: broken").map(|(template, _)| template),
+            Some(UPDATE_INSTALL_FAILED)
+        );
+        use desktop_runtime::ServiceError;
+        let unsupported = ServiceError::Unsupported("Document format is read-only.".into());
+        assert_eq!(
+            message_resolved_for("ko", &unsupported.to_string()),
+            service_error_for("ko", &unsupported)
         );
     }
 
