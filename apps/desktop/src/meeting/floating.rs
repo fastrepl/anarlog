@@ -864,10 +864,14 @@ impl FloatingBar {
     }
 
     fn follow_pointer(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.drag.borrow().pressed() || self.next_surface.is_some() {
+        if self.drag.borrow().pressed() {
             return true;
         }
-        let inside = crate::platform::windows::floating_placement(window, cx)
+        let native = crate::platform::windows::floating_placement(window, cx);
+        if self.resizing(window.viewport_size(), native.as_ref()) {
+            return true;
+        }
+        let inside = native
             .map(|native| native.pointer_in_window())
             .map(|(x, y)| self.bar.contains(&point(px(x), px(y))));
         if let Some(inside) = inside
@@ -911,23 +915,33 @@ impl FloatingBar {
     fn fit(&mut self, wanted: Surface, window: &mut Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
         self.adopt_surface(viewport, window);
-        if self.next_surface.is_some() || self.surface.same_shape(&wanted) {
+        let superseded = self.next_surface.is_some();
+        if self
+            .next_surface
+            .as_ref()
+            .unwrap_or(&self.surface)
+            .same_shape(&wanted)
+        {
             return;
         }
         if self.drag.borrow().pressed() {
             window.request_animation_frame();
             return;
         }
-        let next = if let Some(native) = crate::platform::windows::floating_placement(window, cx) {
+        let native = crate::platform::windows::floating_placement(window, cx);
+        if self.resizing(viewport, native.as_ref()) {
+            return;
+        }
+        let next = if let Some(native) = native {
             let (frame, next) = wanted.place(&self.surface, &native);
             if !next.clipped || !same_size(viewport, next.window_size()) {
                 crate::platform::windows::set_floating_frame(window, frame, cx);
             }
             next
-        } else if viewport == wanted.size {
+        } else if viewport == wanted.size && !superseded {
             wanted
         } else {
-            let next = if wanted.expanded {
+            let next = if wanted.expanded && viewport != wanted.size {
                 wanted.below_stop()
             } else {
                 wanted
@@ -937,6 +951,11 @@ impl FloatingBar {
         };
         self.next_surface = Some(next);
         self.adopt_surface(viewport, window);
+    }
+
+    fn resizing(&self, viewport: Size<Pixels>, native: Option<&FloatingPlacement>) -> bool {
+        self.next_surface.is_some()
+            && native.is_some_and(|native| !same_size(viewport, native.window_size()))
     }
 
     fn adopt_surface(&mut self, viewport: Size<Pixels>, window: &Window) {
@@ -2247,6 +2266,26 @@ mod tests {
         draw(cx, false);
         assert!(!transcript(cx), "collapsing wins over the resting pointer");
         assert_eq!(cx.debug_bounds("floating-stop"), Some(stop));
+    }
+
+    #[gpui::test]
+    fn the_transcript_opens_after_the_window_ignored_a_resize(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| FloatingBar::new(LiveState::install(cx), cx));
+        cx.simulate_resize(container_size(true, true));
+        let meeting = LiveMeeting::new(
+            SessionId("live-ignored-resize".into()),
+            super::super::live::SessionMode::Active,
+        );
+        let live = bar.read_with(cx, |bar, _| bar.live.clone());
+        live.update(cx, |state, cx| state.set(Some(meeting), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("floating-transcript").is_none());
+
+        bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("floating-transcript").is_some());
     }
 
     #[gpui::test]

@@ -386,6 +386,13 @@ pub struct FloatingPlacement {
 }
 
 impl FloatingPlacement {
+    pub fn window_size(&self) -> gpui::Size<Pixels> {
+        gpui::size(
+            gpui::px((self.frame.width / self.scale) as f32),
+            gpui::px((self.frame.height / self.scale) as f32),
+        )
+    }
+
     pub fn pointer_in_window(&self) -> (f32, f32) {
         (
             ((self.pointer.0 - self.frame.x) / self.scale) as f32,
