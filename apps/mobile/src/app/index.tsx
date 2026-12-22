@@ -319,10 +319,7 @@ export default function HomeScreen() {
           }}
         />
 
-        <View
-          pointerEvents="box-none"
-          style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}
-        >
+        <View style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}>
           <View
             pointerEvents="none"
             style={[
@@ -415,13 +412,14 @@ const useStyles = createStyleHook((Colors) => ({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: Spacing.md,
+    paddingBottom: Spacing.md,
   },
   headerFade: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    bottom: -Spacing.md,
+    bottom: 0,
   },
   list: {
     flex: 1,
