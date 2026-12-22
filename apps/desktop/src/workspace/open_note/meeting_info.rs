@@ -1948,13 +1948,13 @@ fn description(text: &str, colors: Theme) -> impl IntoElement {
 }
 
 fn platform_icon(link: &str, fallback: Hsla) -> gpui::AnyElement {
-    match crate::meeting::automation::apps::link_icon(link) {
-        Some(file) => gpui::img(SharedString::from(format!(
-            "workspace/meeting-platforms/{file}"
-        )))
-        .size(px(16.))
-        .flex_shrink_0()
-        .into_any_element(),
+    match crate::meeting::automation::apps::link_icon(link)
+        .and_then(super::super::assets::meeting_platform)
+    {
+        Some(path) => gpui::img(path)
+            .size(px(16.))
+            .flex_shrink_0()
+            .into_any_element(),
         None => icon("workspace/Video01Icon.svg", 16., fallback).into_any_element(),
     }
 }

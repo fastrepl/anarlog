@@ -82,16 +82,17 @@ const IMAGES: &[(&str, &[u8])] = &[(
 
 macro_rules! meeting_platforms {
     ($($file:literal),* $(,)?) => {
-        const MEETING_PLATFORMS: &[(&str, &[u8])] = &[$((
-            $file,
-            include_bytes!(concat!("../../packaging/resources/notification-icons/", $file)),
-        )),*];
+        const MEETING_PLATFORMS: &[(&str, &[u8])] = &[
+            $((
+                $file,
+                include_bytes!(concat!("../../packaging/resources/notification-icons/", $file)),
+            ),)*
+            ("webex.svg", include_bytes!("icons/WebexMark.svg")),
+        ];
     };
 }
 
 meeting_platforms!(
-    "cal-com.png",
-    "cal-video.png",
     "daily.png",
     "discord.png",
     "google-meet.svg",
@@ -104,12 +105,18 @@ meeting_platforms!(
     "signal.png",
     "slack.svg",
     "telegram.png",
-    "webex.svg",
     "whatsapp.png",
     "whereby.png",
     "x-calls.svg",
     "zoom.svg",
 );
+
+pub fn meeting_platform(file: &str) -> Option<SharedString> {
+    MEETING_PLATFORMS
+        .iter()
+        .any(|(name, _)| *name == file)
+        .then(|| format!("workspace/meeting-platforms/{file}").into())
+}
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
