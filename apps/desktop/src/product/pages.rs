@@ -2510,7 +2510,10 @@ impl PreferencesView {
             ),
             cx,
         );
-        let error = current.error.clone();
+        let error = current
+            .error
+            .as_ref()
+            .map(|error| SharedString::from(i18n::message_resolved(error, cx).0));
         let cancel_unavailable =
             current.ready && current.cancel_shortcut_unavailable && error.is_none();
         let missing = self
@@ -3293,6 +3296,7 @@ fn shortcut_retry(
     retry: impl Fn(&mut gpui::App) + 'static,
 ) -> AnyElement {
     let label = i18n::t_resolved("Retry setup", cx);
+    let error = SharedString::from(i18n::message_resolved(&error, cx).0);
     i18n::locale_scope(
         SharedString::from(format!("locale:{id}")),
         label.locale,

@@ -421,8 +421,9 @@ impl Shortcuts for NativePort {
             ));
         }
         self.apply_native(Some(shortcut), false).map_err(|error| {
-            failed(format!(
-                "Could not register dictation shortcut. It may be used by another app: {error}"
+            failed(crate::i18n::source_message(
+                crate::i18n::DICTATION_SHORTCUT_UNAVAILABLE,
+                &[("error", &error.to_string())],
             ))
         })?;
         self.shortcut = Some(shortcut.into());
@@ -478,8 +479,9 @@ impl Shortcuts for NativePort {
             return self.listen(&shortcut);
         }
         self.apply_native(Some(&shortcut), false).map_err(|error| {
-            failed(format!(
-                "Could not register dictation shortcut. It may be used by another app: {error}"
+            failed(crate::i18n::source_message(
+                crate::i18n::DICTATION_SHORTCUT_UNAVAILABLE,
+                &[("error", &error.to_string())],
             ))
         })
     }

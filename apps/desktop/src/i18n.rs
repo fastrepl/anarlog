@@ -393,11 +393,52 @@ pub fn service_error_for(
     }
 }
 
+pub const INVALID_RECORDING_SHORTCUT: &str = "Invalid recording shortcut: {error}";
+pub const RECORDING_SHORTCUT_UNAVAILABLE: &str =
+    "Could not register recording shortcut. It may be used by another app: {error}";
+pub const DICTATION_SHORTCUT_UNAVAILABLE: &str =
+    "Could not register dictation shortcut. It may be used by another app: {error}";
+pub const SHORTCUT_LISTEN_FAILED: &str = "Could not listen for global shortcuts: {error}";
+pub const SHORTCUT_SESSION_CREATE_FAILED: &str =
+    "Could not create desktop shortcut session: {error}";
+pub const SHORTCUT_SESSION_WATCH_FAILED: &str = "Could not watch desktop shortcut session: {error}";
+pub const WAYLAND_SHORTCUT_SETUP_FAILED: &str = "Wayland global shortcut setup failed: {error}";
+pub const UPDATE_INSTALL_FAILED: &str = "The update failed to install: {reason}";
+pub const UPDATE_DEPENDENCIES_UNAVAILABLE: &str = "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again.";
+
+const MESSAGE_TEMPLATES: [&str; 10] = [
+    "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
+    INVALID_RECORDING_SHORTCUT,
+    RECORDING_SHORTCUT_UNAVAILABLE,
+    DICTATION_SHORTCUT_UNAVAILABLE,
+    SHORTCUT_LISTEN_FAILED,
+    SHORTCUT_SESSION_CREATE_FAILED,
+    SHORTCUT_SESSION_WATCH_FAILED,
+    WAYLAND_SHORTCUT_SETUP_FAILED,
+    UPDATE_INSTALL_FAILED,
+    UPDATE_DEPENDENCIES_UNAVAILABLE,
+];
+
+pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
+    debug_assert!(MESSAGE_TEMPLATES.contains(&template));
+    format_template(template, args)
+}
+
 pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static str) {
-    match catalog().lookup_resolved(resolve_display_locale(locale), message) {
-        Some((text, resolved)) => (text.to_owned(), resolved),
-        None => (message.to_owned(), SOURCE_LOCALE),
+    if let Some((text, resolved)) =
+        catalog().lookup_resolved(resolve_display_locale(locale), message)
+    {
+        return (text.to_owned(), resolved);
     }
+    MESSAGE_TEMPLATES
+        .iter()
+        .find_map(|template| {
+            let (prefix, rest) = template.split_once('{')?;
+            let (name, suffix) = rest.split_once('}')?;
+            let payload = message.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            Some(tf_resolved_for(locale, template, &[(name, payload)]))
+        })
+        .unwrap_or_else(|| (message.to_owned(), SOURCE_LOCALE))
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
@@ -846,6 +887,23 @@ mod tests {
         assert_eq!(
             service_error_for("ko", &unsupported),
             (unsupported.to_string(), "en")
+        );
+    }
+
+    #[test]
+    fn templated_messages_keep_their_technical_payload() {
+        let payload = "dpkg: error processing {archive} (--configure)";
+        for template in MESSAGE_TEMPLATES {
+            let message = source_message(template, &[("error", payload), ("reason", payload)]);
+            assert_eq!(message_resolved_for("en", &message).0, message);
+            for locale in ["ko", "zh", "ru"] {
+                assert!(message_resolved_for(locale, &message).0.contains(payload));
+            }
+        }
+        let foreign = "Could not register recording shortcut.";
+        assert_eq!(
+            message_resolved_for("ko", foreign),
+            (foreign.to_owned(), "en")
         );
     }
 
