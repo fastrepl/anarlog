@@ -3577,8 +3577,6 @@ impl NoteView {
                 div()
                     .rounded(radius::FULL)
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(colors.border.opacity(0.7))
                     .bg(colors.card.opacity(0.8))
                     .child(player),
             ),
