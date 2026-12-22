@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use gpui::{
-    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Render, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -64,6 +64,8 @@ pub struct SeriesTemplatePicker {
     highlighted: Option<Row>,
     error: Option<String>,
     radius: Pixels,
+    inline: bool,
+    list: ScrollHandle,
     _search: Subscription,
     _locale_subscription: Subscription,
 }
@@ -100,9 +102,16 @@ impl SeriesTemplatePicker {
             highlighted: None,
             error: None,
             radius,
+            inline: false,
+            list: ScrollHandle::new(),
             _search: subscription,
             _locale_subscription: locale_subscription,
         }
+    }
+
+    pub fn inline(mut self) -> Self {
+        self.inline = true;
+        self
     }
 
     pub fn open(
@@ -214,6 +223,8 @@ impl SeriesTemplatePicker {
             index.saturating_sub(1)
         };
         self.highlighted = rows.get(next).cloned();
+        self.list
+            .scroll_to_item(next + usize::from(self.error.is_some()));
         cx.notify();
     }
 
@@ -248,7 +259,8 @@ impl SeriesTemplatePicker {
                 let resolved = crate::i18n::t_resolved("Default (Auto)", cx);
                 (
                     SharedString::from("series-template-picker:auto"),
-                    icon("editor/SparkleIcon.svg", 16., colors.muted_foreground).into_any_element(),
+                    icon("editor/SparklesIcon.svg", 16., colors.muted_foreground)
+                        .into_any_element(),
                     SharedString::new_static(resolved.text),
                     Some(resolved.locale),
                     false,
@@ -321,102 +333,103 @@ impl Render for SeriesTemplatePicker {
         let has_search = !self.search.read(cx).buffer.text.is_empty();
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let see_all = crate::i18n::t_resolved("See all templates", cx);
+        let inline = self.inline;
         div()
             .id("series-template-picker")
             .flex()
             .flex_col()
             .capture_key_down(cx.listener(Self::key))
             .child(
-                floating::panel(colors)
-                    .rounded(self.radius)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h(px(32.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .border_b_1()
-                            .border_color(colors.border)
-                            .child(
-                                icon("Search01Icon.svg", 16., colors.foreground)
-                                    .mr_2()
-                                    .opacity(0.5),
-                            )
-                            .child(
+                if inline {
+                    div().border_b_1().border_color(colors.border)
+                } else {
+                    floating::panel(colors).rounded(self.radius)
+                }
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(
+                            icon("Search01Icon.svg", 16., colors.foreground)
+                                .mr_2()
+                                .opacity(0.5),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .child(self.search.clone()),
+                        )
+                        .when(has_search, |bar| {
+                            bar.child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .child(self.search.clone()),
+                                    .id("series-template-picker-clear")
+                                    .a11y_button(clear_search.text)
+                                    .a11y_language(clear_search.locale)
+                                    .p(px(2.))
+                                    .rounded(radius::FULL)
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(colors.accent))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.search.update(cx, |input, cx| {
+                                            input.set_text(String::new(), cx)
+                                        });
+                                    }))
+                                    .child(icon("editor/XIcon.svg", 12., colors.muted_foreground)),
                             )
-                            .when(has_search, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("series-template-picker-clear")
-                                        .a11y_button(clear_search.text)
-                                        .a11y_language(clear_search.locale)
-                                        .p(px(2.))
-                                        .rounded(radius::FULL)
-                                        .cursor_pointer()
-                                        .hover(move |style| style.bg(colors.accent))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.search.update(cx, |input, cx| {
-                                                input.set_text(String::new(), cx)
-                                            });
-                                        }))
-                                        .child(icon(
-                                            "editor/XIcon.svg",
-                                            12.,
-                                            colors.muted_foreground,
-                                        )),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("series-template-picker-list")
-                            .max_h(px(260.))
-                            .overflow_y_scroll()
-                            .p(LIST_PADDING)
-                            .flex()
-                            .flex_col()
-                            .when_some(self.error.clone(), |list, error| {
-                                list.child(
-                                    div()
-                                        .px(px(10.))
-                                        .py_2()
-                                        .text_sm()
-                                        .text_color(colors.muted_foreground)
-                                        .child(error),
-                                )
-                            })
-                            .when(self.loaded && rows.is_empty(), |list| {
-                                list.child(
-                                    div()
-                                        .px(px(10.))
-                                        .py_2()
-                                        .text_sm()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::i18n::t("No templates found.", cx)),
-                                )
-                            })
-                            .children(
-                                rows.iter()
-                                    .filter_map(|row| {
-                                        self.row(
-                                            row,
-                                            selected.as_ref() == Some(row),
-                                            active.as_ref(),
-                                            colors,
-                                            cx,
-                                        )
-                                    })
-                                    .collect::<Vec<_>>(),
-                            ),
-                    ),
+                        }),
+                )
+                .child(
+                    div()
+                        .id("series-template-picker-list")
+                        .track_scroll(&self.list)
+                        .max_h(px(if inline { 184. } else { 260. }))
+                        .overflow_y_scroll()
+                        .p(LIST_PADDING)
+                        .flex()
+                        .flex_col()
+                        .when_some(self.error.clone(), |list, error| {
+                            list.child(
+                                div()
+                                    .px(px(10.))
+                                    .py_2()
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .child(error),
+                            )
+                        })
+                        .when(self.loaded && rows.is_empty(), |list| {
+                            list.child(
+                                div()
+                                    .px(px(10.))
+                                    .py_2()
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .child(crate::i18n::t("No templates found.", cx)),
+                            )
+                        })
+                        .children(
+                            rows.iter()
+                                .filter_map(|row| {
+                                    self.row(
+                                        row,
+                                        selected.as_ref() == Some(row),
+                                        active.as_ref(),
+                                        colors,
+                                        cx,
+                                    )
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                ),
             )
             .child(
                 div()

@@ -480,55 +480,6 @@ pub async fn update_human_additional_emails(
     Ok(result.rows_affected())
 }
 
-pub async fn upsert_revived_human(
-    conn: &mut SqliteConnection,
-    id: &str,
-    owner_user_id: &str,
-    name: &str,
-    email: &str,
-    now: &str,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(concat!(
-        "INSERT INTO humans (
-            id, workspace_id, owner_user_id, organization_id, name, email,
-            phone, job_title, linkedin_username, memo, pinned, pin_order,
-            metadata_json, created_at, updated_at, deleted_at
-          ) VALUES (
-            ?, NULLIF((
-              SELECT json_extract(value_json, '$.workspace_id')
-              FROM app_settings
-              WHERE id = 'cloudsync_workspace_binding'
-            ), ''), COALESCE(
-              (SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
-              NULLIF(NULLIF(?, ''), '",
-        "00000000-0000-0000-0000-000000000000",
-        "'),
-              NULLIF((
-                SELECT json_extract(value_json, '$.workspace_id')
-                FROM app_settings
-                WHERE id = 'cloudsync_workspace_binding'
-              ), ''),
-              '",
-        "00000000-0000-0000-0000-000000000000",
-        "'
-            ), '', ?, ?, '', '', '', '', 0, NULL, '{}', ?, ?, NULL
-          )
-          ON CONFLICT(id) DO UPDATE SET
-            deleted_at = NULL,
-            updated_at = excluded.updated_at
-          WHERE humans.deleted_at IS NOT NULL"
-    ))
-    .bind(id)
-    .bind(owner_user_id)
-    .bind(name)
-    .bind(email)
-    .bind(now)
-    .bind(now)
-    .execute(&mut *conn)
-    .await?;
-    Ok(result.rows_affected())
-}
-
 pub async fn insert_organization_by_name_if_missing(
     conn: &mut SqliteConnection,
     id: &str,

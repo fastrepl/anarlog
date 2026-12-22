@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(timestamp_label(utc(older), now, false), "6:33 PM");
         assert_eq!(
             timestamp_label_for_locale(utc(today), now, true, "ko"),
-            "오늘, 오전 12:15"
+            "오늘 오전 12:15"
         );
         assert_eq!(
             timestamp_label_for_locale(utc(older), now, true, "ja"),

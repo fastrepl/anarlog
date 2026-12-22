@@ -147,8 +147,16 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("drawer") {
+        drawer(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
         list_sidebars(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("dictation") {
+        dictation(&mut cx, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
@@ -441,6 +449,62 @@ fn navigation(
     capture(cx, window, out, "nav-settings");
 }
 
+fn drawer(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    let toggle = if cfg!(target_os = "macos") {
+        (90., 23.)
+    } else if cfg!(target_os = "windows") {
+        (22., 63.)
+    } else {
+        (22., 23.)
+    };
+    let resize = |cx: &mut HeadlessAppContext, width: f32| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+    };
+    open(cx, window, Route::Home);
+    for width in [704., 1280.] {
+        resize(cx, width);
+        home_top(cx, window);
+        pointer(cx, window, width - 40., 300.);
+        capture(cx, window, out, &format!("drawer-{width}-closed"));
+        pointer(cx, window, toggle.0, toggle.1);
+        capture(cx, window, out, &format!("drawer-{width}-peek"));
+        pointer(cx, window, 120., 200.);
+        capture(cx, window, out, &format!("drawer-{width}-peek-inside"));
+        click(cx, window, toggle.0, toggle.1);
+        pointer(cx, window, width - 40., 300.);
+        capture(cx, window, out, &format!("drawer-{width}-pinned"));
+        type_text(cx, window, &["escape"]);
+        capture(cx, window, out, &format!("drawer-{width}-dismissed"));
+    }
+    resize(cx, 704.);
+    pointer(cx, window, 664., 300.);
+    let window_handle: AnyWindowHandle = window.into();
+    cx.update_window(window_handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let keystroke =
+            gpui::Keystroke::parse_with_os("secondary-\\", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(keystroke, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for frame in 0..8 {
+        capture(cx, window, out, &format!("drawer-motion-{frame}"));
+        cx.advance_clock(Duration::from_millis(24));
+        cx.run_until_parked();
+    }
+    settle(cx);
+    type_text(cx, window, &["escape"]);
+}
+
 fn list_sidebars(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -726,7 +790,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
         expanded: true,
         ..Panel::default()
     };
-    let size = cx.update(|cx| zoom::window_size(overlay::size(panel.expanded), cx));
+    let size = cx.update(|cx| zoom::window_size(overlay::size(&panel, cx), cx));
     let bar = cx
         .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
         .unwrap();
@@ -2278,7 +2342,7 @@ fn note_header(
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
@@ -2286,7 +2350,7 @@ fn note_header(
     click(cx, window, 888., 23.);
     click(cx, window, 800., 65.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 138.);
+    click(cx, window, 520., 163.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
@@ -2317,7 +2381,7 @@ fn note_menu(
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
@@ -2352,7 +2416,7 @@ fn note_menu(
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
         click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 97.);
+        click(cx, window, width - 110., 243.);
         capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
@@ -2834,18 +2898,19 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         controller::Phase,
         overlay::{self, DictationBar, Panel},
     };
+    cx.update(|cx| cx.set_reduce_motion(true));
     let listening = Panel {
         owner: "system-dictation:screens".into(),
         phase: Phase::Recording,
         amplitude: 0.45,
         microphone: "Default microphone".into(),
         preview_enabled: true,
+        shortcut: "Ctrl+Alt+Space".into(),
         ..Panel::default()
     };
     let words = Panel {
         text: "Let's move the launch review to Thursday so design can join, and".into(),
         partial: "send the agenda to".into(),
-        expanded: true,
         ..listening.clone()
     };
     let states = [
@@ -2860,27 +2925,45 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         ("dictation-listening", listening.clone(), false),
         ("dictation-hover", listening.clone(), true),
         (
-            "dictation-finishing",
+            "dictation-hands-free",
             Panel {
-                phase: Phase::Transcribing,
+                hands_free: true,
                 ..listening.clone()
             },
             false,
         ),
         (
-            "dictation-preview-listening",
+            "dictation-words",
             Panel {
-                expanded: true,
+                text: "Move the review to".into(),
+                partial: "Thursday".into(),
                 ..listening.clone()
             },
             false,
         ),
-        ("dictation-preview-words", words.clone(), false),
+        ("dictation-words-overflow", words.clone(), false),
+        (
+            "dictation-finishing",
+            Panel {
+                phase: Phase::Transcribing,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
+            "dictation-error",
+            Panel {
+                error: Some(
+                    "Dictation is unavailable while Anarlog is recording a meeting.".into(),
+                ),
+                ..words.clone()
+            },
+            false,
+        ),
         (
             "dictation-preview-off",
             Panel {
                 preview_enabled: false,
-                expanded: true,
                 ..listening.clone()
             },
             false,
@@ -2895,23 +2978,41 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
             false,
         ),
         (
+            "dictation-preview-words",
+            Panel {
+                expanded: true,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
             "dictation-preview-finishing",
             Panel {
                 phase: Phase::Transcribing,
+                expanded: true,
                 ..words
             },
             false,
         ),
     ];
     for (name, panel, hover) in states {
-        let size = overlay::size(panel.expanded);
+        let size = cx.update(|cx| overlay::size(&panel, cx));
         let bar = cx
             .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
             .unwrap();
         settle(cx);
         let window: AnyWindowHandle = bar.into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        settle(cx);
+        let size = cx
+            .update_window(window, |_, window, _| window.viewport_size())
+            .unwrap();
         let position = if hover {
-            point(px(39.), size.height - px(23.))
+            point(
+                size.width / 2. + px(overlay::BAR_WIDTH / 2. - 32.),
+                size.height - px(overlay::SHADOW_BOTTOM + overlay::BAR_HEIGHT / 2.),
+            )
         } else {
             point(px(-20.), px(-20.))
         };
@@ -3907,7 +4008,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 127.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {

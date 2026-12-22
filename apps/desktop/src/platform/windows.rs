@@ -359,6 +359,18 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
+pub fn resize_x11_floating_panel(window: &Window, size: gpui::Size<Pixels>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::resize_x11_floating_panel(window, size)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, size);
+        false
+    }
+}
+
 pub fn start_floating_drag_poll<F>(window: &Window, cx: &App, on_tick: F) -> Option<gpui::Task<()>>
 where
     F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
@@ -597,7 +609,7 @@ pub(crate) use win32::{
     prepare_floating_panel, raise_floating_panel, resize_floating_panel, show_floating_panel,
 };
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn fit_floating_panel(
     (x, y): (i32, i32),
     size: gpui::Size<gpui::DevicePixels>,
@@ -738,6 +750,67 @@ mod linux {
             })
             .detach();
         true
+    }
+
+    pub(super) fn resize_x11_floating_panel(
+        window: &gpui::Window,
+        size: gpui::Size<gpui::Pixels>,
+    ) -> bool {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return false;
+        };
+        let x_window = handle.window.get();
+        let scale = window.scale_factor();
+        let size = size.to_device_pixels(scale);
+        if window.viewport_size().to_device_pixels(scale) == size {
+            return true;
+        }
+        with_drag_connection(|connection| {
+            let geometry = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let screen = connection
+                .get_geometry(geometry.root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let origin = connection
+                .translate_coordinates(x_window, geometry.root, 0, 0)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if origin.same_screen {
+                let left = i32::from(origin.dst_x) + (i32::from(geometry.width) - size.width.0) / 2;
+                let top = i32::from(origin.dst_y) + i32::from(geometry.height) - size.height.0;
+                let (x, y) = super::fit_floating_panel(
+                    (left, top),
+                    size,
+                    [0, 0, i32::from(screen.width), i32::from(screen.height)],
+                );
+                connection
+                    .configure_window(x_window, &ConfigureWindowAux::new().x(x).y(y))
+                    .map_err(|_| ())?
+                    .check()
+                    .map_err(|_| ())?;
+            }
+            connection
+                .configure_window(
+                    x_window,
+                    &ConfigureWindowAux::new()
+                        .width(size.width.0 as u32)
+                        .height(size.height.0 as u32),
+                )
+                .map_err(|_| ())?
+                .check()
+                .map_err(|_| ())?;
+            Ok(())
+        })
+        .is_some()
     }
 
     #[derive(Debug, PartialEq)]
