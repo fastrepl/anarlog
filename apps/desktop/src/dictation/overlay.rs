@@ -724,7 +724,7 @@ impl Render for DictationBar {
         let container = size(&self.panel, cx);
         if window.viewport_size() != container {
             window.defer(cx, move |window, cx| {
-                if !crate::platform::windows::resize_floating_panel(window, container, cx) {
+                if !crate::platform::windows::resize_x11_floating_panel(window, container, cx) {
                     window.resize(container);
                 }
             });

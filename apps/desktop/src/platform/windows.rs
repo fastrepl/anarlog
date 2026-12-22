@@ -359,10 +359,10 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
-pub fn resize_floating_panel(window: &Window, size: gpui::Size<Pixels>, cx: &App) -> bool {
+pub fn resize_x11_floating_panel(window: &Window, size: gpui::Size<Pixels>, cx: &App) -> bool {
     #[cfg(target_os = "linux")]
     {
-        linux::resize_floating_panel(window, size, cx)
+        linux::resize_x11_floating_panel(window, size, cx)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -752,7 +752,7 @@ mod linux {
         true
     }
 
-    pub(super) fn resize_floating_panel(
+    pub(super) fn resize_x11_floating_panel(
         window: &gpui::Window,
         size: gpui::Size<gpui::Pixels>,
         cx: &gpui::App,
@@ -764,7 +764,11 @@ mod linux {
             return false;
         };
         let x_window = handle.window.get();
-        let size = size.to_device_pixels(window.scale_factor());
+        let scale = window.scale_factor();
+        let size = size.to_device_pixels(scale);
+        if window.viewport_size().to_device_pixels(scale) == size {
+            return true;
+        }
         cx.foreground_executor()
             .spawn(async move {
                 let _ = with_drag_connection(|connection| {
