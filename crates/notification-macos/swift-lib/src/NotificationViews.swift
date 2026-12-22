@@ -71,6 +71,11 @@ class NotificationBackgroundView: NSView {
     layer?.borderWidth = isLight ? 1 / (window?.backingScaleFactor ?? 1) : 0
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateBorder()
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     updateBorder()
