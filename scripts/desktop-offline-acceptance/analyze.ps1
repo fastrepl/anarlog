@@ -127,7 +127,7 @@ $installerKey = ConvertTo-PathKey $run.installer.path
 $mainKey = ConvertTo-PathKey $run.mainExe
 $roots = @($run.roots | ForEach-Object { ConvertTo-PathKey $_ })
 $phases = @($run.phases | ForEach-Object {
-    [pscustomobject]@{ Name = $_.name; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Seconds = [double]$_.seconds; Pause = [double]$_.longestPause }
+    [pscustomobject]@{ Name = $_.name; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Seconds = [double]$_.seconds }
   })
 $controls = @($run.controls | ForEach-Object {
     [pscustomobject]@{ Name = $_.name; Pid = [long]$_.pid; Start = ConvertTo-Utc $_.start; End = ConvertTo-Utc $_.end; Source = $_; Seen = @{} }
@@ -333,6 +333,23 @@ foreach ($name in $requiredConditions.Keys) {
 $interruptions = @{ 1101 = 'Windows dropped audit events'; 1102 = 'the security log was cleared'; 1104 = 'the security log filled up'; 4719 = 'the audit policy changed' }
 foreach ($logged in $security) { if ($interruptions.ContainsKey($logged.Id)) { Add-Gap "Observation was interrupted: $($interruptions[$logged.Id]) at $($logged.Time.ToString('o'))." } }
 
+$previous = $runStart
+foreach ($sample in @(Import-Csv -LiteralPath (Join-Path $Evidence 'network.csv')) + $null) {
+  $time = if ($sample) { ConvertTo-Utc $sample.time } else { $runEnd }
+  if (($time - $previous).TotalSeconds -gt 30) { Add-Gap "Observation paused for $([int]($time - $previous).TotalSeconds) seconds during '$(Get-PhaseName $previous)', for example because the machine slept." }
+  $previous = $time
+  if (-not $sample) { break }
+  if ($sample.routed -ne '1') { Add-Gap "The network was disconnected or lost its route during '$(Get-PhaseName $time)'. Windows can refuse a connection then without logging it, so silence proves nothing." }
+  if ($sample.isolated -ne '1') { Add-Gap "Windows reported internet access during '$(Get-PhaseName $time)', so the network was not isolated." }
+}
+$notCovered = @()
+if ($run.runtimeBefore) { $notCovered += "Microsoft Visual C++ runtime $($run.runtimeBefore) was on the machine before the run, so its installation was not observed." }
+foreach ($prerequisite in $run.prerequisites) {
+  $key = ConvertTo-PathKey $prerequisite.path
+  if ($started | Where-Object Key -eq $key) { continue }
+  if ($prerequisite.preinstalled) { $notCovered += "$($prerequisite.path) did not run. The operator said what it installs was already there, so it was not observed." }
+  else { $gaps.Add("$($prerequisite.path) is part of the deployment but never ran, so it was not observed.") }
+}
 $stopped = Get-Prop $run 'stopped'
 if ($stopped) { $gaps.Insert(0, "The run stopped early: $stopped.") }
 $phaseNames = @($phases | ForEach-Object { $_.Name })
@@ -342,7 +359,6 @@ foreach ($name in $minimumSeconds.Keys) {
   $phase = $phases | Where-Object Name -eq $name | Select-Object -First 1
   if (-not $phase) { continue }
   if ($phase.Seconds -lt $minimumSeconds[$name]) { $gaps.Add("The '$name' phase lasted $([int]$phase.Seconds) seconds; it needs $($minimumSeconds[$name]).") }
-  if ($phase.Pause -gt 10) { $gaps.Add("Observation paused for $([int]$phase.Pause) seconds during the '$name' phase, probably because the machine slept.") }
   if ([Math]::Abs(($phase.End - $phase.Start).TotalSeconds - $phase.Seconds) -gt 5) { $gaps.Add("The clock changed during the '$name' phase, so its events cannot be placed.") }
   if ($phase.Start -lt $runStart -or $phase.End -gt $runEnd) { $gaps.Add("The '$name' phase falls outside the exported window.") }
 }
@@ -405,11 +421,13 @@ $limits = @(
   'The network never answers, so behavior that follows a successful reply is not exercised; the attempt that would come first is.'
   'Work Windows itself does at an application''s request appears under the Windows process. New Windows names are listed for review.'
   'Traffic that bypasses the Windows Filtering Platform, such as a kernel driver''s, is outside this method.'
+  'The network connection is sampled about every two seconds; a shorter interruption may go unnoticed.'
   'Tasks that run less often than the idle phase are seen only when they also run at launch.'
 )
 [ordered]@{
   verdict = $verdict; network = $network; run = $run.id; observedOn = $run.os; start = $run.start; end = $run.end
   installer = $run.installer; policy = $run.policy; attempts = $found; workflow = $workflow; workflowFailures = $workflowFailures
+  notCovered = $notCovered
   gaps = @($gaps); loopback = $loopback; background = $background; newWindowsNames = @($newWindowsNames.Keys | Sort-Object)
   limits = $limits; evidence = $evidenceFiles
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $reportJson -Encoding UTF8
@@ -420,13 +438,15 @@ $meaning = @{
   FAIL = 'Anarlog did something the device-only setup does not allow, or a workflow step failed. A blocked call counts as an attempt.'
   INCONCLUSIVE = 'The run did not observe enough to say whether Anarlog made an outbound attempt. Fix the items below and run it again from a clean snapshot.'
 }
-$lines = @(
-  "# $verdict", '', $meaning[$verdict], ''
+$lines = @("# $verdict", '', $meaning[$verdict], '')
+if ($notCovered.Count) { $lines += '**Not covered by this result:**', ''; $lines += $notCovered | ForEach-Object { "- $_" }; $lines += '' }
+$lines += @(
   "- Network: $network"
   "- Observed on: $($run.os)"
   "- Window: $($runStart.ToString('u')) to $($runEnd.ToString('u'))"
-  "- Installer: $($run.installer.path) (SHA-256 $($run.installer.sha256))"
+  "- Installer: $($run.installer.path) (SHA-256 $($run.installer.sha256), signature $($run.installer.signature))"
   "- Policy: $($run.policy.path) (SHA-256 $($run.policy.sha256))"
+  "- Test scripts: run.ps1 $($run.scripts.run), analyze.ps1 $($run.scripts.analyze)"
   "- Events read: $($security.Count) security, $($dns.Count) DNS"
 )
 if ($found.Count) {
@@ -450,5 +470,6 @@ Write-Host "$verdict (network: $network)"
 $found | ForEach-Object { Write-Host "  attempt: [$($_.phase)] $($_.process) -> $($_.target), $($_.outcome), $($_.count)x" }
 $workflowFailures | ForEach-Object { Write-Host "  failed: $_" }
 $gaps | ForEach-Object { Write-Host "  gap: $_" }
+$notCovered | ForEach-Object { Write-Host "  not covered: $_" }
 Write-Host "Report: $reportMarkdown"
 exit $exitCodes[$verdict]

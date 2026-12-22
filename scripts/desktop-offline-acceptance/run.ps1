@@ -7,7 +7,9 @@ param(
   [Parameter(ParameterSetName = 'Run')][string]$MachineRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Anarlog'),
   [Parameter(Mandatory, ParameterSetName = 'Restore')][switch]$Restore,
   [Parameter(Mandatory, ParameterSetName = 'Control')][string]$Control,
-  [Parameter(Mandatory, ParameterSetName = 'Control')][string]$Result
+  [Parameter(Mandatory, ParameterSetName = 'Control')][string]$Result,
+  [Parameter(Mandatory, ParameterSetName = 'Watch')][string]$Watch,
+  [Parameter(Mandatory, ParameterSetName = 'Watch')][int]$WatchFor
 )
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -54,7 +56,7 @@ $auditSubcategories = @(
   '{0CCE9226-69AE-11D9-BED3-505054503030}'
 )
 $logBytes = 512MB
-$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+if ($PSCmdlet.ParameterSetName -ne 'Watch') { $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out) } else { $Out = Split-Path -Parent $Watch }
 $settingsFile = Join-Path $Out 'original-settings.json'
 $auditFile = Join-Path $Out 'original-audit-policy.csv'
 
@@ -115,11 +117,18 @@ function Test-Auditing {
 }
 function Test-Isolated { return -not (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.IPv4Connectivity)" -eq 'Internet' -or "$($_.IPv6Connectivity)" -eq 'Internet' }) }
 function Test-Routed {
-  $up = @(Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { $_.ifIndex })
-  foreach ($prefix in '0.0.0.0/0', '::/0') {
-    if (-not (Get-NetRoute -DestinationPrefix $prefix -ErrorAction SilentlyContinue | Where-Object { $up -contains $_.ifIndex })) { return $false }
+  $adapters = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { "$($_.OperationalStatus)" -eq 'Up' -and "$($_.NetworkInterfaceType)" -ne 'Loopback' } | ForEach-Object { $_.GetIPProperties() })
+  $gateways = @($adapters | ForEach-Object { $_.GatewayAddresses } | ForEach-Object { "$($_.Address.AddressFamily)" })
+  $servers = @($adapters | ForEach-Object { $_.DnsAddresses } | Where-Object { -not [Net.IPAddress]::IsLoopback($_) -and -not $_.IsIPv6SiteLocal })
+  return $gateways -contains 'InterNetwork' -and $gateways -contains 'InterNetworkV6' -and $servers.Count -gt 0
+}
+if ($PSCmdlet.ParameterSetName -eq 'Watch') {
+  'time,routed,isolated' | Set-Content -LiteralPath $Watch -Encoding UTF8
+  while ((Get-Process -Id $WatchFor -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath "$Watch.stop")) {
+    "$([DateTime]::UtcNow.ToString('o')),$([int](Test-Routed)),$([int](Test-Isolated))" | Add-Content -LiteralPath $Watch -Encoding UTF8
+    Start-Sleep -Seconds 2
   }
-  return [bool](Get-DnsClientServerAddress | Where-Object { $up -contains $_.InterfaceIndex } | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ -notlike '127.*' -and $_ -ne '::1' -and $_ -notlike 'fec0:*' })
+  exit 0
 }
 function Test-HostsClean {
   $hosts = Get-Content -LiteralPath (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*[^#\s]' }
@@ -181,6 +190,12 @@ if ($blocked.Count) {
 if (Test-Path -LiteralPath $Out) { throw "$Out already exists; use a new folder for each run" }
 [void](New-Item -ItemType Directory -Path $Out)
 
+function Get-Sha256([string]$path) { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-RuntimeVersion {
+  $key = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+  if ($key -and $key.Installed -eq 1) { return "$($key.Major).$($key.Minor).$($key.Bld)" }
+  return $null
+}
 $mainExe = Join-Path $InstallRoot 'anarlog.exe'
 $cliExe = Join-Path $InstallRoot 'anarlog-cli.exe'
 $policyPath = Join-Path $MachineRoot 'managed_settings.json'
@@ -190,12 +205,15 @@ $run = [ordered]@{
   schema = 1
   id = [guid]::NewGuid().ToString()
   os = "$($system.Caption) $($system.Version)"
-  installer = [ordered]@{ path = $Installer; sha256 = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant(); signature = "$((Get-AuthenticodeSignature -LiteralPath $Installer).Status)" }
+  installer = [ordered]@{ path = $Installer; sha256 = Get-Sha256 $Installer; signature = "$((Get-AuthenticodeSignature -LiteralPath $Installer).Status)" }
   mainExe = $mainExe
   roots = @($InstallRoot, $MachineRoot, $KitRoot)
   policy = [ordered]@{ path = $policyPath; sha256 = $null; verified = $null; deviceOnly = $false; unchanged = $false }
   support = $null
   helpers = @()
+  prerequisites = @()
+  runtimeBefore = Get-RuntimeVersion
+  scripts = [ordered]@{ run = Get-Sha256 $PSCommandPath; analyze = Get-Sha256 (Join-Path $PSScriptRoot 'analyze.ps1') }
   conditions = $conditions
   phases = @()
   controls = @()
@@ -213,13 +231,21 @@ function Update-NetworkConditions {
   if (-not (Test-HostsClean)) { $conditions.hostsClean = $false }
   if (-not (Test-OutboundUnblocked)) { $conditions.outboundUnblocked = $false }
 }
+function Start-Self([string]$arguments, [bool]$wait) {
+  return Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -File `"$PSCommandPath`" $arguments" -PassThru -Wait:$wait -WindowStyle Hidden
+}
+function Stop-Watcher {
+  if (-not $watcher) { return }
+  [void](New-Item -ItemType File -Force -Path "$samples.stop")
+  [void]$watcher.WaitForExit(30000)
+  Remove-Item -LiteralPath "$samples.stop"
+}
 function Invoke-Control([string]$name) {
   Update-NetworkConditions
   $lookup = "$([guid]::NewGuid().ToString('N')).anarlog-control.invalid"
   $file = Join-Path $Out 'control.json'
   $entry = [ordered]@{ name = $name; pid = 0; start = Get-Now; end = $null; dns = $lookup; tcp4 = $tcp4; tcp6 = $tcp6; udp4 = $udp4; loopbackPort = 0; reached = $false }
-  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Control $lookup -Result `"$file`""
-  $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -PassThru -Wait -WindowStyle Hidden
+  $process = Start-Self "-Control $lookup -Result `"$file`"" $true
   $entry.pid = $process.Id
   $outcome = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
   Remove-Item -LiteralPath $file
@@ -233,25 +259,22 @@ function Invoke-Control([string]$name) {
 function Test-ControlLogged($entry) {
   $since = [DateTime]::Parse($entry.start, $null, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
   for ($attempt = 0; $attempt -lt 10; $attempt++) {
-    $connections = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5156; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { "$($_.Properties[0].Value)" -eq "$($entry.pid)" })
+    $reached = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5156; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { "$($_.Properties[0].Value)" -eq "$($entry.pid)" } | ForEach-Object { "$($_.Properties[5].Value)" })
     $lookups = @(Get-WinEvent -FilterHashtable @{ LogName = $dnsChannel; Id = 3006, 3008; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -eq $entry.pid })
-    if ($connections.Count -and $lookups.Count) { return $true }
+    if ($reached -contains $tcp4 -and $reached -contains $tcp6 -and $lookups.Count) { return $true }
     Start-Sleep -Seconds 1
   }
   return $false
 }
 function Invoke-Phase([string]$name, [int]$minimum, [scriptblock]$body) {
   Write-Host "`n== $name =="
-  $entry = [ordered]@{ name = $name; start = Get-Now; end = $null; seconds = 0; longestPause = 0 }
+  $entry = [ordered]@{ name = $name; start = Get-Now; end = $null; seconds = 0 }
   $clock = [Diagnostics.Stopwatch]::StartNew()
   & $body
-  $tick = $clock.Elapsed.TotalSeconds
-  $settled = $tick + $minimum
+  $settled = $clock.Elapsed.TotalSeconds + $minimum
   while ($clock.Elapsed.TotalSeconds -lt $settled) {
     Write-Progress -Activity "Observing: $name" -Status 'Leave the machine alone' -SecondsRemaining ([int]($settled - $clock.Elapsed.TotalSeconds))
     Start-Sleep -Seconds 1
-    $entry.longestPause = [Math]::Max($entry.longestPause, $clock.Elapsed.TotalSeconds - $tick)
-    $tick = $clock.Elapsed.TotalSeconds
   }
   Write-Progress -Activity "Observing: $name" -Completed
   $entry.end = Get-Now
@@ -275,7 +298,21 @@ function Get-PolicyState {
   if (-not (Test-Path -LiteralPath $policyPath)) { return $null }
   $deviceOnly = $false
   try { $deviceOnly = (Get-Content -LiteralPath $policyPath -Raw -Encoding UTF8 | ConvertFrom-Json).settings.network_access -eq 'device_only' } catch { }
-  return @{ sha256 = (Get-FileHash -LiteralPath $policyPath -Algorithm SHA256).Hash.ToLowerInvariant(); deviceOnly = $deviceOnly }
+  return @{ sha256 = Get-Sha256 $policyPath; deviceOnly = $deviceOnly }
+}
+function Get-Prerequisites {
+  $installed = @($run.helpers | ForEach-Object { Split-Path -Leaf $_ }) + 'anarlog.exe'
+  $since = [DateTime]::Parse($run.start, $null, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+  $ran = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $since } -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Properties[5].Value)" })
+  foreach ($file in @(Get-ChildItem -LiteralPath $KitRoot -Recurse -File -Filter '*.exe')) {
+    if ($file.FullName -eq $Installer -or $installed -contains $file.Name) { continue }
+    $preinstalled = $false
+    if ($ran -notcontains $file.FullName) {
+      do { $answer = Read-Host "$($file.Name) is in the deployment files but did not run. Was what it installs already on this machine before the test? [y = yes, n = no]" } until ($answer -in 'y', 'n')
+      $preinstalled = $answer -eq 'y'
+    }
+    [ordered]@{ path = $file.FullName; preinstalled = $preinstalled }
+  }
 }
 function Test-DeviceOnlySupport {
   if (-not (Test-Path -LiteralPath $cliExe)) { return $false }
@@ -302,6 +339,8 @@ function Export-Log([string]$channel, [int[]]$ids, [string]$name) {
   return $count
 }
 
+$samples = Join-Path $Out 'network.csv'
+$watcher = $null
 [void](Invoke-Native 'auditpol.exe' @('/backup', "/file:$auditFile"))
 [ordered]@{ security = Get-LogSettings 'Security'; dns = Get-LogSettings $dnsChannel; models = $models } | ConvertTo-Json | Set-Content -LiteralPath $settingsFile -Encoding UTF8
 try {
@@ -313,9 +352,10 @@ try {
   $conditions.supported = $false
   Start-Sleep -Seconds 2
   $run.start = Get-Now
+  $watcher = Start-Self "-Watch `"$samples`" -WatchFor $PID" $false
   $run.snapshot = @(Get-CimInstance Win32_Process | ForEach-Object { [ordered]@{ pid = $_.ProcessId; path = $(if ($_.ExecutablePath) { $_.ExecutablePath } else { "$($_.Name)" }); protected = -not $_.ExecutablePath } })
   try {
-    if (-not (Test-ControlLogged (Invoke-Control 'start'))) { throw 'Windows did not log a test connection and DNS lookup, so Anarlog could not be observed' }
+    if (-not (Test-ControlLogged (Invoke-Control 'start'))) { throw 'Windows did not log a test connection and DNS lookup, so Anarlog could not be observed. Check that the isolated network is connected' }
 
     Invoke-Phase 'baseline' 600 { Write-Host 'Recording what Windows does on its own for 10 minutes. Do not open anything.' }
 
@@ -327,6 +367,7 @@ try {
       $conditions.supported = Test-DeviceOnlySupport
       $run.policy.verified = Get-Now
       $run.helpers = @(Get-ChildItem -LiteralPath $InstallRoot, $MachineRoot -Recurse -File -Filter '*.exe' | Where-Object { $_.FullName -ne $mainExe -and $_.Name -ne 'uninstall.exe' } | ForEach-Object { $_.FullName })
+      $run.prerequisites = @(Get-Prerequisites)
     }
     if (-not $run.policy.deviceOnly) { throw "$policyPath does not set network_access to device_only. Anarlog was not opened" }
     if (-not $conditions.supported) { throw 'this build does not report that device-only is in force, so it could go online. Anarlog was not opened' }
@@ -370,6 +411,7 @@ try {
   } catch { $run.stopped = $_.Exception.Message }
   Start-Sleep -Seconds 5
   $run.end = Get-Now
+  Stop-Watcher
   Update-NetworkConditions
   $conditions.auditing = $conditions.auditing -and (Test-Auditing)
   $conditions.dnsLogging = $conditions.dnsLogging -and (Get-LogSettings $dnsChannel).enabled
@@ -380,7 +422,10 @@ try {
     dns = Export-Log $dnsChannel @(3006, 3008) 'dns'
   }
   $run | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'run.json') -Encoding UTF8
-} finally { [void](Restore-Settings) }
+} finally {
+  if ($watcher -and -not $watcher.HasExited) { Stop-Watcher }
+  [void](Restore-Settings)
+}
 
 & (Join-Path $PSScriptRoot 'analyze.ps1') -Evidence $Out
 exit $LASTEXITCODE

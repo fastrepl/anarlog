@@ -136,7 +136,6 @@ function syntheticRun() {
       start: at(clock),
       end: at(clock + seconds),
       seconds,
-      longestPause: 1,
     });
     clock += seconds;
     control(`after-${name}`);
@@ -174,6 +173,11 @@ function syntheticRun() {
   run.start(5000, app, 700, started["missing-model"] + 15);
   run.stop(5000, clock);
 
+  run.network = [];
+  for (let time = 1; time < clock + 5; time += 5) {
+    run.network.push({ time, routed: 1, isolated: 1 });
+  }
+
   run.document = {
     schema: 1,
     id: "synthetic",
@@ -189,6 +193,9 @@ function syntheticRun() {
       unchanged: true,
     },
     helpers: [cli, engine],
+    prerequisites: [],
+    runtimeBefore: null,
+    scripts: { run: "synthetic", analyze: "synthetic" },
     conditions: Object.fromEntries(
       [
         "administrator",
@@ -255,6 +262,13 @@ function analyze(t, change = () => {}, corrupt = () => {}) {
   writeFileSync(join(directory, "run.json"), JSON.stringify(run.document));
   writeFileSync(join(directory, "security.xml"), xml(run.events.security));
   writeFileSync(join(directory, "dns.xml"), xml(run.events.dns));
+  const samples = run.network.map(
+    ({ time, routed, isolated }) => `${at(time)},${routed},${isolated}`,
+  );
+  writeFileSync(
+    join(directory, "network.csv"),
+    ["time,routed,isolated", ...samples].join("\n"),
+  );
   corrupt(directory);
   const result = spawnSync(
     "pwsh",
@@ -378,6 +392,23 @@ const gaps = {
     },
     /'after-idle' control made .*IPv4 TCP connection/,
   ],
+  "a network unplugged while Anarlog was idle": [
+    (run) => {
+      for (const sample of run.network) {
+        const since = sample.time - run.started.idle;
+        if (since > 100 && since < 130) sample.routed = 0;
+      }
+    },
+    /disconnected or lost its route during 'idle'/,
+  ],
+  "a prerequisite that never ran": [
+    (run) =>
+      run.document.prerequisites.push({
+        path: "C:\\AnarlogKit\\vc_redist.x64.exe",
+        preinstalled: false,
+      }),
+    /vc_redist\.x64\.exe is part of the deployment but never ran/,
+  ],
   "a control that got an answer": [
     (run) => (run.document.controls[0].reached = true),
     /not isolated/,
@@ -412,8 +443,13 @@ const gaps = {
     /System contacted TCP 10\.77\.0\.1 port 445/i,
   ],
   "a machine that slept": [
-    (run) => (run.document.phases[4].longestPause = 900),
-    /paused for 900 seconds during the 'idle'/,
+    (run) => {
+      run.network = run.network.filter(
+        ({ time }) =>
+          time < run.started.idle + 100 || time > run.started.idle + 1000,
+      );
+    },
+    /paused for 9\d\d seconds during 'idle'/,
   ],
   "a loopback port Anarlog never opened": [
     (run) =>
@@ -457,6 +493,35 @@ test("a failed workflow step fails the run", (t) => {
   const report = analyze(t, (run) => (run.document.steps.exported = "fail"));
   assert.equal(report.verdict, "FAIL");
   assert.equal(report.network, "no attempts recorded");
+});
+
+test("a disconnected machine is inconclusive even when its DNS and loopback controls are logged", (t) => {
+  const report = analyze(t, (run) => {
+    run.events.security = run.events.security.filter(
+      ({ id, data }) =>
+        id !== 5156 ||
+        [data.SourceAddress, data.DestAddress].includes("127.0.0.1"),
+    );
+    for (const sample of run.network) sample.routed = 0;
+  });
+  assert.equal(report.verdict, "INCONCLUSIVE");
+  assert.deepEqual(report.attempts, []);
+  assert.equal(
+    report.gaps.filter((gap) => /control made an IPv4 TCP/.test(gap)).length,
+    phaseSeconds.length + 1,
+  );
+});
+
+test("a prerequisite set up before the run is reported beside a pass", (t) => {
+  const report = analyze(t, (run) => {
+    run.document.runtimeBefore = "14.52.37025";
+    run.document.prerequisites.push({
+      path: "C:\\AnarlogKit\\vc_redist.x64.exe",
+      preinstalled: true,
+    });
+  });
+  assert.equal(report.verdict, "PASS");
+  assert.equal(report.notCovered.length, 2);
 });
 
 test("unreadable evidence is inconclusive", (t) => {
