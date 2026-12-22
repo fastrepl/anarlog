@@ -15,8 +15,8 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, InspectorElementId,
     KeyDownEvent, LayoutId, MouseButton, MouseMoveEvent, Pixels, Point, Role, ScrollEvent,
     ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    WeakEntity, Window, WrappedLine, WrappedLineLayout, accesskit, canvas, div, fill, point,
-    prelude::*, px, relative, rgb, size,
+    WeakEntity, Window, WrappedLine, WrappedLineLayout, WrappedRow, accesskit, canvas, div, fill,
+    point, prelude::*, px, relative, rgb, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -175,35 +175,24 @@ pub fn focus_title_at_pixel_width(pixel_width: Pixels, window: &mut Window, cx: 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VisualRow {
     pub row_ix: usize,
-    pub bytes: Range<usize>,
-    pub start_x: Pixels,
-    pub end_x: Pixels,
+    row: WrappedRow,
+}
+
+impl std::ops::Deref for VisualRow {
+    type Target = WrappedRow;
+
+    fn deref(&self) -> &WrappedRow {
+        &self.row
+    }
 }
 
 pub(crate) fn wrapped_visual_rows(layout: &WrappedLineLayout) -> Vec<VisualRow> {
-    let mut rows = Vec::with_capacity(layout.wrap_boundaries.len() + 1);
-    let mut start_byte = 0usize;
-    let mut start_x = px(0.);
-    for (row_ix, boundary) in layout.wrap_boundaries.iter().enumerate() {
-        let glyph = &layout.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
-        let end_byte = glyph.index;
-        let end_x = glyph.position.x;
-        rows.push(VisualRow {
-            row_ix,
-            bytes: start_byte..end_byte,
-            start_x,
-            end_x,
-        });
-        start_byte = end_byte;
-        start_x = end_x;
-    }
-    rows.push(VisualRow {
-        row_ix: layout.wrap_boundaries.len(),
-        bytes: start_byte..layout.unwrapped_layout.len,
-        start_x,
-        end_x: layout.unwrapped_layout.width,
-    });
-    rows
+    layout
+        .rows()
+        .into_iter()
+        .enumerate()
+        .map(|(row_ix, row)| VisualRow { row_ix, row })
+        .collect()
 }
 
 pub(crate) fn visual_row_x(
@@ -211,13 +200,7 @@ pub(crate) fn visual_row_x(
     row: &VisualRow,
     local_byte: usize,
 ) -> Pixels {
-    if local_byte <= row.bytes.start {
-        px(0.)
-    } else if local_byte >= row.bytes.end {
-        (row.end_x - row.start_x).max(px(0.))
-    } else {
-        (layout.unwrapped_layout.x_for_index(local_byte) - row.start_x).max(px(0.))
-    }
+    layout.x_for_index_in_row(row, local_byte).max(px(0.))
 }
 
 pub(crate) struct LineXLookup {
@@ -256,9 +239,9 @@ impl LineXLookup {
         if local_byte <= row.bytes.start {
             px(0.)
         } else if local_byte >= row.bytes.end {
-            (row.end_x - row.start_x).max(px(0.))
+            (row.x.end - row.x.start).max(px(0.))
         } else {
-            (self.x_for_index(local_byte) - row.start_x).max(px(0.))
+            (self.x_for_index(local_byte) - row.x.start).max(px(0.))
         }
     }
 }
@@ -284,18 +267,7 @@ pub(crate) fn hit_test_visual_row(
     row_count: usize,
     local_x: Pixels,
 ) -> (usize, bool) {
-    if local_x <= px(0.) {
-        return (row.bytes.start, false);
-    }
-    let unwrapped_x = row.start_x + local_x;
-    if unwrapped_x >= row.end_x {
-        let is_soft_wrap = row.row_ix + 1 < row_count;
-        return (row.bytes.end, is_soft_wrap);
-    }
-    let index = layout
-        .unwrapped_layout
-        .closest_index_for_x(unwrapped_x)
-        .clamp(row.bytes.start, row.bytes.end);
+    let index = layout.closest_index_in_row(row, local_x);
     let is_soft_wrap = row.row_ix + 1 < row_count && index == row.bytes.end;
     (index, is_soft_wrap)
 }
@@ -325,8 +297,8 @@ pub(crate) fn glyph_index_in_wrapped_line(
     let rows = wrapped_visual_rows(layout);
     let row_ix = (local.y / line_height).floor() as usize;
     let row = rows.get(row_ix)?;
-    let unwrapped_x = row.start_x + local.x;
-    if unwrapped_x >= row.end_x {
+    let unwrapped_x = row.x.start + local.x;
+    if unwrapped_x >= row.x.end {
         return None;
     }
     let index = layout.unwrapped_layout.index_for_x(unwrapped_x)?;
@@ -368,16 +340,24 @@ pub(crate) fn range_rects_in_wrapped_line(
         if from > to || (from == to && !sliver) {
             continue;
         }
-        let left = visual_row_x(layout, row, from);
-        let right = visual_row_x(layout, row, to);
-        let width = (right - left).max(if sliver { px(4.) } else { px(0.) });
-        if width <= px(0.) {
-            continue;
+        let mut spans = layout.x_ranges_in_row(row, from..to);
+        if spans.is_empty() {
+            let x = visual_row_x(layout, row, to);
+            spans.push(x..x);
         }
-        rects.push(Bounds::new(
-            point(origin.x + left, origin.y + line_height * row.row_ix as f32),
-            size(width, line_height),
-        ));
+        for span in spans {
+            let width = (span.end - span.start).max(if sliver { px(4.) } else { px(0.) });
+            if width <= px(0.) {
+                continue;
+            }
+            rects.push(Bounds::new(
+                point(
+                    origin.x + span.start,
+                    origin.y + line_height * row.row_ix as f32,
+                ),
+                size(width, line_height),
+            ));
+        }
     }
     rects
 }
@@ -1262,20 +1242,16 @@ impl EntityInputHandler for TextInput {
             let end = self.position_for_with_affinity(end_byte, end_byte > start_byte)?;
             let end_x = if end.y == start.y { end.x } else { start.x };
             return Some(Bounds::from_corners(
-                start,
-                point(end_x, start.y + self.line_height),
+                point(start.x.min(end_x), start.y),
+                point(start.x.max(end_x), start.y + self.line_height),
             ));
         }
         let (bounds, line) = self.layout.as_ref()?;
+        let start = line.x_for_index(self.buffer.utf8(range.start));
+        let end = line.x_for_index(self.buffer.utf8(range.end));
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + line.x_for_index(self.buffer.utf8(range.start)),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + line.x_for_index(self.buffer.utf8(range.end)),
-                bounds.bottom(),
-            ),
+            point(bounds.left() + start.min(end), bounds.top()),
+            point(bounds.left() + start.max(end), bounds.bottom()),
         ))
     }
 
@@ -1680,32 +1656,28 @@ impl TextInput {
                     .as_ref()
                     .is_some_and(|caret| caret.read(cx).visible(window)))
         {
-            let (left, right) = if self.buffer.text.is_empty() {
-                (px(0.), px(0.))
+            let (spans, color) = if selected.is_empty() {
+                let x = if self.buffer.text.is_empty() {
+                    px(0.)
+                } else {
+                    line.x_for_index(selected.start)
+                };
+                (vec![x..x], colors.foreground)
             } else {
                 (
-                    line.x_for_index(selected.start),
-                    line.x_for_index(selected.end),
+                    line.x_ranges_for_range(selected).to_vec(),
+                    text_selection(window),
                 )
             };
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x + left, bounds.top()),
-                    size(
-                        if selected.is_empty() {
-                            px(1.)
-                        } else {
-                            (right - left).max(px(1.))
-                        },
-                        bounds.size.height,
+            for span in spans {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(origin.x + span.start, bounds.top()),
+                        size((span.end - span.start).max(px(1.)), bounds.size.height),
                     ),
-                ),
-                if selected.is_empty() {
-                    colors.foreground
-                } else {
-                    text_selection(window)
-                },
-            ));
+                    color,
+                ));
+            }
         }
         if let Err(error) = painted.paint(
             origin,
@@ -2659,6 +2631,63 @@ mod tests {
             hit_test_wrapped_line(&layout, point(px(200.), px(25.)), line_height),
             (11, false)
         );
+    }
+
+    #[test]
+    fn right_to_left_text_wraps_and_selects_in_reading_order() {
+        let text_system = gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(
+            gpui_platform::current_platform(true).text_system(),
+        )));
+        let width = px(140.);
+        let line_height = px(20.);
+        for text in [
+            "15 يناير هو موعد إطلاق Anarlog 2.0 مع فريق Acme Corp في القاهرة",
+            "3 ימים נותרו עד להשקה של Anarlog 2.0 עם הצוות של Acme Corp היום",
+        ] {
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font(".SystemUIFont"),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let lines = text_system
+                .shape_text(text.into(), px(14.), &[run], Some(width), None)
+                .unwrap();
+            let line = &lines[0];
+            let rows = wrapped_visual_rows(line);
+            assert!(rows.len() > 2, "{text:?} should wrap");
+            assert_eq!(rows[0].bytes.start, 0);
+            assert_eq!(rows[rows.len() - 1].bytes.end, text.len());
+            for (row, next) in rows.iter().zip(&rows[1..]) {
+                assert_eq!(row.bytes.end, next.bytes.start);
+            }
+
+            let select = |range| {
+                range_rects_in_wrapped_line(line, Point::default(), line_height, range, false)
+            };
+            for (row, rect) in rows.iter().zip(select(0..text.len())) {
+                assert_eq!(rect.top(), line_height * row.row_ix as f32);
+                assert!(rect.left() >= px(0.) && rect.right() <= width);
+            }
+            let digits = text.find(' ').unwrap();
+            let number = select(0..digits);
+            assert_eq!(number.len(), 1);
+            assert_eq!(number[0].top(), px(0.));
+            let first_word = select(digits + 1..digits + 3);
+            assert!(number[0].left() > first_word[0].left());
+
+            let start = position_in_wrapped_line(line, digits + 1, line_height, false);
+            let end = position_in_wrapped_line(line, text.len(), line_height, false);
+            assert_eq!(start.y, px(0.));
+            assert_eq!(end.y, line_height * (rows.len() - 1) as f32);
+            let caret = |x: Pixels, y: Pixels| {
+                hit_test_wrapped_line(line, point(x, y + px(10.)), line_height).0
+            };
+            assert_eq!(caret(start.x - px(1.), start.y), digits + 1);
+            assert_eq!(caret(px(-20.), end.y), text.len());
+        }
     }
 
     #[test]
