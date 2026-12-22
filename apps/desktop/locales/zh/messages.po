@@ -8485,3 +8485,27 @@ msgstr "转录和摘要在此 Mac 上运行，因此不会发送任何内容进�
 #: src/product/trial.rs
 msgid "You can change this later in Settings."
 msgstr "你可以稍后在“设置”中更改。"
+
+#: src/workspace/navigation.rs
+msgid "Note"
+msgstr "笔记"
+
+#: src/workspace/navigation.rs
+msgid "Daily summary"
+msgstr "每日摘要"
+
+#: src/workspace/navigation.rs
+msgid "Shared preview"
+msgstr "共享预览"
+
+#: src/workspace/navigation.rs
+msgid "Task"
+msgstr "任务"
+
+#: src/workspace/navigation.rs
+msgid "Welcome"
+msgstr "欢迎"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day} {time}"

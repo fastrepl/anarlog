@@ -6588,3 +6588,27 @@ msgstr "Также удалить ключ восстановления с эт�
 #: src/product/trial.rs
 msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
 msgstr "Аудио и транскрипции обрабатываются на серверах Anarlog в США и его ИИ-провайдерами."
+
+#: src/workspace/navigation.rs
+msgid "Note"
+msgstr "Заметка"
+
+#: src/workspace/navigation.rs
+msgid "Daily summary"
+msgstr "Ежедневный конспект"
+
+#: src/workspace/navigation.rs
+msgid "Shared preview"
+msgstr "Просмотр общей заметки"
+
+#: src/workspace/navigation.rs
+msgid "Task"
+msgstr "Задача"
+
+#: src/workspace/navigation.rs
+msgid "Welcome"
+msgstr "Добро пожаловать"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr "Транскрипция слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})"
