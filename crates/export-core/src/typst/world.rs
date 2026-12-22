@@ -7,19 +7,26 @@ use typst::syntax::{FileId, Source};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
+use typst_kit::fonts::{FontSearcher, FontSlot};
 
 static LIBRARY: OnceLock<LazyHash<Library>> = OnceLock::new();
-static FONTS: OnceLock<(Vec<Font>, LazyHash<FontBook>)> = OnceLock::new();
+static FONTS: OnceLock<Fonts> = OnceLock::new();
 
 static WORDMARK: &[u8] = include_bytes!("../../assets/anarlog-logo.svg");
+
+struct Fonts {
+    bundled: Vec<Font>,
+    installed: Vec<FontSlot>,
+    book: LazyHash<FontBook>,
+}
 
 fn library() -> &'static LazyHash<Library> {
     LIBRARY.get_or_init(|| LazyHash::new(Library::default()))
 }
 
-fn fonts() -> &'static (Vec<Font>, LazyHash<FontBook>) {
+fn fonts() -> &'static Fonts {
     FONTS.get_or_init(|| {
-        let mut fonts: Vec<Font> = typst_assets::fonts()
+        let mut bundled: Vec<Font> = typst_assets::fonts()
             .flat_map(|data| Font::iter(Bytes::new(data)))
             .collect();
 
@@ -28,13 +35,23 @@ fn fonts() -> &'static (Vec<Font>, LazyHash<FontBook>) {
         const PRETENDARD_SEMIBOLD: &[u8] = include_bytes!("../../fonts/Pretendard-SemiBold.otf");
         const PRETENDARD_BOLD: &[u8] = include_bytes!("../../fonts/Pretendard-Bold.otf");
 
-        fonts.extend(Font::iter(Bytes::new(PRETENDARD_REGULAR)));
-        fonts.extend(Font::iter(Bytes::new(PRETENDARD_MEDIUM)));
-        fonts.extend(Font::iter(Bytes::new(PRETENDARD_SEMIBOLD)));
-        fonts.extend(Font::iter(Bytes::new(PRETENDARD_BOLD)));
+        bundled.extend(Font::iter(Bytes::new(PRETENDARD_REGULAR)));
+        bundled.extend(Font::iter(Bytes::new(PRETENDARD_MEDIUM)));
+        bundled.extend(Font::iter(Bytes::new(PRETENDARD_SEMIBOLD)));
+        bundled.extend(Font::iter(Bytes::new(PRETENDARD_BOLD)));
 
-        let font_book = FontBook::from_fonts(fonts.iter());
-        (fonts, LazyHash::new(font_book))
+        let mut book = FontBook::from_fonts(bundled.iter());
+        let installed = FontSearcher::new().search();
+        for index in 0..installed.fonts.len() {
+            if let Some(info) = installed.book.info(index) {
+                book.push(info.clone());
+            }
+        }
+        Fonts {
+            bundled,
+            installed: installed.fonts,
+            book: LazyHash::new(book),
+        }
     })
 }
 
@@ -55,7 +72,7 @@ impl World for TypstWorld {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &fonts().1
+        &fonts().book
     }
 
     fn main(&self) -> FileId {
@@ -78,7 +95,11 @@ impl World for TypstWorld {
     }
 
     fn font(&self, index: usize) -> Option<Font> {
-        fonts().0.get(index).cloned()
+        let fonts = fonts();
+        match index.checked_sub(fonts.bundled.len()) {
+            Some(index) => fonts.installed.get(index)?.get(),
+            None => fonts.bundled.get(index).cloned(),
+        }
     }
 
     fn today(&self, _offset: Option<i64>) -> Option<Datetime> {
