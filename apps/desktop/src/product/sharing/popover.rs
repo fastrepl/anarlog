@@ -134,6 +134,7 @@ pub struct SharePopover {
     _recap_footer_watch: Task<()>,
     more_open: bool,
     more_transition: Option<(std::time::Instant, f32)>,
+    advanced: bool,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -219,6 +220,7 @@ impl SharePopover {
             _recap_footer_watch: recap_footer_watch,
             more_open: false,
             more_transition: None,
+            advanced: false,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -944,16 +946,6 @@ pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div)
     )
 }
 
-fn small_label(text: impl Into<SharedString>, colors: Theme) -> Div {
-    div()
-        .px(px(6.))
-        .text_size(px(10.))
-        .line_height(px(15.))
-        .font(crate::ui::theme::heading_font())
-        .text_color(colors.muted_foreground)
-        .child(text.into())
-}
-
 fn person_row(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1405,6 +1397,7 @@ impl SharePopover {
         let typed = self.query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.invite, &typed);
         let pending = self.pending == Some(Pending::Invite);
+        let people = i18n::t_resolved("People with access", cx);
         div()
             .flex()
             .flex_col()
@@ -1424,12 +1417,13 @@ impl SharePopover {
                 view.child(self.suggestion_list(suggestions, false, colors, cx))
             })
             .when(!recipients.is_empty(), |view| {
+                let suggested = i18n::t_resolved("Suggested attendees", cx);
                 view.child(
                     div()
-                        .mt_2()
-                        .flex()
-                        .flex_col()
-                        .child(small_label(i18n::t("Suggested attendees", cx), colors))
+                        .id("share-suggested")
+                        .a11y_group(gpui::Role::List, suggested.text)
+                        .a11y_language(suggested.locale)
+                        .mt_1()
                         .child(self.recipient_rows(
                             &recipients,
                             false,
@@ -1442,11 +1436,17 @@ impl SharePopover {
             })
             .child(
                 div()
+                    .id("share-people")
+                    .a11y_group(gpui::Role::List, people.text)
+                    .a11y_language(people.locale)
                     .mt_2()
-                    .pt_2()
                     .flex()
                     .flex_col()
-                    .child(small_label(i18n::t("People with access", cx), colors).mb_1())
+                    .when(!recipients.is_empty(), |view| {
+                        view.pt_2()
+                            .border_t_1()
+                            .border_color(colors.border.opacity(0.6))
+                    })
                     .child(
                         person_row(
                             "share-owner",
@@ -1499,11 +1499,37 @@ impl SharePopover {
         );
         let attachment_id = audio.id.clone();
         let next_included = !audio.included;
-        div()
-            .mt_2()
-            .pt_3()
-            .border_t_1()
-            .border_color(colors.border.opacity(0.6))
+        let advanced = i18n::t_resolved("Advanced", cx);
+        let toggle = crate::product::controls::disclosure(
+            "share-advanced",
+            advanced.text,
+            self.advanced,
+            &colors,
+            cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }),
+        )
+        .a11y_language(advanced.locale)
+        .w_full()
+        .py(px(4.))
+        .text_xs()
+        .line_height(px(16.))
+        .when(!self.advanced && audio.included, |toggle| {
+            toggle.child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(11.))
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .child(icon("sharing/CheckIcon.svg", 12., colors.muted_foreground))
+                    .child(i18n::t("Share audio", cx)),
+            )
+        });
+        let row = div()
+            .mt_1()
             .flex()
             .items_center()
             .justify_between()
@@ -1565,7 +1591,16 @@ impl SharePopover {
                     }),
                 )
                 .into_any_element()
-            })
+            });
+        div()
+            .mt_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(colors.border.opacity(0.6))
+            .flex()
+            .flex_col()
+            .child(toggle)
+            .when(self.advanced, |view| view.child(row))
     }
 
     fn invite_form(
