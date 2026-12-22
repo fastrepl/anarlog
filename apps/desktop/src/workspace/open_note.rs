@@ -2208,23 +2208,20 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
-            vec![
+            [
                 Some(MenuItem::new(
                     MeetingInfo,
                     "editor/Calendar04Icon.svg",
                     crate::i18n::t("Meeting info", cx),
                 )),
                 Some(MenuItem::new(
-                    MoveTo,
-                    "workspace/Folder01Icon.svg",
-                    crate::i18n::t("Move to", cx),
-                )),
-                self.home_menu_item(cx),
-                Some(MenuItem::new(
                     VersionHistory,
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
                 )),
+                self.details.lock_row.map(|(icon, label, disabled)| {
+                    MenuItem::new(Lock, icon, label).disabled(disabled)
+                }),
             ]
             .into_iter()
             .flatten()
@@ -2235,11 +2232,22 @@ impl NoteView {
             )
             .chain(self.recording_menu_items(cx))
             .collect(),
-            vec![MenuItem::new(
-                Export,
-                "editor/FileDownloadIcon.svg",
-                crate::i18n::t("Export", cx),
-            )],
+            [
+                Some(MenuItem::new(
+                    MoveTo,
+                    "workspace/Folder01Icon.svg",
+                    crate::i18n::t("Move to", cx),
+                )),
+                self.home_menu_item(cx),
+                Some(MenuItem::new(
+                    Export,
+                    "editor/FileDownloadIcon.svg",
+                    crate::i18n::t("Export", cx),
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             [
                 (!self.standalone).then(|| {
                     MenuItem::new(
@@ -2260,17 +2268,10 @@ impl NoteView {
             .into_iter()
             .flatten()
             .collect(),
-            self.details
-                .lock_row
-                .map(|(icon, label, disabled)| MenuItem::new(Lock, icon, label).disabled(disabled))
-                .into_iter()
-                .chain([MenuItem::new(
-                    Delete,
-                    "editor/TrashIcon.svg",
-                    crate::i18n::t("Delete", cx),
-                )
-                .disabled(self.versions.is_busy())])
-                .collect(),
+            vec![
+                MenuItem::new(Delete, "editor/TrashIcon.svg", crate::i18n::t("Delete", cx))
+                    .disabled(self.versions.is_busy()),
+            ],
         ])
     }
 
@@ -5178,10 +5179,8 @@ mod tests {
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
         let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_click(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_click(move_to, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         let picker = cx.debug_bounds("note-folder-picker").unwrap();
         assert!(
@@ -5221,6 +5220,18 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    fn menu_row(
+        note: &Entity<NoteView>,
+        action: MenuAction,
+        cx: &mut gpui::VisualTestContext,
+    ) -> gpui::Point<Pixels> {
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        let top = note
+            .read_with(cx, |note, cx| menu_row_top(&note.menu_items(cx), action))
+            .unwrap();
+        gpui::point(menu.left() + px(40.), menu.top() + top + px(16.))
+    }
+
     #[gpui::test]
     fn hovering_from_move_to_to_meeting_info_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -5248,11 +5259,11 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        let row = |offset: f32| gpui::point(menu.left() + px(40.), menu.top() + px(offset));
-        cx.simulate_mouse_move(row(57.), None, gpui::Modifiers::none());
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_mouse_move(move_to, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
-        cx.simulate_mouse_move(row(25.), None, gpui::Modifiers::none());
+        let meeting_info = menu_row(&note, MenuAction::MeetingInfo, cx);
+        cx.simulate_mouse_move(meeting_info, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
         assert!(
             cx.update(|window, cx| note.read(cx).menu_focus.is_focused(window)),
@@ -5306,12 +5317,8 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_mouse_move(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            None,
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_mouse_move(move_to, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         assert!(!cx.update(|window, _| focus.is_focused(window)));
         cx.simulate_click(gpui::point(px(40.), px(500.)), gpui::Modifiers::none());
@@ -5387,11 +5394,8 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_click(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_click(move_to, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         let picker = cx.debug_bounds("note-folder-picker").unwrap();
         cx.simulate_click(

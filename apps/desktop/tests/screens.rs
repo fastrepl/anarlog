@@ -2278,7 +2278,7 @@ fn note_header(
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
@@ -2317,7 +2317,7 @@ fn note_menu(
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
@@ -2352,7 +2352,7 @@ fn note_menu(
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
         click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 97.);
+        click(cx, window, width - 110., 243.);
         capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
