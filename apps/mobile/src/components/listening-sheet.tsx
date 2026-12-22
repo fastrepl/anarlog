@@ -1,19 +1,15 @@
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 
 import type {
   RecorderFailure,
   RecorderPhase,
 } from "@/audio/use-session-recorder";
 import { DancingSticks } from "@/components/dancing-sticks";
+import { GlassSurface } from "@/components/ui/glass-surface";
 import {
   ControlSize,
   CornerCurve,
+  LISTENING_CONTROL_HEIGHT,
   Radius,
   Spacing,
   Typography,
@@ -89,7 +85,11 @@ export function ListeningSheet({
       : "Stop";
 
   return (
-    <View style={styles.dock} testID="listening-sheet">
+    <GlassSurface
+      radius={LISTENING_CONTROL_HEIGHT / 2}
+      style={styles.dock}
+      testID="listening-sheet"
+    >
       <View
         accessible
         accessibilityLabel={elapsed ? `${label}, ${elapsed}` : label}
@@ -128,19 +128,20 @@ export function ListeningSheet({
         {!permissionDenied && !recoverable && <View style={styles.stopIcon} />}
         <Text style={styles.controlText}>{actionLabel}</Text>
       </Pressable>
-    </View>
+    </GlassSurface>
   );
 }
 
 const useStyles = createStyleHook((Colors) => ({
   dock: {
+    minHeight: LISTENING_CONTROL_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.md,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
+    marginHorizontal: Spacing.md,
+    marginBottom: Spacing.xs,
+    paddingLeft: Spacing.md + Spacing.xs,
+    paddingRight: (LISTENING_CONTROL_HEIGHT - ControlSize.default) / 2,
   },
   status: {
     flex: 1,
@@ -165,14 +166,12 @@ const useStyles = createStyleHook((Colors) => ({
     justifyContent: "center",
     gap: Spacing.sm,
     paddingHorizontal: Spacing.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.input,
     borderRadius: Radius.pill,
     borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.primary,
   },
-  pressed: { backgroundColor: Colors.accentSurface },
-  controlText: { ...Typography.bodyStrong, color: Colors.ink },
+  pressed: { opacity: 0.9 },
+  controlText: { ...Typography.bodyStrong, color: Colors.primaryForeground },
   stopIcon: {
     width: 12,
     height: 12,
