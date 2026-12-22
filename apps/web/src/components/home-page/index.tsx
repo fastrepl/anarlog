@@ -31,7 +31,7 @@ export function HomePage({
 }) {
   return (
     <SiteShell>
-      <div className="mx-auto w-full max-w-[1056px] px-2 pb-8 md:px-8 md:pb-12">
+      <div className="mx-auto w-full max-w-[1380px] px-2 pb-8 md:px-8 md:pb-12">
         <HeroSection formattedGithubStars={formattedGithubStars} />
 
         <div className="mx-auto max-w-[700px] min-w-0 px-3 text-center md:px-0">
