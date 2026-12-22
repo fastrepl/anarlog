@@ -411,6 +411,44 @@ pub const VOICE_RECORDING_FAILED: &str = "voice recording failed: {error}";
 pub const UPDATE_INSTALL_FAILED: &str = "The update failed to install: {reason}";
 pub const UPDATE_DEPENDENCIES_UNAVAILABLE: &str = "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again.";
 
+pub const CLI_REPLACED_PRESERVED: &str =
+    "Another file replaced {path} during installation; it was preserved at {backup}.";
+pub const CLI_REPLACED_DURING_INSTALL: &str =
+    "Another file replaced {path} during installation. Move it before installing the Anarlog CLI.";
+pub const CLI_PATH_TAKEN: &str =
+    "Another file already exists at {path}. Move it before installing the Anarlog CLI.";
+pub const PATH_TAKEN: &str = "Another file already exists at {path}.";
+pub const CLI_BACKUP_PATH_UNAVAILABLE: &str =
+    "Could not allocate a unique backup path next to {path}.";
+pub const AGENT_NOT_FOUND: &str = "{agent} was not found on this machine.";
+pub const CLI_COMMAND_INSPECT_FAILED: &str =
+    "Failed to inspect the installed command at {path}: {error}";
+pub const CLI_MANAGED_RESOLVE_FAILED: &str = "Failed to resolve the managed CLI at {path}: {error}";
+pub const PATH_INSPECT_FAILED: &str = "Failed to inspect {path}: {error}";
+pub const PATH_READ_FAILED: &str = "Failed to read {path}: {error}";
+pub const CLI_MOVE_ASIDE_FAILED: &str = "Could not move the existing CLI aside to {path}: {error}";
+pub const CLI_UPDATE_PREPARE_FAILED: &str = "Could not prepare the CLI update at {path}: {error}";
+pub const CLI_COPY_FAILED: &str = "Could not copy the bundled CLI to {path}: {error}";
+pub const CLI_MANIFEST_WRITE_FAILED: &str = "Could not write the CLI manifest at {path}: {error}";
+pub const CLI_MANAGED_INSTALL_FAILED: &str = "Could not install the managed CLI at {path}: {error}";
+pub const CLI_INSTALL_FAILED: &str = "Could not install the CLI at {path}: {error}";
+pub const CLI_OWNERSHIP_RECORD_FAILED: &str = "Could not record CLI ownership at {path}: {error}";
+pub const CLI_EXECUTABLE_FAILED: &str = "Could not make the CLI executable at {path}: {error}";
+pub const CLI_COMMAND_PREPARE_FAILED: &str = "Could not prepare the command at {path}: {error}";
+pub const CLI_COMMAND_INSTALL_FAILED: &str = "Could not install the command at {path}: {error}";
+pub const PATH_CREATE_FAILED: &str = "Could not create {path}: {error}";
+pub const PATH_WRITE_FAILED: &str = "Could not write {path}: {error}";
+pub const PATH_VARIABLE_READ_FAILED: &str = "Could not read PATH: {error}";
+pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {error}";
+pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
+
+pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
+pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
+pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
+pub const NOTE_FOLDER_UNAVAILABLE: &str = "Note folder is unavailable: {error}";
+pub const NATIVE_STARTUP_TIMED_OUT: &str = "native services did not start within {seconds} seconds";
+pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).";
+
 const MESSAGE_TEMPLATES: &[&str] = &[
     "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
     INVALID_RECORDING_SHORTCUT,
@@ -426,6 +464,46 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     VOICE_RECORDING_FAILED,
     UPDATE_INSTALL_FAILED,
     UPDATE_DEPENDENCIES_UNAVAILABLE,
+    CLI_REPLACED_PRESERVED,
+    CLI_REPLACED_DURING_INSTALL,
+    CLI_PATH_TAKEN,
+    PATH_TAKEN,
+    CLI_BACKUP_PATH_UNAVAILABLE,
+    AGENT_NOT_FOUND,
+    CLI_COMMAND_INSPECT_FAILED,
+    CLI_MANAGED_RESOLVE_FAILED,
+    PATH_INSPECT_FAILED,
+    PATH_READ_FAILED,
+    CLI_MOVE_ASIDE_FAILED,
+    CLI_UPDATE_PREPARE_FAILED,
+    CLI_COPY_FAILED,
+    CLI_MANIFEST_WRITE_FAILED,
+    CLI_MANAGED_INSTALL_FAILED,
+    CLI_INSTALL_FAILED,
+    CLI_OWNERSHIP_RECORD_FAILED,
+    CLI_EXECUTABLE_FAILED,
+    CLI_COMMAND_PREPARE_FAILED,
+    CLI_COMMAND_INSTALL_FAILED,
+    PATH_CREATE_FAILED,
+    PATH_WRITE_FAILED,
+    PATH_VARIABLE_READ_FAILED,
+    PATH_VARIABLE_UPDATE_FAILED,
+    USER_ENVIRONMENT_OPEN_FAILED,
+    WEBHOOK_LIMIT_REACHED,
+    WEBHOOK_NOT_FOUND,
+    INTEGRATION_SIGN_IN_TIMED_OUT,
+    NOTE_FOLDER_UNAVAILABLE,
+    NATIVE_STARTUP_TIMED_OUT,
+    CLOUD_API_REQUEST_FAILED,
+    desktop_runtime::PROFILE_IN_USE,
+    desktop_antigravity::REMOVE_FAILED,
+    desktop_antigravity::MODEL_LIST_SAVE_FAILED,
+    desktop_antigravity::SIGN_IN_UNFINISHED,
+    desktop_antigravity::SIGN_IN_REMOVE_FAILED,
+    desktop_antigravity::VERSION_TOO_OLD,
+    desktop_antigravity::VERSION_UNRECOGNIZED,
+    desktop_antigravity::DOWNLOAD_FAILED,
+    desktop_antigravity::ARCHIVE_INCOMPLETE,
 ];
 
 pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
@@ -528,7 +606,10 @@ fn capture_slots<'a>(
             .strip_prefix(value)
             .map_or(0, |message| capture_slots(template, message, slots, first));
     }
-    let numeric = matches!(name, "status" | "step" | "created" | "count");
+    let numeric = matches!(
+        name,
+        "status" | "step" | "created" | "count" | "max" | "seconds"
+    );
     let next = template
         .split_once('{')
         .map_or(template, |(literal, _)| literal);
@@ -1015,15 +1096,39 @@ mod tests {
 
     #[test]
     fn templated_messages_keep_their_technical_payload() {
-        let payload = "dpkg: error processing {archive} (--configure)";
+        let fill = |template: &'static str, value: &str| {
+            let names: Vec<&str> = template
+                .split('{')
+                .skip(1)
+                .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+                .collect();
+            let values: Vec<String> = names
+                .iter()
+                .map(|name| match *name {
+                    "status" | "step" | "created" | "count" | "max" | "seconds" => "502".to_owned(),
+                    _ => value.to_owned(),
+                })
+                .collect();
+            let args: Vec<(&str, &str)> = names
+                .iter()
+                .zip(&values)
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            source_message(template, &args)
+        };
         for template in MESSAGE_TEMPLATES {
-            let message = source_message(
-                template,
-                &[("error", payload), ("reason", payload), ("code", payload)],
+            let message = fill(template, "/tmp/anarlog");
+            assert_eq!(
+                match_template(&message).map(|(matched, _)| matched),
+                Some(*template),
+                "{message}"
             );
+            let payload = "dpkg: error processing {archive} (--configure)";
+            let message = fill(template, payload);
             assert_eq!(message_resolved_for("en", &message).0, message);
             for locale in ["ko", "zh", "ru"] {
-                assert!(message_resolved_for(locale, &message).0.contains(payload));
+                let (text, _) = message_resolved_for(locale, &message);
+                assert_eq!(text.contains(payload), message.contains(payload), "{text}");
             }
         }
         let foreign = "Could not register recording shortcut.";
@@ -1090,6 +1195,14 @@ mod tests {
         assert_eq!(
             match_template("The update failed to install: E: broken").map(|(template, _)| template),
             Some(UPDATE_INSTALL_FAILED)
+        );
+        let ambiguous = source_message(
+            CLI_COPY_FAILED,
+            &[("path", "/tmp/a: b"), ("error", "Permission denied")],
+        );
+        assert_eq!(
+            message_resolved_for("ko", &ambiguous),
+            (ambiguous.clone(), SOURCE_LOCALE)
         );
         use desktop_runtime::ServiceError;
         let unsupported = ServiceError::Unsupported("Document format is read-only.".into());
