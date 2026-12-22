@@ -1011,6 +1011,9 @@ impl MeetingInfo {
     }
 
     fn input_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return;
+        }
         let empty = self.input.read(cx).buffer.text.is_empty();
         let count = self.options(cx).len();
         match event.keystroke.key.as_str() {
@@ -1025,13 +1028,16 @@ impl MeetingInfo {
             }
             _ => return,
         }
-        let _ = window;
         cx.stop_propagation();
         cx.notify();
     }
 
     fn tab_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "tab" {
+            return;
+        }
+        let input = self.input.focus_handle(cx);
+        if input.is_focused(window) && !self.input.read(cx).buffer.text.is_empty() {
             return;
         }
         let mut stops = Vec::new();
@@ -1046,7 +1052,7 @@ impl MeetingInfo {
                 .filter_map(|participant| remove.get(&participant.id).cloned()),
         );
         drop(remove);
-        stops.push(self.input.focus_handle(cx));
+        stops.push(input);
         let count = stops.len();
         let next = match (
             stops.iter().position(|stop| stop.is_focused(window)),
@@ -2298,6 +2304,81 @@ mod tests {
             (&json!("Ana Lima"), &json!("ana.lima@initech.com"))
         );
         window.update_view(|view, _, _| assert!(view.enriched.contains("ana")));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn backspace_on_a_focused_remove_button_keeps_every_participant() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("meeting_info_backspace.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql("INSERT INTO humans (id,name,email) VALUES
+             ('h-maya','Maya Chen','maya@northwind.example'),
+             ('h-jordan','Jordan Lee','jordan@initech.example')");
+        sql("INSERT INTO sessions (id,title) VALUES ('s','Pricing sync')");
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-maya','s','h-maya','Maya Chen','manual'),
+             ('p-jordan','s','h-jordan','Jordan Lee','manual')",
+        );
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock::default(),
+                    window.window_handle(),
+                    cx,
+                )
+            },
+        );
+        crate::test_support::block_until("both participants with remove buttons", || {
+            window.draw_tree();
+            window.update_view(|view, _, _| view.remove_focus.borrow().len() == 2)
+        });
+        window.update_view(|view, window, cx| {
+            let maya = view.remove_focus.borrow()["p-maya"].clone();
+            maya.focus(window, cx);
+        });
+        window.draw_tree();
+        let handle: gpui::AnyWindowHandle = window.window.into();
+        window.app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("backspace").unwrap(), cx);
+            })
+            .unwrap()
+        });
+        window.draw_tree();
+        let ids = window.update_view(|view, _, _| {
+            view.participants
+                .iter()
+                .map(|participant| participant.id.to_string())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ids, ["p-jordan", "p-maya"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
