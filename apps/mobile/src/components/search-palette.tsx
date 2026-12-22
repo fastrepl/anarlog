@@ -2,6 +2,7 @@ import { GlassView } from "expo-glass-effect";
 import { useRef, useState } from "react";
 import {
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -15,6 +16,10 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
+import {
+  SessionActionSheets,
+  type SessionSheet,
+} from "@/components/session-action-sheets";
 import { SessionCard } from "@/components/session-card";
 import { useGlass } from "@/components/ui/glass";
 import { IconButton } from "@/components/ui/icon-button";
@@ -58,6 +63,7 @@ export function SearchPalette({
   const sidebarPreferences = useSidebarItemPreferences();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
+  const [sessionSheet, setSessionSheet] = useState<SessionSheet>(null);
   const isSettled = settledQuery === query.trim();
   const auth = useAuth();
   const search = useSessionSearch(
@@ -205,7 +211,17 @@ export function SearchPalette({
                       });
                       onOpenSession(item);
                     }}
-                    onDelete={() => onDeleteSession(item)}
+                    actions={{
+                      rename: () => {
+                        Keyboard.dismiss();
+                        setSessionSheet({ kind: "rename", session: item });
+                      },
+                      moveToFolder: () => {
+                        Keyboard.dismiss();
+                        setSessionSheet({ kind: "folder", session: item });
+                      },
+                      delete: () => onDeleteSession(item),
+                    }}
                     plain
                   />
                 )}
@@ -213,6 +229,14 @@ export function SearchPalette({
             </View>
           </View>
         </KeyboardAvoidingView>
+        <SessionActionSheets
+          sheet={sessionSheet}
+          onClose={(kind) =>
+            setSessionSheet((current) =>
+              current?.kind === kind ? null : current,
+            )
+          }
+        />
       </GestureHandlerRootView>
     </Modal>
   );

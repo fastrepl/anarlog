@@ -22,6 +22,10 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useAuth } from "@/auth/context";
 import { ActionButtonCard } from "@/components/action-button-card";
 import { SearchPalette } from "@/components/search-palette";
+import {
+  SessionActionSheets,
+  type SessionSheet,
+} from "@/components/session-action-sheets";
 import { SessionCard } from "@/components/session-card";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { Button } from "@/components/ui/button";
@@ -60,6 +64,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const [searching, setSearching] = useState(false);
+  const [sessionSheet, setSessionSheet] = useState<SessionSheet>(null);
   const refresh = useMutation({ mutationFn: syncMobileNow });
   const actionButtonSetup = useActionButtonSetup();
   const showActionButtonCard =
@@ -121,20 +126,25 @@ export default function HomeScreen() {
     ],
   }));
   const busyRef = useRef(false);
+  const deletingRef = useRef(false);
 
   const handleDelete = async (session: TimelineSession) => {
-    const confirmed = await confirmDestructive(
-      `Delete "${session.title || "Untitled"}"?`,
-      "Delete",
-    );
-    if (!confirmed) return;
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     try {
+      const confirmed = await confirmDestructive(
+        `Delete "${session.title || "Untitled"}"?`,
+        "Delete",
+      );
+      if (!confirmed) return;
       await deleteSession(session.id);
     } catch (error) {
       captureOperationalError(error, {
         operation: "session_delete",
         tags: { entry_point: "mobile_home" },
       });
+    } finally {
+      deletingRef.current = false;
     }
   };
 
@@ -288,7 +298,13 @@ export default function HomeScreen() {
                 showFolder={sidebarPreferences.showFolder}
                 showTags={sidebarPreferences.showTags}
                 onPress={() => router.push(`/note/${item.session.id}`)}
-                onDelete={() => void handleDelete(item.session)}
+                actions={{
+                  rename: () =>
+                    setSessionSheet({ kind: "rename", session: item.session }),
+                  moveToFolder: () =>
+                    setSessionSheet({ kind: "folder", session: item.session }),
+                  delete: () => void handleDelete(item.session),
+                }}
               />
             );
           }}
@@ -306,6 +322,14 @@ export default function HomeScreen() {
           <StartListeningButton onPress={() => void createAndOpen(true)} />
         </Animated.View>
       </View>
+      <SessionActionSheets
+        sheet={sessionSheet}
+        onClose={(kind) =>
+          setSessionSheet((current) =>
+            current?.kind === kind ? null : current,
+          )
+        }
+      />
       {searching && (
         <SearchPalette
           onClose={() => setSearching(false)}
