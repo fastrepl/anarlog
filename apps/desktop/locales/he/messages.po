@@ -112,7 +112,7 @@ msgstr "מינויים"
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
-msgstr "בוצעה מחיקה: {0} {noteLabel}"
+msgstr "בוצעה מחיקה: {noteLabel} ({0})"
 
 #. placeholder {0}: status.commandName
 #: src/settings/developers/cli.tsx
