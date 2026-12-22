@@ -139,7 +139,7 @@ const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
   { x: 420, y: 140, rotate: -6, scale: 0.88 },
 ];
 
-const testimonialDeckStateVersion = 4;
+const testimonialDeckStateVersion = 3;
 const testimonialDateFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
