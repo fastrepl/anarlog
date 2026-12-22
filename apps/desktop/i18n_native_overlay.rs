@@ -1166,7 +1166,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Summary wasn't generated", "未生成摘要"),
             (
                 "Not enough words recorded ({words}/{minimum} minimum)",
-                "录到的词数不足（当前 {words} 个，至少需要 {minimum} 个）",
+                "录制的词数不足（当前 {words} 个，至少需要 {minimum} 个）",
             ),
             (
                 "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
@@ -2990,7 +2990,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
-                "Metin dökümü özetlenemeyecek kadar kısa ({characters} karakter, en az {minimum} gerekli)",
+                "Transkript özetlenemeyecek kadar kısa ({characters} karakter, en az {minimum} gerekli)",
             ),
             (
                 "Download updates automatically",
@@ -4134,7 +4134,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
             ),
             ("Summarize anyway", "สรุปเลย"),
-            ("Summary wasn't generated", "ไม่ได้สร้างสรุป"),
+            ("Summary wasn't generated", "ไม่ได้สร้างบทสรุป"),
             (
                 "Not enough words recorded ({words}/{minimum} minimum)",
                 "บันทึกคำได้ไม่เพียงพอ ({words} จากขั้นต่ำ {minimum} คำ)",
@@ -4361,7 +4361,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
-                "सारांश के लिए ट्रांसक्रिप्ट बहुत छोटा है ({characters} वर्ण, कम से कम {minimum} चाहिए)",
+                "सारांश के लिए ट्रांसक्रिप्ट बहुत छोटा है ({characters} अक्षर, कम से कम {minimum} चाहिए)",
             ),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (

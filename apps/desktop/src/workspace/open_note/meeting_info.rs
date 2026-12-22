@@ -2080,6 +2080,10 @@ mod tests {
         assert_eq!(clock.time(morning, "en"), "9:05 AM");
         assert_eq!(clock.time(morning, "ko"), "오전 9:05");
         assert_eq!(clock.time(evening, "ko"), "오후 3:00");
+        let midnight = parse_time("2026-11-16T00:05:00Z").unwrap();
+        let noon = parse_time("2026-11-16T12:00:00Z").unwrap();
+        assert_eq!(clock.time(midnight, "ko"), "오전 12:05");
+        assert_eq!(clock.time(noon, "ko"), "오후 12:00");
         let use_24_hour_time = Clock {
             use_24_hour_time: true,
             ..clock
