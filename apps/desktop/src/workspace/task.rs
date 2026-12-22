@@ -373,9 +373,19 @@ impl TaskView {
                 ("Closed", 0xf3e8ff, 0x8200db, "product/CancelCircleIcon.svg")
             }
         } else if issue.pull {
-            ("Open", 0xdcfce7, 0x008236, "product/GitPullRequestIcon.svg")
+            (
+                "Open status",
+                0xdcfce7,
+                0x008236,
+                "product/GitPullRequestIcon.svg",
+            )
         } else {
-            ("Open", 0xdcfce7, 0x008236, "product/RadioButtonIcon.svg")
+            (
+                "Open status",
+                0xdcfce7,
+                0x008236,
+                "product/RadioButtonIcon.svg",
+            )
         };
         div()
             .flex()

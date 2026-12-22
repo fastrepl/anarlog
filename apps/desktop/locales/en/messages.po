@@ -2177,6 +2177,10 @@ msgstr "Earn free months"
 msgid "Edit"
 msgstr "Edit"
 
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Edit"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Edit date"
@@ -3767,6 +3771,10 @@ msgstr "Only public repositories are supported."
 #: src/calendar/components/apple/permission.tsx
 #: src/task/resource-view.tsx
 msgid "Open"
+msgstr "Open"
+
+#: src/workspace/task.rs
+msgid "Open status"
 msgstr "Open"
 
 #: src/chat/components/body/empty.tsx
