@@ -84,6 +84,7 @@ pub fn menu_bar_title(
     show_events: bool,
     recording: bool,
     recording_title: Option<&str>,
+    locale: &str,
 ) -> Option<String> {
     if recording {
         let title = recording_title?.trim();
@@ -93,14 +94,19 @@ pub fn menu_bar_title(
         return None;
     }
     if let Some(event) = active_event(events, now_ms) {
+        let left = duration(event.ends_at_ms.unwrap_or(now_ms) - now_ms, locale);
         let suffix = format!(
-            " • {} left",
-            duration(event.ends_at_ms.unwrap_or(now_ms) - now_ms)
+            " • {}",
+            crate::i18n::tf_for(locale, "{duration} left", &[("duration", &left)])
         );
         return Some(bar_label(&event.title, &suffix));
     }
     let event = upcoming_event(events, now_ms)?;
-    let suffix = format!(" • in {}", duration(event.starts_at_ms - now_ms));
+    let until = duration(event.starts_at_ms - now_ms, locale);
+    let suffix = format!(
+        " • {}",
+        crate::i18n::tf_for(locale, "in {duration}", &[("duration", &until)])
+    );
     Some(bar_label(&event.title, &suffix))
 }
 
@@ -175,18 +181,25 @@ fn agenda_label(event: &ScheduleEvent) -> String {
     format!("{}{suffix}", compact(&event.title, limit))
 }
 
-fn duration(diff_ms: f64) -> String {
+fn duration(diff_ms: f64, locale: &str) -> String {
     let seconds = (diff_ms / 1000.0).floor().max(1.0) as u64;
     if seconds < 60 {
-        return format!("{seconds}s");
+        return crate::i18n::tf_for(locale, "{seconds}s", &[("seconds", &seconds.to_string())]);
     }
     let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes}m");
+        return crate::i18n::tf_for(locale, "{minutes}m", &[("minutes", &minutes.to_string())]);
     }
     match (minutes / 60, minutes % 60) {
-        (hours, 0) => format!("{hours}h"),
-        (hours, minutes) => format!("{hours}h {minutes}m"),
+        (hours, 0) => crate::i18n::tf_for(locale, "{hours}h", &[("hours", &hours.to_string())]),
+        (hours, minutes) => crate::i18n::tf_for(
+            locale,
+            "{hours}h {minutes}m",
+            &[
+                ("hours", &hours.to_string()),
+                ("minutes", &minutes.to_string()),
+            ],
+        ),
     }
 }
 
@@ -216,7 +229,7 @@ mod tests {
             event("Standup", now + 5.0 * 60.0 * 1000.0, None),
         ];
         assert_eq!(
-            menu_bar_title(&upcoming, now, true, false, None).as_deref(),
+            menu_bar_title(&upcoming, now, true, false, None, "en").as_deref(),
             Some("Standup • in 5m")
         );
         let active = vec![
@@ -228,15 +241,21 @@ mod tests {
             event("Next meeting", now + 30_000.0, None),
         ];
         assert_eq!(
-            menu_bar_title(&active, now, true, false, None).as_deref(),
+            menu_bar_title(&active, now, true, false, None, "en").as_deref(),
             Some("Active meeting • 10m left")
         );
-        assert_eq!(menu_bar_title(&upcoming, now, false, false, None), None);
         assert_eq!(
-            menu_bar_title(&upcoming, now, false, true, Some("Customer call")).as_deref(),
+            menu_bar_title(&upcoming, now, false, false, None, "en"),
+            None
+        );
+        assert_eq!(
+            menu_bar_title(&upcoming, now, false, true, Some("Customer call"), "en").as_deref(),
             Some("Customer call")
         );
-        assert_eq!(menu_bar_title(&upcoming, now, true, true, Some("  ")), None);
+        assert_eq!(
+            menu_bar_title(&upcoming, now, true, true, Some("  "), "en"),
+            None
+        );
     }
 
     #[test]
@@ -260,6 +279,7 @@ mod tests {
                 true,
                 false,
                 None,
+                "en",
             )
             .unwrap();
             assert_eq!(label, expected);

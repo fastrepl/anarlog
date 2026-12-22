@@ -214,6 +214,7 @@ impl TrayModel {
                 state.show_events,
                 state.recording,
                 state.recording_title.as_deref(),
+                locale,
             ),
             icon,
         }
