@@ -196,7 +196,7 @@ async fn transcript_counts(
 
 async fn check_eligible(runtime: &RuntimeHandle, session: SessionId, brief: bool) -> Result<()> {
     let (_, words, characters) = transcript_counts(runtime, session).await?;
-    if brief && words > 0 {
+    if brief && characters > 0 {
         return Ok(());
     }
     eligible(words, characters).map_err(failure)
@@ -1610,8 +1610,8 @@ impl NoteView {
         let config_error = self
             .model
             .is_some_and(|model| !model.configured || (model.hosted && !pro));
-        let short =
-            SummaryJobs::try_global(cx).is_some_and(|jobs| jobs.read(cx).too_short(&session));
+        let short = self.details.has_transcript
+            && SummaryJobs::try_global(cx).is_some_and(|jobs| jobs.read(cx).too_short(&session));
         match document {
             None if config_error => Some(self.config_error(colors, cx)),
             None => Some(self.generate_screen(None, short, colors, cx)),

@@ -1701,9 +1701,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "This meeting was too short for an automatic summary.",
-                "Встреча была слишком короткой для автоматического резюме.",
+                "Встреча была слишком короткой для автоматического конспекта.",
             ),
-            ("Summarize anyway", "Всё равно составить резюме"),
+            ("Summarize anyway", "Всё равно создать конспект"),
             (
                 "Download updates automatically",
                 "Скачивать обновления автоматически",
@@ -3409,7 +3409,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "This meeting was too short for an automatic summary.",
                 "Зустріч була надто короткою для автоматичного підсумку.",
             ),
-            ("Summarize anyway", "Однаково підсумувати"),
+            ("Summarize anyway", "Все одно підсумувати"),
             (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
