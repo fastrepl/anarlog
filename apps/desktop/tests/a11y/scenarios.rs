@@ -109,6 +109,8 @@ fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
 
     app.click(toggle);
     assert!(shown(), "clicking a closed toggle holds the drawer");
+    app.hover(away);
+    assert!(shown(), "a click before the slide ends still holds it");
     app.click(away);
     assert!(!shown(), "an outside click dismisses it");
 
@@ -150,6 +152,47 @@ fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
     assert_eq!(current_route(&app), Route::settings("app"));
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert!(!shown(), "navigating dismisses it");
+}
+
+#[test]
+fn closing_the_drawer_from_the_keyboard_drops_its_folder_menu() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.keys(&["secondary-\\"]);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    show_sidebar(&app);
+    assert!(
+        app.tree()
+            .try_find(Role::MenuItem, "Delete folder")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_folder_dialog_on_a_folder_page_is_not_covered_by_the_drawer() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-research".into()));
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.press(app.tree().find(Role::MenuItem, "Delete folder").id);
+    app.keys(&["secondary-\\"]);
+    let tree = app.tree();
+    assert_eq!(tree.root().items(Role::Dialog).len(), 1);
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
 }
 
 #[test]

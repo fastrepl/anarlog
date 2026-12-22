@@ -306,31 +306,41 @@ impl Render for WorkspaceView {
         };
         let contacts = self.contacts.clone().filter(|_| route.contacts());
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
-        let sidebar = if route == Route::Calendar {
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(self.calendar_sidebar.clone())
+        let sidebar = if !column {
+            None
+        } else if route == Route::Calendar {
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(self.calendar_sidebar.clone()),
+            )
         } else if let Some(nav) = resource_nav {
-            div()
-                .w(px(sidebar_width - 4.))
-                .h_full()
-                .flex_shrink_0()
-                .child(nav)
+            Some(
+                div()
+                    .w(px(sidebar_width - 4.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(nav),
+            )
         } else if let Some(contacts) = &contacts {
             let list = contacts.read(cx).list();
             list.update(cx, |list, cx| list.set_width(sidebar_width, cx));
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(list)
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(list),
+            )
         } else {
-            self.library_nav(&route, false, window, cx)
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
+            Some(
+                self.library_nav(&route, false, window, cx)
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
         };
         let header_in_title_bar = self.route_content.is_none()
             && match &route {
@@ -417,10 +427,12 @@ impl Render for WorkspaceView {
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
         }
-        let drawer = folder_dialog
-            .is_none()
-            .then(|| self.drawer(&route, window, cx))
-            .flatten();
+        let drawer = (!self
+            .folders
+            .read(cx)
+            .modal_open(matches!(route, Route::Folder(_))))
+        .then(|| self.drawer(&route, window, cx))
+        .flatten();
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -579,7 +591,7 @@ impl Render for WorkspaceView {
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
             .on_key_down(cx.listener(Self::tab_through_star_prompt))
-            .when(column, |view| view.child(sidebar))
+            .children(sidebar)
             .child(
                 div()
                     .flex_1()

@@ -173,6 +173,10 @@ impl WorkspaceView {
         }
         if self.drawer.is_open() != drawer.is_open() {
             self.drawer_press_inside = false;
+            if !drawer.is_open() {
+                self.folders
+                    .update(cx, |folders, cx| folders.close_folder_menu(cx));
+            }
             cx.emit(WorkspaceAction::SidebarChanged);
         }
         self.drawer = drawer;
@@ -186,6 +190,9 @@ impl WorkspaceView {
     }
 
     fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer == Drawer::Peek {
+            self.set_drawer(Drawer::Pinned { pressed: false }, cx);
+        }
         self.sidebar_folders.scroll.set_offset(Default::default());
         if let Some(draft) = &self.sidebar_folders.draft {
             draft.name.focus_handle(cx).focus(window, cx);
@@ -357,42 +364,14 @@ impl WorkspaceView {
         });
         let toggle = if route.custom_sidebar() || route.note() && !in_drawer {
             None
-        } else if open && !in_drawer {
+        } else if open {
             Some(
                 div()
                     .id("sidebar-toggle-space")
                     .size(px(CHROME_BUTTON_SIZE)),
             )
         } else {
-            let (id, label) = if open {
-                ("hide-sidebar", "Hide sidebar")
-            } else {
-                ("show-sidebar", "Show sidebar")
-            };
-            let label = crate::i18n::t_resolved(label, cx);
-            Some(
-                chrome_button(id, "workspace/SidebarLeftIcon.svg", colors)
-                    .a11y_button(label.text)
-                    .a11y_language(label.locale)
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !hovered {
-                            this.hover_drawer_toggle(false, cx);
-                        }
-                    }))
-                    .on_mouse_move(cx.listener(|this, _, _, cx| this.hover_drawer_toggle(true, cx)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            if !this.drawer.is_open() {
-                                this.set_drawer(Drawer::Pinned { pressed: true }, cx);
-                                this.drawer_press_inside = true;
-                            }
-                        }),
-                    )
-                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                        this.click_drawer_toggle(!event.is_keyboard(), cx)
-                    })),
-            )
+            Some(self.drawer_toggle(window, cx))
         };
         let upcoming = !open && self.library.read(cx).has_upcoming_meeting();
         let controls = toggle.into_iter().chain(back_home);
@@ -421,6 +400,36 @@ impl WorkspaceView {
                             ),
                     )
                 })
+            }))
+    }
+
+    fn drawer_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (id, label) = if self.drawer.is_open() {
+            ("hide-sidebar", "Hide sidebar")
+        } else {
+            ("show-sidebar", "Show sidebar")
+        };
+        let label = crate::i18n::t_resolved(label, cx);
+        chrome_button(id, "workspace/SidebarLeftIcon.svg", theme(window))
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.hover_drawer_toggle(false, cx);
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.hover_drawer_toggle(true, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if !this.drawer.is_open() {
+                        this.set_drawer(Drawer::Pinned { pressed: true }, cx);
+                        this.drawer_press_inside = true;
+                    }
+                }),
+            )
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                this.click_drawer_toggle(!event.is_keyboard(), cx)
             }))
     }
 
@@ -597,6 +606,15 @@ impl WorkspaceView {
         )
         .absolute()
         .size_full();
+        let toggle = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h(title_bar_height(cx))
+            .pl(crate::zoom::window_controls_gutter(cx))
+            .flex()
+            .items_center()
+            .child(self.drawer_toggle(window, cx));
         Some(
             div()
                 .absolute()
@@ -605,7 +623,8 @@ impl WorkspaceView {
                 .left_0()
                 .w(width)
                 .child(panel)
-                .child(pointer),
+                .child(pointer)
+                .child(toggle),
         )
     }
 

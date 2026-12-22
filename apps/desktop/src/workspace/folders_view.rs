@@ -1630,6 +1630,16 @@ impl FoldersView {
         matches!(self.dialog, Some(Dialog::Create { .. }))
     }
 
+    pub(super) fn modal_open(&self, on_page: bool) -> bool {
+        self.dialog.is_some() || on_page && self.sharing.is_some()
+    }
+
+    pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) {
+        if self.folder_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn render_dialog(
         &self,
         dialog: &Dialog,
