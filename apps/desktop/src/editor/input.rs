@@ -8,7 +8,7 @@ use super::{
     EditorPane, clipboard,
     model::{EditorModel, Selection},
 };
-use crate::ui::caret::Caret;
+use crate::{contracts::EditorEvent, ui::caret::Caret};
 
 impl EditorPane {
     pub(super) fn key(
@@ -663,10 +663,21 @@ impl EditorPane {
             _ => return,
         };
         self.edited(before, result, cx);
+        self.typed(before, cx);
         self.reveal_caret();
         self.update_slash();
         self.update_mention(cx);
         cx.stop_propagation();
+    }
+
+    fn typed(&self, before: u64, cx: &mut Context<Self>) {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.revision != before)
+        {
+            cx.emit(EditorEvent::Typed);
+        }
     }
 }
 
@@ -777,7 +788,9 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text(range, text, cx);
+        if self.replace_text(range, text, cx) {
+            cx.emit(EditorEvent::Typed);
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -801,6 +814,7 @@ impl EntityInputHandler for EditorPane {
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
         self.edited(before, result, cx);
+        self.typed(before, cx);
     }
     fn bounds_for_range(
         &mut self,

@@ -56,7 +56,7 @@ use crate::{
         live::{LiveState, SessionMode},
         player_view::PlayerView,
         upload::{self, Job, UploadEvent, Uploads},
-        widgets::{dancing_sticks, spinner},
+        widgets::spinner,
     },
     product::{
         account,
@@ -3269,16 +3269,6 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let amplitude = self
-            .current
-            .as_ref()
-            .zip(LiveState::global(cx))
-            .and_then(|(session, live)| {
-                live.read(cx)
-                    .session(&session.summary.id)
-                    .map(|live| live.amplitude)
-            })
-            .unwrap_or_default();
         let mode = self.mode;
         let views_label = crate::i18n::t_resolved("Session note views", cx);
         let memos_label = crate::i18n::t_shared("Memos", cx);
@@ -3377,14 +3367,7 @@ impl NoteView {
                         },
                     )
                 } else if recording {
-                    dancing_sticks(
-                        "note-tab-live",
-                        amplitude,
-                        rgb(RECORD_RED).into(),
-                        (16., 16.),
-                        (2., 1.),
-                    )
-                    .into_any_element()
+                    icon(path, size, rgb(RECORD_RED).into()).into_any_element()
                 } else if finalizing {
                     spinner(
                         "note-tab-finalizing",
@@ -3687,6 +3670,7 @@ impl NoteView {
             .when(!finalizing, |button| {
                 button
                     .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
+                    .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
             }),
         )
     }

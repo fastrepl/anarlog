@@ -215,7 +215,10 @@ impl NoteWindow {
                     editor
                 });
                 self.editor_subscriptions = vec![
-                    cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+                    cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
+                        if matches!(event, EditorEvent::Typed) {
+                            this.chat.update(cx, |chat, cx| chat.memo_typed(cx));
+                        }
                         cx.emit(event.clone())
                     }),
                     cx.subscribe(&editor, |_, _, event: &EditorRequest, cx| {
@@ -626,6 +629,38 @@ mod tests {
         panic!("note window did not settle");
     }
 
+    fn standalone(
+        cx: &mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<NoteWindow>,
+        &mut gpui::VisualTestContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        (directory, runtime, note_window, cx)
+    }
+
     #[gpui::test]
     fn a_note_windows_toasts_hold_while_the_app_lock_hides_them(cx: &mut TestAppContext) {
         use crate::application::{
@@ -810,27 +845,7 @@ mod tests {
 
     #[gpui::test]
     fn a_note_window_passes_routes_its_note_opens_to_the_main_window(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("note-window-routes.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
-        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
-        let runtime_view = runtime.clone();
-        let vault = directory.path().to_path_buf();
-        let (note_window, cx) = cx.add_window_view(|window, cx| {
-            NoteWindow::new(
-                runtime_view,
-                open,
-                vault,
-                WeakEntity::new_invalid(),
-                window,
-                cx,
-            )
-        });
+        let (_directory, runtime, note_window, cx) = standalone(cx);
         let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = opened.clone();
         let _subscription = cx.update(|_, cx| {
@@ -847,6 +862,60 @@ mod tests {
 
         assert_eq!(*opened.borrow(), [Route::settings("ai")]);
         drop((note, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_dock_leaves_while_the_memo_is_typed_in_and_returns_on_pause_or_pointer(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, note_window, cx) = standalone(cx);
+        cx.simulate_resize(gpui::size(px(600.), px(500.)));
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        let editor = note_window.read_with(cx, |win, _| win.editor().unwrap());
+        let dock_top = |cx: &mut gpui::VisualTestContext, after: u64| {
+            cx.executor().advance_clock(Duration::from_millis(after));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            cx.debug_bounds("chat-cta").unwrap().top()
+        };
+        let compose = |cx: &mut gpui::VisualTestContext, text: &str| {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        };
+        let rest = dock_top(cx, 0);
+
+        cx.simulate_click(gpui::point(px(300.), px(200.)), gpui::Modifiers::none());
+        assert_eq!(dock_top(cx, 800), rest, "focus alone keeps the dock");
+
+        compose(cx, "\u{d558}");
+        let leaving = dock_top(cx, 100);
+        assert!(rest < leaving && leaving < px(500.));
+        assert!(dock_top(cx, 700) >= px(500.));
+        compose(cx, "\u{d55c}");
+        assert!(
+            dock_top(cx, 1100) >= px(500.),
+            "each edit restarts the pause"
+        );
+        dock_top(cx, 200);
+        assert_eq!(dock_top(cx, 800), rest);
+        assert!(editor.update_in(cx, |editor, window, cx| {
+            editor.marked_text_range(window, cx).is_some()
+        }));
+
+        compose(cx, "\u{d55c}\u{ae00}");
+        assert!(dock_top(cx, 800) >= px(500.));
+        cx.simulate_mouse_move(
+            gpui::point(px(300.), px(470.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(dock_top(cx, 800), rest, "the pointer brings the dock back");
+
+        drop((editor, note_window));
         block_on(runtime.shutdown()).unwrap();
     }
 

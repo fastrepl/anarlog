@@ -1786,6 +1786,10 @@ impl ApplicationView {
                         workspace.set_session_dirty(session_id.clone(), true, cx)
                     });
                 }
+                EditorEvent::Typed => {
+                    let chat = this.workspace.read(cx).chat().clone();
+                    chat.update(cx, |chat, cx| chat.memo_typed(cx))
+                }
                 EditorEvent::MentionHuman(id) => this.workspace.update(cx, |workspace, cx| {
                     workspace.open_route(Route::Human(id.0.clone()), false, cx)
                 }),
