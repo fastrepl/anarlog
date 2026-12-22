@@ -6226,9 +6226,26 @@ msgstr "예정된 회의의 빈 노트에 저장되는 간결한 회의 전 브�
 msgid "A CRM note with the meeting summary and action items on matched contacts."
 msgstr "일치하는 연락처에 회의 요약과 할 일이 담긴 CRM 메모"
 
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "A note you left was not saved; reopen it to retry."
+msgstr "이전에 보던 노트가 저장되지 않았어요. 노트를 다시 열어 저장을 재시도하세요."
+
+#: src/meeting/schedule/capture.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "참석자가 녹음을 거부해서 Anarlog가 듣기를 중지했어요."
+
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
 msgstr "녹음이 진행 중이에요"
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "계정 정보를 새로고침하지 못했어요: {error}"
+
+#: src/application.rs
+msgid "Account updated."
+msgstr "계정 정보를 업데이트했어요."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
@@ -6262,6 +6279,18 @@ msgstr "Anarlog 바닥글"
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
 msgstr "Anarlog가 회의를 전사하려면 마이크와 시스템 오디오 권한이 필요하고, 회의 컨트롤과 화면에 보이는 채팅을 읽으려면 {pane} 권한도 필요해요."
 
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog가 업데이트 후 다시 시도해요. 복구하지 못한 오디오를 버릴 수도 있어요."
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog가 다음 실행 때 다시 시도해요. 복구하지 못한 오디오를 버릴 수도 있어요."
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "{seconds}초 후 Anarlog가 듣기를 중지해요."
+
 #: src/workspace/open_note/header.rs
 msgid "and {count} more"
 msgstr "외 {count}명"
@@ -6274,6 +6303,22 @@ msgstr "Apple 캘린더 연결됨"
 msgid "Apply changes"
 msgstr "변경 사항 적용"
 
+#: src/meeting/automation/apps.rs
+msgid "Are you in a meeting?"
+msgstr "회의 중이신가요?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in {title} right now?"
+msgstr "지금 {title}에 참석 중이신가요?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} and {other} right now?"
+msgstr "지금 {name} 님, {other} 님과 대화 중이신가요?"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} right now?"
+msgstr "지금 {name} 님과 대화 중이신가요?"
+
 #: src/workspace/open_note/header.rs
 msgid "at {time}"
 msgstr "{time} 시작"
@@ -6282,7 +6327,7 @@ msgstr "{time} 시작"
 msgid "Attach a dated note to matching contacts and linked deals in your CRM."
 msgstr "CRM에서 일치하는 연락처와 연결된 거래에 날짜가 표시된 메모를 첨부해요."
 
-#: src
+#: src/product/navigation.rs
 msgid "Automatic summary"
 msgstr "자동 요약"
 
@@ -6293,6 +6338,10 @@ msgstr "회의 시작 전"
 #: src/workspace/automations/mod.rs
 msgid "Before meeting starts"
 msgstr "회의 시작 전"
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "캘린더 일정을 불러오지 못했어요: {error}"
 
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
@@ -6314,9 +6363,29 @@ msgstr "CRM 선택"
 msgid "Choose Folder settings from a folder's menu to edit it."
 msgstr "폴더를 편집하려면 폴더 메뉴에서 폴더 설정을 선택하세요."
 
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "이 앱에서는 아직 Google Drive 폴더를 선택할 수 없어요"
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "전사본 지우기"
+
+#: src/application.rs
+msgid "Close a note window or finish pending work before opening another."
+msgstr "다른 노트 창을 열기 전에 노트 창을 닫거나 진행 중인 작업을 마치세요."
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "클라우드 로그인을 사용하려면 빌드 또는 실행 시 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY가 필요해요."
+
 #: src/workspace/automations/mod.rs
 msgid "Combine past notes & CRM"
 msgstr "이전 노트와 CRM 정보 결합"
+
+#: src/application.rs
+msgid "Configure cloud sign-in before opening this link."
+msgstr "이 링크를 열기 전에 클라우드 로그인을 설정하세요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Connect a meeting app"
@@ -6330,11 +6399,19 @@ msgstr "Apple 캘린더 연결"
 msgid "Connected CRMs (auto)"
 msgstr "연결된 CRM(자동)"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "참석자를 추가하지 못했어요: {error}"
+
 #: src/product/sharing/popover.rs
 msgid "Could not check who will get access to this note."
 msgstr "이 노트에 액세스할 수 있게 될 사용자를 확인하지 못했어요."
 
-#: src
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "일정을 삭제하지 못했어요: {error}"
+
+#: src/product/cloud/sharing.rs
 msgid "Could not invite everyone, so the meeting notes were not sent."
 msgstr "모든 사람을 초대하지 못해서 회의 노트를 보내지 않았어요."
 
@@ -6342,9 +6419,56 @@ msgstr "모든 사람을 초대하지 못해서 회의 노트를 보내지 않�
 msgid "Could not load domains."
 msgstr "도메인을 불러오지 못했어요."
 
-#: src
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "노트를 이동하지 못했어요: {error}"
+
+#: src/workspace/calendar.rs
+#: src/workspace/shell.rs
+msgid "Could not open event: {error}"
+msgstr "일정을 열지 못했어요: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "이동할 위치를 열지 못했어요. 현재 탭은 그대로예요."
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "격리된 라이브러리를 열지 못했어요: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "참석자를 제거하지 못했어요: {error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "연락처를 저장하지 못했어요: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "템플릿을 저장하지 못했어요: {error}"
+
+#: src/application/lifecycle.rs
+#: src/workspace/undo_delete.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "이 노트의 최근 편집 내용을 저장하지 못해서 노트를 삭제하지 않았어요."
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "노트 폴더를 표시하지 못했어요: {error}"
+
+#: src/workspace/calendar.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not update default template: {error}"
+msgstr "기본 템플릿을 업데이트하지 못했어요: {error}"
+
+#: src/product/sharing/popover.rs
 msgid "Could not update shared audio."
 msgstr "오디오 공유 설정을 업데이트하지 못했어요."
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "템플릿을 업데이트하지 못했어요: {error}"
 
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
@@ -6375,7 +6499,7 @@ msgstr "온디바이스 AI를 설정하지 못했어요. 다시 시도해 주세
 msgid "CRM context"
 msgstr "CRM 정보"
 
-#: src
+#: src/workspace/navigation.rs
 msgid "Daily summary"
 msgstr "일일 요약"
 
@@ -6395,9 +6519,18 @@ msgstr "기본 템플릿"
 msgid "Default template: {title}"
 msgstr "기본 템플릿: {title}"
 
+#: src/editor/transcript.rs
+#: src/meeting/player_view.rs
+msgid "Delete recording"
+msgstr "녹음 삭제"
+
 #: src/workspace/open_note/home.rs
 msgid "Deleting its files from cloud backup. The note moves once that's done."
 msgstr "클라우드 백업에서 파일을 삭제하는 중이에요. 삭제가 끝나면 노트가 이동해요."
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "회의가 끝났나요?"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
@@ -6410,6 +6543,10 @@ msgstr "도메인"
 #: src/product/onboarding/view/sections.rs
 msgid "Downloading Apple Speech {percent}%"
 msgstr "Apple Speech 다운로드 중 {percent}%"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "초안을 클립보드에 복사했어요"
 
 #: src/chat/tools_view.rs
 #: src/chat/view.rs
@@ -6432,14 +6569,48 @@ msgstr "이메일 끝에 \"Made with Anarlog\" 문구와 다운로드 링크를 
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: src
+#: src/product/local/mod.rs
+#: src/product/services.rs
 msgid "Export meeting"
 msgstr "회의 내보내기"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "업데이트를 확인하지 못했어요: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "업데이트를 다운로드하지 못했어요: {error}"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "Failed to install update: {error}"
+msgstr "업데이트를 설치하지 못했어요: {error}"
 
 #: src/product/integrations.rs
 #: src/workspace/automation_runner.rs
 msgid "Failed to load integrations"
 msgstr "연동 정보를 불러오지 못했어요"
+
+#: src/application.rs
+#: src/application/automation.rs
+#: src/application/lifecycle.rs
+msgid "Finish pending work before starting capture."
+msgstr "녹음을 시작하기 전에 진행 중인 작업을 마치세요."
+
+#: src/workspace/open_note.rs
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "탭을 바꾸기 전에 이 노트의 충돌 해결이나 복원을 마치세요."
+
+#: src/workspace/open_note.rs
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "이 노트를 삭제하기 전에 충돌 해결이나 복원을 마치세요."
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "마무리하는 중…"
 
 #: src/workspace/folders_view.rs
 msgid "Folder actions"
@@ -6477,11 +6648,64 @@ msgstr "변경 사항 숨기기"
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
 msgstr "클라우드 API가 켜져 있으면, 이미 만들어진 사본은 노트를 삭제하거나 클라우드 API를 끌 때까지 Anarlog 서버에 남아 있을 수 있어요."
 
-#: src
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "무시"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "모두 무시"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore these apps?"
+msgstr "이 앱들을 무시할까요?"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore this app?"
+msgstr "이 앱을 무시할까요?"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and 1 other app?"
+msgstr "{app} 및 다른 앱 1개를 무시할까요?"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and {count} other apps?"
+msgstr "{app} 및 다른 앱 {count}개를 무시할까요?"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and {other}?"
+msgstr "{app}, {other} 앱을 무시할까요?"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app}?"
+msgstr "{app} 앱을 무시할까요?"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "이미지는 8MB 이하여야 해요."
+
+#: src/application.rs
+msgid "Integration refreshed."
+msgstr "연동 정보를 새로고침했어요."
+
+#: src/application.rs
+#: src/application/lock.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "중단된 녹음을 복구하지 못했어요: {error}"
+
+#: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
 
@@ -6489,15 +6713,15 @@ msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭�
 msgid "Keep in Personal"
 msgstr "개인에 유지"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this computer"
 msgstr "이 컴퓨터에만 보관"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this Mac"
 msgstr "이 Mac에만 보관"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this PC"
 msgstr "이 PC에만 보관"
 
@@ -6505,17 +6729,25 @@ msgstr "이 PC에만 보관"
 msgid "Keep Recording"
 msgstr "계속 녹음"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this computer?"
 msgstr "이 노트를 이 컴퓨터에만 보관할까요?"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this Mac?"
 msgstr "이 노트를 이 Mac에만 보관할까요?"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this PC?"
 msgstr "이 노트를 이 PC에만 보관할까요?"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "라이브러리를 새로고침하지 못했어요: {error}. 이전 노트 목록은 그대로 유지돼요."
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "라이브러리 변경 사항을 감지하지 못했어요: {error}"
 
 #: src/product/navigation.rs
 #: src/product/services.rs
@@ -6538,13 +6770,25 @@ msgstr "CRM에 메모 기록"
 msgid "Manage local models"
 msgstr "로컬 모델 관리"
 
-#: src
+#: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
 msgstr "회의 채팅을 캡처하려면 설정에서 손쉬운 사용 권한이 필요해요"
 
-#: src
+#: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "회의 채팅을 캡처하려면 데스크톱 접근성 버스가 필요해요"
+
+#: src/application.rs
+msgid "Meeting services are still starting. Try again shortly."
+msgstr "회의 서비스가 아직 시작 중이에요. 잠시 후 다시 시도해 주세요."
+
+#: src/application.rs
+msgid "Meeting services failed to start: {error}"
+msgstr "회의 서비스를 시작하지 못했어요: {error}"
+
+#: src/application.rs
+msgid "Meeting startup failed: {error}"
+msgstr "회의 기능을 시작하지 못했어요: {error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Meetings from Apple Calendar"
@@ -6566,6 +6810,10 @@ msgstr "이 캘린더의 회의"
 msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
 msgstr "등록된 이메일 도메인의 멤버는 Google, GitHub, 이메일 대신 SSO로 로그인해야 해요."
 
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "메모를 클립보드에 복사했어요"
+
 #: src/product/onboarding/view/sections.rs
 msgid "More import options"
 msgstr "가져오기 옵션 더 보기"
@@ -6578,15 +6826,15 @@ msgstr "개인으로 이동"
 msgid "Moved to Personal."
 msgstr "개인으로 이동했어요."
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this computer"
 msgstr "이 컴퓨터로 이동 중"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this Mac"
 msgstr "이 Mac으로 이동 중"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this PC"
 msgstr "이 PC로 이동 중"
 
@@ -6594,9 +6842,18 @@ msgstr "이 PC로 이동 중"
 msgid "Mute"
 msgstr "음소거"
 
+#: src/application.rs
+#: src/workspace/layout.rs
+msgid "Native services failed to start: {error}"
+msgstr "앱 서비스를 시작하지 못했어요: {error}"
+
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
 msgstr "새 계정은 전사와 요약을 사용할 수 있는 Pro 무료 체험으로 시작해요."
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "새 기기를 승인했어요"
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/navigation.rs
@@ -6633,11 +6890,13 @@ msgstr "이 키의 모델 목록에 없음"
 msgid "Not me"
 msgstr "본인 지정 해제"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/mod.rs
+#: src/product/pages.rs
 msgid "Not set"
 msgstr "설정 안 됨"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Not synced to your other devices or backed up."
 msgstr "다른 기기에 동기화되거나 백업되지 않아요."
 
@@ -6645,15 +6904,26 @@ msgstr "다른 기기에 동기화되거나 백업되지 않아요."
 msgid "Not verified"
 msgstr "인증되지 않음"
 
-#: src
+#: src/application.rs
+#: src/application/chrome.rs
+#: src/application/lifecycle.rs
 msgid "Note"
 msgstr "노트"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "노트를 삭제했지만 공유 링크는 제거하지 못했어요."
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Note not created: {error}"
+msgstr "노트를 만들지 못했어요: {error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Notes and recordings you start yourself."
 msgstr "직접 시작한 노트와 녹음."
 
-#: src
+#: src/product/cloud/sharing.rs
 msgid "Notes kept on this device can't be shared. Move it to Personal first."
 msgstr "이 기기에만 보관된 노트는 공유할 수 없어요. 먼저 개인으로 옮기세요."
 
@@ -6700,6 +6970,18 @@ msgstr "개인"
 msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
 msgstr "동기화가 켜져 있으면 개인 노트는 종단 간 암호화되어 내 기기 간에 동기화돼요. {device}에만 보관된 노트는 동기화되거나 백업되지 않지만, 켜 둔 AI, 전사, 연동 기능에서는 계속 사용돼요. 이 설정을 바꿔도 기존 노트는 이동하지 않아요."
 
+#: src/application.rs
+msgid "Pinned tabs are still saving; retry quit after the save completes."
+msgstr "고정된 탭을 아직 저장하는 중이에요. 저장이 끝나면 다시 종료하세요."
+
+#: src/application.rs
+msgid "Pins not saved: {error}"
+msgstr "고정 항목을 저장하지 못했어요: {error}"
+
+#: src/application.rs
+msgid "Pins not saved; in-memory tabs retained: {error}"
+msgstr "고정 항목을 저장하지 못했어요: {error}. 현재 열린 탭은 유지돼요."
+
 #: src/product/sharing/comments.rs
 msgid "Posting…"
 msgstr "등록 중…"
@@ -6716,6 +6998,12 @@ msgstr "회의 전 브리핑 준비"
 msgid "Prepare pre-meeting briefs"
 msgstr "회의 전 브리핑 준비"
 
+#: src/application/toasts.rs
+#: src/dictation/overlay.rs
+#: src/meeting/floating.rs
+msgid "Press {key} to finish"
+msgstr "끝내려면 {key} 키를 누르세요"
+
 #: src/workspace/automations/mod.rs
 msgid "Pull related past notes and connected CRM deals, notes, and contact info."
 msgstr "관련된 이전 노트와 연결된 CRM의 거래, 메모, 연락처 정보를 가져와요."
@@ -6725,11 +7013,24 @@ msgstr "관련된 이전 노트와 연결된 CRM의 거래, 메모, 연락처 �
 msgid "Quit Anarlog"
 msgstr "Anarlog 종료"
 
+#: src/application.rs
+msgid "Quit Anyway"
+msgstr "그래도 종료"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "Quit paused: {error}"
+msgstr "종료를 중단했어요: {error}"
+
 #: src/workspace/automations/view.rs
 msgid "Reconnect {0}"
 msgstr "{0} 다시 연결"
 
-#: src
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "녹음 확인 시간이 초과됐어요. 직접 시작하려면 녹음 버튼을 클릭하세요."
+
+#: src/meeting/schedule/capture.rs
 msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
 msgstr "녹음이 시작됐지만 Anarlog가 회의 채팅에 녹음 고지를 게시하지 못했어요."
 
@@ -6742,7 +7043,13 @@ msgstr "새로고침 중…"
 msgid "Release notes"
 msgstr "릴리스 노트"
 
-#: src
+#: src/dictation/insertion/windows.rs
+#: src/dictation/overlay.rs
+#: src/editor/app_link.rs
+msgid "Release {key} to finish"
+msgstr "끝내려면 {key} 키를 떼세요"
+
+#: src/workspace/open_note/home.rs
 msgid "Remove this note's attachments from cloud backup first."
 msgstr "먼저 이 노트의 첨부 파일을 클라우드 백업에서 제거하세요."
 
@@ -6758,6 +7065,15 @@ msgstr "교체(백업 유지)"
 msgid "Request access"
 msgstr "접근 권한 요청"
 
+#: src
+msgid "Request cancelled."
+msgstr "요청을 취소했어요."
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume listening"
+msgstr "듣기 재개"
+
 #: src/chat/tools_view.rs
 msgid "Reverted"
 msgstr "되돌림"
@@ -6770,15 +7086,15 @@ msgstr "역할"
 msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
 msgstr "참석자가 있는 예정된 캘린더 회의 전에 자동으로 실행돼요."
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as account"
 msgstr "계정 설정과 동일"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as new notes"
 msgstr "새 노트와 동일"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as parent folder"
 msgstr "상위 폴더와 동일"
 
@@ -6786,9 +7102,26 @@ msgstr "상위 폴더와 동일"
 msgid "Saturday"
 msgstr "토요일"
 
+#: src/application.rs
+msgid "Save or restore product edits before quitting."
+msgstr "종료하기 전에 편집 내용을 저장하거나 복원하세요."
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "닫거나 탭을 바꾸기 전에 저장하지 않은 편집 내용을 저장하거나 복원하세요."
+
 #: src/workspace/automations/mod.rs
 msgid "Save the brief into the upcoming meeting's empty note before you join."
 msgstr "회의에 참여하기 전에 예정된 회의의 빈 노트에 브리핑을 저장해요."
+
+#: src/application.rs
+msgid "Save the note before opening a shared note."
+msgstr "공유 노트를 열기 전에 노트를 저장하세요."
+
+#: src/application.rs
+msgid "Save the note before opening this service."
+msgstr "이 서비스를 열기 전에 노트를 저장하세요."
 
 #: src/product/local/mod.rs
 #: src/product/local/view.rs
@@ -6804,11 +7137,13 @@ msgstr "단축키 검색"
 msgid "Setting up on-device AI…"
 msgstr "온디바이스 AI 설정 중…"
 
-#: src
+#: src/product/cloud/panels.rs
+#: src/product/services.rs
 msgid "Share meeting"
 msgstr "회의 공유"
 
-#: src
+#: src/product/cloud/shared_attachments.rs
+#: src/workspace/navigation.rs
 msgid "Shared preview"
 msgstr "공유 미리보기"
 
@@ -6831,17 +7166,21 @@ msgstr "더 보기"
 msgid "Sign in to continue"
 msgstr "계속하려면 로그인하세요"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
 msgstr "이 노트의 녹음이나 파일 중 일부가 이 기기에 없어서 개인에 그대로 있어요."
 
-#: src
+#: src/product/cloud/sharing.rs
 msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
 msgstr "일부 받는 사람은 아직 이 노트에 액세스할 수 없어요. 먼저 초대한 다음 노트를 이메일로 보내세요."
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "중지 후 종료"
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "창을 닫기 전에 녹음을 중지하고 저장을 마치세요."
 
 #: src/application/lifecycle.rs
 msgid "Stop recording and quit? What was recorded is saved."
@@ -6851,26 +7190,60 @@ msgstr "녹음을 중지하고 종료할까요? 지금까지 녹음된 내용은
 msgid "Stop sharing this note first."
 msgstr "먼저 이 노트의 공유를 중지하세요."
 
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "이 노트를 이동하기 전에 녹음을 중지하세요."
+
 #: src/product/navigation.rs
 msgid "Summaries and chat"
 msgstr "요약 및 채팅"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Synced to your devices, end-to-end encrypted."
 msgstr "종단 간 암호화되어 내 기기에 동기화돼요."
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Syncs to your devices when Cloud Sync is on."
 msgstr "클라우드 동기화가 켜져 있으면 내 기기에 동기화돼요."
 
-#: src
+#: src/application.rs
+#: src/application/lifecycle.rs
+#: src/application/lock.rs
 msgid "Task"
 msgstr "작업"
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "중단된 녹음을 버리지 못했어요: {error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "“{title}”의 중단된 녹음을 복구하지 못했어요"
+
+#: src/workspace/shell.rs
+msgid "The new note was created and is available in the library. Save current edits before opening it."
+msgstr "새 노트를 만들었고 라이브러리에서 볼 수 있어요. 열기 전에 현재 편집 내용을 저장하세요."
+
+#: src
+msgid "The record changed or was removed. Reload before saving."
+msgstr "항목이 변경되었거나 삭제되었어요. 저장하기 전에 다시 불러오세요."
+
+#: src
+msgid "The runtime is closed."
+msgstr "런타임이 종료되었어요."
+
+#: src
+msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
+msgstr "런타임이 시작 중이거나 작업 대기열이 가득 찼어요. 준비되거나 대기 중인 작업이 끝날 때까지 기다려 주세요."
 
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
 msgstr "이 편집 이후 요약이 변경되어 변경 사항을 표시할 수 없어요. 이전 버전은 요약의 버전 기록에 남아 있어요."
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "현재 사용할 수 있는 업데이트가 없어요."
 
 #: src/chat/tools_view.rs
 msgid "These changes are no longer available."
@@ -6880,11 +7253,14 @@ msgstr "이 변경 사항은 더 이상 볼 수 없어요."
 msgid "These people will get access to this note: {names}"
 msgstr "다음 사용자가 이 노트에 액세스할 수 있게 돼요: {names}"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This computer"
 msgstr "이 컴퓨터"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
 msgid "this computer"
 msgstr "이 컴퓨터"
 
@@ -6898,11 +7274,20 @@ msgstr "이 편집에는 표시할 변경 사항이 없어요."
 msgid "This is me"
 msgstr "본인으로 지정"
 
-#: src
+#: src/application.rs
+#: src/workspace/shell.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "네이티브 미리보기에서는 이 링크 형식을 지원하지 않아요."
+
+#: src/meeting/foundation.rs
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This Mac"
 msgstr "이 Mac"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/onboarding.rs
+#: src/product/onboarding/view/sections.rs
 msgid "this Mac"
 msgstr "이 Mac"
 
@@ -6914,13 +7299,30 @@ msgstr "이 노트는 개인에 그대로 있어요."
 msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
 msgstr "이 노트는 개인에 그대로 있어요. 노트 파일의 백업이 다시 켜지고, 이미 삭제된 파일은 다시 업로드돼요."
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This PC"
 msgstr "이 PC"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "this PC"
 msgstr "이 PC"
+
+#: src/product/cloud/calls.rs
+msgid "This request changed. Start again on the new device."
+msgstr "요청이 변경되었어요. 새 기기에서 다시 시작하세요."
+
+#: src/product/pages.rs
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "이 단축키는 이미 받아쓰기에 사용 중이에요. 다른 단축키를 선택하세요."
+
+#: src/dictation/shortcut.rs
+#: src/product/pages.rs
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "이 단축키는 이미 회의 녹음에 사용 중이에요. 다른 단축키를 선택하세요."
 
 #: src/product/insights.rs
 msgid "Thursday"
@@ -6930,6 +7332,14 @@ msgstr "목요일"
 msgid "Todo"
 msgstr "할 일"
 
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "전사본을 지웠어요"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "전사본을 클립보드에 복사했어요"
+
 #: src/product/insights.rs
 msgid "Tuesday"
 msgstr "화요일"
@@ -6938,6 +7348,18 @@ msgstr "화요일"
 msgid "Unmute"
 msgstr "음소거 해제"
 
+#: src
+msgid "Unsupported: {reason}"
+msgstr "지원되지 않음: {reason}"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "업데이트 가능"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "업데이트 확인 실패"
+
 #: src/workspace/automations/mod.rs
 msgid "Update CRM"
 msgstr "CRM 업데이트"
@@ -6945,6 +7367,14 @@ msgstr "CRM 업데이트"
 #: src/workspace/automations/mod.rs
 msgid "Update CRM after meetings"
 msgstr "회의 후 CRM 업데이트"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "업데이트 실패"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "v{version} 업데이트를 사용할 수 있어요!"
 
 #: src/chat/tools_view.rs
 #: src/editor/transcript.rs
@@ -6958,6 +7388,10 @@ msgstr "AI 설정의 키 사용"
 #: src/product/onboarding/view/sections.rs
 msgid "Use on-device AI"
 msgstr "온디바이스 AI 사용"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "일괄 전사 제공업체 사용 중"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Using on-device AI"
@@ -6979,11 +7413,15 @@ msgstr "인증"
 msgid "Verify {domain}"
 msgstr "{domain} 인증"
 
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "이 노트를 이동하기 전에 녹음 저장이 끝날 때까지 기다려 주세요."
+
 #: src/product/cloud/teams_view.rs
 msgid "Waiting for DNS"
 msgstr "DNS 확인 대기 중"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Waiting for its files to leave cloud backup."
 msgstr "클라우드 백업에서 파일이 삭제되기를 기다리는 중이에요."
 
@@ -6991,7 +7429,9 @@ msgstr "클라우드 백업에서 파일이 삭제되기를 기다리는 중이�
 msgid "Wednesday"
 msgstr "수요일"
 
-#: src
+#: src/editor/transcript.rs
+#: src/product/local/data.rs
+#: src/product/local/mod.rs
 msgid "Welcome"
 msgstr "환영합니다"
 
@@ -7018,9 +7458,19 @@ msgstr "작업 중…"
 msgid "Write to empty note"
 msgstr "빈 노트에 작성"
 
-#: src
+#: src/chat/state.rs
+#: src/meeting/automation/notify.rs
+#: src/meeting/floating.rs
+msgid "Yes"
+msgstr "네"
+
+#: src/product/cloud/sharing.rs
 msgid "You've reached today's email limit. Try again tomorrow."
 msgstr "오늘 보낼 수 있는 이메일 한도에 도달했어요. 내일 다시 시도해 주세요."
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "이 기기에서 Anarlog 데이터를 사용할 준비가 됐어요."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
@@ -7033,3 +7483,27 @@ msgstr "{0} 도메인이 인증됐어요."
 #: src/workspace/automations/view.rs
 msgid "{0} minutes before start"
 msgstr "시작 {0}분 전"
+
+#: src
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "{command} 명령어를 교체했어요. 이전 파일은 {path}에 보관돼요"
+
+#: src
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} 이전 파일은 {path}에 보관돼요."
+
+#: src
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 온디바이스 전사를 사용해요."
+
+#: src
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Pro 클라우드 전사를 사용해요."
+
+#: src
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Soniqo 일괄 전사를 사용해요."
+
+#: src/workspace/open_note.rs
+msgid "{title} copied to clipboard"
+msgstr "클립보드에 복사했어요: {title}"

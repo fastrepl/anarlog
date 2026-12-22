@@ -6226,9 +6226,26 @@ msgstr "今後の会議の空のノートに保存される、簡潔な会議前
 msgid "A CRM note with the meeting summary and action items on matched contacts."
 msgstr "一致する連絡先に追加される、会議の要約とアクションアイテムを含むCRMメモ。"
 
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "A note you left was not saved; reopen it to retry."
+msgstr "前に開いていたノートが保存されませんでした。もう一度開いて再試行してください。"
+
+#: src/meeting/schedule/capture.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "参加者が録音を拒否したため、Anarlogは聞き取りを停止しました。"
+
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
 msgstr "録音中です"
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "アカウントを更新できませんでした：{error}"
+
+#: src/application.rs
+msgid "Account updated."
+msgstr "アカウント情報を更新しました。"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
@@ -6262,6 +6279,18 @@ msgstr "Anarlogフッター"
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
 msgstr "Anarlogで会議を文字起こしするには、マイクとシステムオーディオが必要です。また、会議のコントロールや表示中のチャットを読み取るために「{pane}」も必要です。"
 
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlogはアップデート後に再試行します。復旧できなかった音声を破棄することもできます。"
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlogは次回の起動時に再試行します。復旧できなかった音声を破棄することもできます。"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "{seconds}秒後にAnarlogは聞き取りを停止します。"
+
 #: src/workspace/open_note/header.rs
 msgid "and {count} more"
 msgstr "ほか{count}人"
@@ -6274,6 +6303,22 @@ msgstr "Appleカレンダー接続済み"
 msgid "Apply changes"
 msgstr "変更を適用"
 
+#: src/meeting/automation/apps.rs
+msgid "Are you in a meeting?"
+msgstr "会議中ですか？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in {title} right now?"
+msgstr "現在「{title}」に参加していますか？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} and {other} right now?"
+msgstr "現在{name}さん、{other}さんと話していますか？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} right now?"
+msgstr "現在{name}さんと話していますか？"
+
 #: src/workspace/open_note/header.rs
 msgid "at {time}"
 msgstr "日時：{time}"
@@ -6282,7 +6327,7 @@ msgstr "日時：{time}"
 msgid "Attach a dated note to matching contacts and linked deals in your CRM."
 msgstr "CRM内の一致する連絡先と関連する商談に、日付付きのメモを追加します。"
 
-#: src
+#: src/product/navigation.rs
 msgid "Automatic summary"
 msgstr "自動要約"
 
@@ -6293,6 +6338,10 @@ msgstr "会議の開始前"
 #: src/workspace/automations/mod.rs
 msgid "Before meeting starts"
 msgstr "会議の開始前"
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "カレンダーの予定を読み込めませんでした：{error}"
 
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
@@ -6314,9 +6363,29 @@ msgstr "CRMを選択"
 msgid "Choose Folder settings from a folder's menu to edit it."
 msgstr "フォルダを編集するには、フォルダのメニューから「フォルダ設定」を選択してください。"
 
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "このアプリではまだGoogle ドライブのフォルダを選択できません"
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "文字起こしを消去"
+
+#: src/application.rs
+msgid "Close a note window or finish pending work before opening another."
+msgstr "別のノートウインドウを開く前に、ノートウインドウを閉じるか、処理中の作業を完了してください。"
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "クラウドへのサインインには、ビルド時または実行時にVITE_SUPABASE_URLとVITE_SUPABASE_ANON_KEYが必要です。"
+
 #: src/workspace/automations/mod.rs
 msgid "Combine past notes & CRM"
 msgstr "過去のノートとCRMを統合"
+
+#: src/application.rs
+msgid "Configure cloud sign-in before opening this link."
+msgstr "このリンクを開く前に、クラウドへのサインインを設定してください。"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Connect a meeting app"
@@ -6330,11 +6399,19 @@ msgstr "Appleカレンダーを接続"
 msgid "Connected CRMs (auto)"
 msgstr "接続済みのCRM（自動）"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "参加者を追加できませんでした：{error}"
+
 #: src/product/sharing/popover.rs
 msgid "Could not check who will get access to this note."
 msgstr "このノートにアクセスできるようになるユーザーを確認できませんでした。"
 
-#: src
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "予定を削除できませんでした：{error}"
+
+#: src/product/cloud/sharing.rs
 msgid "Could not invite everyone, so the meeting notes were not sent."
 msgstr "全員を招待できなかったため、会議ノートは送信されませんでした。"
 
@@ -6342,9 +6419,56 @@ msgstr "全員を招待できなかったため、会議ノートは送信され
 msgid "Could not load domains."
 msgstr "ドメインを読み込めませんでした。"
 
-#: src
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "ノートを移動できませんでした：{error}"
+
+#: src/workspace/calendar.rs
+#: src/workspace/shell.rs
+msgid "Could not open event: {error}"
+msgstr "予定を開けませんでした：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "移動先を開けませんでした。現在のタブは変更されていません。"
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "分離されたライブラリを開けませんでした：{error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "参加者を削除できませんでした：{error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "連絡先を保存できませんでした：{error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "テンプレートを保存できませんでした：{error}"
+
+#: src/application/lifecycle.rs
+#: src/workspace/undo_delete.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "このノートの最新の編集内容を保存できなかったため、ノートは削除されていません。"
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "ノートのフォルダを表示できませんでした：{error}"
+
+#: src/workspace/calendar.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not update default template: {error}"
+msgstr "デフォルトのテンプレートを更新できませんでした：{error}"
+
+#: src/product/sharing/popover.rs
 msgid "Could not update shared audio."
 msgstr "音声の共有設定を更新できませんでした。"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "テンプレートを更新できませんでした：{error}"
 
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
@@ -6375,7 +6499,7 @@ msgstr "オンデバイスAIを設定できませんでした。もう一度お�
 msgid "CRM context"
 msgstr "CRMの情報"
 
-#: src
+#: src/workspace/navigation.rs
 msgid "Daily summary"
 msgstr "日次要約"
 
@@ -6395,9 +6519,18 @@ msgstr "デフォルトのテンプレート"
 msgid "Default template: {title}"
 msgstr "デフォルトのテンプレート：{title}"
 
+#: src/editor/transcript.rs
+#: src/meeting/player_view.rs
+msgid "Delete recording"
+msgstr "録音を削除"
+
 #: src/workspace/open_note/home.rs
 msgid "Deleting its files from cloud backup. The note moves once that's done."
 msgstr "クラウドバックアップからファイルを削除しています。完了するとノートが移動します。"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "会議は終了しましたか？"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
@@ -6410,6 +6543,10 @@ msgstr "ドメイン"
 #: src/product/onboarding/view/sections.rs
 msgid "Downloading Apple Speech {percent}%"
 msgstr "Apple Speechをダウンロード中（{percent}%）"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "下書きをクリップボードにコピーしました"
 
 #: src/chat/tools_view.rs
 #: src/chat/view.rs
@@ -6432,14 +6569,48 @@ msgstr "メールの末尾に「Made with Anarlog」とダウンロードリン�
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: src
+#: src/product/local/mod.rs
+#: src/product/services.rs
 msgid "Export meeting"
 msgstr "会議をエクスポート"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "アップデートを確認できませんでした：{error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "アップデートをダウンロードできませんでした：{error}"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "Failed to install update: {error}"
+msgstr "アップデートをインストールできませんでした：{error}"
 
 #: src/product/integrations.rs
 #: src/workspace/automation_runner.rs
 msgid "Failed to load integrations"
 msgstr "連携を読み込めませんでした"
+
+#: src/application.rs
+#: src/application/automation.rs
+#: src/application/lifecycle.rs
+msgid "Finish pending work before starting capture."
+msgstr "録音を開始する前に、処理中の作業を完了してください。"
+
+#: src/workspace/open_note.rs
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "タブを切り替える前に、このノートの競合の解決または復元を完了してください。"
+
+#: src/workspace/open_note.rs
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "このノートを削除する前に、競合の解決または復元を完了してください。"
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "処理中…"
 
 #: src/workspace/folders_view.rs
 msgid "Folder actions"
@@ -6477,11 +6648,64 @@ msgstr "変更を非表示"
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
 msgstr "クラウドAPIがオンの場合、クラウドAPIがすでに作成したコピーは、ノートを削除するかクラウドAPIをオフにするまでAnarlogのサーバーに残ることがあります。"
 
-#: src
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "無視する"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "すべて無視する"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore these apps?"
+msgstr "これらのアプリを無視しますか？"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore this app?"
+msgstr "このアプリを無視しますか？"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and 1 other app?"
+msgstr "{app}とほか1個のアプリを無視しますか？"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and {count} other apps?"
+msgstr "{app}とほか{count}個のアプリを無視しますか？"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app} and {other}?"
+msgstr "{app}と{other}を無視しますか？"
+
+#: src/editor/pane.rs
+#: src/meeting/automation/apps.rs
+#: src/meeting/automation/notify.rs
+msgid "Ignore {app}?"
+msgstr "{app}を無視しますか？"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "画像は8MB以下にしてください。"
+
+#: src/application.rs
+msgid "Integration refreshed."
+msgstr "連携を更新しました。"
+
+#: src/application.rs
+#: src/application/lock.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "中断された録音を復旧できませんでした：{error}"
+
+#: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "まず、このノートの録音とファイルがクラウドバックアップから削除されます。この操作は元に戻せません。このデバイス上のコピーは残り、削除が完了するとノートが移動します。その後、同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
 
@@ -6489,15 +6713,15 @@ msgstr "まず、このノートの録音とファイルがクラウドバック
 msgid "Keep in Personal"
 msgstr "「個人」に残す"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this computer"
 msgstr "このコンピュータにのみ保存"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this Mac"
 msgstr "このMacにのみ保存"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep on this PC"
 msgstr "このPCにのみ保存"
 
@@ -6505,17 +6729,25 @@ msgstr "このPCにのみ保存"
 msgid "Keep Recording"
 msgstr "録音を続ける"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this computer?"
 msgstr "このノートをこのコンピュータにのみ保存しますか？"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this Mac?"
 msgstr "このノートをこのMacにのみ保存しますか？"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Keep this note only on this PC?"
 msgstr "このノートをこのPCにのみ保存しますか？"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "ライブラリを更新できませんでした：{error}。以前のノートはそのまま保持されています。"
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "ライブラリの変更監視に失敗しました：{error}"
 
 #: src/product/navigation.rs
 #: src/product/services.rs
@@ -6538,13 +6770,25 @@ msgstr "CRMにメモを記録"
 msgid "Manage local models"
 msgstr "ローカルモデルを管理"
 
-#: src
+#: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
 msgstr "会議チャットの取得には、「設定」でアクセシビリティのアクセス許可が必要です"
 
-#: src
+#: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "会議チャットの取得には、デスクトップのアクセシビリティバスが必要です"
+
+#: src/application.rs
+msgid "Meeting services are still starting. Try again shortly."
+msgstr "会議サービスはまだ起動中です。しばらくしてからもう一度お試しください。"
+
+#: src/application.rs
+msgid "Meeting services failed to start: {error}"
+msgstr "会議サービスを起動できませんでした：{error}"
+
+#: src/application.rs
+msgid "Meeting startup failed: {error}"
+msgstr "会議を開始できませんでした：{error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Meetings from Apple Calendar"
@@ -6566,6 +6810,10 @@ msgstr "このカレンダーの会議"
 msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
 msgstr "登録済みのメールドメインのメンバーは、Google、GitHub、メールではなくSSOでサインインする必要があります。"
 
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "メモをクリップボードにコピーしました"
+
 #: src/product/onboarding/view/sections.rs
 msgid "More import options"
 msgstr "その他のインポート方法"
@@ -6578,15 +6826,15 @@ msgstr "「個人」に移動"
 msgid "Moved to Personal."
 msgstr "「個人」に移動しました。"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this computer"
 msgstr "このコンピュータに移動中"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this Mac"
 msgstr "このMacに移動中"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Moving to this PC"
 msgstr "このPCに移動中"
 
@@ -6594,9 +6842,18 @@ msgstr "このPCに移動中"
 msgid "Mute"
 msgstr "ミュート"
 
+#: src/application.rs
+#: src/workspace/layout.rs
+msgid "Native services failed to start: {error}"
+msgstr "ネイティブサービスを起動できませんでした：{error}"
+
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
 msgstr "新規アカウントは、文字起こしと要約を利用できるProの無料トライアルから始まります。"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "新しいデバイスを承認しました"
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/navigation.rs
@@ -6633,11 +6890,13 @@ msgstr "このキーの一覧にありません"
 msgid "Not me"
 msgstr "自分としての設定を解除"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/mod.rs
+#: src/product/pages.rs
 msgid "Not set"
 msgstr "未設定"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Not synced to your other devices or backed up."
 msgstr "他のデバイスには同期もバックアップもされません。"
 
@@ -6645,15 +6904,26 @@ msgstr "他のデバイスには同期もバックアップもされません。
 msgid "Not verified"
 msgstr "未認証"
 
-#: src
+#: src/application.rs
+#: src/application/chrome.rs
+#: src/application/lifecycle.rs
 msgid "Note"
 msgstr "ノート"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "ノートは削除されましたが、共有リンクを削除できませんでした。"
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Note not created: {error}"
+msgstr "ノートを作成できませんでした：{error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Notes and recordings you start yourself."
 msgstr "自分で開始したノートと録音。"
 
-#: src
+#: src/product/cloud/sharing.rs
 msgid "Notes kept on this device can't be shared. Move it to Personal first."
 msgstr "このデバイスにのみ保存されたノートは共有できません。先に「個人」に移動してください。"
 
@@ -6700,6 +6970,18 @@ msgstr "個人"
 msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
 msgstr "同期がオンの間、個人のノートはエンドツーエンド暗号化されてデバイス間で同期されます。{device}にのみ保存されたノートは同期もバックアップもされませんが、オンにしているAI、文字起こし、連携機能では引き続き使用されます。これらを変更しても既存のノートは移動しません。"
 
+#: src/application.rs
+msgid "Pinned tabs are still saving; retry quit after the save completes."
+msgstr "ピン留めしたタブを保存中です。保存が完了してから、もう一度終了してください。"
+
+#: src/application.rs
+msgid "Pins not saved: {error}"
+msgstr "ピン留めを保存できませんでした：{error}"
+
+#: src/application.rs
+msgid "Pins not saved; in-memory tabs retained: {error}"
+msgstr "ピン留めを保存できませんでした：{error}。開いているタブはそのまま保持されています。"
+
 #: src/product/sharing/comments.rs
 msgid "Posting…"
 msgstr "投稿中…"
@@ -6716,6 +6998,12 @@ msgstr "会議前ブリーフィングを準備"
 msgid "Prepare pre-meeting briefs"
 msgstr "会議前ブリーフィングを準備"
 
+#: src/application/toasts.rs
+#: src/dictation/overlay.rs
+#: src/meeting/floating.rs
+msgid "Press {key} to finish"
+msgstr "{key}を押して完了"
+
 #: src/workspace/automations/mod.rs
 msgid "Pull related past notes and connected CRM deals, notes, and contact info."
 msgstr "関連する過去のノートと、接続したCRMの商談、メモ、連絡先情報を取得します。"
@@ -6725,11 +7013,24 @@ msgstr "関連する過去のノートと、接続したCRMの商談、メモ、
 msgid "Quit Anarlog"
 msgstr "Anarlogを終了"
 
+#: src/application.rs
+msgid "Quit Anyway"
+msgstr "このまま終了"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+msgid "Quit paused: {error}"
+msgstr "終了を中断しました：{error}"
+
 #: src/workspace/automations/view.rs
 msgid "Reconnect {0}"
 msgstr "{0}を再接続"
 
-#: src
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "録音の確認がタイムアウトしました。手動で開始するには「録音」をクリックしてください。"
+
+#: src/meeting/schedule/capture.rs
 msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
 msgstr "録音を開始しましたが、Anarlogは会議チャットに録音の告知を投稿できませんでした。"
 
@@ -6742,7 +7043,13 @@ msgstr "更新中…"
 msgid "Release notes"
 msgstr "リリースノート"
 
-#: src
+#: src/dictation/insertion/windows.rs
+#: src/dictation/overlay.rs
+#: src/editor/app_link.rs
+msgid "Release {key} to finish"
+msgstr "{key}を離して完了"
+
+#: src/workspace/open_note/home.rs
 msgid "Remove this note's attachments from cloud backup first."
 msgstr "先にこのノートの添付ファイルをクラウドバックアップから削除してください。"
 
@@ -6758,6 +7065,15 @@ msgstr "置き換え（バックアップを保持）"
 msgid "Request access"
 msgstr "アクセスを要求"
 
+#: src
+msgid "Request cancelled."
+msgstr "リクエストをキャンセルしました。"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume listening"
+msgstr "聞き取りを再開"
+
 #: src/chat/tools_view.rs
 msgid "Reverted"
 msgstr "取り消し済み"
@@ -6770,15 +7086,15 @@ msgstr "ロール"
 msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
 msgstr "参加者がいるカレンダー上の今後の会議の前に、自動で実行されます。"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as account"
 msgstr "アカウントと同じ"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as new notes"
 msgstr "新しいノートと同じ"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
 msgid "Same as parent folder"
 msgstr "親フォルダと同じ"
 
@@ -6786,9 +7102,26 @@ msgstr "親フォルダと同じ"
 msgid "Saturday"
 msgstr "土曜日"
 
+#: src/application.rs
+msgid "Save or restore product edits before quitting."
+msgstr "終了する前に、編集内容を保存または復元してください。"
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "閉じる前またはタブを切り替える前に、未保存の編集内容を保存または復元してください。"
+
 #: src/workspace/automations/mod.rs
 msgid "Save the brief into the upcoming meeting's empty note before you join."
 msgstr "参加する前に、今後の会議の空のノートにブリーフィングを保存します。"
+
+#: src/application.rs
+msgid "Save the note before opening a shared note."
+msgstr "共有ノートを開く前に、ノートを保存してください。"
+
+#: src/application.rs
+msgid "Save the note before opening this service."
+msgstr "このサービスを開く前に、ノートを保存してください。"
 
 #: src/product/local/mod.rs
 #: src/product/local/view.rs
@@ -6804,11 +7137,13 @@ msgstr "ショートカットを検索"
 msgid "Setting up on-device AI…"
 msgstr "オンデバイスAIを設定中…"
 
-#: src
+#: src/product/cloud/panels.rs
+#: src/product/services.rs
 msgid "Share meeting"
 msgstr "会議を共有"
 
-#: src
+#: src/product/cloud/shared_attachments.rs
+#: src/workspace/navigation.rs
 msgid "Shared preview"
 msgstr "共有プレビュー"
 
@@ -6831,17 +7166,21 @@ msgstr "さらに表示"
 msgid "Sign in to continue"
 msgstr "続けるにはサインインしてください"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
 msgstr "このノートの録音やファイルの一部がこのデバイスにないため、「個人」に残ります。"
 
-#: src
+#: src/product/cloud/sharing.rs
 msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
 msgstr "一部の受信者はまだこのノートにアクセスできません。招待してから、ノートをメールで送信してください。"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "停止して終了"
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "ウインドウを閉じる前に、録音を停止して保存を完了してください。"
 
 #: src/application/lifecycle.rs
 msgid "Stop recording and quit? What was recorded is saved."
@@ -6851,26 +7190,60 @@ msgstr "録音を停止して終了しますか？それまでに録音した内
 msgid "Stop sharing this note first."
 msgstr "先にこのノートの共有を停止してください。"
 
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "このノートを移動する前に、録音を停止してください。"
+
 #: src/product/navigation.rs
 msgid "Summaries and chat"
 msgstr "要約とチャット"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Synced to your devices, end-to-end encrypted."
 msgstr "エンドツーエンドで暗号化され、お使いのデバイスに同期されます。"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Syncs to your devices when Cloud Sync is on."
 msgstr "クラウド同期がオンのとき、お使いのデバイスに同期されます。"
 
-#: src
+#: src/application.rs
+#: src/application/lifecycle.rs
+#: src/application/lock.rs
 msgid "Task"
 msgstr "タスク"
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "中断された録音を破棄できませんでした：{error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "「{title}」の中断された録音を復旧できませんでした"
+
+#: src/workspace/shell.rs
+msgid "The new note was created and is available in the library. Save current edits before opening it."
+msgstr "新しいノートを作成しました。ライブラリから開けます。開く前に、現在の編集内容を保存してください。"
+
+#: src
+msgid "The record changed or was removed. Reload before saving."
+msgstr "レコードが変更されたか、削除されました。保存する前に再読み込みしてください。"
+
+#: src
+msgid "The runtime is closed."
+msgstr "ランタイムは終了しています。"
+
+#: src
+msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
+msgstr "ランタイムの起動中か、作業キューがいっぱいです。準備が整うか、保留中の作業が終わるまでお待ちください。"
 
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
 msgstr "この編集の後に要約が変更されたため、変更内容を表示できません。以前のバージョンは要約のバージョン履歴に残っています。"
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "現在利用できるアップデートはありません。"
 
 #: src/chat/tools_view.rs
 msgid "These changes are no longer available."
@@ -6880,11 +7253,14 @@ msgstr "これらの変更は利用できなくなりました。"
 msgid "These people will get access to this note: {names}"
 msgstr "次のユーザーがこのノートにアクセスできるようになります：{names}"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This computer"
 msgstr "このコンピュータ"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
 msgid "this computer"
 msgstr "このコンピュータ"
 
@@ -6898,11 +7274,20 @@ msgstr "この編集には表示できる変更がありません。"
 msgid "This is me"
 msgstr "自分として設定"
 
-#: src
+#: src/application.rs
+#: src/workspace/shell.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "このリンク形式はネイティブプレビューではサポートされていません。"
+
+#: src/meeting/foundation.rs
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This Mac"
 msgstr "このMac"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/product/onboarding.rs
+#: src/product/onboarding/view/sections.rs
 msgid "this Mac"
 msgstr "このMac"
 
@@ -6914,13 +7299,30 @@ msgstr "このノートは「個人」に残ります。"
 msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
 msgstr "このノートは「個人」に残ります。ファイルのバックアップが再開され、すでに削除されたファイルは再度アップロードされます。"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "This PC"
 msgstr "このPC"
 
-#: src
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
 msgid "this PC"
 msgstr "このPC"
+
+#: src/product/cloud/calls.rs
+msgid "This request changed. Start again on the new device."
+msgstr "このリクエストは変更されました。新しいデバイスでもう一度やり直してください。"
+
+#: src/product/pages.rs
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "このショートカットはすでに音声入力に使用されています。別のショートカットを選択してください。"
+
+#: src/dictation/shortcut.rs
+#: src/product/pages.rs
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "このショートカットはすでに会議の録音に使用されています。別のショートカットを選択してください。"
 
 #: src/product/insights.rs
 msgid "Thursday"
@@ -6930,6 +7332,14 @@ msgstr "木曜日"
 msgid "Todo"
 msgstr "ToDo"
 
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "文字起こしを消去しました"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "文字起こしをクリップボードにコピーしました"
+
 #: src/product/insights.rs
 msgid "Tuesday"
 msgstr "火曜日"
@@ -6938,6 +7348,18 @@ msgstr "火曜日"
 msgid "Unmute"
 msgstr "ミュート解除"
 
+#: src
+msgid "Unsupported: {reason}"
+msgstr "サポートされていません：{reason}"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "アップデートがあります"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "アップデートを確認できませんでした"
+
 #: src/workspace/automations/mod.rs
 msgid "Update CRM"
 msgstr "CRMを更新"
@@ -6945,6 +7367,14 @@ msgstr "CRMを更新"
 #: src/workspace/automations/mod.rs
 msgid "Update CRM after meetings"
 msgstr "会議後にCRMを更新"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "アップデートに失敗しました"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "v{version}のアップデートがあります！"
 
 #: src/chat/tools_view.rs
 #: src/editor/transcript.rs
@@ -6958,6 +7388,10 @@ msgstr "「AI」のキーを使用"
 #: src/product/onboarding/view/sections.rs
 msgid "Use on-device AI"
 msgstr "オンデバイスAIを使用"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "一括文字起こしプロバイダーを使用中"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Using on-device AI"
@@ -6979,11 +7413,15 @@ msgstr "認証"
 msgid "Verify {domain}"
 msgstr "{domain}を認証"
 
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "このノートを移動する前に、録音の保存が完了するまでお待ちください。"
+
 #: src/product/cloud/teams_view.rs
 msgid "Waiting for DNS"
 msgstr "DNSの反映待ち"
 
-#: src
+#: src/workspace/open_note/home.rs
 msgid "Waiting for its files to leave cloud backup."
 msgstr "ファイルがクラウドバックアップから削除されるのを待っています。"
 
@@ -6991,7 +7429,9 @@ msgstr "ファイルがクラウドバックアップから削除されるのを
 msgid "Wednesday"
 msgstr "水曜日"
 
-#: src
+#: src/editor/transcript.rs
+#: src/product/local/data.rs
+#: src/product/local/mod.rs
 msgid "Welcome"
 msgstr "ようこそ"
 
@@ -7018,9 +7458,19 @@ msgstr "処理中…"
 msgid "Write to empty note"
 msgstr "空のノートに書き込む"
 
-#: src
+#: src/chat/state.rs
+#: src/meeting/automation/notify.rs
+#: src/meeting/floating.rs
+msgid "Yes"
+msgstr "はい"
+
+#: src/product/cloud/sharing.rs
 msgid "You've reached today's email limit. Try again tomorrow."
 msgstr "本日のメール送信上限に達しました。明日もう一度お試しください。"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "このデバイスでAnarlogのデータを利用する準備ができました。"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
@@ -7035,5 +7485,29 @@ msgid "{0} minutes before start"
 msgstr "開始の{0}分前"
 
 #: src
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "{command}を置き換えました。以前のファイルは{path}に保持されています"
+
+#: src
 msgid "{day}, {time}"
 msgstr "{day} {time}"
+
+#: src
+msgid "{message} Previous file kept at {path}."
+msgstr "{message}以前のファイルは{path}に保持されています。"
+
+#: src
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model}は一括文字起こしに使用できないため、代わりにオンデバイスの文字起こしを使用します。"
+
+#: src
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model}は一括文字起こしに使用できないため、代わりにProのクラウド文字起こしを使用します。"
+
+#: src
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model}は一括文字起こしに使用できないため、代わりにSoniqoの一括文字起こしを使用します。"
+
+#: src/workspace/open_note.rs
+msgid "{title} copied to clipboard"
+msgstr "{title}をクリップボードにコピーしました"
