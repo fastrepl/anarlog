@@ -1701,6 +1701,86 @@ mod tests {
     }
 
     #[gpui::test]
+    fn undo_after_a_sync_pass_keeps_an_attachment_stored_only_in_the_cloud(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use anlg_attachment_sync_core::TransferPaths;
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+
+        use crate::product::cloud::{
+            attachments::AttachmentSyncRunner, auth::SecureAuthProvider as _,
+        };
+
+        let (directory, runtime, workspace, cx) = workspace(cx);
+        let (notes, rt, server) = shared_notes(&runtime, &["Backed up"], cx);
+        let session = notes[0].summary.id.clone();
+        rt.block_on(
+            Mock::given(path_regex("^/sync/attachment-backups/delete"))
+                .respond_with(|request: &wiremock::Request| {
+                    let mut body: serde_json::Value = request.body_json().unwrap();
+                    body["deleteFenceId"] = json!("fence");
+                    body["deleteGeneration"] = json!(1);
+                    body["deleteNotBefore"] = json!("2099-01-01T00:00:00Z");
+                    ResponseTemplate::new(200).set_body_json(body)
+                })
+                .mount(&server),
+        );
+        let cloud = cx.update(|_, cx| cx.global::<SharingCloud>().0.clone());
+        let account = cloud.identity().account_id.unwrap();
+        cloud
+            .set_test_workspace_key(&account, &anlg_e2ee::RecoveryKey::generate().unwrap())
+            .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_attachments (id, workspace_id, session_id, filename, relative_path, size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled, source_type, source_id) VALUES ('plan', ?, ?, 'plan.pdf', 'attachments/plan.pdf', 9, ?, 'private_cloud', ?, 1, 'note_upload', 'plan.pdf')".into(),
+            vec![
+                json!(account),
+                json!(session.0),
+                json!("ab".repeat(32)),
+                json!(format!("{account}/{}.anb1", uuid::Uuid::new_v4())),
+            ],
+        );
+        let runner = AttachmentSyncRunner::with_paths(
+            cloud,
+            directory.path().join("vault"),
+            TransferPaths::new(
+                directory.path().join("cache"),
+                directory.path().join("data"),
+            ),
+        );
+        let sync = || block_on(runner.run_pass(&CancellationToken::new())).unwrap();
+        let backed_up = || {
+            !execute(
+                &runtime,
+                "SELECT id FROM session_attachments WHERE id = 'plan' AND cloud_object_key <> ''"
+                    .into(),
+                Vec::new(),
+            )
+            .is_empty()
+        };
+        let delete = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+            });
+            settle(cx, |_| deleted(&runtime, &session));
+        };
+
+        delete(cx);
+        sync();
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert!(backed_up(), "Undo must restore the note with its backup");
+
+        delete(cx);
+        workspace.update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
+        settle(cx, |_| {
+            sync();
+            !backed_up()
+        });
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
     fn a_batch_deletion_holds_its_clean_notes_too(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
         let edited = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
