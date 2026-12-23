@@ -1074,6 +1074,7 @@ impl LibraryView {
             .as_ref()
             .and_then(|id| super::note_lock::glyph(id, colors.muted_foreground, cx));
         let lock_right = if live { 40. } else { 12. } + if spinner { 22. } else { 0. };
+        let line = |text: &str| gpui::SharedString::from(text.replace('\n', " "));
         let extra_rows = usize::from(!folder.is_empty()) + usize::from(!tags.is_empty());
         let untitled = crate::i18n::t("Untitled", cx);
         let locked_note = crate::i18n::t("Locked note", cx);
@@ -1125,13 +1126,14 @@ impl LibraryView {
                     .hover(|style| style.bg(colors.destructive.opacity(0.9)))
             })
             .when(!folder.is_empty(), |view| {
-                view.child(
+                view.pt_1().child(
                     div()
                         .flex()
                         .items_center()
                         .min_w_0()
                         .flex_shrink_0()
                         .h(px(16.))
+                        .mb_1()
                         .gap(px(4.))
                         .text_size(px(11.))
                         .line_height(px(16.))
@@ -1143,18 +1145,25 @@ impl LibraryView {
                                 .flex_shrink_0()
                                 .text_color(secondary),
                         )
-                        .child(div().min_w_0().truncate().child(folder)),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(line(&folder)),
+                        ),
                 )
             })
             .child(
                 div()
                     .text_sm()
                     .line_height(px(20.))
-                    .truncate()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(if title.is_empty() {
                         crate::i18n::t_shared("Untitled", cx)
                     } else {
-                        gpui::SharedString::from(title)
+                        line(&title)
                     }),
             )
             .when(!time.is_empty(), |view| {
@@ -1177,9 +1186,10 @@ impl LibraryView {
                         .text_size(px(11.))
                         .line_height(px(16.))
                         .text_color(secondary)
-                        .line_clamp(1)
+                        .mt_0p5()
+                        .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(gpui::SharedString::from(tags)),
+                        .child(line(&tags)),
                 )
             });
         div()
