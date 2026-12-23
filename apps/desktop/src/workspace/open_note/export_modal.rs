@@ -76,6 +76,28 @@ fn file_name_for_locale(
     format!("{stem}.{}", format.extension())
 }
 
+fn exported_summary(
+    viewed: Option<&DocumentId>,
+    documents: &[Value],
+    session: &SessionId,
+) -> Option<String> {
+    let summaries: Vec<Value> = documents
+        .iter()
+        .filter(|document| {
+            matches!(
+                document["kind"].as_str(),
+                Some("summary" | "template_output")
+            )
+        })
+        .cloned()
+        .collect();
+    let ids = super::summary_ids(&summaries, session, false);
+    ids.iter()
+        .find(|id| viewed.is_some_and(|viewed| viewed.0 == **id))
+        .or(ids.first())
+        .map(|id| id.to_string())
+}
+
 pub enum ExportEvent {
     Close,
 }
@@ -159,7 +181,7 @@ pub struct ExportModal {
     runtime: RuntimeHandle,
     session: SessionId,
     title: Arc<str>,
-    summary_id: Option<DocumentId>,
+    viewed_summary: Option<DocumentId>,
     form: ExportForm,
     phase: ExportModalPhase,
     focus: FocusHandle,
@@ -175,7 +197,7 @@ impl ExportModal {
         runtime: RuntimeHandle,
         session: SessionId,
         title: Arc<str>,
-        summary_id: Option<DocumentId>,
+        viewed_summary: Option<DocumentId>,
         editors: Vec<WeakEntity<EditorPane>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -185,7 +207,7 @@ impl ExportModal {
             runtime,
             session,
             title,
-            summary_id,
+            viewed_summary,
             editors,
             settings_watch,
             window,
@@ -197,7 +219,7 @@ impl ExportModal {
         runtime: RuntimeHandle,
         session: SessionId,
         title: Arc<str>,
-        summary_id: Option<DocumentId>,
+        viewed_summary: Option<DocumentId>,
         editors: Vec<WeakEntity<EditorPane>>,
         settings_watch: gpui::Task<()>,
         window: &mut Window,
@@ -210,7 +232,7 @@ impl ExportModal {
             runtime,
             session,
             title,
-            summary_id,
+            viewed_summary,
             form: ExportForm::default(),
             phase: ExportModalPhase::Loading {
                 edited: EditedFields::default(),
@@ -406,13 +428,7 @@ impl ExportModal {
             edited,
         };
         let form = self.form;
-        let options = ExportOptions {
-            format: form.format,
-            memo: form.memo,
-            summary: form.summary && self.summary_id.is_some(),
-            transcript: form.transcript,
-            summary_id: self.summary_id.as_ref().map(|id| id.0.to_string()),
-        };
+        let viewed_summary = self.viewed_summary.clone();
         let path = directory.join(file_name_for_locale(
             &self.title,
             chrono::Utc::now(),
@@ -426,8 +442,6 @@ impl ExportModal {
             ("export_include_transcript", json!(form.transcript)),
         ];
         let export_format = format_key(form.format);
-        let export_summary = options.summary;
-        let export_transcript = options.transcript;
         cx.notify();
         let flushes: Vec<_> = self
             .editors
@@ -442,10 +456,30 @@ impl ExportModal {
                 let _ = flush.await;
             }
             let target = path.clone();
-            let result: Result<()> = async {
-                let meeting = data::snapshot(&runtime, session).await?;
+            let result: Result<bool> = async {
+                let meeting = data::snapshot(&runtime, session.clone()).await?;
                 cx.background_executor()
-                    .spawn(async move { export::export(&meeting, &options, &target) })
+                    .spawn(async move {
+                        let summary_id = form
+                            .summary
+                            .then(|| {
+                                exported_summary(
+                                    viewed_summary.as_ref(),
+                                    &meeting.documents,
+                                    &session,
+                                )
+                            })
+                            .flatten();
+                        let options = ExportOptions {
+                            format: form.format,
+                            memo: form.memo,
+                            summary: summary_id.is_some(),
+                            transcript: form.transcript,
+                            summary_id,
+                        };
+                        export::export(&meeting, &options, &target)?;
+                        Ok(options.summary)
+                    })
                     .await
             }
             .await;
@@ -464,13 +498,13 @@ impl ExportModal {
                     return;
                 };
                 match result {
-                    Ok(()) => {
+                    Ok(export_summary) => {
                         crate::telemetry::track(
                             "session_exported",
                             &[
                                 ("format", json!(export_format)),
                                 ("include_summary", json!(export_summary)),
-                                ("include_transcript", json!(export_transcript)),
+                                ("include_transcript", json!(form.transcript)),
                             ],
                         );
                         this.persist(settings.as_ref(), &submitted);
@@ -1002,6 +1036,28 @@ mod tests {
         });
         assert_eq!(stored["export_format"].value, json!("md"));
         assert_eq!(stored["export_include_memo"].value, json!(true));
+
+        revealed.lock().unwrap().take();
+        let window = cx.add_window(|window, cx| {
+            ExportModal::new(
+                runtime.clone(),
+                SessionId("s".into()),
+                "Opened from the memo".into(),
+                None,
+                Vec::new(),
+                window,
+                cx,
+            )
+        });
+        settle(cx, &|cx| {
+            window.read_with(cx, |modal, _| modal.is_ready()).unwrap()
+        });
+        window.update(cx, |modal, _, cx| modal.export(cx)).unwrap();
+        settle(cx, &|_| revealed.lock().unwrap().is_some());
+        let path = revealed.lock().unwrap().clone().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("## Summary\n## Other summary"), "{text}");
+        assert!(!text.contains("Shown summary"));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

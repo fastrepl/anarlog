@@ -2479,19 +2479,11 @@ impl NoteView {
             return;
         };
         let tabs = self.tabs();
-        let summary = match current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
-        {
-            NoteTab::Summary(id)
-                if self
-                    .details
-                    .summaries
-                    .iter()
-                    .any(|summary| summary.id.0 == id) =>
-            {
-                Some(DocumentId(id))
-            }
-            _ => None,
-        };
+        let viewed_summary =
+            match current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs) {
+                NoteTab::Summary(id) => Some(DocumentId(id)),
+                _ => None,
+            };
         let runtime = self.runtime.clone();
         let editors = self
             .editors()
@@ -2503,7 +2495,7 @@ impl NoteView {
                 runtime,
                 session.summary.id.clone(),
                 session.summary.title.clone(),
-                summary,
+                viewed_summary,
                 editors,
                 window,
                 cx,
