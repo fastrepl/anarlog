@@ -1,30 +1,18 @@
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
-export const authInputClassName = cn([
-  "h-12 w-full rounded-full border border-[#d9d1c5] bg-white px-5",
-  "text-[#181613] placeholder:text-[#9a9082]",
-  "transition-colors hover:border-[#b9ae9f]",
-  "focus:border-[#181613] focus:ring-2 focus:ring-[#181613]/10 focus:outline-hidden",
-]);
-
 export const authPrimaryButtonClassName = cn([
-  "flex h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-full px-5",
-  "bg-[#181613] text-sm font-medium text-white",
-  "transition-colors hover:bg-[#4f4940]",
-  "focus-visible:ring-2 focus-visible:ring-[#181613] focus-visible:ring-offset-2 focus-visible:outline-hidden",
-  "disabled:cursor-not-allowed disabled:opacity-50",
+  buttonVariants({ size: "lg" }),
+  "w-full",
 ]);
 
 export const authSecondaryButtonClassName = cn([
-  "flex h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-full border border-[#d9d1c5] bg-white px-5",
-  "text-sm font-medium text-[#181613]",
-  "transition-colors hover:bg-[#f7f4ef]",
-  "focus-visible:ring-2 focus-visible:ring-[#181613] focus-visible:ring-offset-2 focus-visible:outline-hidden",
-  "disabled:cursor-not-allowed disabled:opacity-50",
+  buttonVariants({ variant: "outline", size: "lg" }),
+  "w-full",
 ]);
 
 export const authNoticeClassName =
-  "rounded-xl border border-[#e5ddcf] bg-[#f7f4ef] p-4 text-center";
+  "border-border-subtle bg-surface-subtle rounded-2xl border p-4 text-center";
 
 export function AuthShell({
   title,
@@ -40,7 +28,7 @@ export function AuthShell({
   children: React.ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <main className="bg-surface text-fg min-h-screen">
       <div className="mx-auto flex min-h-screen w-full max-w-[1180px] flex-col px-5 sm:px-8">
         <div
           className={cn([
@@ -62,8 +50,8 @@ export function AuthShell({
             </section>
           )}
 
-          <section className="mx-auto w-full max-w-[440px] overflow-hidden rounded-[24px] border border-[#e5ddcf] bg-white shadow-[0_24px_80px_rgba(24,22,19,0.10)]">
-            <header className="border-b border-[#ede7dc] px-6 py-7 sm:px-8 sm:py-8">
+          <section className="border-border-subtle bg-surface mx-auto w-full max-w-[440px] overflow-hidden rounded-3xl border shadow-[0_24px_80px_rgba(24,22,19,0.10)]">
+            <header className="border-border-subtle border-b px-6 py-7 sm:px-8 sm:py-8">
               {showEyebrow && (
                 <p className="text-sm leading-snug font-medium tracking-tight text-[#756b5d]">
                   Private by default
