@@ -139,7 +139,15 @@ else
 fi
 tray=$(menu_rows tray)
 printf '%s\n' "$tray" >"$out/tray-rows.txt"
+at=$(se 'get position of menu bar item 1 of menu bar 2' | tr -d ' ')
+note "tray item at ${at:-unknown}"
+if [[ "$at" =~ ^[0-9]+,-?[0-9]+$ ]]; then
+  swift "$here/pointer.swift" click $((${at%,*} + 12)) $((${at#*,} + 12)) 2>>"$out/pointer.err"
+  sleep 1.5
+fi
 screencapture -x "$out/tray-screen.png" || true
+osascript -e 'tell application "System Events" to key code 53' 2>>"$out/osascript.err"
+sleep 1
 appmenu=$(menu_rows app)
 printf '%s\n' "$appmenu" >"$out/app-menu-rows.txt"
 tray_row=$(update_row "$tray")

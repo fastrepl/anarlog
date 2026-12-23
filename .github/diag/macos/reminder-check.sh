@@ -159,6 +159,9 @@ linked() {
   if [[ -z "$found" ]]; then
     check "$mode" INCONCLUSIVE "no reminder panel on screen within 270s"
     screencapture -x "$out/$mode-missing-screen.png" || true
+    panel windows >"$out/$mode-windows.txt"
+    for x in 1580 1650 1815 1879; do echo "== $x,78"; panel at "$x" 78; done >"$out/$mode-at.txt"
+    panel dump >"$out/$mode-ax.txt"
     return
   fi
   win=$found

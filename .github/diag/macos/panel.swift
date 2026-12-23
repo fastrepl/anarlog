@@ -6,18 +6,28 @@ import Foundation
 let args = CommandLine.arguments
 let pid = pid_t(args[2])!
 
-func panel() -> CGRect? {
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-    for info in list as? [[String: Any]] ?? [] {
-        guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
-              (info[kCGWindowLayer as String] as? Int ?? 0) > 100,
-              let dict = info[kCGWindowBounds as String] as? NSDictionary,
-              let rect = CGRect(dictionaryRepresentation: dict),
-              rect.width >= 250, rect.width <= 700, rect.height >= 40, rect.height <= 400
-        else { continue }
-        return rect
+struct Shown { let layer: Int, rect: CGRect, alpha: Double, name: String }
+
+func windows(_ options: CGWindowListOption) -> [Shown] {
+    let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as NSArray? ?? []
+    return list.compactMap { entry in
+        guard let info = entry as? NSDictionary,
+              (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid,
+              let bounds = info[kCGWindowBounds] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        else { return nil }
+        return Shown(
+            layer: (info[kCGWindowLayer] as? NSNumber)?.intValue ?? 0, rect: rect,
+            alpha: (info[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? -1,
+            name: info[kCGWindowName] as? String ?? "")
     }
-    return nil
+}
+
+func panel() -> CGRect? {
+    windows([.optionOnScreenOnly]).first {
+        $0.layer != 0 && $0.alpha > 0.5 && $0.rect.width >= 250 && $0.rect.width <= 700
+            && $0.rect.height >= 40 && $0.rect.height <= 400
+    }?.rect
 }
 
 func value(_ e: AXUIElement, _ name: String) -> AnyObject? {
@@ -69,6 +79,22 @@ func button(_ root: AXUIElement, title: String, described: String? = nil) -> AXU
 switch args[1] {
 case "find":
     if let rect = panel() { print(show(rect)) }
+case "windows":
+    for (name, options) in [("screen", CGWindowListOption.optionOnScreenOnly), ("all", .optionAll)] {
+        for w in windows(options) { print("\(name) layer=\(w.layer) alpha=\(w.alpha) \(show(w.rect)) \(w.name)") }
+    }
+case "at":
+    var hit: AXUIElement?
+    let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(args[3])!, Float(args[4])!, &hit)
+    guard result == .success, var e = hit else { print("error \(result.rawValue)"); break }
+    var owner: pid_t = 0
+    AXUIElementGetPid(e, &owner)
+    print("pid \(owner)")
+    while true {
+        print([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute].map { text(e, $0) }.joined(separator: " | ") + " | " + show(frame(e)))
+        guard let up = value(e, kAXParentAttribute) else { break }
+        e = up as! AXUIElement
+    }
 case "dump":
     for (name, root) in [("panel", panelRoot()), ("app", Optional(app))] {
         print("== \(name)")
