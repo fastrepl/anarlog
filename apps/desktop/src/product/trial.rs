@@ -1039,6 +1039,7 @@ mod tests {
                     && label.right() <= button.right() - px(12.),
                 "{label:?} leaves {button:?}"
             );
+            assert_eq!(button.size.height, px(32.), "the label wraps");
         }
     }
 
