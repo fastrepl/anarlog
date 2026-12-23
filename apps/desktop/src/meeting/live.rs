@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::MeetingServices;
 use super::capture::{CaptureEvent, CaptureUpdate, Health, Phase, Transcription};
+use super::speaker::SelfIdentity;
 use super::store::{SessionTranscript, TranscriptStore};
 
 const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
@@ -27,7 +28,7 @@ pub struct NoteSpeakers {
     pub remote: Option<SharedString>,
     pub assigned: HashMap<String, (SharedString, bool)>,
     pub microphone_owner: HashMap<String, bool>,
-    pub self_name: Option<SharedString>,
+    pub self_identity: SelfIdentity,
     pub speaker_intervals: Vec<anlg_transcript::SpeakerContextInterval>,
     pub live_started_at: i64,
 }
@@ -67,7 +68,7 @@ impl NoteSpeakers {
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
             microphone_owner,
-            self_name: me.display_name().map(SharedString::new),
+            self_identity: me,
             speaker_intervals: transcript
                 .speaker_context
                 .map(|context| context.intervals)
@@ -76,6 +77,15 @@ impl NoteSpeakers {
                 .transcripts
                 .last()
                 .map_or(0, |live| live.started_at),
+        }
+    }
+
+    fn forget_profile(&mut self) {
+        self.self_identity.profile = None;
+        if self.self_identity.human_id.is_none() {
+            for (_, is_self) in self.assigned.values_mut() {
+                *is_self = false;
+            }
         }
     }
 }
@@ -232,16 +242,18 @@ impl LiveState {
         let viewer = crate::product::account::current(cx)
             .user
             .map(|user| user.id);
-        if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == session.as_ref()
-            && self.viewer == viewer
-        {
+        let same_note = self.note_speakers_watch.as_ref().map(|(id, ..)| id) == session.as_ref();
+        if same_note && self.viewer == viewer {
             return;
         }
         self.viewer = viewer;
         if let Some((_, cancel, _)) = self.note_speakers_watch.take() {
             cancel.cancel();
         }
-        if self.note_speakers.take().is_some() {
+        if same_note && let Some((_, speakers)) = &mut self.note_speakers {
+            Arc::make_mut(speakers).forget_profile();
+            cx.notify();
+        } else if self.note_speakers.take().is_some() {
             cx.notify();
         }
         let Some(session) = session else {
