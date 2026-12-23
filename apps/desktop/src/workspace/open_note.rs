@@ -3402,6 +3402,9 @@ impl NoteView {
                 };
                 div()
                     .id(("note-tab", index))
+                    .when(transcript, |view| {
+                        view.debug_selector(|| "note-transcript-tab".into())
+                    })
                     .a11y_tab(label.clone(), active)
                     .when(active && summary_tab, |view| {
                         view.aria_expanded(self.picker.is_some())
@@ -3419,7 +3422,7 @@ impl NoteView {
                         |view| {
                             let summary_tab = matches!(tab, NoteTab::Summary(_));
                             view.min_w(px(if summary_tab { 62. } else { 40. }))
-                                .max_w(px(if summary_tab { 224. } else { 160. }))
+                                .max_w(px(224.))
                                 .gap(px(6.))
                                 .map(|view| crate::ui::components::raised(view, colors))
                                 .text_color(colors.foreground)
@@ -3434,8 +3437,7 @@ impl NoteView {
                     )
                     .when(active && recording, |view| {
                         let dark = is_dark(colors);
-                        view.w(px(102.))
-                            .min_w(px(102.))
+                        view.min_w(px(102.))
                             .bg(if dark {
                                 Hsla::from(rgb(0x450a0a)).opacity(0.5)
                             } else {
@@ -5133,6 +5135,44 @@ mod tests {
             }
         }
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_recording_tab_fits_a_long_translated_label(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        cx.update(|_, cx| crate::i18n::set_locale("ru", cx));
+        let id = futures::executor::block_on(
+            runtime.create_note("Weekly sync".into()).unwrap().receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        workspace.update(cx, |view, cx| view.open_session(id, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.tabs().is_empty())
+        });
+        for width in [910., 420.] {
+            cx.simulate_resize(gpui::size(px(width), px(600.)));
+            let mut tab_width = |mode| {
+                note.update(cx, |note, cx| {
+                    note.mode = mode;
+                    note.select_transcript_tab(cx);
+                });
+                settle(cx, |cx| cx.debug_bounds("note-transcript-tab").is_some());
+                let tab = cx.debug_bounds("note-transcript-tab").unwrap();
+                let more = cx.debug_bounds("note-more").unwrap();
+                assert!(tab.right() <= more.left(), "{tab:?} covers {more:?}");
+                tab.size.width
+            };
+            assert_eq!(
+                tab_width(SessionMode::Active),
+                tab_width(SessionMode::Finalizing),
+                "recording cuts off the label at {width}"
+            );
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
