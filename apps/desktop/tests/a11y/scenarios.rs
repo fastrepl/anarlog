@@ -77,7 +77,7 @@ fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
 }
 
 #[test]
-fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
+fn the_sidebar_opens_and_closes_on_click_and_ignores_hover() {
     let app = Harness::start();
     let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
     let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
@@ -87,35 +87,27 @@ fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
     let timeline = bounds(Role::List, "Timeline");
 
     app.hover(toggle);
-    assert!(shown(), "hovering the toggle peeks");
+    assert!(!shown(), "hovering the toggle does not open it");
+    app.click(toggle);
+    assert!(shown(), "clicking the toggle opens it");
     assert_eq!(bounds(Role::List, "Timeline"), timeline, "over, not beside");
     app.hover(center(bounds(Role::List, "Folders")));
-    assert!(shown(), "moving into the drawer keeps the peek");
     app.hover(away);
-    assert!(!shown(), "leaving the drawer ends the peek");
-
-    app.hover(toggle);
+    assert!(shown(), "the pointer leaving does not close it");
+    app.click(center(bounds(Role::List, "Folders")));
+    assert!(shown(), "clicking inside keeps it");
     app.click(toggle);
+    assert!(!shown(), "clicking the toggle again closes it");
     app.hover(away);
-    assert!(shown(), "clicking while peeking holds the drawer");
-    app.click(toggle);
-    assert!(!shown(), "clicking again closes it");
     app.hover(toggle);
-    assert!(
-        !shown(),
-        "the pointer left on the toggle does not reopen it"
-    );
-    app.hover(away);
+    assert!(!shown(), "returning to the toggle does not reopen it");
 
     app.click(toggle);
-    assert!(shown(), "clicking a closed toggle holds the drawer");
-    app.hover(away);
-    assert!(shown(), "a click before the slide ends still holds it");
     app.click(away);
     assert!(!shown(), "an outside click dismisses it");
 
     app.keys(&["secondary-\\"]);
-    assert!(shown(), "the shortcut holds the drawer");
+    assert!(shown(), "the shortcut opens it");
     app.key_press("escape");
     assert!(!shown(), "escape dismisses it");
 

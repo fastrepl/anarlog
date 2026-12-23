@@ -109,7 +109,7 @@ pub struct WorkspaceView {
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
-    pub(super) drawer: super::sidebar::Drawer,
+    pub(super) drawer_open: bool,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -621,7 +621,7 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            drawer: Default::default(),
+            drawer_open: false,
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -1823,7 +1823,7 @@ impl WorkspaceView {
             && !modifiers.alt
             && !modifiers.shift
         {
-            if self.drawer.is_open() {
+            if self.drawer_open {
                 self.close_drawer(cx);
             } else if self.chat.read(cx).is_open() {
                 self.chat

@@ -476,12 +476,10 @@ fn drawer(
         pointer(cx, window, width - 40., 300.);
         capture(cx, window, out, &format!("drawer-{width}-closed"));
         pointer(cx, window, toggle.0, toggle.1);
-        capture(cx, window, out, &format!("drawer-{width}-peek"));
-        pointer(cx, window, 120., 200.);
-        capture(cx, window, out, &format!("drawer-{width}-peek-inside"));
+        capture(cx, window, out, &format!("drawer-{width}-hover"));
         click(cx, window, toggle.0, toggle.1);
         pointer(cx, window, width - 40., 300.);
-        capture(cx, window, out, &format!("drawer-{width}-pinned"));
+        capture(cx, window, out, &format!("drawer-{width}-open"));
         type_text(cx, window, &["escape"]);
         capture(cx, window, out, &format!("drawer-{width}-dismissed"));
     }
