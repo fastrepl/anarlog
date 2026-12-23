@@ -26,6 +26,16 @@ const SUMMARY_LINE_HEIGHT = 42;
 const SUMMARY_MAX_LINES = 2;
 const WORDMARK_WIDTH = 165;
 const ROOT_OG_BACKGROUND = "#ffe09d";
+const BLOG_TILE_SIZE = 80;
+const BLOG_TILE_TURNS = [
+  "30313103111110",
+  "00022031220101",
+  "30133101000031",
+  "13301311031312",
+  "22230322130120",
+  "11023333323020",
+  "21222103323121",
+];
 const CACHE_CONTROL =
   "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800";
 const SHARED_NOTE_CACHE_CONTROL = "public, max-age=0, s-maxage=60";
@@ -305,39 +315,61 @@ async function createParticipantAvatarImages(participants: string[]) {
   );
 }
 
+function createNotebookArcs() {
+  const arcs = BLOG_TILE_TURNS.flatMap((row, rowIndex) =>
+    [...row].map((turn, columnIndex) => {
+      const x = columnIndex * BLOG_TILE_SIZE;
+      const y = rowIndex * BLOG_TILE_SIZE;
+      const center = BLOG_TILE_SIZE / 2;
+      return `<use href="#notebook-arc" x="${x}" y="${y}" width="${BLOG_TILE_SIZE}" height="${BLOG_TILE_SIZE}" transform="rotate(${Number(turn) * 90} ${x + center} ${y + center})"/>`;
+    }),
+  ).join("");
+
+  return `<symbol id="notebook-arc" viewBox="0 0 56 56">${[39, 32, 25, 17]
+    .map(
+      (radius) =>
+        `<circle cx="0" cy="56" r="${radius}" stroke="#8a7d69" stroke-opacity="0.5" stroke-width="2"/>`,
+    )
+    .join("")}</symbol>
+  <rect x="39" y="39" width="1122" height="552" fill="#fbf3d9" stroke="#b7b6b5" stroke-width="2"/>
+  <svg x="40" y="40" width="1120" height="550">
+    ${arcs}
+    <path d="${Array.from({ length: 13 }, (_, index) => `M${(index + 1) * BLOG_TILE_SIZE} 0V550`).join("")}${Array.from({ length: 6 }, (_, index) => `M0 ${(index + 1) * BLOG_TILE_SIZE}H1120`).join("")}" stroke="#b7b6b5" stroke-width="2"/>
+  </svg>`;
+}
+
 export function createBlogOgSvg(input: BlogOgImageInput) {
   const fonts = getOgFontFamilies(
     [input.title, input.author].filter(Boolean).join(" "),
     input.languageHints,
   );
-  const title = wrapText(clampText(input.title, 96), 76, 1028, 3);
+  const title = wrapText(clampText(input.title, 96), 64, 866, 3);
   const meta = [input.author, formatDate(input.date)]
     .filter(Boolean)
     .join(" - ");
-  const titleStartY = 326 - (title.length - 1) * 43;
+  const titleStartY = 302 - (title.length - 1) * 36;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="#ffffff"/>
-  <path d="M86 504 H1114" stroke="#d8d1c8" stroke-width="2"/>
-  <g opacity="0.22">
-    ${Array.from({ length: 18 }, (_, index) => {
-      const x = 92 + index * 60;
-      return `<path d="M${x} 86 V544" stroke="#c5bbb0" stroke-width="1"/>`;
-    }).join("")}
-    ${Array.from({ length: 8 }, (_, index) => {
-      const y = 94 + index * 56;
-      return `<path d="M86 ${y} H1114" stroke="#c5bbb0" stroke-width="1"/>`;
-    }).join("")}
-  </g>
+  <defs>
+    <filter id="card-shadow" x="-10%" y="-20%" width="120%" height="140%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="#f2f1ef"/>
+  ${createNotebookArcs()}
+  <rect x="120" y="130" width="960" height="400" rx="16" fill="#000000" fill-opacity="0.08" filter="url(#card-shadow)"/>
+  <rect x="119" y="119" width="962" height="402" rx="17" fill="#332d23" fill-opacity="0.15"/>
+  <rect x="120" y="120" width="960" height="400" rx="16" fill="#ffffff"/>
+  <path d="M168 432H1032" stroke="#d8d1c8" stroke-width="2"/>
   ${title
     .map(
       (line, index) =>
-        `<text x="86" y="${titleStartY + index * 86}" fill="#181613" font-family="${fonts.serif}" font-size="76" font-weight="400">${escapeXml(line)}</text>`,
+        `<text x="168" y="${titleStartY + index * 72}" fill="#181613" font-family="${fonts.serif}" font-size="64" font-weight="400">${escapeXml(line)}</text>`,
     )
     .join("")}
-  <text x="86" y="552" fill="#756b5d" font-family="${fonts.sans}" font-size="26" font-weight="600">${escapeXml(meta || "anarlog")}</text>
-  ${createAnarlogWordmark({ x: 962, y: 516, width: 152 })}
+  <text x="168" y="485" fill="#756b5d" font-family="${fonts.sans}" font-size="26" font-weight="600">${escapeXml(meta || "anarlog")}</text>
+  ${createAnarlogWordmark({ x: 880, y: 449, width: 152 })}
 </svg>`;
 }
 

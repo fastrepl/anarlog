@@ -1409,6 +1409,20 @@ impl Render for FloatingBar {
             ),
         );
         self.bar = bar;
+        let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal.max(handle));
+        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
+            window,
+            Some(crate::platform::windows::FloatingGlassBackdrop {
+                x: f32::from(bar.left()),
+                y: f32::from(surface.window_size().height - bar.bottom()),
+                width: f32::from(bar.size.width),
+                height: f32::from(bar.size.height),
+                corner_radius: f32::from(bar_radius),
+                dark,
+                interactive: !open,
+            }),
+            crate::zoom::factor(cx),
+        );
         let stop_hovered = self.stop_hovered && self.hovered;
         let error = live.warning.is_some();
         let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
@@ -1436,10 +1450,12 @@ impl Render for FloatingBar {
             .flex()
             .items_center()
             .justify_center()
-            .bg(if stop_hovered {
-                Hsla::from(rgb(ACCENT)).opacity(0.18)
-            } else {
-                palette.control
+            .when(stop_hovered || !native_glass, |stop| {
+                stop.bg(if stop_hovered {
+                    Hsla::from(rgb(ACCENT)).opacity(0.18)
+                } else {
+                    palette.control
+                })
             })
             .cursor_pointer()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -1533,21 +1549,6 @@ impl Render for FloatingBar {
                         })),
                 )
             });
-        let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal.max(handle));
-        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
-            window,
-            Some(crate::platform::windows::FloatingGlassBackdrop {
-                x: f32::from(bar.left()),
-                y: f32::from(surface.window_size().height - bar.bottom()),
-                width: f32::from(bar.size.width),
-                height: f32::from(bar.size.height),
-                corner_radius: f32::from(bar_radius),
-                dark,
-                tinted: false,
-                interactive: !open,
-            }),
-            crate::zoom::factor(cx),
-        );
         let meeting_label = crate::i18n::t_resolved("Meeting", cx);
         crate::i18n::locale_scope(
             "floating-bar-locale-root",
