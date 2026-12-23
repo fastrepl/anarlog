@@ -171,8 +171,11 @@ fi
 
 se 'set frontmost to true' >/dev/null
 osascript -e 'tell application "System Events" to keystroke "," using command down' 2>>"$out/osascript.err"
-sleep 3
-se 'get entire contents of window 1' >"$out/settings-ax.txt"
+for _ in $(seq 1 10); do
+  sleep 2
+  se 'get entire contents of window 1' >"$out/settings-ax.txt"
+  grep -q "Restart automatically" "$out/settings-ax.txt" && break
+done
 screencapture -x "$out/settings-screen.png" || true
 for label in "Download updates automatically" "Restart automatically to install updates"; do
   if grep -q "$label" "$out/settings-ax.txt"; then

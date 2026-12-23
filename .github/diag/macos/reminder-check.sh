@@ -244,6 +244,9 @@ wait_gone() {
 
 unlinked() {
   appearance false
+  quit_app
+  sqlite3 "$db" "DELETE FROM events WHERE id LIKE 'reminder-%';" 2>&1 | tee -a "$log"
+  launch
   seed reminder-nolink ""
   local found
   found=$(wait_panel 270)
