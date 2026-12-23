@@ -318,6 +318,45 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
 }
 
 #[test]
+fn assistive_tech_can_stop_the_recording_while_typing_keeps_the_dock_away() {
+    use gpui::AppContext;
+
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    record_until_transcribed(&app);
+    app.press(app.tree().find(Role::Tab, "Memos").id);
+    app.click(gpui::point(gpui::px(300.), gpui::px(250.)));
+    let stop_top = || {
+        app.tree()
+            .find(Role::Button, "Stop")
+            .raw()
+            .bounds()
+            .expect("a laid-out Stop button")
+            .y0
+    };
+    let rest = stop_top();
+    app.app.update(|cx| {
+        cx.update_window(app.window.into(), |_, window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("a").unwrap(), cx);
+        })
+        .unwrap()
+    });
+    app.platform
+        .dispatcher
+        .advance_clock(std::time::Duration::from_millis(800));
+    app.platform.dispatcher.run_until_parked();
+    assert!(stop_top() > rest + 70., "the dock is out of view");
+
+    app.press(app.tree().find(Role::Button, "Stop").id);
+    app.until("the recording to stop", |tree| {
+        tree.try_find(Role::Button, "Stop").is_none().then_some(())
+    });
+}
+
+#[test]
 fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();

@@ -48,6 +48,7 @@ enum Colors {
   static let buttonNormalBg = NSColor(calibratedWhite: 1.0, alpha: 0.42).cgColor
   static let buttonPressedBg = NSColor(calibratedWhite: 1.0, alpha: 0.62).cgColor
   static let notificationBg = NSColor(calibratedWhite: 0.92, alpha: 0.85).cgColor
+  static let notificationLightBorder = NSColor.black.withAlphaComponent(0.12).cgColor
   static let actionButtonBg = NSColor(calibratedWhite: 0.35, alpha: 0.95).cgColor
   static let actionButtonPressedBg = NSColor(calibratedWhite: 0.25, alpha: 0.95).cgColor
   static let actionButtonDestructiveBg = NSColor(

@@ -4843,6 +4843,7 @@ impl EditorPane {
                                     let result = model.replace(selection.range(), "");
                                     let deleted = result.is_ok();
                                     this.edited(revision, result, cx);
+                                    this.typed(Some(revision), cx);
                                     if deleted {
                                         cx.write_to_clipboard(
                                             ClipboardItem::new_string_with_metadata(
@@ -4930,6 +4931,7 @@ impl EditorPane {
                     Prepared::Slice(fragment, open) => model.insert_slice(fragment, open),
                 });
                 this.edited(revision, result, cx);
+                this.typed(Some(revision), cx);
             });
         }).detach();
     }
