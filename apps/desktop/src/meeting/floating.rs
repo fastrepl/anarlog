@@ -1366,7 +1366,6 @@ impl Render for FloatingBar {
             );
         };
         let dark = theme(window).background.l < 0.5;
-        let palette = palette(dark);
         let shows_expand = transcript_allowed(&live, cx);
         let open = shows_expand && (self.pinned || self.peeking);
         if !shows_expand {
@@ -1410,7 +1409,7 @@ impl Render for FloatingBar {
         );
         self.bar = bar;
         let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal.max(handle));
-        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
+        let glass_dark = crate::platform::windows::sync_floating_glass_backdrop(
             window,
             Some(crate::platform::windows::FloatingGlassBackdrop {
                 x: f32::from(bar.left()),
@@ -1423,6 +1422,8 @@ impl Render for FloatingBar {
             }),
             crate::zoom::factor(cx),
         );
+        let native_glass = glass_dark.is_some();
+        let palette = palette(glass_dark.unwrap_or(dark));
         let stop_hovered = self.stop_hovered && self.hovered;
         let error = live.warning.is_some();
         let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
