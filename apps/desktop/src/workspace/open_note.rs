@@ -2655,7 +2655,10 @@ impl NoteView {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
                     body, format,
                 )));
-                toasts::success("Memo copied to clipboard", cx);
+                toasts::localized_success(
+                    crate::i18n::t_resolved("Memo copied to clipboard", cx),
+                    cx,
+                );
             }
             (TabMenu::Summary(id), "Copy") => {
                 if let Some(summary) = self.details.summaries.iter().find(|s| s.id.0 == id) {
@@ -2664,7 +2667,14 @@ impl NoteView {
                         &summary.body_format,
                     )));
                     let title = self.summary_title(&id, cx);
-                    toasts::success(format!("{title} copied to clipboard"), cx);
+                    toasts::localized_success(
+                        crate::i18n::tf_resolved(
+                            "{title} copied to clipboard",
+                            &[("title", &title)],
+                            cx,
+                        ),
+                        cx,
+                    );
                 }
             }
             (TabMenu::Summary(_), "Regenerate") => self.regenerate(cx),

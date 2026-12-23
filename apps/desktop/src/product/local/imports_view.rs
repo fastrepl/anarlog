@@ -192,7 +192,7 @@ impl ImportsView {
         cx.spawn(async move |this, cx| {
             let result = sync(&runtime, service.as_ref(), provider, connection).await;
             if manual && let Err(error) = &result {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -266,7 +266,7 @@ impl ImportsView {
                 && !matches!(error, ServiceError::Cancelled)
                 && !cancel.is_cancelled()
             {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -368,7 +368,7 @@ impl ImportsView {
             if let Err(error) = &result
                 && !matches!(error, ServiceError::Cancelled)
             {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);

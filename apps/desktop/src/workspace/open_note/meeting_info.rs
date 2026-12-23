@@ -778,10 +778,15 @@ impl MeetingInfo {
             });
             if let Err(error) = result {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         TEMPLATE_FAILED,
-                        format!("Could not update default template: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not update default template: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -870,7 +875,7 @@ impl MeetingInfo {
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let error = result.as_ref().err().map(ToString::to_string);
+            let error = result.as_ref().err().cloned();
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
@@ -891,10 +896,15 @@ impl MeetingInfo {
             });
             if let Some(error) = error {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         ADD_FAILED,
-                        format!("Could not add participant: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not add participant: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -916,10 +926,15 @@ impl MeetingInfo {
         cx.spawn(async move |_, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         REMOVE_FAILED,
-                        format!("Could not remove participant: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not remove participant: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -1009,7 +1024,7 @@ impl MeetingInfo {
             });
             if saved.is_err() {
                 cx.update(|cx| {
-                    let message = crate::i18n::t("Could not update the note date.", cx);
+                    let message = crate::i18n::t_resolved("Could not update the note date.", cx);
                     fail(window, DATE_FAILED, message, cx)
                 });
             }
@@ -1914,10 +1929,11 @@ impl Render for MeetingInfo {
 fn fail(
     window: gpui::AnyWindowHandle,
     id: &'static str,
-    message: impl Into<SharedString>,
+    message: impl Into<toasts::Localized>,
     cx: &mut gpui::App,
 ) {
-    toasts::show_for(window, toasts::Toast::error(message).id(id), cx);
+    let (text, locale) = message.into().parts();
+    toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
 }
 
 fn separator(colors: Theme) -> gpui::Div {
