@@ -1,0 +1,114 @@
+use objc2::{
+    Encode, Encoding, class, msg_send,
+    runtime::{AnyObject, Bool},
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+
+unsafe impl Encode for Point {
+    const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl Encode for Rect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+}
+
+fn native_view(window: &impl HasWindowHandle) -> *mut AnyObject {
+    match window.window_handle().expect("window handle").as_raw() {
+        RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr().cast(),
+        _ => panic!("not an AppKit window"),
+    }
+}
+
+pub fn allow_capture(window: &impl HasWindowHandle) {
+    unsafe {
+        let panel: *mut AnyObject = msg_send![native_view(window), window];
+        let _: () = msg_send![panel, setSharingType: 1usize];
+    }
+}
+
+fn text(string: *mut AnyObject) -> String {
+    if string.is_null() {
+        return "none".into();
+    }
+    unsafe {
+        let bytes: *const std::ffi::c_char = msg_send![string, UTF8String];
+        std::ffi::CStr::from_ptr(bytes).to_string_lossy().into_owned()
+    }
+}
+
+pub fn describe(window: &impl HasWindowHandle) -> String {
+    unsafe {
+        let view = native_view(window);
+        let panel: *mut AnyObject = msg_send![view, window];
+        let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+        let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+        let screen: Rect = msg_send![primary, frame];
+        let frame: Rect = msg_send![panel, frame];
+        let key: Bool = msg_send![panel, isKeyWindow];
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let active: Bool = msg_send![app, isActive];
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduce: Bool = msg_send![workspace, accessibilityDisplayShouldReduceTransparency];
+        let mut line = format!(
+            "frame={},{},{},{} key={} active={} reduceTransparency={}",
+            frame.origin.x,
+            screen.size.height - frame.origin.y - frame.size.height,
+            frame.size.width,
+            frame.size.height,
+            key.as_bool(),
+            active.as_bool(),
+            reduce.as_bool(),
+        );
+        let parent: *mut AnyObject = msg_send![view, superview];
+        let siblings: *mut AnyObject = msg_send![parent, subviews];
+        let count: usize = msg_send![siblings, count];
+        for index in 0..count {
+            let sibling: *mut AnyObject = msg_send![siblings, objectAtIndex: index];
+            let name = (*sibling).class().name().to_string_lossy().into_owned();
+            let bounds: Rect = msg_send![sibling, frame];
+            let hidden: Bool = msg_send![sibling, isHidden];
+            line.push_str(&format!(
+                " | {index}:{name} frame={:.2},{:.2},{:.2},{:.2} hidden={}",
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+                hidden.as_bool(),
+            ));
+            if name == "NSGlassEffectView" {
+                let radius: f64 = msg_send![sibling, cornerRadius];
+                let style: isize = msg_send![sibling, style];
+                let appearance: *mut AnyObject = msg_send![sibling, effectiveAppearance];
+                let appearance: *mut AnyObject = msg_send![appearance, name];
+                line.push_str(&format!(
+                    " radius={radius:.2} style={style} appearance={}",
+                    text(appearance)
+                ));
+            }
+        }
+        line
+    }
+}
