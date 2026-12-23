@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use gpui::{
     Animation, AnimationExt, AnyView, App, BoxShadow, Context, DispatchPhase, Entity, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Render, ScrollHandle, Subscription, WeakEntity, Window, canvas, div, ease_out_quint,
-    prelude::*, px, svg,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, ScrollHandle,
+    Subscription, WeakEntity, Window, canvas, div, ease_out_quint, prelude::*, px, svg,
 };
 
 use super::{
@@ -18,34 +17,6 @@ use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
 pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
-const DRAWER_BORDER: Pixels = px(1.);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Drawer {
-    Closed { held: bool },
-    Peek,
-    Pinned { pressed: bool },
-}
-
-impl Default for Drawer {
-    fn default() -> Self {
-        Self::Closed { held: false }
-    }
-}
-
-impl Drawer {
-    pub(super) fn is_open(self) -> bool {
-        !matches!(self, Self::Closed { .. })
-    }
-
-    fn clicked(self, pointer: bool) -> Self {
-        match self {
-            Self::Pinned { pressed: true } if pointer => Self::Pinned { pressed: false },
-            Self::Pinned { .. } => Self::Closed { held: pointer },
-            Self::Closed { .. } | Self::Peek => Self::Pinned { pressed: false },
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct SidebarFolders {
@@ -123,64 +94,28 @@ pub(crate) fn nav_item(
 
 impl WorkspaceView {
     pub fn sidebar_expanded(&self) -> bool {
-        self.current_route().custom_sidebar() || self.drawer.is_open()
+        self.current_route().custom_sidebar() || self.drawer_open
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        let drawer = if self.drawer.is_open() {
-            Drawer::Closed { held: false }
-        } else {
-            Drawer::Pinned { pressed: false }
-        };
-        self.set_drawer(drawer, cx);
+        self.set_drawer(!self.drawer_open, cx);
     }
 
     pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
-        self.set_drawer(Drawer::Closed { held: false }, cx);
+        self.set_drawer(false, cx);
     }
 
-    fn click_drawer_toggle(&mut self, pointer: bool, cx: &mut Context<Self>) {
-        self.set_drawer(self.drawer.clicked(pointer), cx);
-    }
-
-    fn hover_drawer_toggle(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if !hovered && self.drawer == (Drawer::Closed { held: true }) {
-            self.drawer = Drawer::Closed { held: false };
-        }
-        if hovered && self.drawer == (Drawer::Closed { held: false }) && !cx.has_active_drag() {
-            self.set_drawer(Drawer::Peek, cx);
-        }
-    }
-
-    fn leave_drawer(&mut self, cx: &mut Context<Self>) {
-        if self.drawer == Drawer::Peek {
-            self.close_drawer(cx);
-        }
-    }
-
-    fn press_drawer(&mut self, cx: &mut Context<Self>) {
-        let pressed = self.drawer == Drawer::Peek;
-        if self.drawer.is_open() {
-            self.set_drawer(Drawer::Pinned { pressed }, cx);
-        }
-    }
-
-    fn set_drawer(&mut self, drawer: Drawer, cx: &mut Context<Self>) {
-        if self.current_route().custom_sidebar() && drawer.is_open() {
+    fn set_drawer(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.drawer_open == open || open && self.current_route().custom_sidebar() {
             return;
         }
-        if self.drawer == drawer {
-            return;
+        self.drawer_open = open;
+        self.drawer_press_inside = false;
+        if !open {
+            self.folders
+                .update(cx, |folders, cx| folders.close_folder_menu(cx));
         }
-        if self.drawer.is_open() != drawer.is_open() {
-            self.drawer_press_inside = false;
-            if !drawer.is_open() {
-                self.folders
-                    .update(cx, |folders, cx| folders.close_folder_menu(cx));
-            }
-            cx.emit(WorkspaceAction::SidebarChanged);
-        }
-        self.drawer = drawer;
+        cx.emit(WorkspaceAction::SidebarChanged);
         cx.notify();
     }
 
@@ -191,9 +126,6 @@ impl WorkspaceView {
     }
 
     fn start_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.drawer == Drawer::Peek {
-            self.set_drawer(Drawer::Pinned { pressed: false }, cx);
-        }
         self.sidebar_folders.scroll.set_offset(Default::default());
         if let Some(draft) = &self.sidebar_folders.draft {
             draft.name.focus_handle(cx).focus(window, cx);
@@ -356,7 +288,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let colors = theme(window);
-        let open = self.drawer.is_open();
+        let open = self.drawer_open;
         let route = self.current_route();
         let back_home = (route.note() && !in_drawer).then(|| {
             back_home(colors, cx).on_click(
@@ -405,7 +337,7 @@ impl WorkspaceView {
     }
 
     fn drawer_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let (id, label) = if self.drawer.is_open() {
+        let (id, label) = if self.drawer_open {
             ("hide-sidebar", "Hide sidebar")
         } else {
             ("show-sidebar", "Show sidebar")
@@ -414,26 +346,7 @@ impl WorkspaceView {
         chrome_button(id, "workspace/SidebarLeftIcon.svg", theme(window))
             .a11y_button(label.text)
             .a11y_language(label.locale)
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !hovered {
-                    this.hover_drawer_toggle(false, cx);
-                }
-            }))
-            .on_mouse_move(cx.listener(|this, _, _, cx| this.hover_drawer_toggle(true, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.drawer.is_open() {
-                        this.press_drawer(cx);
-                    } else {
-                        this.set_drawer(Drawer::Pinned { pressed: true }, cx);
-                        this.drawer_press_inside = true;
-                    }
-                }),
-            )
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                this.click_drawer_toggle(!event.is_keyboard(), cx)
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
     }
 
     pub(crate) fn has_toolbar(&self) -> bool {
@@ -506,18 +419,10 @@ impl WorkspaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let inset = crate::zoom::drawer_inset(cx);
-        let left = if in_drawer {
-            inset + DRAWER_BORDER
-        } else {
-            px(4.)
-        };
+        let left = if in_drawer { px(0.) } else { px(4.) };
         let header = self.top_row(true, in_drawer, left, window, cx).map(|row| {
             row.when(in_drawer, |row| {
-                row.h(drawer_header_height(cx) - DRAWER_BORDER * 2.)
-                    .mb(left)
-                    .pr_1()
-                    .child(self.new_folder_button(window, cx))
+                row.pr_1().child(self.new_folder_button(window, cx))
             })
         });
         div()
@@ -543,7 +448,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        if !self.drawer.is_open() || route.custom_sidebar() {
+        if !self.drawer_open || route.custom_sidebar() {
             if self.drawer_focus.contains_focused(window, cx) {
                 self.focus.focus(window, cx);
             }
@@ -551,7 +456,6 @@ impl WorkspaceView {
         }
         let colors = theme(window);
         let width = crate::zoom::sidebar_min_width(cx);
-        let inset = crate::zoom::drawer_inset(cx);
         let shadow = if crate::ui::theme::is_dark(window) {
             0.5
         } else {
@@ -563,38 +467,25 @@ impl WorkspaceView {
             .id("sidebar-drawer")
             .track_focus(&self.drawer_focus)
             .absolute()
-            .size_full()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(width)
             .bg(colors.background)
-            .rounded(radius::FLOATING)
-            .border(DRAWER_BORDER)
+            .border_r_1()
             .border_color(colors.border)
             .shadow(vec![
-                BoxShadow::new(px(0.), px(2.), gpui::black().opacity(shadow)).blur_radius(px(16.)),
+                BoxShadow::new(px(2.), px(0.), gpui::black().opacity(shadow)).blur_radius(px(16.)),
             ])
             .occlude()
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.press_drawer(cx)))
             .with_animation(
                 "sidebar-drawer-slide",
                 Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
-                move |panel, delta| panel.left(-(width + inset) * (1. - delta)),
+                move |panel, delta| panel.left(-width * (1. - delta)),
             );
         let pointer = canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
-                let moved = workspace.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble
-                        && !bounds.dilate(inset).contains(&event.position)
-                    {
-                        let _ = moved.update(cx, |this, cx| this.leave_drawer(cx));
-                    }
-                });
-                let exited = workspace.clone();
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble {
-                        let _ = exited.update(cx, |this, cx| this.leave_drawer(cx));
-                    }
-                });
                 let pressed = workspace.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -622,17 +513,17 @@ impl WorkspaceView {
             .absolute()
             .top_0()
             .left_0()
-            .h(drawer_header_height(cx))
-            .pl(crate::zoom::window_controls_gutter(cx) - inset)
+            .h(title_bar_height(cx))
+            .pl(crate::zoom::window_controls_gutter(cx))
             .flex()
             .items_center()
             .child(self.drawer_toggle(window, cx).occlude());
         Some(
             div()
                 .absolute()
-                .top(inset)
-                .bottom(inset)
-                .left(inset)
+                .top_0()
+                .bottom_0()
+                .left_0()
                 .w(width)
                 .child(panel)
                 .child(pointer)
@@ -771,11 +662,6 @@ pub(super) fn title_bar_height(cx: &App) -> Pixels {
     crate::zoom::title_bar_height(cx)
 }
 
-fn drawer_header_height(cx: &App) -> Pixels {
-    (title_bar_height(cx) - crate::zoom::drawer_inset(cx) * 2.)
-        .max(px(CHROME_BUTTON_SIZE) + DRAWER_BORDER * 2.)
-}
-
 pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
 
 impl Render for TitleBarLeading {
@@ -810,16 +696,4 @@ pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -
         .items_center()
         .child(leading.clone())
         .child(header)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Drawer;
-
-    #[test]
-    fn keyboard_activation_closes_a_drawer_held_by_an_unfinished_press() {
-        let held = Drawer::Pinned { pressed: true };
-        assert_eq!(held.clicked(false), Drawer::Closed { held: false });
-        assert_eq!(held.clicked(true), Drawer::Pinned { pressed: false });
-    }
 }
