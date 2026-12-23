@@ -22,8 +22,8 @@ The palette is built on an oklch grey scale. Key semantic tokens:
 | `--color-surface`        | `#ffffff`                   | Card, panel, modal backgrounds (`.surface`)          |
 | `--color-surface-subtle` | `var(--grey-100)`           | Muted surface variants (`.surface-subtle`)           |
 | `--color-fg`             | `var(--grey-900)`           | Primary text (`.text-color`)                         |
-| `--color-fg-muted`       | `#57534e`                   | Secondary/body text (`.text-color-muted`)            |
-| `--color-fg-subtle`      | `var(--color-border)`       | Placeholder, disabled, icons                         |
+| `--color-fg-secondary`   | `var(--grey-600)`           | Secondary text (`.text-color-secondary`)             |
+| `--color-fg-muted`       | `var(--grey-500)`           | Muted text (`.text-color-muted`)                     |
 | `--color-border`         | `var(--grey-500)`           | Default borders (`.border-color-brand`)              |
 | `--color-border-subtle`  | `var(--grey-300)`           | Hairline/structural borders (`.border-color-subtle`) |
 | `--color-border-bright`  | `oklch(0.5959 0.0333 78.6)` | Accent borders (`.border-color-bright`)              |
@@ -31,7 +31,7 @@ The palette is built on an oklch grey scale. Key semantic tokens:
 | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)` | Hero/footer warm wash (`.brand-yellow`)              |
 | `--color-ink`            | `#0059ff`                   | Handwritten margin note ink (`text-ink`)             |
 
-Note: there is no `--color-brand` token. CTAs use `from-stone-600 to-stone-500`.
+Note: there is no `--color-brand` token. Primary CTAs use `from-stone-600 to-stone-500`.
 
 ### Shadow tokens
 
@@ -47,41 +47,19 @@ Note: there is no `--color-brand` token. CTAs use `from-stone-600 to-stone-500`.
 - **Margin note**: `font-note` (Reenie Beanie) — the one handwritten line in the homepage hero
 - Fonts are self-hosted from `src/fonts/` with their OFL texts; never load fonts from Google Fonts or another CDN
 - Marketing pages render inside `SiteShell` (side nav, mobile bar, footer, paper wash). From `xl` up the side nav stays fixed in its left column for the whole page, so full-bleed sections span `main` (`w-[100cqw]`), not the viewport
-- **Editorial**: `font-serif` (Fraunces) — editorial emphasis, decorative moments
-- **Italic accent**: `font-serif2` (Instrument Serif) — italic editorial accents
 
 ### CTA button pattern
 
-Primary CTA uses Tailwind's stone gradient (not a custom token):
+Primary CTAs use Tailwind's stone gradient (not a custom token). Reuse `primaryCtaClassName`, or `ctaFillClassName` for other sizes, from `src/components/home-page/cta.ts`.
 
-```tsx
-"bg-linear-to-t from-stone-600 to-stone-500 text-white";
-```
-
-Secondary / ghost uses surface + border:
-
-```tsx
-"border border-neutral-200 bg-white text-neutral-700";
-```
+Secondary CTAs use an outline and no fill; see `BRAND.md`.
 
 ### Shape and motion
 
-Single-line interactive controls (buttons, icon buttons, single-line inputs, selects, segmented controls, chips/badges, and single-line menu/nav rows) use pill or circle shapes (`rounded-full` with `corner-shape: round` from `corners.css`), while containers (cards, popovers, dialogs, textareas, code blocks, and multi-line rows) stay rounded rectangles. Transitions default to 70ms; use `duration-75` when a duration is needed, with no decorative easing or slow reveals. See `BRAND.md`.
+Single-line interactive controls (buttons, icon buttons, single-line inputs, selects, segmented controls, chips/badges, and single-line menu/nav rows) use pill or circle shapes (`rounded-full` with `corner-shape: round` from `corners.css`), while containers (cards, popovers, dialogs, textareas, code blocks, and multi-line rows) stay rounded rectangles. Transitions default to 220ms with `--ease-smooth`; use `duration-base` or `duration-slow` for longer ones. See `BRAND.md`.
 
 ## Component structure
 
-Current folder layout:
-
-```
-src/components/
-  admin/           # Internal admin tooling
-  mdx/             # MDX renderer components
-  notepad/         # Notepad feature demos
-  sections/        # Page-level marketing sections
-  transcription/   # Transcription feature demos
-  *.tsx            # Flat root — layout, navigation, shared components
-```
-
-Most components currently live flat in the root. When touching a file, consider moving it to the appropriate subfolder.
+Shared components live flat in `src/components/`; homepage sections live in `src/components/home-page/`.
 
 For full brand reference, see `BRAND.md`.

@@ -376,6 +376,11 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
             };
             (true, step)
         }
+        (Action::Option(_), None)
+            if !matches!(source, Some(NotificationSource::MicDetected { .. })) =>
+        {
+            (false, Step::Nothing)
+        }
         (Action::Option(index), None) => (
             true,
             Step::Listen {
@@ -506,6 +511,19 @@ mod tests {
                 }
             )
         );
+        for (index, event) in [(0, Some("event-1".into())), (1, None)] {
+            assert_eq!(
+                respond(Action::Option(index), &context("k", mic.clone(), None)),
+                (
+                    true,
+                    Step::Listen {
+                        event,
+                        triggers: vec!["us.zoom.xos".into()],
+                        listen: Some(true),
+                    }
+                )
+            );
+        }
         assert_eq!(
             respond(Action::Footer, &context("k", mic, None)),
             (false, Step::Ignore(vec!["us.zoom.xos".into()]))
@@ -530,6 +548,10 @@ mod tests {
                 &context("k", calendar, Some(NotificationAction::OpenMeeting))
             ),
             (false, Step::OpenMeeting("event-1".into()))
+        );
+        assert_eq!(
+            respond(Action::Option(0), &context("event-1", None, None)),
+            (false, Step::Nothing)
         );
         assert_eq!(
             respond(Action::Accept, &context("team-invitation:1", None, None)),

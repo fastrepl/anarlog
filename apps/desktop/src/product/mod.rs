@@ -5,7 +5,7 @@ pub mod catalog_remote;
 pub mod cloud;
 mod controls;
 pub mod crm;
-mod dictation_shortcut;
+pub(crate) mod dictation_shortcut;
 mod insights;
 pub mod integrations;
 pub mod local;
@@ -14,6 +14,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use pages::binding_label;
 pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;
@@ -712,6 +713,7 @@ impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 const SIDEBAR_WIDTH: Pixels = px(224.);
+const CONTENT_TOP: Pixels = px(18.);
 
 fn nav_item(
     id: &'static str,
@@ -1516,14 +1518,35 @@ impl Render for ProductPane {
                     .child(header)
                     .child(
                         div()
-                            .id("product-content")
+                            .relative()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .px_5()
-                            .pt(px(18.))
-                            .pb_6()
-                            .child(page),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("product-content")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .px_5()
+                                    .pt(CONTENT_TOP)
+                                    .pb_6()
+                                    .child(page),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(CONTENT_TOP)
+                                    .bg(gpui::linear_gradient(
+                                        180.,
+                                        gpui::linear_color_stop(surface, 0.),
+                                        gpui::linear_color_stop(surface.opacity(0.), 1.),
+                                    )),
+                            ),
                     ),
             )
             .children(dialog)

@@ -332,6 +332,10 @@ fn url_platform(value: &str) -> Option<Platform> {
     })
 }
 
+pub fn link_icon(link: &str) -> Option<&'static str> {
+    url_platform(link).map(|platform| platform.icon)
+}
+
 fn text_platform(value: &str) -> Option<Platform> {
     static URLS: OnceLock<Regex> = OnceLock::new();
     static PATTERNS: OnceLock<Vec<(Regex, Platform)>> = OnceLock::new();

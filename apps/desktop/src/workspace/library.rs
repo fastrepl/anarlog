@@ -552,9 +552,7 @@ impl LibraryView {
                 .a11y_language(locale)
                 .block_mouse_except_scroll()
                 .into_any_element(),
-            Some(Row::Upcoming) => {
-                self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
-            }
+            Some(Row::Upcoming) => self.upcoming_card(colors, window, cx),
             Some(Row::Heading { label, locale }) => self
                 .label_row(label.clone(), row, colors)
                 .id(("timeline-heading", row))
@@ -579,9 +577,10 @@ impl LibraryView {
     fn upcoming_card(
         &mut self,
         colors: Theme,
-        dark: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let dark = crate::ui::theme::is_dark(window);
         let days = self.timeline.upcoming.clone().unwrap_or_default();
         let card = div()
             .id("upcoming")
@@ -619,6 +618,23 @@ impl LibraryView {
         }
         let today =
             local_time(self.timeline.now.unwrap_or_else(Utc::now), self.timezone).date_naive();
+        let text_system = cx.text_system();
+        let number_font = text_system.resolve_font(&gpui::Font {
+            weight: crate::ui::theme::MEDIUM,
+            ..gpui::font(crate::ui::theme::system_font(cx))
+        });
+        let number_size = gpui::rems(1.5).to_pixels(window.rem_size());
+        let number_line = px(28.);
+        let cap_height = text_system.cap_height(number_font, number_size);
+        let digit_lift = if cap_height > px(0.) {
+            let line = window.pixel_snap(number_line);
+            let ascent = text_system.ascent(number_font, number_size);
+            let descent = -text_system.descent(number_font, number_size);
+            let baseline = (line - ascent - descent) / 2. + ascent;
+            window.pixel_snap(baseline) - window.pixel_snap((line + cap_height) / 2.)
+        } else {
+            px(0.)
+        };
         card.children(days.into_iter().enumerate().map(|(index, day)| {
             let date = day.date;
             let (name, caption) = upcoming_date(date, today);
@@ -648,7 +664,7 @@ impl LibraryView {
                                 .items_center()
                                 .justify_center()
                                 .text_2xl()
-                                .line_height(px(28.))
+                                .line_height(number_line)
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .map(|number| {
                                     if date == today {
@@ -660,7 +676,12 @@ impl LibraryView {
                                         number.text_color(colors.foreground)
                                     }
                                 })
-                                .child(date.day().to_string()),
+                                .child(
+                                    div()
+                                        .relative()
+                                        .when(date == today, |number| number.top(-digit_lift))
+                                        .child(date.day().to_string()),
+                                ),
                         )
                         .child(
                             div()
@@ -696,7 +717,7 @@ impl LibraryView {
                 (
                     gpui::SharedString::from(session.id.0.clone()),
                     session.title.clone(),
-                    None,
+                    super::calendar::parse_color(&session.event_color),
                     session.event_all_day,
                     Some(session.id.clone()),
                 )
@@ -1714,6 +1735,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: false,
                 }
@@ -1793,6 +1815,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: false,
                 }
@@ -1923,6 +1946,7 @@ mod tests {
                 event_start: "".into(),
                 event_end: "".into(),
                 event_all_day: false,
+                event_color: "".into(),
                 has_event: false,
                 has_content: false,
             }
@@ -2008,6 +2032,7 @@ mod tests {
             event_start: "".into(),
             event_end: "".into(),
             event_all_day: false,
+            event_color: "".into(),
             has_event: false,
             has_content: true,
         }
@@ -2133,6 +2158,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: true,
                 },
@@ -2146,6 +2172,7 @@ mod tests {
                     event_start: past_start.clone(),
                     event_end: past_end,
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: true,
                     has_content: false,
                 },
@@ -2159,6 +2186,7 @@ mod tests {
                     event_start: "".into(),
                     event_end: "".into(),
                     event_all_day: false,
+                    event_color: "".into(),
                     has_event: false,
                     has_content: true,
                 },

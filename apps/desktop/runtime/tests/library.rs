@@ -976,6 +976,57 @@ async fn whole_library_orders_by_event_start_in_either_direction() {
 }
 
 #[tokio::test]
+async fn a_calendar_colour_change_refreshes_its_linked_notes() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("colour.sqlite"),
+    })
+    .await;
+    let run = |sql: &'static str| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .submit(move |services| async move {
+                    services.executor.execute(sql.into(), vec![]).await.unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+    };
+    run("INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')").await;
+    run("INSERT INTO events(id,calendar_id,started_at,ended_at) VALUES ('standup','work','2026-09-01T09:00:00Z','2026-09-01T09:30:00Z')").await;
+    run("INSERT INTO sessions(id,title,created_at,event_id) VALUES ('note','Standup','2026-09-01T00:00:00Z','standup')").await;
+    let colour = || {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .library(LibraryQuery::default(), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .items[0]
+                .event_color
+                .to_string()
+        }
+    };
+    assert_eq!(colour().await, "#3b82f6");
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    run("UPDATE calendars SET color='#ef4444' WHERE id='work'").await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(colour().await, "#ef4444");
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_missing_memo_is_created_by_its_first_save_and_never_overwritten() {
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile {

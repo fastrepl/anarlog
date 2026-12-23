@@ -359,6 +359,104 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatingFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl FloatingFrame {
+    pub fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatingPlacement {
+    pub frame: FloatingFrame,
+    pub work_area: FloatingFrame,
+    pub pointer: (f64, f64),
+    pub scale: f64,
+}
+
+impl FloatingPlacement {
+    pub fn window_size(&self) -> gpui::Size<Pixels> {
+        gpui::size(
+            gpui::px((self.frame.width / self.scale) as f32),
+            gpui::px((self.frame.height / self.scale) as f32),
+        )
+    }
+
+    pub fn pointer_in_window(&self) -> (f32, f32) {
+        (
+            ((self.pointer.0 - self.frame.x) / self.scale) as f32,
+            ((self.pointer.1 - self.frame.y) / self.scale) as f32,
+        )
+    }
+}
+
+pub fn floating_placement(window: &Window, cx: &App) -> Option<FloatingPlacement> {
+    #[cfg(target_os = "macos")]
+    {
+        appkit::floating_placement(window, f64::from(crate::zoom::factor(cx)))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = cx;
+        win32::floating_placement(window)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = cx;
+        linux::floating_placement(window)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (window, cx);
+        None
+    }
+}
+
+pub fn set_floating_frame(window: &Window, frame: FloatingFrame, cx: &App) {
+    #[cfg(target_os = "macos")]
+    appkit::set_floating_frame(window, frame, cx);
+    #[cfg(target_os = "windows")]
+    win32::set_floating_frame(window, frame, cx);
+    #[cfg(target_os = "linux")]
+    linux::set_floating_frame(window, frame, cx);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let _ = (window, frame, cx);
+}
+
+pub fn clips_floating_panel(cx: &App) -> bool {
+    cfg!(target_os = "linux") && cx.compositor_name() == "X11"
+}
+
+pub fn clip_floating_panel(window: &Window, visible: Bounds<Pixels>) {
+    #[cfg(target_os = "linux")]
+    linux::clip_floating_panel(window, visible);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, visible);
+}
+
+pub fn resize_x11_floating_panel(window: &Window, size: gpui::Size<Pixels>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::resize_x11_floating_panel(window, size)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, size);
+        false
+    }
+}
+
 pub fn start_floating_drag_poll<F>(window: &Window, cx: &App, on_tick: F) -> Option<gpui::Task<()>>
 where
     F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
@@ -597,7 +695,7 @@ pub(crate) use win32::{
     prepare_floating_panel, raise_floating_panel, resize_floating_panel, show_floating_panel,
 };
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn fit_floating_panel(
     (x, y): (i32, i32),
     size: gpui::Size<gpui::DevicePixels>,
@@ -618,9 +716,13 @@ mod linux {
     use x11rb::{
         connection::Connection,
         properties::WmSizeHints,
-        protocol::xproto::{
-            AtomEnum, ConfigureWindowAux, ConnectionExt, EventMask, MapState, PropMode,
-            UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
+        protocol::{
+            randr::ConnectionExt as _,
+            shape::{ConnectionExt as _, SK, SO},
+            xproto::{
+                AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt, EventMask, MapState,
+                PropMode, Rectangle, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
+            },
         },
         rust_connection::RustConnection,
         wrapper::ConnectionExt as _,
@@ -738,6 +840,204 @@ mod linux {
             })
             .detach();
         true
+    }
+
+    pub(super) fn floating_placement(window: &gpui::Window) -> Option<super::FloatingPlacement> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return None;
+        };
+        let x_window = handle.window.get();
+        with_drag_connection(|connection| {
+            let geometry = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let screen = connection
+                .get_geometry(geometry.root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let origin = connection
+                .translate_coordinates(x_window, geometry.root, 0, 0)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let pointer = connection
+                .query_pointer(geometry.root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if !origin.same_screen || !pointer.same_screen {
+                return Ok(None);
+            }
+            let center = (
+                i32::from(origin.dst_x) + i32::from(geometry.width) / 2,
+                i32::from(origin.dst_y) + i32::from(geometry.height) / 2,
+            );
+            let monitor = connection
+                .randr_get_monitors(geometry.root, true)
+                .ok()
+                .and_then(|monitors| monitors.reply().ok())
+                .and_then(|reply| {
+                    reply.monitors.into_iter().find(|monitor| {
+                        let (x, y) = (i32::from(monitor.x), i32::from(monitor.y));
+                        (x..x + i32::from(monitor.width)).contains(&center.0)
+                            && (y..y + i32::from(monitor.height)).contains(&center.1)
+                    })
+                })
+                .map(|monitor| super::FloatingFrame {
+                    x: f64::from(monitor.x),
+                    y: f64::from(monitor.y),
+                    width: f64::from(monitor.width),
+                    height: f64::from(monitor.height),
+                });
+            Ok(Some(super::FloatingPlacement {
+                frame: super::FloatingFrame {
+                    x: f64::from(origin.dst_x),
+                    y: f64::from(origin.dst_y),
+                    width: f64::from(geometry.width),
+                    height: f64::from(geometry.height),
+                },
+                work_area: monitor.unwrap_or(super::FloatingFrame {
+                    x: 0.,
+                    y: 0.,
+                    width: f64::from(screen.width),
+                    height: f64::from(screen.height),
+                }),
+                pointer: (f64::from(pointer.root_x), f64::from(pointer.root_y)),
+                scale: f64::from(window.scale_factor()),
+            }))
+        })
+        .flatten()
+    }
+
+    pub(super) fn clip_floating_panel(window: &gpui::Window, visible: gpui::Bounds<gpui::Pixels>) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return;
+        };
+        let visible = visible.to_device_pixels(window.scale_factor());
+        let clipped = with_drag_connection(|connection| {
+            connection
+                .shape_rectangles(
+                    SO::SET,
+                    SK::BOUNDING,
+                    ClipOrdering::UNSORTED,
+                    handle.window.get(),
+                    0,
+                    0,
+                    &[Rectangle {
+                        x: visible.origin.x.0 as i16,
+                        y: visible.origin.y.0 as i16,
+                        width: visible.size.width.0 as u16,
+                        height: visible.size.height.0 as u16,
+                    }],
+                )
+                .map_err(|_| ())?
+                .check()
+                .map_err(|_| ())
+        });
+        if clipped.is_none() {
+            tracing::warn!("Could not clip the floating panel");
+        }
+    }
+
+    pub(super) fn set_floating_frame(
+        window: &gpui::Window,
+        frame: super::FloatingFrame,
+        cx: &gpui::App,
+    ) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return;
+        };
+        let x_window = handle.window.get();
+        cx.foreground_executor()
+            .spawn(async move {
+                let resized = with_drag_connection(|connection| {
+                    let aux = ConfigureWindowAux::new()
+                        .x(frame.x.round() as i32)
+                        .y(frame.y.round() as i32)
+                        .width(frame.width.round() as u32)
+                        .height(frame.height.round() as u32);
+                    connection
+                        .configure_window(x_window, &aux)
+                        .map_err(|_| ())?
+                        .check()
+                        .map_err(|_| ())
+                });
+                if resized.is_none() {
+                    tracing::warn!("Could not resize the floating panel");
+                }
+            })
+            .detach();
+    }
+
+    pub(super) fn resize_x11_floating_panel(
+        window: &gpui::Window,
+        size: gpui::Size<gpui::Pixels>,
+    ) -> bool {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return false;
+        };
+        let x_window = handle.window.get();
+        let scale = window.scale_factor();
+        let size = size.to_device_pixels(scale);
+        if window.viewport_size().to_device_pixels(scale) == size {
+            return true;
+        }
+        with_drag_connection(|connection| {
+            let geometry = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let screen = connection
+                .get_geometry(geometry.root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            let origin = connection
+                .translate_coordinates(x_window, geometry.root, 0, 0)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if origin.same_screen {
+                let left = i32::from(origin.dst_x) + (i32::from(geometry.width) - size.width.0) / 2;
+                let top = i32::from(origin.dst_y) + i32::from(geometry.height) - size.height.0;
+                let (x, y) = super::fit_floating_panel(
+                    (left, top),
+                    size,
+                    [0, 0, i32::from(screen.width), i32::from(screen.height)],
+                );
+                connection
+                    .configure_window(x_window, &ConfigureWindowAux::new().x(x).y(y))
+                    .map_err(|_| ())?
+                    .check()
+                    .map_err(|_| ())?;
+            }
+            connection
+                .configure_window(
+                    x_window,
+                    &ConfigureWindowAux::new()
+                        .width(size.width.0 as u32)
+                        .height(size.height.0 as u32),
+                )
+                .map_err(|_| ())?
+                .check()
+                .map_err(|_| ())?;
+            Ok(())
+        })
+        .is_some()
     }
 
     #[derive(Debug, PartialEq)]
@@ -1195,6 +1495,64 @@ mod win32 {
                 tracing::warn!(%error, "Could not resize floating panel");
             }
         }
+    }
+
+    pub fn floating_placement(window: &Window) -> Option<super::FloatingPlacement> {
+        let native = hwnd(window).ok()?;
+        let mut pointer = POINT::default();
+        let mut rect = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            GetCursorPos(&mut pointer).ok()?;
+            GetWindowRect(native, &mut rect).ok()?;
+            let monitor = MonitorFromWindow(native, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+        }
+        let frame = |rect: RECT| super::FloatingFrame {
+            x: f64::from(rect.left),
+            y: f64::from(rect.top),
+            width: f64::from(rect.right - rect.left),
+            height: f64::from(rect.bottom - rect.top),
+        };
+        Some(super::FloatingPlacement {
+            frame: frame(rect),
+            work_area: frame(info.rcWork),
+            pointer: (f64::from(pointer.x), f64::from(pointer.y)),
+            scale: f64::from(window.scale_factor()),
+        })
+    }
+
+    pub fn set_floating_frame(window: &Window, frame: super::FloatingFrame, cx: &App) {
+        let Ok(native) = hwnd(window) else {
+            return;
+        };
+        cx.foreground_executor()
+            .spawn(async move {
+                if !unsafe { IsWindow(Some(native)) }.as_bool() {
+                    return;
+                }
+                unsafe {
+                    if let Err(error) = SetWindowPos(
+                        native,
+                        None,
+                        frame.x.round() as i32,
+                        frame.y.round() as i32,
+                        frame.width.round() as i32,
+                        frame.height.round() as i32,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    ) {
+                        tracing::warn!(%error, "Could not resize floating panel");
+                        return;
+                    }
+                    let _ = UpdateWindow(native);
+                }
+            })
+            .detach();
     }
 
     pub fn configure_floating_panel(window: &Window) {
@@ -2080,6 +2438,60 @@ pub(crate) mod appkit {
             })
             .detach();
         true
+    }
+
+    fn flipped(rect: CGRect) -> super::FloatingFrame {
+        super::FloatingFrame {
+            x: rect.origin.x,
+            y: -(rect.origin.y + rect.size.height),
+            width: rect.size.width,
+            height: rect.size.height,
+        }
+    }
+
+    pub fn floating_placement(
+        window: &gpui::Window,
+        scale: f64,
+    ) -> Option<super::FloatingPlacement> {
+        let panel = AppKitWindow::of(window)?;
+        unsafe {
+            let screen: *mut AnyObject = msg_send![&*panel.0, screen];
+            if screen.is_null() {
+                return None;
+            }
+            let work_area: CGRect = msg_send![screen, visibleFrame];
+            let frame: CGRect = msg_send![&*panel.0, frame];
+            let pointer: CGPoint = msg_send![objc2::class!(NSEvent), mouseLocation];
+            Some(super::FloatingPlacement {
+                frame: flipped(frame),
+                work_area: flipped(work_area),
+                pointer: (pointer.x, -pointer.y),
+                scale,
+            })
+        }
+    }
+
+    pub fn set_floating_frame(window: &gpui::Window, frame: super::FloatingFrame, cx: &gpui::App) {
+        let Some(panel) = AppKitWindow::of(window) else {
+            return;
+        };
+        let rect = CGRect {
+            origin: CGPoint {
+                x: frame.x,
+                y: -frame.bottom(),
+            },
+            size: CGSize {
+                width: frame.width,
+                height: frame.height,
+            },
+        };
+        cx.foreground_executor()
+            .spawn(async move {
+                unsafe {
+                    let _: () = msg_send![&*panel.0, setFrame: rect, display: Bool::YES];
+                }
+            })
+            .detach();
     }
 
     pub struct AppKitWindow(Retained<AnyObject>);

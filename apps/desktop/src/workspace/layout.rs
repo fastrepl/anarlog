@@ -1,6 +1,4 @@
-use gpui::{
-    Context, MouseButton, Pixels, Render, SharedString, Window, canvas, div, prelude::*, px,
-};
+use gpui::{Context, MouseButton, Pixels, Render, SharedString, Window, div, prelude::*, px};
 
 use super::{
     navigation::Route,
@@ -168,9 +166,6 @@ impl WorkspaceView {
     }
 
     fn home_title_inset(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> Pixels {
-        if self.sidebar.expanded {
-            return px(0.);
-        }
         let surface = window.viewport_size().width - px(chat_width);
         let column = ((surface - px(HOME_COLUMN_WIDTH)) / 2.).max(px(0.)) + px(8.);
         let controls =
@@ -292,10 +287,8 @@ impl Render for WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        let layout_route = route.clone();
-        let layout_sidebar = self.sidebar.clone();
+        let column = route.custom_sidebar();
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
-        let entity = cx.entity().downgrade();
         let resource_nav = match route {
             Route::Templates => Some(
                 self.templates
@@ -312,56 +305,42 @@ impl Render for WorkspaceView {
             _ => None,
         };
         let contacts = self.contacts.clone().filter(|_| route.contacts());
-        let sidebar_width = self
-            .sidebar
-            .width()
-            .max(f32::from(crate::zoom::sidebar_min_width(cx)));
-        let sidebar = if route == Route::Calendar {
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(self.calendar_sidebar.clone())
+        let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
+        let sidebar = if !column {
+            None
+        } else if route == Route::Calendar {
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(self.calendar_sidebar.clone()),
+            )
         } else if let Some(nav) = resource_nav {
-            div()
-                .w(px(sidebar_width - 4.))
-                .h_full()
-                .flex_shrink_0()
-                .child(nav)
+            Some(
+                div()
+                    .w(px(sidebar_width - 4.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(nav),
+            )
         } else if let Some(contacts) = &contacts {
             let list = contacts.read(cx).list();
             list.update(cx, |list, cx| list.set_width(sidebar_width, cx));
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(list)
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(list),
+            )
         } else {
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .when(self.sidebar_folders.editing(), |sidebar| {
-                    sidebar
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_mouse_down_out(
-                            cx.listener(|this, _, window, cx| {
-                                this.commit_folder(false, window, cx)
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.commit_folder(false, window, cx)
-                            }),
-                        )
-                })
-                .children(self.top_row(true, px(4.), window, cx))
-                .when(self.sidebar.expanded, |sidebar| {
-                    sidebar.child(self.navigation(&route, window, cx))
-                })
+            Some(
+                self.library_nav(&route, false, window, cx)
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
         };
         let header_in_title_bar = self.route_content.is_none()
             && match &route {
@@ -370,7 +349,7 @@ impl Render for WorkspaceView {
                 _ => false,
             };
         let top_row = self
-            .top_row(!self.sidebar.expanded, px(0.), window, cx)
+            .top_row(!column, false, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
         let home_in_title_bar =
             route == Route::Home && self.route_content.is_none() && contacts.is_none();
@@ -385,7 +364,7 @@ impl Render for WorkspaceView {
                 .update(cx, |library, cx| library.set_title_row(title_row, cx));
         }
         let (top_row, title_row_under, title_controls) = if home_in_title_bar {
-            let controls = (!self.sidebar.expanded).then(|| {
+            let controls = (!column).then(|| {
                 div()
                     .absolute()
                     .top_0()
@@ -393,22 +372,27 @@ impl Render for WorkspaceView {
                     .h(crate::zoom::title_bar_height(cx))
                     .flex()
                     .items_center()
-                    .child(self.toolbar_leading(window, cx).block_mouse_except_scroll())
+                    .child(
+                        self.toolbar_leading(false, window, cx)
+                            .block_mouse_except_scroll(),
+                    )
             });
-            (None, self.top_row(false, px(0.), window, cx), controls)
+            (
+                None,
+                self.top_row(false, false, px(0.), window, cx),
+                controls,
+            )
         } else {
             (top_row, None, None)
         };
         let dock_button = if matches!(route, Route::Session(_)) {
             self.note
                 .update(cx, |note, cx| note.dock_record(window, cx))
+        } else if !self.recording.is_empty() {
+            None
         } else {
-            let label = crate::i18n::t_resolved("New Note", cx);
-            let label = if label.locale == crate::i18n::SOURCE_LOCALE {
-                crate::i18n::LocalizedText::english("New")
-            } else {
-                label
-            };
+            let label = crate::i18n::t_resolved("Record", cx);
+            let shortcut = super::shortcut_hint(&StartMeeting, window);
             let on_mic =
                 crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
                     let automation = automation.read(cx);
@@ -423,13 +407,21 @@ impl Render for WorkspaceView {
                     false,
                     true,
                     on_mic.as_deref(),
+                    shortcut,
                     window,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.create(true, cx))),
             )
         };
-        let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
+        let overlay = crate::chat::overlay(
+            &self.chat,
+            &route,
+            dock_button,
+            super::shortcut_hint(&ToggleChat, window),
+            window,
+            cx,
+        );
         let folder_dialog = (!matches!(route, Route::Folders | Route::Folder(_)))
             .then(|| {
                 self.folders
@@ -441,6 +433,12 @@ impl Render for WorkspaceView {
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
         }
+        let drawer = (!self
+            .folders
+            .read(cx)
+            .modal_open(matches!(route, Route::Folder(_))))
+        .then(|| self.drawer(&route, window, cx))
+        .flatten();
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -456,7 +454,7 @@ impl Render for WorkspaceView {
             )
             .overflow_hidden()
             .bg(colors.card)
-            .when(self.sidebar.expanded, |surface| {
+            .when(column, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
             .children(top_row)
@@ -564,7 +562,7 @@ impl Render for WorkspaceView {
             .size_full()
             .relative()
             .flex()
-            .when(self.sidebar.expanded, |view| view.pl(px(4.)))
+            .when(column, |view| view.pl(px(4.)))
             .gap(px(4.))
             .overflow_hidden()
             .font_family(system_font(cx))
@@ -599,42 +597,7 @@ impl Render for WorkspaceView {
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
             .on_key_down(cx.listener(Self::tab_through_star_prompt))
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.resizing = false;
-                } else if this.resizing {
-                    this.sidebar.resize(f32::from(event.position.x) - 4.);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = false),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = false),
-            )
-            .when(self.sidebar.expanded, |view| {
-                view.child(sidebar).when(self.sidebar.can_resize(), |view| {
-                    view.child(
-                        div()
-                            .id("sidebar-resizer")
-                            .absolute()
-                            .left(px(sidebar_width + 4.))
-                            .w(px(4.))
-                            .h_full()
-                            .cursor_col_resize()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.resizing = true;
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                })
-            })
+            .children(sidebar)
             .child(
                 div()
                     .flex_1()
@@ -644,45 +607,7 @@ impl Render for WorkspaceView {
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),
             )
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let width = f32::from(bounds.size.width) - chat_width;
-                        let mut sidebar = layout_sidebar.clone();
-                        sidebar.layout(width, &layout_route);
-                        if sidebar != layout_sidebar {
-                            window.defer(cx, move |window, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    let route = this
-                                        .navigation
-                                        .current()
-                                        .map(|tab| tab.route.clone())
-                                        .unwrap_or(Route::Home);
-                                    let old_width = this.sidebar.width();
-                                    let was_expanded = this.sidebar.expanded;
-                                    if let Some(expansion) = this.sidebar.layout(width, &route) {
-                                        let mut size = window.viewport_size();
-                                        size.width += px(expansion);
-                                        window.resize(size);
-                                    }
-                                    if was_expanded != this.sidebar.expanded {
-                                        this.resizing = false;
-                                        cx.emit(WorkspaceAction::SidebarChanged);
-                                    }
-                                    if old_width != this.sidebar.width()
-                                        || was_expanded != this.sidebar.expanded
-                                    {
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .children(drawer)
             .when_some(
                 self.confirm_delete.as_ref().map(|ids| ids.len()),
                 |view, count| {

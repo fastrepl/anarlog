@@ -933,8 +933,10 @@ pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div) {
-    let max = (f32::from(window.viewport_size().height) - 74.).min(530.);
+const LINK_ROW: f32 = 28.;
+
+pub(super) fn floating(width: f32, reveal: f32, colors: Theme, window: &Window) -> (Div, Div) {
+    let max = (f32::from(window.viewport_size().height) - 74. - (LINK_ROW + 1.)).min(530.) + reveal;
     (
         floating::ring(colors).w(px(width)).overflow_hidden(),
         floating::panel(colors)
@@ -1211,7 +1213,12 @@ impl SharePopover {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = theme(window);
-        let (chrome, panel) = floating(380., colors, window);
+        let open_more = self.menu == Some(Menu::More);
+        let progress = self.more_progress(open_more, cx);
+        if (open_more && progress < 1.) || (!open_more && progress > 0.) {
+            window.request_animation_frame();
+        }
+        let (chrome, panel) = floating(380., (LINK_ROW + 1.) * progress, colors, window);
         let can_publish = match &share {
             Some(share) => paid && !share.conflict,
             None => !gated && !self.loading && paid,
@@ -1272,7 +1279,15 @@ impl SharePopover {
                     cx,
                 )),
             });
-        let footer = self.footer(share.as_ref(), gated, can_publish, paid, colors, window, cx);
+        let footer = self.footer(
+            share.as_ref(),
+            gated,
+            can_publish,
+            paid,
+            progress,
+            colors,
+            cx,
+        );
         let content = div()
             .flex()
             .flex_col()
@@ -2247,16 +2262,16 @@ impl SharePopover {
     }
 
     fn footer(
-        &mut self,
+        &self,
         share: Option<&ManagedShare>,
         gated: bool,
         can_publish: bool,
         paid: bool,
+        progress: f32,
         colors: Theme,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        const ROW: f32 = 28.;
+        const ROW: f32 = LINK_ROW;
         let workspaces = self.workspaces.clone();
         let value = match (&self.optimistic, share) {
             (Some(value), _) => value.clone(),
@@ -2275,11 +2290,7 @@ impl SharePopover {
         let select_enabled = !disabled && !access_pending;
         let open_access = self.menu == Some(Menu::Access);
         let open_more = self.menu == Some(Menu::More);
-        let progress = self.more_progress(open_more, cx);
-        if (open_more && progress < 1.) || (!open_more && progress > 0.) {
-            window.request_animation_frame();
-        }
-        let top = px((ROW / 2. - (ROW + 1.) * progress).max(0.));
+        let bottom = px((ROW / 2. - (ROW + 1.) * progress).max(0.));
         let general_access = i18n::t_resolved("General access", cx);
         let copy_link = i18n::t_resolved("Copy link", cx);
         let more_options = i18n::t_resolved("More options", cx);
@@ -2289,14 +2300,15 @@ impl SharePopover {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom_0()
+                .top_0()
                 .h(px(ROW + (ROW + 1.) * progress))
                 .rounded(px(ROW / 2.))
         };
         div()
             .relative()
-            .p_3()
+            .px_3()
             .pt(px(13.))
+            .pb(px(12. + (ROW + 1.) * progress))
             .flex()
             .items_center()
             .gap_1()
@@ -2387,8 +2399,14 @@ impl SharePopover {
                                             .absolute()
                                             .left_0()
                                             .right_0()
-                                            .bottom(px(ROW))
+                                            .top(px(ROW))
                                             .opacity(((progress - 0.35) / 0.65).clamp(0., 1.))
+                                            .child(
+                                                div()
+                                                    .mx_3()
+                                                    .h(px(1.))
+                                                    .bg(colors.border.opacity(0.6)),
+                                            )
                                             .child(
                                                 div()
                                                     .id("share-recap-email")
@@ -2400,7 +2418,7 @@ impl SharePopover {
                                                     .flex()
                                                     .items_center()
                                                     .gap_2()
-                                                    .rounded_t(px(ROW / 2.))
+                                                    .rounded_b(px(ROW / 2.))
                                                     .text_xs()
                                                     .line_height(px(16.))
                                                     .font_weight(crate::ui::theme::MEDIUM)
@@ -2427,12 +2445,6 @@ impl SharePopover {
                                                             .truncate()
                                                             .child(email.text),
                                                     ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .mx_3()
-                                                    .h(px(1.))
-                                                    .bg(colors.border.opacity(0.6)),
                                             ),
                                     )
                                 }),
@@ -2448,8 +2460,8 @@ impl SharePopover {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .rounded_bl(px(ROW / 2.))
-                                .rounded_tl(top)
+                                .rounded_tl(px(ROW / 2.))
+                                .rounded_bl(bottom)
                                 .text_xs()
                                 .line_height(px(16.))
                                 .font_weight(crate::ui::theme::MEDIUM)
@@ -2489,8 +2501,8 @@ impl SharePopover {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_br(px(ROW / 2.))
-                                .rounded_tr(top)
+                                .rounded_tr(px(ROW / 2.))
+                                .rounded_br(bottom)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(colors.accent))
                                 .on_click(
@@ -2503,7 +2515,7 @@ impl SharePopover {
                                         colors.muted_foreground,
                                     )
                                     .with_transformation(Transformation::rotate(percentage(
-                                        0.5 * progress,
+                                        0.75 + 0.25 * progress,
                                     )))
                                     .group_hover("share-more-options", |s| {
                                         s.text_color(colors.foreground)

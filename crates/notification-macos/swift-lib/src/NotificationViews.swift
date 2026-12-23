@@ -17,7 +17,6 @@ class ShadowContainerView: NSView {
 
 class NotificationBackgroundView: NSView {
   let bgLayer = CALayer()
-  let borderLayer = CALayer()
   var cornerRadius = Layout.cornerRadius {
     didSet {
       applyCornerRadius()
@@ -27,27 +26,21 @@ class NotificationBackgroundView: NSView {
   private func applyCornerRadius() {
     layer?.cornerRadius = cornerRadius
     bgLayer.cornerRadius = cornerRadius
-    borderLayer.cornerRadius = cornerRadius
 
     if #available(macOS 11.0, *) {
       layer?.cornerCurve = .continuous
       bgLayer.cornerCurve = .continuous
-      borderLayer.cornerCurve = .continuous
     }
   }
 
   func makeBackgroundOpaque() {
     bgLayer.backgroundColor = NSColor(calibratedWhite: 0.92, alpha: 1.0).cgColor
     applyCornerRadius()
-    borderLayer.borderWidth = 1.5
-    borderLayer.borderColor = NSColor(calibratedWhite: 0.75, alpha: 0.5).cgColor
   }
 
   func makeBackgroundLiquidGlass() {
     bgLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.24).cgColor
     applyCornerRadius()
-    borderLayer.borderWidth = 1.0
-    borderLayer.borderColor = NSColor.white.withAlphaComponent(0.68).cgColor
   }
 
   override init(frame frameRect: NSRect) {
@@ -66,12 +59,31 @@ class NotificationBackgroundView: NSView {
 
     bgLayer.backgroundColor = Colors.notificationBg
     layer?.addSublayer(bgLayer)
-
-    borderLayer.borderWidth = 2.0
-    borderLayer.borderColor = NSColor.white.cgColor
-    layer?.addSublayer(borderLayer)
+    layer?.borderColor = Colors.notificationLightBorder
 
     applyCornerRadius()
+  }
+
+  private func updateBorder() {
+    let appearance = effectiveAppearance.bestMatch(
+      from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+    let isLight = appearance == .aqua || appearance == .vibrantLight
+    layer?.borderWidth = isLight ? 1 / (window?.backingScaleFactor ?? 1) : 0
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateBorder()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateBorder()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    updateBorder()
   }
 
   override func layout() {
@@ -79,7 +91,6 @@ class NotificationBackgroundView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     bgLayer.frame = bounds
-    borderLayer.frame = bounds
     CATransaction.commit()
   }
 }
