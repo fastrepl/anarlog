@@ -4271,6 +4271,7 @@ dependencies = [
  "typst",
  "typst-assets",
  "typst-pdf",
+ "unicode-script",
 ]
 
 [[package]]

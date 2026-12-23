@@ -5,13 +5,14 @@ use std::{
 
 use desktop_runtime::{DocumentId, Result, RuntimeHandle, SessionId};
 use gpui::{
-    App, BoxShadow, Context, EventEmitter, FocusHandle, Global, Hsla, Render, SharedString,
-    WeakEntity, Window, div, hsla, point, prelude::*, px, rgba,
+    AnyWindowHandle, App, BoxShadow, Context, EventEmitter, FocusHandle, Global, Hsla, Render,
+    SharedString, WeakEntity, Window, div, hsla, point, prelude::*, px, rgba,
 };
 use serde_json::{Value, json};
 
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::toasts,
     editor::EditorPane,
     product::{
         local::{
@@ -163,6 +164,7 @@ pub struct ExportModal {
     form: ExportForm,
     phase: ExportModalPhase,
     focus: FocusHandle,
+    window: AnyWindowHandle,
     editors: Vec<WeakEntity<EditorPane>>,
     _settings_watch: gpui::Task<()>,
     _locale: gpui::Subscription,
@@ -216,6 +218,7 @@ impl ExportModal {
                 edited: EditedFields::default(),
             },
             focus,
+            window: window.window_handle(),
             editors,
             _settings_watch: settings_watch,
             _locale: locale,
@@ -425,6 +428,7 @@ impl ExportModal {
             ("export_include_summary", json!(form.summary)),
             ("export_include_transcript", json!(form.transcript)),
         ];
+        toasts::dismiss_for(self.window, export::MISSING_CHARACTERS_TOAST, cx);
         let export_format = format_key(form.format);
         let export_summary = options.summary;
         let export_transcript = options.transcript;
@@ -442,7 +446,7 @@ impl ExportModal {
                 let _ = flush.await;
             }
             let target = path.clone();
-            let result: Result<()> = async {
+            let result: Result<bool> = async {
                 let meeting = data::snapshot(&runtime, session).await?;
                 cx.background_executor()
                     .spawn(async move { export::export(&meeting, &options, &target) })
@@ -464,7 +468,7 @@ impl ExportModal {
                     return;
                 };
                 match result {
-                    Ok(()) => {
+                    Ok(missing_characters) => {
                         crate::telemetry::track(
                             "session_exported",
                             &[
@@ -479,6 +483,9 @@ impl ExportModal {
                             edited,
                             failed: false,
                         };
+                        if missing_characters {
+                            toasts::show_for(this.window, export::missing_characters_toast(cx), cx);
+                        }
                         reveal(&path, cx);
                         cx.emit(ExportEvent::Close);
                     }
@@ -1002,6 +1009,100 @@ mod tests {
         });
         assert_eq!(stored["export_format"].value, json!("md"));
         assert_eq!(stored["export_include_memo"].value, json!(true));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_with_characters_no_font_can_draw_is_saved_with_a_warning() {
+        let directory = tempfile::tempdir().unwrap();
+        let exports = tempfile::tempdir().unwrap();
+        let folder = exports.path().join("exports");
+        std::fs::create_dir(&folder).unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let setting = json!(json!(folder.to_string_lossy()).to_string());
+        futures::executor::block_on(async {
+            runtime
+                .submit(move |services| async move {
+                    for (sql, params) in [
+                        ("INSERT INTO sessions(id,title) VALUES ('s','Sync')", vec![]),
+                        (
+                            "INSERT INTO app_settings(id,value_json) VALUES ('export_directory',?)",
+                            vec![setting],
+                        ),
+                        (
+                            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('shown','s','summary','markdown',?)",
+                            vec![json!("Name: \u{31350}")],
+                        ),
+                    ] {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(crate::workspace::mutations::failure)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+        });
+        let revealed = Arc::new(Mutex::new(None::<PathBuf>));
+        let record = revealed.clone();
+        let modal_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(480.), px(480.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::default());
+                toasts::install(cx);
+                cx.set_global(RevealExport(Arc::new(move |path| {
+                    *record.lock().unwrap() = Some(path.to_owned())
+                })));
+            },
+            move |window, cx| {
+                ExportModal::new(
+                    modal_runtime,
+                    SessionId("s".into()),
+                    "Sync".into(),
+                    Some(DocumentId("shown".into())),
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            },
+        );
+        let settle = |what: &str| {
+            crate::test_support::block_until(what, || {
+                window.update_view(|modal, _, _| modal.is_ready())
+            })
+        };
+        let export = |format: Format| {
+            revealed.lock().unwrap().take();
+            settle("the export settings");
+            window.update_view(|modal, _, cx| {
+                modal.set_format(format, cx);
+                modal.export(cx);
+            });
+            settle("the end of the export");
+            let saved = revealed.lock().unwrap().clone();
+            window.update_view(|modal, _, cx| {
+                (
+                    saved.is_some_and(|path| path.exists()),
+                    modal.failed(),
+                    toasts::is_showing(export::MISSING_CHARACTERS_TOAST, cx),
+                )
+            })
+        };
+        assert_eq!(export(Format::Pdf), (true, false, true));
+        assert_eq!(export(Format::Markdown), (true, false, false));
+        assert_eq!(export(Format::Pdf), (true, false, true));
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "not a folder").unwrap();
+        assert_eq!(export(Format::Pdf), (false, true, false));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

@@ -268,7 +268,9 @@ impl ServiceView {
                             }
                         }
                         match outcome {
-                            Outcome::Refresh => this.reload(cx),
+                            Outcome::Refresh | Outcome::ExportedWithMissingCharacters => {
+                                this.reload(cx)
+                            }
                             Outcome::OpenSession(id) => cx.emit(ProductEvent::OpenSession(id)),
                             Outcome::IdentityChanged(scope) => {
                                 if clears_identity && scope.account_id.is_some() {

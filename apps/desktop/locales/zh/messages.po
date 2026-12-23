@@ -3697,6 +3697,10 @@ msgstr "暂停"
 msgid "Paused"
 msgstr "已暂停"
 
+#: src/product/local/export.rs
+msgid "PDF saved. Some characters may appear as boxes. Install a font that supports them, restart Anarlog, then export again."
+msgstr "PDF 已保存。部分字符可能显示为方框。请安装支持这些字符的字体，重启 Anarlog，然后重新导出。"
+
 #: src/settings/team/index.tsx
 msgid "Pending"
 msgstr "待接受"

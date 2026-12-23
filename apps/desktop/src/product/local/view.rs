@@ -5,6 +5,7 @@ use gpui::{Context, EventEmitter, Render, SharedString, Window, div, prelude::*,
 use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::toasts,
     contracts::ProductEvent,
     product::controls,
     product::services::{
@@ -312,6 +313,9 @@ impl LocalSettingsView {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<Vec<_>>()
             .into();
+        if operation.action == Action::Export {
+            toasts::dismiss(super::export::MISSING_CHARACTERS_TOAST, cx);
+        }
         self.load_state = LoadState::Idle;
         self.confirmation = None;
         self.error.clear();
@@ -339,6 +343,10 @@ impl LocalSettingsView {
                         if this.surface == Surface::Models {
                             cx.emit(ModelsChanged);
                         }
+                        this.reload(cx)
+                    }
+                    Ok(Outcome::ExportedWithMissingCharacters) => {
+                        toasts::show(super::export::missing_characters_toast(cx), cx);
                         this.reload(cx)
                     }
                     Err(error) => cx.emit(ProductEvent::Failed(error)),

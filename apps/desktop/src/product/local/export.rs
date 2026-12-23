@@ -4,6 +4,9 @@ use desktop_runtime::Result;
 use serde_json::Value;
 
 use super::{data::CanonicalMeeting, failure};
+use crate::{application::toasts::Toast, i18n};
+
+pub(crate) const MISSING_CHARACTERS_TOAST: &str = "pdf-missing-characters";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Format {
@@ -66,13 +69,14 @@ impl Default for ExportOptions {
     }
 }
 
-pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) -> Result<()> {
+pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) -> Result<bool> {
     let parent = path
         .parent()
         .ok_or_else(|| failure("Export path has no parent"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(failure)?;
-    if options.format == Format::Canonical {
+    let missing_characters = if options.format == Format::Canonical {
         serde_json::to_writer_pretty(&mut temporary, meeting).map_err(failure)?;
+        false
     } else {
         let input = content(meeting, options)?;
         match options.format {
@@ -82,12 +86,24 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
             format => {
                 let text = render_text(&input, format);
                 temporary.write_all(text.as_bytes()).map_err(failure)?;
+                false
             }
         }
-    }
+    };
     temporary.as_file().sync_all().map_err(failure)?;
     temporary.persist(path).map_err(failure)?;
-    Ok(())
+    Ok(missing_characters)
+}
+
+pub fn missing_characters_toast(cx: &gpui::App) -> Toast {
+    let message = i18n::t_resolved(
+        "PDF saved. Some characters may appear as boxes. Install a font that supports them, restart Anarlog, then export again.",
+        cx,
+    );
+    Toast::warning(message.text)
+        .id(MISSING_CHARACTERS_TOAST)
+        .locale(message.locale)
+        .sticky()
 }
 
 pub fn content(
