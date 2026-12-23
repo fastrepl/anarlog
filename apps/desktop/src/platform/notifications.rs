@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anlg_notification_interface::PrimaryAction;
 pub use anlg_notification_interface::{Notification, NotificationContext, NotificationSource};
 use desktop_runtime::{Result, ServiceError};
 
@@ -190,14 +191,19 @@ impl<A: NotificationAdapter> Notifications<A> {
             self.active.remove(key);
             return Err(ServiceError::Conflict);
         }
-        if let Action::Option(index) = action
-            && index >= notification.options.as_ref().map_or(0, Vec::len)
-        {
-            return Err(ServiceError::Conflict);
-        }
         let action = match action {
             Action::Accept => notification.action,
-            Action::Option(_) => notification.action_menu.as_ref().map(|menu| menu.action),
+            Action::Option(index) => match notification.primary_action() {
+                PrimaryAction::Options(options) if index < options.len() => None,
+                PrimaryAction::Accept { .. } if index == 0 => Some(
+                    notification
+                        .action_menu
+                        .as_ref()
+                        .ok_or(ServiceError::Conflict)?
+                        .action,
+                ),
+                _ => return Err(ServiceError::Conflict),
+            },
             _ => None,
         };
         let context = NotificationContext {
@@ -270,6 +276,71 @@ mod tests {
                 .action("meeting", Action::Timeout, now + Duration::from_secs(662))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn action_menu_accepts_only_option_zero_when_options_are_absent_or_empty() {
+        use anlg_notification_interface::NotificationAction;
+
+        let now = Instant::now();
+        for (key, options, menu, expected_action) in [
+            ("none", None, true, Some(NotificationAction::OpenMeeting)),
+            (
+                "empty",
+                Some(Vec::new()),
+                true,
+                Some(NotificationAction::OpenMeeting),
+            ),
+            ("with-options", Some(vec!["Join".into()]), true, None),
+        ] {
+            let mut notifications = Notifications::new(Host);
+            let mut builder = Notification::builder()
+                .key(key)
+                .title("Meeting")
+                .message("Starting in 1 minute")
+                .source(NotificationSource::CalendarEvent {
+                    event_id: "event-1".into(),
+                })
+                .action(NotificationAction::JoinAndRecord);
+            if let Some(options) = options {
+                builder = builder.options(options);
+            }
+            if menu {
+                builder = builder.action_menu("Open meeting", NotificationAction::OpenMeeting);
+            }
+            assert!(notifications.show(builder.build(), now).unwrap());
+            assert!(matches!(
+                notifications.action(key, Action::Option(1), now),
+                Err(ServiceError::Conflict)
+            ));
+            let context = notifications.action(key, Action::Option(0), now).unwrap();
+            assert_eq!(context.action, expected_action);
+            assert!(matches!(
+                context.source,
+                Some(NotificationSource::CalendarEvent { event_id }) if event_id == "event-1"
+            ));
+            assert!(matches!(
+                notifications.action(key, Action::Dismiss, now),
+                Err(ServiceError::Conflict)
+            ));
+        }
+
+        for (key, options) in [("no-menu-none", None), ("no-menu-empty", Some(Vec::new()))] {
+            let mut notifications = Notifications::new(Host);
+            let mut builder = Notification::builder()
+                .key(key)
+                .title("Meeting")
+                .message("Starting in 1 minute");
+            if let Some(options) = options {
+                builder = builder.options(options);
+            }
+            assert!(notifications.show(builder.build(), now).unwrap());
+            assert!(matches!(
+                notifications.action(key, Action::Option(0), now),
+                Err(ServiceError::Conflict)
+            ));
+            assert!(notifications.action(key, Action::Accept, now).is_ok());
+        }
     }
 
     #[test]
