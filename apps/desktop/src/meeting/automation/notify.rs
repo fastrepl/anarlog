@@ -13,7 +13,10 @@ use super::{
     detect::Policy,
 };
 use crate::{
-    platform::{notifications::Action, sounds::COMPLETION_SOUNDS},
+    platform::{
+        notifications::{Action, starting_in_minutes},
+        sounds::COMPLETION_SOUNDS,
+    },
     product::settings::{self, Snapshot},
 };
 
@@ -285,16 +288,7 @@ impl Reminders {
                 } else {
                     event.title.as_str()
                 })
-                .message(if minutes == 1 {
-                    crate::i18n::t_static(locale, "Starting in 1 minute").to_owned()
-                } else {
-                    let minutes = minutes.to_string();
-                    crate::i18n::tf_for(
-                        locale,
-                        "Starting in {minutesUntil} minutes",
-                        &[("minutesUntil", &minutes)],
-                    )
-                })
+                .message(starting_in_minutes(locale, minutes as u64))
                 .source(NotificationSource::CalendarEvent {
                     event_id: event.id.clone(),
                 })

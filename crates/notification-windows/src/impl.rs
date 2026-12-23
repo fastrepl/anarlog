@@ -34,20 +34,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use anlg_notification_interface::{
-    DismissTimer, Notification, PrimaryAction, expanded_schedule_text, unix_now,
+    DismissTimer, Notification, NotificationLabels, PrimaryAction, unix_now,
 };
 
 use crate::callbacks;
 use crate::icon::{destroy_icon, header_title, load_notification_icon};
 use crate::layout::{
-    HitTarget, MAX_NOTIFICATIONS, NotificationLayout, Rect, fit_stack, stacked_origin, try_expand,
+    HitTarget, MAX_NOTIFICATIONS, NotificationLayout, Rect, expanded_body, fit_stack,
+    stacked_origin, try_expand,
 };
 
 const CLASS_NAME: windows::core::PCWSTR = w!("AnarlogNotification");
 const TIMER_ID: usize = 1;
 
 enum Command {
-    Show(Box<Notification>),
+    Show(Box<(Notification, NotificationLabels)>),
     DismissAll,
 }
 
@@ -57,6 +58,7 @@ static THREAD_ID: OnceLock<Mutex<u32>> = OnceLock::new();
 struct NotificationInstance {
     key: String,
     payload: Notification,
+    labels: NotificationLabels,
     hwnd: HWND,
     layout: NotificationLayout,
     dismiss_timer: Option<DismissTimer>,
@@ -77,7 +79,7 @@ impl NotificationManager {
         }
     }
 
-    fn show(&mut self, notification: Notification) {
+    fn show(&mut self, notification: Notification, labels: NotificationLabels) {
         let key = notification
             .key
             .clone()
@@ -109,6 +111,7 @@ impl NotificationManager {
         let instance = NotificationInstance {
             key: key.clone(),
             payload: notification,
+            labels,
             hwnd,
             layout,
             dismiss_timer: timeout.map(DismissTimer::new),
@@ -347,7 +350,7 @@ impl NotificationManager {
             return;
         };
         let semantic_menu = instance.payload.action_menu.clone();
-        let options = match instance.payload.primary_action() {
+        let options = match instance.payload.primary_action(&instance.labels) {
             PrimaryAction::Options(options) => options.to_vec(),
             PrimaryAction::Accept { .. } if semantic_menu.is_some() => {
                 vec![semantic_menu.as_ref().unwrap().label.clone()]
@@ -355,6 +358,7 @@ impl NotificationManager {
             PrimaryAction::Accept { .. } => return,
         };
         let key = instance.key.clone();
+        let mut create_new = wide(&instance.labels.create_new_note);
         let menu = unsafe { CreatePopupMenu().ok() };
         let Some(menu) = menu else {
             return;
@@ -366,7 +370,6 @@ impl NotificationManager {
             }
         }
         if semantic_menu.is_none() {
-            let mut create_new = wide("Create New Note...");
             unsafe {
                 let _ = AppendMenuW(
                     menu,
@@ -441,7 +444,10 @@ fn ui_thread(rx: Receiver<Command>, ready: Sender<()>) {
             if msg.message == WM_APP {
                 while let Ok(command) = rx.try_recv() {
                     MANAGER.with(|manager| match command {
-                        Command::Show(notification) => manager.borrow_mut().show(*notification),
+                        Command::Show(show) => {
+                            let (notification, labels) = *show;
+                            manager.borrow_mut().show(notification, labels);
+                        }
                         Command::DismissAll => manager.borrow_mut().dismiss_all(),
                     });
                 }
@@ -627,11 +633,16 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
         let _ = SelectObject(hdc, body_font.into());
         SetTextColor(hdc, rgb(102, 102, 102));
         let body = if instance.is_expanded {
-            expanded_body(&instance.payload, instance.schedule_remaining())
+            expanded_body(
+                &instance.payload,
+                &instance.labels,
+                instance.schedule_remaining(),
+            )
         } else {
             instance
                 .payload
-                .compact_message(instance.compact_remaining(Instant::now()))
+                .compact_message(instance.compact_remaining(Instant::now()), &instance.labels)
+                .to_owned()
         };
         draw_label(
             hdc,
@@ -645,10 +656,12 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
         );
 
         if let Some(action) = instance.layout.action {
-            let (label, destructive) = match instance.payload.primary_action() {
-                PrimaryAction::Options(_) if !instance.is_expanded => ("Options", false),
+            let (label, destructive) = match instance.payload.primary_action(&instance.labels) {
+                PrimaryAction::Options(_) if !instance.is_expanded => {
+                    (instance.labels.options.as_str(), false)
+                }
                 PrimaryAction::Options(_) => (
-                    instance.payload.expanded_action_label(),
+                    instance.payload.expanded_action_label(&instance.labels),
                     instance.payload.is_destructive_action(),
                 ),
                 PrimaryAction::Accept { label, destructive } => (label, destructive),
@@ -669,16 +682,29 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
                     rgb(26, 26, 26)
                 },
             );
-            draw_label(hdc, action, label, DT_VCENTER | DT_SINGLELINE);
-            if instance.payload.has_action_menu() && !instance.is_expanded {
+            let has_caret = instance.payload.has_action_menu() && !instance.is_expanded;
+            let caret_width = if has_caret {
+                instance.layout.scale(28)
+            } else {
+                0
+            };
+            draw_label(
+                hdc,
+                Rect {
+                    width: action.width - caret_width,
+                    ..action
+                },
+                label,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            if has_caret {
                 SetTextColor(hdc, rgb(26, 26, 26));
                 draw_label(
                     hdc,
                     Rect {
-                        x: action.right() - instance.layout.scale(28),
-                        y: action.y,
-                        width: instance.layout.scale(28),
-                        height: action.height,
+                        x: action.right() - caret_width,
+                        width: caret_width,
+                        ..action
                     },
                     "▾",
                     DT_VCENTER | DT_SINGLELINE | DT_CENTER,
@@ -688,7 +714,12 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
 
         if let Some(collapse) = instance.layout.collapse {
             SetTextColor(hdc, rgb(26, 26, 26));
-            draw_label(hdc, collapse, "Show less", DT_VCENTER | DT_SINGLELINE);
+            draw_label(
+                hdc,
+                collapse,
+                &instance.labels.show_less,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
         }
 
         if let Some(footer) = instance.layout.footer_action
@@ -742,38 +773,6 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
         let _ = SelectObject(hdc, previous);
         let _ = DeleteObject(title_font.into());
         let _ = DeleteObject(body_font.into());
-    }
-}
-
-fn expanded_body(notification: &Notification, remaining: Option<Duration>) -> String {
-    let mut lines = Vec::new();
-    if let Some(details) = &notification.event_details {
-        lines.push(format!("What: {}", details.what));
-        if let Some(timezone) = &details.timezone {
-            lines.push(format!("Invitee Time Zone: {timezone}"));
-        }
-        if let Some(location) = &details.location {
-            lines.push(format!("Where: {location}"));
-        }
-    }
-    if let Some(participants) = &notification.participants {
-        for participant in participants {
-            let name = participant.name.clone().unwrap_or_default();
-            let display = if name.is_empty() {
-                participant.email.clone()
-            } else {
-                format!("{name} ({})", participant.email)
-            };
-            lines.push(display);
-        }
-    }
-    if let Some(remaining) = remaining {
-        lines.push(expanded_schedule_text(remaining));
-    }
-    if lines.is_empty() {
-        notification.message.clone()
-    } else {
-        lines.join("\n")
     }
 }
 
@@ -879,8 +878,11 @@ fn work_area() -> (i32, i32, i32, i32) {
     )
 }
 
-pub fn show(notification: &Notification) {
-    send_command(Command::Show(Box::new(notification.clone())));
+pub fn show(notification: &Notification, labels: &NotificationLabels) {
+    send_command(Command::Show(Box::new((
+        notification.clone(),
+        labels.clone(),
+    ))));
 }
 
 pub fn dismiss_all() {
