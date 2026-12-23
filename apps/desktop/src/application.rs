@@ -15,6 +15,7 @@ mod recording_reminder;
 mod release_notes;
 mod shared_notes;
 mod startup;
+pub use startup::saved_language;
 pub mod team_invitations;
 pub mod toasts;
 
