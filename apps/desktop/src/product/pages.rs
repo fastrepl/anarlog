@@ -297,6 +297,20 @@ impl PreferencesView {
             ),
             &colors,
         );
+        let appearance = [
+            (theme_row.into_any_element(), None),
+            self.grouped_switch_row(
+                "note_full_width",
+                i18n::t_resolved("Full width", cx),
+                Some(i18n::t(
+                    "Stretch note content across the window instead of matching the Ask anything bar.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+        ];
         let whats_new = i18n::t_resolved("What's new", cx);
         let mut about = vec![(
             controls::setting_row(
@@ -343,7 +357,7 @@ impl PreferencesView {
                     .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
                     .child(controls::settings_group(
                         "appearance-settings",
-                        [(theme_row.into_any_element(), None)],
+                        appearance,
                         &colors,
                     ))
                     .child(controls::disclosure_section(

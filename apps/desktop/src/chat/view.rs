@@ -28,6 +28,7 @@ use crate::{
 
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
+const NOTE_INSET: f32 = 12.;
 const FIELD_HEIGHT: f32 = 40.;
 const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
@@ -358,6 +359,31 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
+fn cta_column() -> Div {
+    div()
+        .w_full()
+        .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
+        .px(px(CTA_MARGIN))
+}
+
+pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
+    if full_width {
+        return content.into_any_element();
+    }
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .child(
+            cta_column()
+                .min_w_0()
+                .px(px(CTA_MARGIN - NOTE_INSET))
+                .child(content),
+        )
+        .into_any_element()
+}
+
 pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     match chat.read(cx).mode {
         ChatMode::RightPanelOpen => 0.,
@@ -447,12 +473,9 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        div()
+                        cta_column()
                             .relative()
                             .top(px(OVERLAY_INSET * away))
-                            .w_full()
-                            .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
-                            .px(px(CTA_MARGIN))
                             .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()

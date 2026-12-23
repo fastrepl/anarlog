@@ -41,6 +41,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
+    chat::note_width,
     contracts::{EditorEvent, EditorInit, LaneContext, MeetingIntent, WorkspaceEvent},
     editor::{
         EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason,
@@ -215,6 +216,7 @@ pub struct NoteView {
     home: home::HomeState,
     clock: Clock,
     floating_bar_enabled: bool,
+    full_width: bool,
     always_on_top: Option<bool>,
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
     window: gpui::AnyWindowHandle,
@@ -850,6 +852,7 @@ impl NoteView {
             home: Default::default(),
             clock: Clock::default(),
             floating_bar_enabled: true,
+            full_width: false,
             always_on_top: None,
             meeting_info: None,
             window: window.window_handle(),
@@ -879,8 +882,10 @@ impl NoteView {
         self.standalone = true;
         if let Some(main) = main {
             self.clock = main.read(cx).clock;
+            self.full_width = main.read(cx).full_width;
             self._subscriptions.push(cx.observe(main, |this, main, cx| {
                 this.set_clock(main.read(cx).clock, cx);
+                this.set_full_width(main.read(cx).full_width, cx);
             }));
         }
     }
@@ -2293,6 +2298,13 @@ impl NoteView {
         }
     }
 
+    pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        if self.full_width != full_width {
+            self.full_width = full_width;
+            cx.notify();
+        }
+    }
+
     pub fn step_view(&mut self, forward: bool, cx: &mut Context<Self>) {
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
@@ -3575,6 +3587,11 @@ impl NoteView {
                     .rounded(radius::FULL)
                     .overflow_hidden()
                     .bg(colors.card.opacity(0.8))
+                    .when_else(
+                        self.full_width,
+                        |pill| pill.pl(px(6.)).pr_4(),
+                        |pill| pill.px_2(),
+                    )
                     .child(player),
             ),
         )
@@ -4226,6 +4243,7 @@ impl Render for NoteView {
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
         let colors = theme(window);
+        let full_width = self.full_width;
         let loading = self.load_phase.is_opening();
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
@@ -4295,7 +4313,7 @@ impl Render for NoteView {
                     .flex()
                     .flex_col()
                     .when_some(self.top_player(colors, cx), |view, player| {
-                        view.child(player)
+                        view.child(note_width(player, full_width))
                     })
                     .child(div().flex_1().min_h_0().child(transcript))
                     .into_any_element()
@@ -4322,6 +4340,18 @@ impl Render for NoteView {
             ),
             (body, _) => body,
         };
+        for editor in self
+            .editors()
+            .into_iter()
+            .chain(self.kept_version_preview())
+        {
+            editor.update(cx, |editor, cx| editor.set_full_width(full_width, cx));
+        }
+        if let Some(transcript) = &self.transcript {
+            transcript.update(cx, |transcript, cx| {
+                transcript.set_full_width(full_width, cx)
+            });
+        }
         let kept_version = (ready && current == NoteTab::Memos)
             .then(|| self.kept_version_view(colors, cx))
             .flatten();
@@ -4377,14 +4407,21 @@ impl Render for NoteView {
                     ))
                 },
             )
-            .when(ready, |view| view.child(self.pending_edits.clone()))
-            .when(find_shown, |view| {
-                view.child(div().px_3().pt_1().child(self.find.clone()))
+            .when(ready, |view| {
+                view.child(note_width(self.pending_edits.clone(), full_width))
             })
-            .when(loading, |view| view.child(loading_skeleton(colors)))
+            .when(find_shown, |view| {
+                view.child(note_width(
+                    div().px_3().pt_1().child(self.find.clone()),
+                    full_width,
+                ))
+            })
+            .when(loading, |view| {
+                view.child(note_width(loading_skeleton(colors), full_width))
+            })
             .when(!self.message.is_empty(), |view| {
                 let rename_error = self.rename_state.is_failed();
-                view.child(
+                view.child(note_width(
                     div()
                         .id("note-message")
                         .a11y_status(self.message.clone(), rename_error)
@@ -4426,11 +4463,20 @@ impl Render for NoteView {
                                     ),
                             )
                         }),
-                )
+                    full_width,
+                ))
             })
-            .children(ready.then(|| self.conflict_banner(colors, cx)).flatten())
+            .children(
+                ready
+                    .then(|| self.conflict_banner(colors, cx))
+                    .flatten()
+                    .map(|banner| note_width(banner, full_width)),
+            )
             .when(ready && (!title_in_body || kept_visible), |view| {
-                view.child(div().pt_2().child(self.body_header(true, colors, cx)))
+                view.child(note_width(
+                    div().pt_2().child(self.body_header(true, colors, cx)),
+                    full_width,
+                ))
             })
             .when_some(body, |view, content| {
                 view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
@@ -5029,6 +5075,70 @@ mod tests {
             });
             settle(cx, |_| true);
             centered(cx, "record-note");
+        }
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn note_content_lines_up_with_the_ask_bar_unless_full_width_is_on(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
+        let (playback, _commands) = crate::meeting::playback::Playback::test_channel();
+        cx.update(|_, cx| cx.global_mut::<MeetingServices>().playback = playback);
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        let open = block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let audio =
+            crate::meeting::retention::session_directory(directory.path(), &session).unwrap();
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("audio.wav"), []).unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        workspace.update(cx, |view, cx| view.open_session(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.audio.is_some() && note.details.has_transcript
+            })
+        });
+        let edges = |cx: &mut gpui::VisualTestContext, selector, inset: f32| {
+            settle(cx, |cx| cx.debug_bounds(selector).is_some());
+            let bounds = cx.debug_bounds(selector).unwrap();
+            (bounds.left() + px(inset), bounds.right() - px(inset))
+        };
+        for width in [1440., 910., 420.] {
+            cx.simulate_resize(gpui::size(px(width), px(600.)));
+            for full_width in [false, true] {
+                workspace.update(cx, |view, cx| view.set_note_full_width(full_width, cx));
+                settle(cx, |_| true);
+                let bar = edges(cx, "chat-cta", 0.);
+                let expected = if full_width {
+                    (px(12.), px(width - 12.))
+                } else {
+                    bar
+                };
+                note.update(cx, |note, cx| note.select_memos_tab(cx));
+                settle(cx, |_| true);
+                assert_eq!(edges(cx, "note-body-header", 12.), expected);
+                note.update(cx, |note, cx| note.select_transcript_tab(cx));
+                settle(cx, |_| true);
+                assert_eq!(edges(cx, "note-body-header", 12.), expected);
+                assert_eq!(edges(cx, "transcript-segment-0", 8.), expected);
+                if !full_width {
+                    assert_eq!(edges(cx, "play-pause", 0.).0, bar.0);
+                    assert_eq!(edges(cx, "waveform", 0.).1, bar.1);
+                }
+            }
         }
         block_on(runtime.shutdown()).unwrap();
     }
