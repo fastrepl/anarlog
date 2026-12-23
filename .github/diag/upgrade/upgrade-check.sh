@@ -89,16 +89,16 @@ end run
 EOF
 }
 support="$HOME/Library/Application Support"
-pending() { find "$support/$identifier" -maxdepth 2 -type d -name pending-update -print -quit 2>/dev/null; }
+pending() { find "$HOME/Library/Caches" "$support" -maxdepth 4 -type f -path "*/pending-update/$new" -print -quit 2>/dev/null; }
 
 start_app first
 staged=""
 for i in $(seq 1 45); do
   sleep 20
   row=$(tray_row)
-  dir=$(pending)
-  note "t=$((i * 20))s tray='${row:-?}' pending='${dir:-none}' $(ls -1 "${dir:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"
-  if [[ "$row" == "Restart to Apply Update" || -n "$(ls -A "${dir:-/nonexistent}" 2>/dev/null)" ]]; then
+  file=$(pending)
+  note "t=$((i * 20))s tray='${row:-?}' pending='${file:-none}' partial='$(find "$HOME/Library/Caches" "$support" -maxdepth 4 -path '*/pending-update/.partial' -print -quit 2>/dev/null)'"
+  if [[ -n "$file" ]]; then
     staged=1
     break
   fi
