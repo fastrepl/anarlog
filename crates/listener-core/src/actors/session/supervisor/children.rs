@@ -297,7 +297,8 @@ pub(super) async fn shutdown_children(state: &mut SessionState, reason: &str) {
         std::mem::replace(&mut state.recorder, RecorderSlot::Stopped)
         && let Err(error) = cell.stop_and_wait(Some(reason.to_string()), None).await
     {
-        tracing::warn!(?error, "recorder_stop_failed");
+        tracing::warn!(?error, "recorder_stopped_before_session");
+        let _ = cell.wait(None).await;
     }
 }
 
