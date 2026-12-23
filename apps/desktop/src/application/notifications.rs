@@ -295,7 +295,7 @@ fn update_notice(
                 let resolved = crate::i18n::t_resolved_for(locale, "The update download failed");
                 (resolved.text.to_owned(), resolved.locale)
             } else {
-                (message.to_string(), crate::i18n::SOURCE_LOCALE)
+                crate::i18n::message_resolved_for(locale, message)
             };
             Notice {
                 action: (!installing)
@@ -547,7 +547,7 @@ impl ApplicationView {
             let mut watch = match result {
                 Ok(watch) => watch,
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
                     return;
                 }
             };
@@ -559,7 +559,7 @@ impl ApplicationView {
                     .terminal_error()
                     .or_else(|| watch.errors.try_recv().ok())
                 {
-                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
                     break;
                 }
                 let rows = watch.snapshots.borrow_and_update().rows.clone();
@@ -624,7 +624,7 @@ impl ApplicationView {
                             Err(error) => {
                                 this.notifications.preferences = None;
                                 this.cancel_recording_reminder(cx);
-                                this.status(&error.to_string(), cx);
+                                this.status_error(&error, cx);
                             }
                         }
                         cx.notify();
@@ -875,7 +875,7 @@ impl ApplicationView {
             return toasts::show(toast.id(ALREADY_RECORDING), cx);
         }
         let Some(setup) = Setup::of(error) else {
-            return self.status(&error.to_string(), cx);
+            return self.status_error(error, cx);
         };
         let message = crate::i18n::t_resolved(setup.message(), cx);
         let toast = toasts::Toast::error(message.text).locale(message.locale);
@@ -933,7 +933,7 @@ impl ApplicationView {
                 {
                     cx.spawn(async move |this, cx| {
                         if let Err(error) = cloud.sign_in().await {
-                            let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                            let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
                         }
                     })
                     .detach();
@@ -1004,7 +1004,7 @@ impl ApplicationView {
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
-                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
             }
         })
         .detach();

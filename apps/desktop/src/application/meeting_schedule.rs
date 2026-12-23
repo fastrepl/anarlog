@@ -1104,7 +1104,7 @@ impl ApplicationView {
         let stopped = host::stop_session(&services, session);
         cx.spawn(async move |this, cx| {
             if let Err(error) = stopped.await {
-                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
             }
         })
         .detach();
@@ -1202,8 +1202,12 @@ impl ApplicationView {
                                 let id = "meeting-chat-capture-warning";
                                 let _ = this.update(cx, |_, cx| match warning {
                                     capture::Warning::AccessibilityPermission => {
+                                        let message =
+                                            crate::i18n::t_resolved(warning.message(), cx);
                                         super::toasts::show(
-                                            super::toasts::Toast::warning(warning.message()).id(id),
+                                            super::toasts::Toast::warning(message.text)
+                                                .locale(message.locale)
+                                                .id(id),
                                             cx,
                                         )
                                     }
@@ -1221,11 +1225,14 @@ impl ApplicationView {
                                         if declined {
                                             let _ = this.update(cx, |this, cx| {
                                                 if this.listening(&session) {
+                                                    let message = crate::i18n::t_resolved(
+                                                        capture::PARTICIPANT_DECLINED,
+                                                        cx,
+                                                    );
                                                     super::toasts::show(
-                                                        super::toasts::Toast::warning(
-                                                            capture::PARTICIPANT_DECLINED,
-                                                        )
-                                                        .id("meeting-consent-declined"),
+                                                        super::toasts::Toast::warning(message.text)
+                                                            .locale(message.locale)
+                                                            .id("meeting-consent-declined"),
                                                         cx,
                                                     );
                                                     this.stop_capture(&session, cx);

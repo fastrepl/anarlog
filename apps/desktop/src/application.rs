@@ -359,7 +359,7 @@ impl ApplicationView {
             Ok(dictation) => {
                 subscriptions.push(cx.subscribe(&dictation, |this, _, failed, cx| {
                     let crate::dictation::DictationFailed(message) = failed;
-                    this.status(message, cx)
+                    this.status(crate::i18n::message_resolved(message, cx), cx)
                 }));
                 Some(dictation)
             }
@@ -399,7 +399,7 @@ impl ApplicationView {
                         workspace.set_pin_persistence(true);
                     });
                 }
-                Err(error) => this.status(&error.to_string(), cx),
+                Err(error) => this.status_error(&error, cx),
             });
             let _ = this.update(cx, |_, cx| {
                 release_notes::offer_after_update(pins_runtime.clone(), cx)
@@ -666,7 +666,11 @@ impl ApplicationView {
                     this.open_onboarding_if_needed(cx);
                     if let Some(error) = recovery_error {
                         this.status(
-                            &format!("Interrupted recording recovery failed: {error}"),
+                            crate::i18n::tf_resolved(
+                                "Interrupted recording recovery failed: {error}",
+                                &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                cx,
+                            ),
                             cx,
                         );
                     }
@@ -859,9 +863,12 @@ impl ApplicationView {
                                     ) {
                                         this.leave_product(Route::Calendar, cx);
                                     }
-                                    toasts::success("Integration refreshed.", cx);
+                                    toasts::localized_success(
+                                        crate::i18n::t_resolved("Integration refreshed.", cx),
+                                        cx,
+                                    );
                                 }
-                                Err(error) => this.status(&error.to_string(), cx),
+                                Err(error) => this.status_error(&error, cx),
                             });
                         })
                         .detach();
@@ -872,7 +879,13 @@ impl ApplicationView {
                             .as_ref()
                             .and_then(|native| native.cloud.service.clone());
                         let Some(cloud) = cloud else {
-                            self.status("Configure cloud sign-in before opening this link.", cx);
+                            self.status(
+                                crate::i18n::t_resolved(
+                                    "Configure cloud sign-in before opening this link.",
+                                    cx,
+                                ),
+                                cx,
+                            );
                             return;
                         };
                         cx.spawn(async move |this, cx| {
@@ -915,14 +928,17 @@ impl ApplicationView {
                                         cloud.notify_manual_refresh(false);
                                     }
                                     cloud.publish_account(cx);
-                                    toasts::success("Account updated.", cx)
+                                    toasts::localized_success(
+                                        crate::i18n::t_resolved("Account updated.", cx),
+                                        cx,
+                                    )
                                 }
-                                Err(error) => this.status(&error.to_string(), cx),
+                                Err(error) => this.status_error(&error, cx),
                             });
                         })
                         .detach();
                     }
-                    Err(error) => self.status(&error.to_string(), cx),
+                    Err(error) => self.status_error(&error, cx),
                 }
             }
         }
@@ -940,7 +956,10 @@ impl ApplicationView {
             .as_ref()
             .is_some_and(|editor| editor.read(cx).is_dirty())
         {
-            self.status("Save the note before opening a shared note.", cx);
+            self.status(
+                crate::i18n::t_resolved("Save the note before opening a shared note.", cx),
+                cx,
+            );
             return;
         }
         if handoff {
@@ -1061,7 +1080,7 @@ impl ApplicationView {
                 let properties = crate::telemetry::failure_properties(error, stage);
                 crate::telemetry::track("recording_failed", &properties);
                 if *background {
-                    self.status(&error.to_string(), cx);
+                    self.status_error(error, cx);
                 }
                 return;
             }
@@ -1345,7 +1364,10 @@ impl ApplicationView {
         }
         if self.note_windows.len() >= 16 || self.writers_paused || self.closing {
             self.status(
-                "Close a note window or finish pending work before opening another.",
+                crate::i18n::t_resolved(
+                    "Close a note window or finish pending work before opening another.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -1394,7 +1416,7 @@ impl ApplicationView {
                     Ok(())
                 });
                 if let Err(error) = result {
-                    this.status(&error.to_string(), cx);
+                    this.status_error(&error, cx);
                 }
             });
         })
@@ -1562,7 +1584,11 @@ impl ApplicationView {
             Ok(reply) => reply,
             Err(error) => {
                 self.pins_pending = Some(routes);
-                self.status(&format!("Pins not saved: {error}"), cx);
+                let (error, _) = crate::i18n::service_error(&error, cx);
+                self.status(
+                    crate::i18n::tf_resolved("Pins not saved: {error}", &[("error", &error)], cx),
+                    cx,
+                );
                 return;
             }
         };
@@ -1580,8 +1606,13 @@ impl ApplicationView {
                     }
                     Err(error) => {
                         this.pins_pending.get_or_insert(routes);
+                        let (error, _) = crate::i18n::service_error(&error, cx);
                         this.status(
-                            &format!("Pins not saved; in-memory tabs retained: {error}"),
+                            crate::i18n::tf_resolved(
+                                "Pins not saved; in-memory tabs retained: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
                             cx,
                         );
                     }
@@ -1629,25 +1660,36 @@ impl ApplicationView {
         .detach();
     }
 
-    fn status(&mut self, message: &str, cx: &mut Context<Self>) {
-        toasts::error(message.to_owned(), cx);
+    fn status(&mut self, message: impl Into<toasts::Localized>, cx: &mut Context<Self>) {
+        toasts::localized_error(message, cx);
+    }
+
+    fn status_error(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        self.status(crate::i18n::service_error(error, cx), cx);
     }
 
     fn native_startup_failed(&mut self, error: String, cx: &mut Context<Self>) {
         self.workspace.update(cx, |workspace, cx| {
             workspace.set_native_startup(Err(error.clone().into()), cx)
         });
-        self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
+        let message =
+            crate::i18n::tf_resolved("Meeting startup failed: {error}", &[("error", &error)], cx);
+        self.startup_failed_toast(message, cx);
         self.startup_error = Some(error);
         self.watch_preferences(cx);
         self.watch_updates(cx);
     }
 
-    fn startup_failed_toast(&mut self, message: String, cx: &mut Context<Self>) {
+    fn startup_failed_toast(
+        &mut self,
+        (message, locale): (String, &'static str),
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.weak_entity();
         let retry = crate::i18n::t_resolved("Retry", cx);
         toasts::show(
             toasts::Toast::error(message)
+                .locale(locale)
                 .id(STARTUP_FAILED_TOAST)
                 .localized_action(retry, move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.relaunch(cx));
@@ -1779,7 +1821,13 @@ impl ApplicationView {
                     if this.workspace.read(cx).current_route()
                         != Route::Session(session_id.clone()) =>
                 {
-                    this.status("A note you left was not saved; reopen it to retry.", cx)
+                    this.status(
+                        crate::i18n::t_resolved(
+                            "A note you left was not saved; reopen it to retry.",
+                            cx,
+                        ),
+                        cx,
+                    )
                 }
                 EditorEvent::SaveFailed { session_id, .. } => {
                     this.workspace.update(cx, |workspace, cx| {
@@ -1801,7 +1849,10 @@ impl ApplicationView {
                         cx.open_url(url);
                     } else {
                         this.status(
-                            "This link scheme is not supported by the native preview.",
+                            crate::i18n::t_resolved(
+                                "This link scheme is not supported by the native preview.",
+                                cx,
+                            ),
                             cx,
                         );
                     }
@@ -1836,7 +1887,7 @@ impl ApplicationView {
                         }
                         .await;
                         if let Err(error) = result {
-                            let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                            let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
                         }
                     })
                     .detach();
@@ -1884,7 +1935,7 @@ impl ApplicationView {
             .meeting_host
             .sync_floating(enabled, self.services.as_ref(), cx)
         {
-            self.status(&error.to_string(), cx);
+            self.status_error(&error, cx);
         }
     }
 
@@ -1929,7 +1980,7 @@ impl ApplicationView {
             }
             .await;
             if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
             }
         })
         .detach();
@@ -1958,7 +2009,7 @@ impl ApplicationView {
             }
             .await;
             if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                let _ = this.update(cx, |this, cx| this.status_error(&error, cx));
             }
         })
         .detach();
@@ -2001,15 +2052,27 @@ impl ApplicationView {
         if matches!(intent, MeetingIntent::Start { .. })
             && (self.writers_paused || self.closing || self.drained || self.shutdown_begun())
         {
-            self.status("Finish pending work before starting capture.", cx);
+            self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            );
             return;
         }
         let Some(services) = self.services.clone() else {
             match &self.startup_error {
-                Some(error) => self
-                    .startup_failed_toast(format!("Meeting services failed to start: {error}"), cx),
+                Some(error) => {
+                    let message = crate::i18n::tf_resolved(
+                        "Meeting services failed to start: {error}",
+                        &[("error", error)],
+                        cx,
+                    );
+                    self.startup_failed_toast(message, cx)
+                }
                 None => self.status(
-                    "Meeting services are still starting. Try again shortly.",
+                    crate::i18n::t_resolved(
+                        "Meeting services are still starting. Try again shortly.",
+                        cx,
+                    ),
                     cx,
                 ),
             }
@@ -2052,7 +2115,12 @@ impl ApplicationView {
     ) {
         let Some(native) = &self.native else {
             if let Some(error) = &self.startup_error {
-                self.startup_failed_toast(format!("Native services failed to start: {error}"), cx);
+                let message = crate::i18n::tf_resolved(
+                    "Native services failed to start: {error}",
+                    &[("error", error)],
+                    cx,
+                );
+                self.startup_failed_toast(message, cx);
             }
             let workspace_route = self.workspace.read(cx).current_route();
             let settings_section = section.or_else(|| match (&route, &workspace_route) {
@@ -2082,7 +2150,10 @@ impl ApplicationView {
             .as_ref()
             .is_some_and(|editor| editor.read(cx).is_dirty())
         {
-            self.status("Save the note before opening this service.", cx);
+            self.status(
+                crate::i18n::t_resolved("Save the note before opening this service.", cx),
+                cx,
+            );
             return;
         }
         if !self
@@ -2117,7 +2188,7 @@ impl ApplicationView {
             cx.subscribe(&product, |this, _, event, cx| match event {
                 ProductEvent::NavigateWorkspace => this.leave_product(Route::Home, cx),
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
-                ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
+                ProductEvent::Failed(error) => this.status_error(error, cx),
             }),
             cx.subscribe(
                 &product,
@@ -2232,7 +2303,10 @@ impl ApplicationView {
                 self.save_pins(routes, cx);
             }
             self.status(
-                "Pinned tabs are still saving; retry quit after the save completes.",
+                crate::i18n::t_resolved(
+                    "Pinned tabs are still saving; retry quit after the save completes.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -2245,7 +2319,10 @@ impl ApplicationView {
             if release_writer_pause_on_abort && self.writers_paused {
                 self.resume_writers(cx);
             }
-            self.status("Save or restore product edits before quitting.", cx);
+            self.status(
+                crate::i18n::t_resolved("Save or restore product edits before quitting.", cx),
+                cx,
+            );
             return;
         }
         let flush = self
@@ -2491,7 +2568,11 @@ impl ApplicationView {
                     }
                     toasts::dismiss("quit", cx);
                     crate::native_events::answer_quit_events(false);
-                    this.status(&format!("Quit paused: {error}"), cx);
+                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    this.status(
+                        crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx),
+                        cx,
+                    );
                 }
             });
         }).detach();
@@ -2506,11 +2587,15 @@ impl ApplicationView {
 
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
+        let (error, _) = crate::i18n::service_error(error, cx);
+        let (message, locale) =
+            crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx);
         toasts::show(
-            toasts::Toast::error(format!("Quit paused: {error}"))
+            toasts::Toast::error(message)
+                .locale(locale)
                 .id("quit")
                 .sticky()
-                .action("Quit Anyway", move |_, cx| {
+                .localized_action(crate::i18n::t_resolved("Quit Anyway", cx), move |_, cx| {
                     if app
                         .update(cx, |this, cx| this.force_quit_after_drain(cx))
                         .is_err()
@@ -2865,9 +2950,12 @@ pub(crate) fn offer_discard(
                 cx.spawn(async move |cx| {
                     if let Err(error) = async { reply?.receive().await }.await {
                         cx.update(|cx| {
-                            toasts::error(
-                                format!(
-                                    "The interrupted recording could not be discarded: {error}"
+                            let (error, _) = crate::i18n::service_error(&error, cx);
+                            toasts::localized_error(
+                                crate::i18n::tf_resolved(
+                                    "The interrupted recording could not be discarded: {error}",
+                                    &[("error", &error)],
+                                    cx,
                                 ),
                                 cx,
                             )
@@ -2900,9 +2988,15 @@ fn interrupted_recovery_toast(
         &capture.title
     };
     let retry_guidance = if capture.retries_next_launch {
-        "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+        crate::i18n::t(
+            "Anarlog retries at the next launch, or you can discard its unrecovered audio.",
+            cx,
+        )
     } else {
-        "Anarlog retries after an update, or you can discard its unrecovered audio."
+        crate::i18n::t(
+            "Anarlog retries after an update, or you can discard its unrecovered audio.",
+            cx,
+        )
     };
     let description = if error.is_empty() {
         retry_guidance.to_owned()
@@ -2912,14 +3006,18 @@ fn interrupted_recovery_toast(
         format!("{error}. {retry_guidance}")
     };
     let discard_label = crate::i18n::t_resolved("Discard", cx);
-    toasts::Toast::warning(format!(
-        "The interrupted recording in “{title}” could not be recovered"
-    ))
-    .id(recovery_toast_id(&capture.session))
-    .description(description)
-    .sticky()
-    .dismissible(false)
-    .localized_action(discard_label, on_discard)
+    let (message, locale) = crate::i18n::tf_resolved(
+        "The interrupted recording in “{title}” could not be recovered",
+        &[("title", title)],
+        cx,
+    );
+    toasts::Toast::warning(message)
+        .locale(locale)
+        .id(recovery_toast_id(&capture.session))
+        .description(description)
+        .sticky()
+        .dismissible(false)
+        .localized_action(discard_label, on_discard)
 }
 
 fn quit_drained(cx: &mut gpui::App) {
