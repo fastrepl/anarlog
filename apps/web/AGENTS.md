@@ -31,7 +31,7 @@ The palette is built on an oklch grey scale. Key semantic tokens:
 | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)` | Hero/footer warm wash (`.brand-yellow`)              |
 | `--color-ink`            | `#0059ff`                   | Handwritten margin note ink (`text-ink`)             |
 
-Note: there is no `--color-brand` token. Primary CTAs use `from-stone-600 to-stone-500`.
+Note: there is no `--color-brand` token. Primary buttons use `bg-fg`.
 
 ### Shadow tokens
 
@@ -42,17 +42,15 @@ Note: there is no `--color-brand` token. Primary CTAs use `from-stone-600 to-sto
 
 ### Typography
 
-- **Body & UI text**: `font-sans` (Geist) — body copy, labels, nav links
-- **Headings & buttons**: `font-mono` (Geist Mono) — h1/h2, button labels, code, technical metadata (`--font-hand` aliases it)
+- **Body & UI text**: `font-sans` (Geist) — body copy, button labels, nav links
+- **Headings**: `font-mono` (Geist Mono) — h1/h2, code, technical metadata (`--font-hand` aliases it)
 - **Margin note**: `font-note` (Reenie Beanie) — the one handwritten line in the homepage hero
 - Fonts are self-hosted from `src/fonts/` with their OFL texts; never load fonts from Google Fonts or another CDN
 - Marketing pages render inside `SiteShell` (side nav, mobile bar, footer, paper wash). From `xl` up the side nav stays fixed in its left column for the whole page, so full-bleed sections span `main` (`w-[100cqw]`), not the viewport
 
-### CTA button pattern
+### Buttons and controls
 
-Primary CTAs use Tailwind's stone gradient (not a custom token). Reuse `primaryCtaClassName`, or `ctaFillClassName` for other sizes, from `src/components/home-page/cta.ts`.
-
-Secondary CTAs use an outline and no fill; see `BRAND.md`.
+Use `buttonVariants` or `Button` from `@anlg/ui/components/ui/button` for every button and button-shaped link; it mirrors the desktop app's button. Fields, segmented switches, filter chips and text actions share the classes in `src/components/controls.ts`. Do not hand-write button classes, gradients or hover scales; see `BRAND.md`.
 
 ### Shape and motion
 
