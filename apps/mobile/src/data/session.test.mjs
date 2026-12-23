@@ -308,9 +308,14 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
 
 test("note search matches typed words without matching ProseMirror metadata", async () => {
   for (const [title, bodyText] of [
-    ["test1", "今天开会"],
-    ["test2", "Discuss Type support"],
-    ["test3", "下周跟进"],
+    [
+      "quick chat with Mike",
+      "talked to Mike this morning, apparently the login issue is still happening on some android phones. he said he'll take another look tomorrow",
+    ],
+    [
+      "stuff to fix",
+      "David asked me to double check which file type we're gonna support for audio exports. totally forgot to bring this up yesterday, will ask him after lunch",
+    ],
   ]) {
     db.prepare("INSERT INTO sessions (id, title) VALUES (?, ?)").run(
       title,
@@ -325,8 +330,9 @@ test("note search matches typed words without matching ProseMirror metadata", as
   const { results } = useSessionSearch("type", null);
   assert.deepEqual(
     results.map((row) => row.title),
-    ["test2"],
+    ["stuff to fix"],
   );
+  assert.deepEqual(useSessionSearch("content", null).results, []);
 });
 
 test("new notes join the default note home", async () => {
