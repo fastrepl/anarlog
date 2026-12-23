@@ -61,8 +61,8 @@ Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license;
 
 | Face | Font          | Variable      | Role                                                       |
 | ---- | ------------- | ------------- | ---------------------------------------------------------- |
-| Sans | Geist         | `--font-sans` | Body copy, labels, navigation                              |
-| Mono | Geist Mono    | `--font-mono` | Headings (h1/h2), button labels, small uppercase labels    |
+| Sans | Geist         | `--font-sans` | Body copy, button labels, navigation                       |
+| Mono | Geist Mono    | `--font-mono` | Headings (h1/h2), small uppercase labels                   |
 | Note | Reenie Beanie | `--font-note` | The handwritten margin note in the homepage hero, one line |
 
 `--font-hand` aliases `--font-mono` for headings that use the `font-hand` class. Redaction and the Noto catalog in `public/fonts/` are only used to render OG images on the server.
@@ -73,7 +73,7 @@ Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license;
 - `h1, h2` → `font-mono`, weight 500, tracking -0.02em, line-height 1.3; spans inside them inherit
 - `h3–h6, p, span, li` → `font-sans`
 - `p` → `font-size: 1.3rem`, `line-height: 1.5`
-- `button, [role="button"]` → `font-mono`
+- `button, [role="button"]` → `font-sans`
 
 ### Type scale principles
 
@@ -166,40 +166,37 @@ All patterns use 24px spacing (23px gap + 1px line) and reference border color t
 
 ## Components
 
-### Primary CTA button
+### Buttons
 
-Warm stone gradient with white text, in a pill shape (`rounded-full`). Used for the main download and call-to-action buttons on the homepage and in the top bar. The shared classes live in `src/components/home-page/cta.ts`:
-
-- `primaryCtaClassName`: the complete large CTA.
-- `ctaFrameClassName` and `ctaFillClassName`: the size and the fill on their own, for split buttons and other sizes.
+Every button and button-shaped link comes from `buttonVariants` (or `Button`) in `packages/ui/src/components/ui/button.tsx`. It is the web counterpart of the desktop app's `Button` in `apps/desktop/src/ui/components/button.rs`: a flat pill with a medium-weight sans label, a 16px regular-weight icon and no gradient. Do not hand-write button classes.
 
 ```tsx
-<Link className={primaryCtaClassName} to="/download/">
+<Link className={buttonVariants({ size: "hero" })} to="/download/">
   Download for free
 </Link>;
 ```
 
-Large CTAs are `h-12`, growing to `sm:h-14`. The top bar uses `h-8`.
+| Variant               | Desktop variant | Use                                               |
+| --------------------- | --------------- | ------------------------------------------------- |
+| `default`             | Primary         | The one main action in a section, form or dialog  |
+| `outline`             | Outline         | An alternative beside a primary, or a card action |
+| `secondary`           |                 | A quiet filled action on a white card             |
+| `ghost`               | Ghost           | Icon buttons and toolbar actions                  |
+| `destructive`         |                 | Confirming a deletion or disconnect               |
+| `destructive-outline` |                 | Opening a destructive confirmation                |
 
-### Solid action button
+| Size      | Height               | Use                                      |
+| --------- | -------------------- | ---------------------------------------- |
+| `sm`      | 28px, as on desktop  | Dense toolbars and inline actions        |
+| `default` | 36px                 | Account, dialogs, shared notes, top bar  |
+| `lg`      | 44px                 | Forms and page sections                  |
+| `hero`    | 48px, 56px from `sm` | Homepage calls to action                 |
 
-Near-black fill with white text, in the same pill shape. Used for actions inside forms, dialogs, account and sign-in pages, and smaller page sections. Prefer the `bg-fg` token over a hex value.
+`icon` (36px) and `icon-sm` (28px) are the circular sizes. Gold is the desktop app's recording color; do not use it for web actions.
 
-```tsx
-<button className="bg-fg hover:bg-fg/90 flex h-9 items-center justify-center rounded-full px-4 text-sm font-medium text-white transition-colors">
-  Save
-</button>;
-```
+### Fields, tabs and text actions
 
-### Secondary button
-
-Outline style, no fill, at the same height as the primary CTA beside it.
-
-```tsx
-<a className="border-color-brand text-fg hover:bg-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm transition-[background-color,color,scale] hover:text-white active:scale-[98%] sm:h-14 sm:px-8 sm:text-base">
-  View on GitHub
-</a>;
-```
+`src/components/controls.ts` holds the shared classes for the other controls: `fieldClassName` for single-line inputs, `segmentedGroupClassName` and `segmentedItemClassName` for two-way switches, `chipClassName` for filters, and `textActionClassName` for quiet actions such as "Back". Links inside prose and navigation stay links.
 
 ### Nav link
 
@@ -270,7 +267,7 @@ Do not re-render the wordmark as text in any font or alter its letterforms.
 
 - **Default UI transitions**: transitions default to `220ms` (`--transition-duration-fast`) with `--ease-smooth`, set through `--default-transition-duration` and `--default-transition-timing-function` in `src/styles.css`.
 - **Longer transitions**: use `duration-base` (`300ms`) for larger movements and `duration-slow` (`480ms`) for reveals.
-- **Scale micro-interactions**: `hover:scale-[102%] active:scale-[98%]` on CTA buttons, with the default timing.
+- **Button feedback**: buttons change fill on hover and move down 1px while pressed, as in the desktop app. They do not scale.
 - Respect `prefers-reduced-motion` for reveals and loops.
 - No bounce, no spring, and no decorative UI keyframes; continuous illustration loops (such as marquees, audio bars, and spinners) keep their loop timing.
 

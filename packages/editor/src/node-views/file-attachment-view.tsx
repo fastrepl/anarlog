@@ -146,7 +146,7 @@ export const FileAttachmentView = forwardRef<
         contentEditable={false}
         suppressContentEditableWarning
         className={cn([
-          "group border-border bg-muted my-1 flex items-center gap-3 rounded-lg border px-3 py-2.5",
+          "group border-border bg-muted my-1 flex items-center gap-3 rounded-xl border px-3 py-2.5",
           "hover:border-border hover:bg-accent",
           "transition-colors",
         ])}
@@ -155,10 +155,10 @@ export const FileAttachmentView = forwardRef<
           <img
             src={src}
             alt={name}
-            className="h-10 w-10 shrink-0 rounded object-cover"
+            className="h-10 w-10 shrink-0 rounded-md object-cover"
           />
         ) : (
-          <div className="bg-accent/60 flex h-10 w-10 shrink-0 items-center justify-center rounded">
+          <div className="bg-accent/60 flex h-10 w-10 shrink-0 items-center justify-center rounded-md">
             <Icon size={20} className="text-muted-foreground" />
           </div>
         )}
@@ -181,7 +181,7 @@ export const FileAttachmentView = forwardRef<
                 e.stopPropagation();
                 handleOpen();
               }}
-              className="hover:bg-accent rounded p-1"
+              className="hover:bg-accent rounded-full p-1"
               title="Open file"
             >
               <ArrowSquareOut size={14} className="text-muted-foreground" />
@@ -195,7 +195,7 @@ export const FileAttachmentView = forwardRef<
                 e.stopPropagation();
                 handleRemove();
               }}
-              className="hover:bg-accent rounded p-1"
+              className="hover:bg-accent rounded-full p-1"
               title="Remove attachment"
             >
               <X size={14} className="text-muted-foreground" />

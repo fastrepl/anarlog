@@ -261,7 +261,6 @@ pub struct FloatingGlassBackdrop {
     pub height: f32,
     pub corner_radius: f32,
     pub dark: bool,
-    pub tinted: bool,
     pub interactive: bool,
 }
 
@@ -2160,8 +2159,6 @@ mod macos {
                     eq.as_bool()
                 }
             };
-            let current_tint: *mut AnyObject = msg_send![glass, tintColor];
-            let tint_matches = current_tint.is_null() == !spec.tinted;
             let supports_interactive = {
                 let has_setter: Bool =
                     msg_send![glass, respondsToSelector: sel!(setEffectIsInteractive:)];
@@ -2189,7 +2186,6 @@ mod macos {
                 || radius_changed
                 || style_changed
                 || !appearance_matches
-                || !tint_matches
                 || !interactive_matches
             {
                 let ca_tx = AnyClass::get(c"CATransaction");
@@ -2213,20 +2209,6 @@ mod macos {
                     let appearance: *mut AnyObject =
                         msg_send![class!(NSAppearance), appearanceNamed: appearance_name];
                     let _: () = msg_send![glass, setAppearance: appearance];
-                }
-                if created || !tint_matches {
-                    let tint: *mut AnyObject = if spec.tinted {
-                        msg_send![
-                            class!(NSColor),
-                            colorWithSRGBRed: 0.08_f64,
-                            green: 0.08_f64,
-                            blue: 0.09_f64,
-                            alpha: 0.26_f64
-                        ]
-                    } else {
-                        std::ptr::null_mut()
-                    };
-                    let _: () = msg_send![glass, setTintColor: tint];
                 }
                 if supports_interactive && (created || !interactive_matches) {
                     let _: () =
@@ -2892,7 +2874,6 @@ mod tests {
             height: 38.0,
             corner_radius: 19.0,
             dark: false,
-            tinted: false,
             interactive: true,
         };
         assert_eq!(
@@ -2941,7 +2922,6 @@ mod tests {
             corner_radius: f64,
             style: isize,
             appearance: Option<Retained<AnyObject>>,
-            tint_color: Option<Retained<AnyObject>>,
             interactive: bool,
             frame_writes: usize,
         }
@@ -3021,7 +3001,6 @@ mod tests {
                     corner_radius: 0.0,
                     style: -1,
                     appearance: None,
-                    tint_color: None,
                     interactive: false,
                     frame_writes: 0,
                 });
@@ -3092,19 +3071,6 @@ mod tests {
             appearance: *mut AnyObject,
         ) {
             unsafe { glass_state(obj).appearance = Retained::retain(appearance) };
-        }
-        extern "C" fn glass_tint_color(obj: *mut AnyObject, _: Sel) -> *mut AnyObject {
-            unsafe {
-                glass_state(obj)
-                    .tint_color
-                    .as_ref()
-                    .map_or(std::ptr::null_mut(), |c| {
-                        Retained::as_ptr(c) as *mut AnyObject
-                    })
-            }
-        }
-        extern "C" fn glass_set_tint_color(obj: *mut AnyObject, _: Sel, color: *mut AnyObject) {
-            unsafe { glass_state(obj).tint_color = Retained::retain(color) };
         }
         extern "C" fn glass_effect_is_interactive(obj: *mut AnyObject, _: Sel) -> Bool {
             Bool::new(unsafe { glass_state(obj).interactive })
@@ -3214,14 +3180,6 @@ mod tests {
                     glass_set_appearance as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
                 );
                 glass_decl.add_method(
-                    sel!(tintColor),
-                    glass_tint_color as extern "C" fn(*mut AnyObject, Sel) -> *mut AnyObject,
-                );
-                glass_decl.add_method(
-                    sel!(setTintColor:),
-                    glass_set_tint_color as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
-                );
-                glass_decl.add_method(
                     sel!(effectIsInteractive),
                     glass_effect_is_interactive as extern "C" fn(*mut AnyObject, Sel) -> Bool,
                 );
@@ -3297,7 +3255,6 @@ mod tests {
             assert_eq!(gs.frame.size.height, 38.0);
             assert_eq!(gs.corner_radius, 19.0);
             assert_eq!(gs.style, 0);
-            assert!(gs.tint_color.is_none());
             assert!(gs.interactive);
             assert_eq!(gs.frame_writes, 1);
         }
@@ -3316,7 +3273,6 @@ mod tests {
             height: 59.0,
             corner_radius: 16.0,
             dark: true,
-            tinted: true,
             interactive: false,
             ..compact
         };
@@ -3332,7 +3288,6 @@ mod tests {
             let gs = unsafe { glass_state(glass_ptr) };
             assert_eq!(gs.frame.size.height, 59.0);
             assert_eq!(gs.corner_radius, 16.0);
-            assert!(gs.tint_color.is_some());
             assert!(!gs.interactive);
             assert_eq!(gs.frame_writes, 2);
         }

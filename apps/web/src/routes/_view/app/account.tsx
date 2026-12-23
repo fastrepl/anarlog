@@ -308,7 +308,7 @@ function AccountTabFallback({
           <h2 className="text-brand-dark text-2xl leading-tight font-semibold tracking-tight">
             {section.label}
           </h2>
-          <div className="surface-subtle border-color-subtle mt-6 h-28 animate-pulse rounded-[24px] border" />
+          <div className="surface-subtle border-color-subtle mt-6 h-28 animate-pulse rounded-3xl border" />
         </section>
       ))}
     </>

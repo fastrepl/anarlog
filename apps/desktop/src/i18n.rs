@@ -393,11 +393,284 @@ pub fn service_error_for(
     }
 }
 
+pub const INVALID_RECORDING_SHORTCUT: &str = "Invalid recording shortcut: {error}";
+pub const RECORDING_SHORTCUT_UNAVAILABLE: &str =
+    "Could not register recording shortcut. It may be used by another app: {error}";
+pub const DICTATION_SHORTCUT_UNAVAILABLE: &str =
+    "Could not register dictation shortcut. It may be used by another app: {error}";
+pub const SHORTCUT_LISTEN_FAILED: &str = "Could not listen for global shortcuts: {error}";
+pub const SHORTCUT_SESSION_CREATE_FAILED: &str =
+    "Could not create desktop shortcut session: {error}";
+pub const SHORTCUT_SESSION_WATCH_FAILED: &str = "Could not watch desktop shortcut session: {error}";
+pub const WAYLAND_SHORTCUT_SETUP_FAILED: &str = "Wayland global shortcut setup failed: {error}";
+pub const INVALID_DICTATION_SHORTCUT: &str = "Invalid dictation shortcut: {error}";
+pub const WAYLAND_KEY_UNSUPPORTED: &str =
+    "The {code} key is not supported for Wayland global shortcuts. Choose another key.";
+pub const MICROPHONE_CAPTURE_FAILED: &str = "microphone capture failed: {error}";
+pub const VOICE_RECORDING_FAILED: &str = "voice recording failed: {error}";
+pub const UPDATE_INSTALL_FAILED: &str = "The update failed to install: {reason}";
+pub const UPDATE_DEPENDENCIES_UNAVAILABLE: &str = "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again.";
+
+pub const CLI_REPLACED_PRESERVED: &str =
+    "Another file replaced {path} during installation; it was preserved at {backup}.";
+pub const CLI_REPLACED_DURING_INSTALL: &str =
+    "Another file replaced {path} during installation. Move it before installing the Anarlog CLI.";
+pub const CLI_PATH_TAKEN: &str =
+    "Another file already exists at {path}. Move it before installing the Anarlog CLI.";
+pub const PATH_TAKEN: &str = "Another file already exists at {path}.";
+pub const CLI_BACKUP_PATH_UNAVAILABLE: &str =
+    "Could not allocate a unique backup path next to {path}.";
+pub const AGENT_NOT_FOUND: &str = "{agent} was not found on this machine.";
+pub const CLI_COMMAND_INSPECT_FAILED: &str =
+    "Failed to inspect the installed command at {path}: {error}";
+pub const CLI_MANAGED_RESOLVE_FAILED: &str = "Failed to resolve the managed CLI at {path}: {error}";
+pub const PATH_INSPECT_FAILED: &str = "Failed to inspect {path}: {error}";
+pub const PATH_READ_FAILED: &str = "Failed to read {path}: {error}";
+pub const CLI_MOVE_ASIDE_FAILED: &str = "Could not move the existing CLI aside to {path}: {error}";
+pub const CLI_UPDATE_PREPARE_FAILED: &str = "Could not prepare the CLI update at {path}: {error}";
+pub const CLI_COPY_FAILED: &str = "Could not copy the bundled CLI to {path}: {error}";
+pub const CLI_MANIFEST_WRITE_FAILED: &str = "Could not write the CLI manifest at {path}: {error}";
+pub const CLI_MANAGED_INSTALL_FAILED: &str = "Could not install the managed CLI at {path}: {error}";
+pub const CLI_INSTALL_FAILED: &str = "Could not install the CLI at {path}: {error}";
+pub const CLI_OWNERSHIP_RECORD_FAILED: &str = "Could not record CLI ownership at {path}: {error}";
+pub const CLI_EXECUTABLE_FAILED: &str = "Could not make the CLI executable at {path}: {error}";
+pub const CLI_COMMAND_PREPARE_FAILED: &str = "Could not prepare the command at {path}: {error}";
+pub const CLI_COMMAND_INSTALL_FAILED: &str = "Could not install the command at {path}: {error}";
+pub const PATH_CREATE_FAILED: &str = "Could not create {path}: {error}";
+pub const PATH_WRITE_FAILED: &str = "Could not write {path}: {error}";
+pub const PATH_VARIABLE_READ_FAILED: &str = "Could not read PATH: {error}";
+pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {error}";
+pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
+
+pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
+pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
+pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
+pub const NOTE_FOLDER_UNAVAILABLE: &str = "Note folder is unavailable: {error}";
+pub const NATIVE_STARTUP_TIMED_OUT: &str = "native services did not start within {seconds} seconds";
+pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).";
+
+const MESSAGE_TEMPLATES: &[&str] = &[
+    "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
+    INVALID_RECORDING_SHORTCUT,
+    RECORDING_SHORTCUT_UNAVAILABLE,
+    DICTATION_SHORTCUT_UNAVAILABLE,
+    SHORTCUT_LISTEN_FAILED,
+    SHORTCUT_SESSION_CREATE_FAILED,
+    SHORTCUT_SESSION_WATCH_FAILED,
+    WAYLAND_SHORTCUT_SETUP_FAILED,
+    INVALID_DICTATION_SHORTCUT,
+    WAYLAND_KEY_UNSUPPORTED,
+    MICROPHONE_CAPTURE_FAILED,
+    VOICE_RECORDING_FAILED,
+    UPDATE_INSTALL_FAILED,
+    UPDATE_DEPENDENCIES_UNAVAILABLE,
+    CLI_REPLACED_PRESERVED,
+    CLI_REPLACED_DURING_INSTALL,
+    CLI_PATH_TAKEN,
+    PATH_TAKEN,
+    CLI_BACKUP_PATH_UNAVAILABLE,
+    AGENT_NOT_FOUND,
+    CLI_COMMAND_INSPECT_FAILED,
+    CLI_MANAGED_RESOLVE_FAILED,
+    PATH_INSPECT_FAILED,
+    PATH_READ_FAILED,
+    CLI_MOVE_ASIDE_FAILED,
+    CLI_UPDATE_PREPARE_FAILED,
+    CLI_COPY_FAILED,
+    CLI_MANIFEST_WRITE_FAILED,
+    CLI_MANAGED_INSTALL_FAILED,
+    CLI_INSTALL_FAILED,
+    CLI_OWNERSHIP_RECORD_FAILED,
+    CLI_EXECUTABLE_FAILED,
+    CLI_COMMAND_PREPARE_FAILED,
+    CLI_COMMAND_INSTALL_FAILED,
+    PATH_CREATE_FAILED,
+    PATH_WRITE_FAILED,
+    PATH_VARIABLE_READ_FAILED,
+    PATH_VARIABLE_UPDATE_FAILED,
+    USER_ENVIRONMENT_OPEN_FAILED,
+    WEBHOOK_LIMIT_REACHED,
+    WEBHOOK_NOT_FOUND,
+    INTEGRATION_SIGN_IN_TIMED_OUT,
+    NOTE_FOLDER_UNAVAILABLE,
+    NATIVE_STARTUP_TIMED_OUT,
+    CLOUD_API_REQUEST_FAILED,
+    "{provider} transcription timed out after {seconds} seconds.",
+    "Local transcription supports at most {max} audio channels; the recording declares {count}.",
+    desktop_runtime::PROFILE_IN_USE,
+    desktop_antigravity::REMOVE_FAILED,
+    desktop_antigravity::MODEL_LIST_SAVE_FAILED,
+    desktop_antigravity::SIGN_IN_UNFINISHED,
+    desktop_antigravity::SIGN_IN_REMOVE_FAILED,
+    desktop_antigravity::VERSION_TOO_OLD,
+    desktop_antigravity::VERSION_UNRECOGNIZED,
+    desktop_antigravity::DOWNLOAD_FAILED,
+    desktop_antigravity::ARCHIVE_INCOMPLETE,
+    "Could not connect {provider} subscription.",
+    "{provider} sign-in was cancelled, but previous settings could not be restored ({error}).",
+    "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error}).",
+    "Could not restore previous {provider} settings ({error}).",
+    "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error}).",
+    "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}",
+    "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}",
+    "Sign-in callback listener failed: {error}",
+    "Invalid local transcription model: Model file is unavailable: {error}",
+    "Could not load the whisper.cpp model: {error}",
+    "On-device Whisper can't run on this computer: {message}",
+    "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead",
+    "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in.",
+    "{message} Your current ChatGPT connection is unchanged.",
+    "{message} Anarlog signed out of that ChatGPT sign-in.",
+    "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings.",
+    "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged.",
+    "Failed to look up contacts in {provider}",
+    "Reconnect {provider} to keep importing",
+    "Couldn't start ChatGPT sign-in on this computer: {error}",
+    "Installed at {path} and managed by Anarlog.",
+    "Install the command at {path}.",
+    "Installed at {path} and available in new terminals.",
+    "Install the command at {path} and add it to your user PATH.",
+    "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup.",
+    "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly.",
+];
+
+pub fn source_message(template: &'static str, args: &[(&str, &str)]) -> String {
+    debug_assert!(MESSAGE_TEMPLATES.contains(&template));
+    format_template(template, args)
+}
+
 pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static str) {
-    match catalog().lookup_resolved(resolve_display_locale(locale), message) {
-        Some((text, resolved)) => (text.to_owned(), resolved),
-        None => (message.to_owned(), SOURCE_LOCALE),
+    if let Some((text, resolved)) =
+        catalog().lookup_resolved(resolve_display_locale(locale), message)
+    {
+        return (text.to_owned(), resolved);
     }
+    if let Some(reason) = message.strip_prefix("Unsupported: ") {
+        return service_error_for(
+            locale,
+            &desktop_runtime::ServiceError::Unsupported(reason.into()),
+        );
+    }
+    if let Some((template, slots)) = match_template(message) {
+        let resolved = t_resolved_for(locale, template).locale;
+        let values: Vec<Cow<str>> = slots
+            .iter()
+            .map(|(name, value)| match *name {
+                "message" if value.len() < message.len() => {
+                    message_resolved_for(resolved, value).0.into()
+                }
+                _ => Cow::Borrowed(*value),
+            })
+            .collect();
+        let args: Vec<(&str, &str)> = slots
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_ref()))
+            .collect();
+        return tf_resolved_for(resolved, template, &args);
+    }
+    (message.to_owned(), SOURCE_LOCALE)
+}
+
+type Slots<'a> = Vec<(&'static str, &'a str)>;
+
+fn match_template(message: &str) -> Option<(&'static str, Slots<'_>)> {
+    let mut best: Option<(usize, &'static str, Slots<'_>)> = None;
+    let mut unclear = false;
+    for template in MESSAGE_TEMPLATES.iter() {
+        let tail = template
+            .rsplit_once('}')
+            .map_or(*template, |(_, tail)| tail);
+        if !message.ends_with(tail) {
+            continue;
+        }
+        let mut first = None;
+        let found = capture_slots(template, message, &mut Vec::new(), &mut first);
+        if found == 0 {
+            continue;
+        }
+        let literal: usize = template
+            .split('{')
+            .map(|part| part.split_once('}').map_or(part, |(_, rest)| rest).len())
+            .sum();
+        match &best {
+            Some((longest, ..)) if *longest > literal => continue,
+            Some((longest, ..)) if *longest == literal => {
+                unclear = true;
+                continue;
+            }
+            _ => {}
+        }
+        unclear = found > 1;
+        best = Some((literal, *template, first.unwrap_or_default()));
+    }
+    best.filter(|_| !unclear)
+        .map(|(_, template, slots)| (template, slots))
+}
+
+fn capture_slots<'a>(
+    template: &'static str,
+    message: &'a str,
+    slots: &mut Slots<'a>,
+    first: &mut Option<Slots<'a>>,
+) -> usize {
+    let Some((literal, rest)) = template.split_once('{') else {
+        if template != message {
+            return 0;
+        }
+        first.get_or_insert_with(|| slots.clone());
+        return 1;
+    };
+    let (Some(message), Some((name, template))) =
+        (message.strip_prefix(literal), rest.split_once('}'))
+    else {
+        return 0;
+    };
+    if let Some(value) = slots
+        .iter()
+        .find_map(|(seen, value)| (*seen == name).then_some(*value))
+    {
+        return message
+            .strip_prefix(value)
+            .map_or(0, |message| capture_slots(template, message, slots, first));
+    }
+    let numeric = matches!(
+        name,
+        "status" | "step" | "created" | "count" | "max" | "seconds"
+    );
+    let next = template
+        .split_once('{')
+        .map_or(template, |(literal, _)| literal);
+    let mut from = 0;
+    let ends = std::iter::from_fn(|| {
+        if next.len() == template.len() {
+            if from > message.len() {
+                return None;
+            }
+            from = message.len() + 1;
+            return message.strip_suffix(template).map(str::len);
+        }
+        if next.is_empty() || from > message.len() {
+            return None;
+        }
+        let end = from + message[from..].find(next)?;
+        from = end + message[end..].chars().next().map_or(1, char::len_utf8);
+        Some(end)
+    });
+    let mut found = 0;
+    for end in ends {
+        let (value, message) = message.split_at(end);
+        if numeric && (value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit())) {
+            continue;
+        }
+        slots.push((name, value));
+        found += capture_slots(template, message, slots, first);
+        slots.pop();
+        if found > 1 {
+            break;
+        }
+    }
+    found
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
@@ -837,9 +1110,12 @@ mod tests {
     fn service_errors_render_in_the_selected_locale_and_keep_raw_details() {
         use desktop_runtime::ServiceError;
         let known = ServiceError::Failed("This note is already recording.".into());
+        let translated = t_resolved_for("ko", "This note is already recording.");
+        assert_eq!(translated.locale, "ko");
+        assert_ne!(translated.text, "This note is already recording.");
         assert_eq!(
             service_error_for("ko", &known),
-            ("이 노트는 이미 녹음 중입니다.".to_owned(), "ko")
+            (translated.text.to_owned(), "ko")
         );
         assert_eq!(
             service_error_for("en", &known),
@@ -854,11 +1130,170 @@ mod tests {
             service_error_for("en", &ServiceError::Conflict).0,
             ServiceError::Conflict.to_string()
         );
-        let unsupported =
-            ServiceError::Unsupported("Update deferred until the meeting ends".into());
+        let unsupported = ServiceError::Unsupported("provider error: HTTP 502".into());
         assert_eq!(
             service_error_for("ko", &unsupported),
+            tf_resolved_for(
+                "ko",
+                "Unsupported: {reason}",
+                &[("reason", "provider error: HTTP 502")]
+            )
+        );
+        assert_eq!(
+            service_error_for("en", &unsupported),
             (unsupported.to_string(), "en")
+        );
+    }
+
+    #[test]
+    fn templated_messages_keep_their_technical_payload() {
+        let fill = |template: &'static str, value: &str| {
+            let names: Vec<&str> = template
+                .split('{')
+                .skip(1)
+                .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+                .collect();
+            let values: Vec<String> = names
+                .iter()
+                .map(|name| match *name {
+                    "status" | "step" | "created" | "count" | "max" | "seconds" => "502".to_owned(),
+                    _ => value.to_owned(),
+                })
+                .collect();
+            let args: Vec<(&str, &str)> = names
+                .iter()
+                .zip(&values)
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            source_message(template, &args)
+        };
+        for template in MESSAGE_TEMPLATES {
+            let message = fill(template, "/tmp/anarlog");
+            assert_eq!(
+                match_template(&message).map(|(matched, _)| matched),
+                Some(*template),
+                "{message}"
+            );
+            let payload = "dpkg: error processing {archive} (--configure)";
+            let message = fill(template, payload);
+            assert_eq!(message_resolved_for("en", &message).0, message);
+            for locale in ["ko", "zh", "ru"] {
+                let (text, _) = message_resolved_for(locale, &message);
+                assert_eq!(text.contains(payload), message.contains(payload), "{text}");
+            }
+        }
+        let foreign = "Could not register recording shortcut.";
+        assert_eq!(
+            message_resolved_for("ko", foreign),
+            (foreign.to_owned(), "en")
+        );
+    }
+
+    #[test]
+    fn a_batch_timeout_keeps_its_provider_id_and_translates_only_the_sentence() {
+        let emitted =
+            crate::meeting::model::TranscriptionError::from(anlg_listener2_core::Error::from(
+                anlg_listener2_core::BatchFailure::DirectRequestTimedOut {
+                    provider: "openai".into(),
+                    timeout_seconds: 600,
+                },
+            ))
+            .error
+            .to_string();
+        assert_eq!(emitted, "openai transcription timed out after 600 seconds.");
+        assert_eq!(
+            match_template(&emitted),
+            Some((
+                "{provider} transcription timed out after {seconds} seconds.",
+                vec![("provider", "openai"), ("seconds", "600")]
+            ))
+        );
+        assert_eq!(message_resolved_for("en", &emitted).0, emitted);
+    }
+
+    #[test]
+    fn template_slots_match_only_one_unambiguous_split() {
+        let capture = |template: &'static str, message: &'static str| {
+            let mut first = None;
+            let found = capture_slots(template, message, &mut Vec::new(), &mut first);
+            (found, first.filter(|_| found == 1).unwrap_or_default())
+        };
+        assert_eq!(
+            capture(
+                "{message} after creating {created} of {count} Linear issues",
+                "Rate limited: retry later after creating 2 of 5 Linear issues"
+            ),
+            (
+                1,
+                vec![
+                    ("message", "Rate limited: retry later"),
+                    ("created", "2"),
+                    ("count", "5")
+                ]
+            )
+        );
+        assert_eq!(capture("{created} of {count} done", "two of 5 done").0, 0);
+        assert_eq!(
+            capture(
+                "Reconnect {provider} ({detail}). Reconnect {provider} now.",
+                "Reconnect Notion (expired). Reconnect Notion now."
+            ),
+            (1, vec![("provider", "Notion"), ("detail", "expired")])
+        );
+        assert_eq!(
+            capture(
+                "Reconnect {provider} ({detail}). Reconnect {provider} now.",
+                "Reconnect Notion (expired). Reconnect Linear now."
+            )
+            .0,
+            0
+        );
+        assert_eq!(
+            capture("Completed: {completed}.", "Completed: ."),
+            (1, vec![("completed", "")])
+        );
+        assert_eq!(
+            capture(
+                "Could not copy the bundled CLI to {path}: {error}",
+                "Could not copy the bundled CLI to /tmp/a: b: Permission denied"
+            )
+            .0,
+            2
+        );
+        let stale = "The update failed to install: E: broken. Run `sudo apt update`, then try the update again.";
+        assert_eq!(
+            match_template(stale),
+            Some((MESSAGE_TEMPLATES[0], vec![("reason", "E: broken.")]))
+        );
+        assert_eq!(
+            match_template("The update failed to install: E: broken").map(|(template, _)| template),
+            Some(UPDATE_INSTALL_FAILED)
+        );
+        assert_eq!(
+            match_template(
+                "ChatGPT didn't confirm your account. Try connecting again. Your current ChatGPT connection is unchanged."
+            ),
+            Some((
+                "{message} Your current ChatGPT connection is unchanged.",
+                vec![(
+                    "message",
+                    "ChatGPT didn't confirm your account. Try connecting again."
+                )]
+            ))
+        );
+        let ambiguous = source_message(
+            CLI_COPY_FAILED,
+            &[("path", "/tmp/a: b"), ("error", "Permission denied")],
+        );
+        assert_eq!(
+            message_resolved_for("ko", &ambiguous),
+            (ambiguous.clone(), SOURCE_LOCALE)
+        );
+        use desktop_runtime::ServiceError;
+        let unsupported = ServiceError::Unsupported("Document format is read-only.".into());
+        assert_eq!(
+            message_resolved_for("ko", &unsupported.to_string()),
+            service_error_for("ko", &unsupported)
         );
     }
 

@@ -4,12 +4,14 @@ import { useState } from "react";
 import { z } from "zod";
 
 import { ShieldCheck } from "@anlg/ui/components/icons";
+import { cn } from "@anlg/utils";
 
 import {
   AuthShell,
   authNoticeClassName,
   authPrimaryButtonClassName,
 } from "@/components/auth-shell";
+import { textActionClassName } from "@/components/controls";
 import { exchangeOtpToken } from "@/functions/auth";
 import {
   DEFAULT_DESKTOP_SCHEME,
@@ -167,7 +169,7 @@ function Component() {
         <Link
           to="/auth/"
           search={toAuthFlowSearch(context)}
-          className="text-center text-sm text-[#756b5d] transition-colors hover:text-[#181613] hover:underline"
+          className={cn([textActionClassName, "self-center"])}
         >
           Back to sign in
         </Link>

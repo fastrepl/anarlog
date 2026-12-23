@@ -18,6 +18,7 @@ use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
 pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
+const DRAWER_BORDER: Pixels = px(1.);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Drawer {
@@ -505,10 +506,18 @@ impl WorkspaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let left = if in_drawer { px(0.) } else { px(4.) };
+        let inset = crate::zoom::drawer_inset(cx);
+        let left = if in_drawer {
+            inset + DRAWER_BORDER
+        } else {
+            px(4.)
+        };
         let header = self.top_row(true, in_drawer, left, window, cx).map(|row| {
             row.when(in_drawer, |row| {
-                row.pr_1().child(self.new_folder_button(window, cx))
+                row.h(drawer_header_height(cx) - DRAWER_BORDER * 2.)
+                    .mb(left)
+                    .pr_1()
+                    .child(self.new_folder_button(window, cx))
             })
         });
         div()
@@ -542,6 +551,7 @@ impl WorkspaceView {
         }
         let colors = theme(window);
         let width = crate::zoom::sidebar_min_width(cx);
+        let inset = crate::zoom::drawer_inset(cx);
         let shadow = if crate::ui::theme::is_dark(window) {
             0.5
         } else {
@@ -553,29 +563,29 @@ impl WorkspaceView {
             .id("sidebar-drawer")
             .track_focus(&self.drawer_focus)
             .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(width)
+            .size_full()
             .bg(colors.background)
-            .border_r_1()
+            .rounded(radius::FLOATING)
+            .border(DRAWER_BORDER)
             .border_color(colors.border)
             .shadow(vec![
-                BoxShadow::new(px(2.), px(0.), gpui::black().opacity(shadow)).blur_radius(px(16.)),
+                BoxShadow::new(px(0.), px(2.), gpui::black().opacity(shadow)).blur_radius(px(16.)),
             ])
             .occlude()
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.press_drawer(cx)))
             .with_animation(
                 "sidebar-drawer-slide",
                 Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
-                move |panel, delta| panel.left(-width * (1. - delta)),
+                move |panel, delta| panel.left(-(width + inset) * (1. - delta)),
             );
         let pointer = canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
                 let moved = workspace.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble && !bounds.contains(&event.position) {
+                    if phase == DispatchPhase::Bubble
+                        && !bounds.dilate(inset).contains(&event.position)
+                    {
                         let _ = moved.update(cx, |this, cx| this.leave_drawer(cx));
                     }
                 });
@@ -612,17 +622,17 @@ impl WorkspaceView {
             .absolute()
             .top_0()
             .left_0()
-            .h(title_bar_height(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
+            .h(drawer_header_height(cx))
+            .pl(crate::zoom::window_controls_gutter(cx) - inset)
             .flex()
             .items_center()
             .child(self.drawer_toggle(window, cx).occlude());
         Some(
             div()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
+                .top(inset)
+                .bottom(inset)
+                .left(inset)
                 .w(width)
                 .child(panel)
                 .child(pointer)
@@ -759,6 +769,11 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
 
 pub(super) fn title_bar_height(cx: &App) -> Pixels {
     crate::zoom::title_bar_height(cx)
+}
+
+fn drawer_header_height(cx: &App) -> Pixels {
+    (title_bar_height(cx) - crate::zoom::drawer_inset(cx) * 2.)
+        .max(px(CHROME_BUTTON_SIZE) + DRAWER_BORDER * 2.)
 }
 
 pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);

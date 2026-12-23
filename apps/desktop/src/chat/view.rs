@@ -35,6 +35,7 @@ const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
 const FLOATING_BOTTOM: f32 = 12.;
 const HOME_LIFT: f32 = 6.;
+const DOCK_TOP: f32 = 8.;
 const OVERLAY_INSET: f32 = 80.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
@@ -361,7 +362,7 @@ pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     match chat.read(cx).mode {
         ChatMode::RightPanelOpen => 0.,
         ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
-            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
+            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
         }
     }
 }
@@ -452,7 +453,7 @@ pub fn overlay(
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
                             .px(px(CTA_MARGIN))
-                            .pt_2()
+                            .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()

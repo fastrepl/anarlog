@@ -9,6 +9,7 @@ import {
   Sparkle,
 } from "@anlg/ui/components/icons";
 import { streamdownIcons } from "@anlg/ui/components/streamdown-icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -161,14 +162,14 @@ export function SharedNoteChatPanel({
           <span
             aria-hidden="true"
             className={cn([
-              "pointer-events-none absolute bottom-0 left-1/2 h-2 w-[180px] -translate-x-1/2 rounded-full border border-transparent bg-[linear-gradient(180deg,#faf8f6_0%,#e3e1df_100%)] shadow-[0_0_0_1px_rgba(0,0,0,0.1),0_4px_12px_rgba(0,0,0,0.16),0_4px_16px_rgba(0,0,0,0.1),inset_0_-1px_0_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.4)] transition-opacity",
+              "border-border bg-surface pointer-events-none absolute bottom-0 left-1/2 h-2 w-[180px] -translate-x-1/2 rounded-full border shadow-md transition-opacity",
               "group-hover/anarlog-chat-cta:opacity-0 group-focus-visible/anarlog-chat-cta:opacity-0",
             ])}
           />
           <span
             aria-hidden="true"
             className={cn([
-              "pointer-events-none absolute bottom-0 left-1/2 inline-flex h-10 w-[min(640px,calc(100vw-2rem))] origin-bottom -translate-x-1/2 scale-95 items-center overflow-hidden rounded-full border border-stone-300 bg-[#f4f4f5] bg-[linear-gradient(180deg,#faf8f6_0%,#e3e1df_100%)] px-4 text-sm opacity-0 shadow-[0_16px_42px_rgba(0,0,0,0.26)] transition-[opacity,scale]",
+              "border-border-subtle bg-surface pointer-events-none absolute bottom-0 left-1/2 inline-flex h-10 w-[min(640px,calc(100vw-2rem))] origin-bottom -translate-x-1/2 scale-95 items-center overflow-hidden rounded-full border px-4 text-sm opacity-0 shadow-[0_14px_40px_rgba(24,22,19,0.18)] transition-[opacity,scale]",
               "group-hover/anarlog-chat-cta:scale-100 group-hover/anarlog-chat-cta:opacity-100 group-focus-visible/anarlog-chat-cta:scale-100 group-focus-visible/anarlog-chat-cta:opacity-100",
               "group-focus-visible/anarlog-chat-cta:ring-2 group-focus-visible/anarlog-chat-cta:ring-stone-500 group-focus-visible/anarlog-chat-cta:ring-offset-2",
             ])}
@@ -300,12 +301,10 @@ function ChatBody({
             <button
               type="submit"
               aria-label="Send message"
-              className={cn([
-                "inline-flex size-11 shrink-0 items-center justify-center rounded-full",
-                "bg-linear-to-t from-stone-600 to-stone-500 text-white transition-opacity hover:opacity-90",
-                "focus-visible:ring-2 focus-visible:ring-stone-500 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-                "disabled:cursor-not-allowed disabled:opacity-50",
-              ])}
+              className={buttonVariants({
+                size: "icon",
+                className: "mb-1 shrink-0",
+              })}
               disabled={pending || draft.trim() === ""}
             >
               {pending ? (
@@ -343,7 +342,7 @@ function SignInToChat({ returnPath }: { returnPath: string }) {
         href={`/auth/?${search.toString()}`}
         className={cn([sharedPrimaryButtonClassName, "mt-4"])}
       >
-        <SignIn className="mr-2 size-4" aria-hidden="true" />
+        <SignIn className="size-4" aria-hidden="true" />
         Sign in
       </a>
     </div>

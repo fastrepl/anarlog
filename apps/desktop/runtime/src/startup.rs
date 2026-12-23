@@ -56,11 +56,9 @@ impl ProfileLease {
             };
             if Instant::now() >= deadline {
                 return Err(ServiceError::Failed(
-                    format!(
-                        "Profile is already open in another process: {}",
-                        held.display()
-                    )
-                    .into(),
+                    crate::PROFILE_IN_USE
+                        .replace("{path}", &held.display().to_string())
+                        .into(),
                 ));
             }
             waiting();

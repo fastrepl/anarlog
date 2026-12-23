@@ -291,6 +291,11 @@ impl ApplicationView {
             }),
             cx.observe_global::<crate::product::account::Account>(|this, cx| {
                 this.refresh_brief_after_account_or_client(false, cx);
+                let runtime = this.runtime.clone();
+                this.meeting_host
+                    .live()
+                    .clone()
+                    .update(cx, |live, cx| live.follow_account(&runtime, cx));
                 cx.notify();
             }),
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
@@ -594,9 +599,9 @@ impl ApplicationView {
                 futures::future::Either::Right(_) => {
                     let _ = this.update(cx, |this, cx| {
                         this.native_startup_failed(
-                            format!(
-                                "native services did not start within {} seconds",
-                                NATIVE_STARTUP_TIMEOUT.as_secs()
+                            crate::i18n::source_message(
+                                crate::i18n::NATIVE_STARTUP_TIMED_OUT,
+                                &[("seconds", &NATIVE_STARTUP_TIMEOUT.as_secs().to_string())],
                             ),
                             cx,
                         )
@@ -1681,8 +1686,11 @@ impl ApplicationView {
         self.workspace.update(cx, |workspace, cx| {
             workspace.set_native_startup(Err(error.clone().into()), cx)
         });
-        let message =
-            crate::i18n::tf_resolved("Meeting startup failed: {error}", &[("error", &error)], cx);
+        let message = crate::i18n::tf_resolved(
+            "Meeting startup failed: {error}",
+            &[("error", &crate::i18n::message_resolved(&error, cx).0)],
+            cx,
+        );
         self.startup_failed_toast(message, cx);
         self.startup_error = Some(error);
         self.watch_preferences(cx);
@@ -2072,7 +2080,7 @@ impl ApplicationView {
                 Some(error) => {
                     let message = crate::i18n::tf_resolved(
                         "Meeting services failed to start: {error}",
-                        &[("error", error)],
+                        &[("error", &crate::i18n::message_resolved(error, cx).0)],
                         cx,
                     );
                     self.startup_failed_toast(message, cx)
@@ -2126,7 +2134,7 @@ impl ApplicationView {
             if let Some(error) = &self.startup_error {
                 let message = crate::i18n::tf_resolved(
                     "Native services failed to start: {error}",
-                    &[("error", error)],
+                    &[("error", &crate::i18n::message_resolved(error, cx).0)],
                     cx,
                 );
                 self.startup_failed_toast(message, cx);
@@ -2988,7 +2996,7 @@ fn interrupted_recovery_toast(
         .result
         .as_ref()
         .err()
-        .map(ToString::to_string)
+        .map(|error| crate::i18n::service_error(error, cx).0)
         .unwrap_or_default();
     let error = error.trim();
     let title = if capture.title.is_empty() {
