@@ -346,10 +346,13 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let base = div()
         .id(id)
+        .debug_selector(|| id.into())
         .a11y_button(label.text)
         .a11y_language(label.locale)
-        .h(px(32.))
-        .px_4()
+        .min_h(px(32.))
+        .max_w_full()
+        .px_3()
+        .py_1()
         .flex()
         .items_center()
         .justify_center()
@@ -357,7 +360,13 @@ fn button(
         .text_xs()
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()
-        .child(label.text);
+        .child(
+            div()
+                .debug_selector(|| format!("{id}-label"))
+                .min_w_0()
+                .text_center()
+                .child(label.text),
+        );
     if primary {
         let dark = colors.background.l < 0.5;
         let (bg, fg): (Hsla, Hsla) = if dark {
@@ -372,6 +381,7 @@ fn button(
     } else {
         let hover = colors.background.opacity(0.8);
         base.border_1()
+            .px(px(11.))
             .border_color(colors.border.opacity(0.7))
             .bg(colors.background.opacity(0.5))
             .shadow_xs()
@@ -649,8 +659,8 @@ impl Render for TrialDialogs {
             Dialog::Reminder { days } => {
                 let threshold = if days <= 3 { 3 } else { 7 };
                 div()
-                    .grid()
-                    .grid_cols(2)
+                    .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         button(
@@ -659,6 +669,7 @@ impl Render for TrialDialogs {
                             false,
                             &colors,
                         )
+                        .flex_1()
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
@@ -668,6 +679,7 @@ impl Render for TrialDialogs {
                             true,
                             &colors,
                         )
+                        .flex_1()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             crate::telemetry::track(
                                 "trial_payment_method_clicked",
@@ -685,8 +697,8 @@ impl Render for TrialDialogs {
                     )
             }
             Dialog::Ended => div()
-                .grid()
-                .grid_cols(2)
+                .flex()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     button(
@@ -695,6 +707,7 @@ impl Render for TrialDialogs {
                         false,
                         &colors,
                     )
+                    .flex_1()
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
                 .child(
@@ -704,6 +717,7 @@ impl Render for TrialDialogs {
                         true,
                         &colors,
                     )
+                    .flex_1()
                     .on_click(cx.listener(|this, _, _, cx| {
                         crate::telemetry::track(
                             "upgrade_clicked",
@@ -726,9 +740,11 @@ impl Render for TrialDialogs {
                         .id("trial-dialog-backdrop")
                         .w(size.width)
                         .h(size.height)
+                        .py_4()
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .justify_center()
+                        .overflow_y_scroll()
                         .bg(gpui::black().opacity(0.4))
                         .occlude()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -770,6 +786,7 @@ impl Render for TrialDialogs {
                                         ))
                                 })
                                 .w(px(if processing { 360. } else { 320. }))
+                                .my_auto()
                                 .p_5()
                                 .flex()
                                 .flex_col()
@@ -998,6 +1015,45 @@ mod tests {
             Some(Dialog::Reminder { days: 5 })
         );
         drop(dialogs);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn long_translated_labels_stay_inside_their_buttons(cx: &mut gpui::TestAppContext) {
+        use desktop_runtime::Profile;
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("app.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.set_global(crate::i18n::LocaleState::new("ru"));
+        });
+        let (dialogs, cx) =
+            cx.add_window_view(|_, cx| TrialDialogs::new(runtime.clone(), None, cx));
+        dialogs.update(cx, |dialogs, cx| {
+            dialogs.open = Some(Dialog::Reminder { days: 5 });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (button, label) in [
+            ("trial-not-now", "trial-not-now-label"),
+            ("trial-add-payment", "trial-add-payment-label"),
+        ] {
+            let button = cx.debug_bounds(button).unwrap();
+            let label = cx.debug_bounds(label).unwrap();
+            assert!(
+                label.left() >= button.left() + px(12.)
+                    && label.right() <= button.right() - px(12.),
+                "{label:?} leaves {button:?}"
+            );
+        }
         block_on(runtime.shutdown()).unwrap();
     }
 
