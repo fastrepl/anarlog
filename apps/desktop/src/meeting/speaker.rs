@@ -101,7 +101,7 @@ pub fn self_display_label(name: Option<&str>, cx: &gpui::App) -> String {
 pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     match name.and_then(person_name) {
         Some(name) => crate::i18n::tf_for(locale, "{name} (you)", &[("name", name)]),
-        None => "Alex Rivera (You)".to_owned(),
+        None => crate::i18n::t_static(locale, DEFAULT_SELF_LABEL).to_owned(),
     }
 }
 
