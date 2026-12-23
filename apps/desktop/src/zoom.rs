@@ -213,14 +213,6 @@ pub fn window_controls_top(cx: &App) -> Pixels {
     px((23. / factor(cx) - 14.).max(0.))
 }
 
-pub fn drawer_inset(cx: &App) -> Pixels {
-    if cfg!(target_os = "macos") {
-        px(8. / factor(cx))
-    } else {
-        px(4.)
-    }
-}
-
 pub fn title_bar_height(cx: &App) -> Pixels {
     let inset = window_controls_top(cx);
     inset + inset + px(28.)
