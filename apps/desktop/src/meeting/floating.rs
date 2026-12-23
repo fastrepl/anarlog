@@ -599,7 +599,7 @@ pub fn bubbles_for_locale(
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
     let self_label = super::speaker::self_display_label_for(
         locale,
-        speakers.and_then(|speakers| speakers.self_name.as_deref()),
+        speakers.and_then(|speakers| speakers.self_identity.display_name()),
     );
     let speaker_context = speakers.map(|speakers| anlg_transcript::SpeakerContext {
         intervals: speakers.speaker_intervals.clone(),
@@ -1864,12 +1864,57 @@ mod tests {
             ],
         );
 
+        sql(
+            "INSERT INTO humans (id, name) VALUES ('00000000-0000-0000-0000-000000000000', 'Alex Rivera')",
+        );
+        settle(
+            cx,
+            [
+                "Alex Rivera (You)",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        let sign_in = |cx: &mut gpui::VisualTestContext, user: Option<&'static str>| {
+            use crate::product::account::{Account, User};
+            cx.update(|_, cx| {
+                cx.set_global(Account {
+                    user: user.map(|id| User {
+                        id: id.into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Default::default()
+                });
+                let live = bar.read(cx).live.clone();
+                live.update(cx, |live, cx| live.follow_account(&runtime, cx));
+            });
+        };
+        sign_in(cx, Some("h-ana"));
+        bar.read_with(cx, |bar, _| assert_eq!(bar.bubbles[0].speaker, "You"));
+        settle(
+            cx,
+            [
+                "Ana Lima (You)",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        sign_in(cx, None);
+        sql("DELETE FROM humans WHERE id = '00000000-0000-0000-0000-000000000000'");
+
         sql(r#"INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '"h-ben"')"#);
         settle(
             cx,
             [
-                "Ben Ortiz (you)",
-                "Ben Ortiz (you)",
+                "Ben Ortiz (You)",
+                "Ben Ortiz (You)",
                 "Speaker 3",
                 "Ana Lima",
                 "Speaker 2",
@@ -1893,7 +1938,7 @@ mod tests {
             cx,
             [
                 "Speaker 1",
-                "Ben Ortiz (you)",
+                "Ben Ortiz (You)",
                 "Speaker 3",
                 "Speaker 4",
                 "Speaker 2",
@@ -1901,14 +1946,21 @@ mod tests {
             ],
         );
         assert_eq!(selves(cx), [false, true, false, false, false, false]);
+        for user in [Some("h-ana"), None] {
+            sign_in(cx, user);
+            bar.read_with(cx, |bar, _| {
+                assert_eq!(bar.bubbles[0].speaker, "Speaker 1");
+                assert_eq!(bar.bubbles[1].speaker, "Ben Ortiz (You)");
+            });
+        }
         sql(
             r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
         );
         settle(
             cx,
             [
-                "Ben Ortiz (you)",
-                "Ben Ortiz (you)",
+                "Ben Ortiz (You)",
+                "Ben Ortiz (You)",
                 "Speaker 3",
                 "Speaker 4",
                 "Speaker 2",
