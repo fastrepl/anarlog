@@ -21,9 +21,9 @@ jobs:
             sha: cc93df09f32c6d8ab1542e78c6d41283e4a92f7e
             screens: apps/desktop-gpui/tests/screens
           - side: candidate
-            run: "CANDIDATE_RUN_ID"
+            run: "51222999840"
             artifact: anarlog-gpui-staging-macos-silicon
-            sha: CANDIDATE_SHA
+            sha: 471ae40cd0008f0091ba1fe2f92b6c52120d3787
             screens: apps/desktop/tests/screens
     runs-on: macos-26
     timeout-minutes: 60
