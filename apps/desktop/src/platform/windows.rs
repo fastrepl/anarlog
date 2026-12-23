@@ -268,7 +268,7 @@ pub fn sync_floating_glass_backdrop(
     window: &Window,
     backdrop: Option<FloatingGlassBackdrop>,
     zoom: f32,
-) -> bool {
+) -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
         macos::sync_floating_glass_backdrop(window, backdrop, zoom)
@@ -276,7 +276,7 @@ pub fn sync_floating_glass_backdrop(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (window, backdrop, zoom);
-        false
+        None
     }
 }
 
@@ -1890,7 +1890,7 @@ mod macos {
     use objc2::{
         class, msg_send,
         rc::{Allocated, Retained},
-        runtime::{AnyClass, AnyObject, Bool},
+        runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
         sel,
     };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2024,21 +2024,17 @@ mod macos {
         window: &gpui::Window,
         backdrop: Option<FloatingGlassBackdrop>,
         zoom: f32,
-    ) -> bool {
-        let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") else {
-            return false;
-        };
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return false;
-        };
+    ) -> Option<bool> {
+        let glass_class = AnyClass::get(c"NSGlassEffectView")?;
+        let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return false;
+            return None;
         };
         let native_view = handle.ns_view.as_ptr().cast::<AnyObject>();
         unsafe {
             let superview: *mut AnyObject = msg_send![native_view, superview];
             if superview.is_null() {
-                return false;
+                return None;
             }
             sync_native_floating_glass_backdrop(
                 &*superview,
@@ -2056,7 +2052,7 @@ mod macos {
         glass_class: &AnyClass,
         backdrop: Option<FloatingGlassBackdrop>,
         zoom: f32,
-    ) -> bool {
+    ) -> Option<bool> {
         unsafe {
             let target_id: *mut AnyObject = msg_send![
                 class!(NSString),
@@ -2089,7 +2085,7 @@ mod macos {
                         let _: () = msg_send![existing, setHidden: Bool::YES];
                     }
                 }
-                return true;
+                return None;
             };
 
             let bounds: CGRect = msg_send![superview, bounds];
@@ -2115,13 +2111,13 @@ mod macos {
             let mut created_handle: Option<Retained<AnyObject>> = None;
             let (glass, created) = if existing.is_null() {
                 let allocated: Allocated<AnyObject> = msg_send![glass_class, alloc];
-                let Some(view): Option<Retained<AnyObject>> =
-                    msg_send![allocated, initWithFrame: target_frame]
-                else {
-                    return false;
-                };
+                let view: Option<Retained<AnyObject>> =
+                    msg_send![allocated, initWithFrame: target_frame];
+                let view = view?;
                 let _: () = msg_send![&*view, setIdentifier: target_id];
                 let _: () = msg_send![&*view, setWantsLayer: Bool::YES];
+                let content: Retained<AnyObject> = msg_send![glass_content_class(), new];
+                let _: () = msg_send![&*view, setContentView: &*content];
                 let _: () = msg_send![
                     superview,
                     addSubview: &*view,
@@ -2135,15 +2131,11 @@ mod macos {
                 (existing, false)
             };
 
-            let appearance_cstr = if spec.dark {
-                NS_APPEARANCE_DARK_AQUA
-            } else {
-                NS_APPEARANCE_AQUA
-            };
-            let appearance_name: *mut AnyObject = msg_send![
-                class!(NSString),
-                stringWithUTF8String: appearance_cstr.as_ptr()
-            ];
+            let [light_name, dark_name] =
+                [NS_APPEARANCE_AQUA, NS_APPEARANCE_DARK_AQUA].map(|name| -> *mut AnyObject {
+                    msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()]
+                });
+            let appearance_name = if spec.dark { dark_name } else { light_name };
 
             let was_hidden: Bool = msg_send![glass, isHidden];
             let current_frame: CGRect = msg_send![glass, frame];
@@ -2220,7 +2212,48 @@ mod macos {
             }
 
             drop(created_handle);
-            true
+            let content: *mut AnyObject = msg_send![glass, contentView];
+            let shown: *mut AnyObject = msg_send![content, effectiveAppearance];
+            let names = [light_name.cast_const(), dark_name.cast_const()];
+            let names: *mut AnyObject =
+                msg_send![class!(NSArray), arrayWithObjects: names.as_ptr(), count: names.len()];
+            let shown_name: *mut AnyObject =
+                msg_send![shown, bestMatchFromAppearancesWithNames: names];
+            let dark: Bool = msg_send![shown_name, isEqualToString: dark_name];
+            Some(dark.as_bool())
+        }
+    }
+
+    fn glass_content_class() -> &'static AnyClass {
+        AnyClass::get(c"AnarlogGlassContent").unwrap_or_else(|| {
+            let mut decl = ClassBuilder::new(c"AnarlogGlassContent", class!(NSView))
+                .expect("AnarlogGlassContent is registered once");
+            unsafe {
+                decl.add_method(
+                    sel!(viewDidChangeEffectiveAppearance),
+                    redraw_over_glass as extern "C-unwind" fn(_, Sel),
+                );
+            }
+            decl.register()
+        })
+    }
+
+    extern "C-unwind" fn redraw_over_glass(content: &AnyObject, _: Sel) {
+        unsafe {
+            let _: () = msg_send![
+                super(content, class!(NSView)),
+                viewDidChangeEffectiveAppearance
+            ];
+            let window: *mut AnyObject = msg_send![content, window];
+            if window.is_null() {
+                return;
+            }
+            let root: *mut AnyObject = msg_send![window, contentView];
+            let views: *mut AnyObject = msg_send![root, subviews];
+            let gpui_view: *mut AnyObject = msg_send![views, lastObject];
+            if !gpui_view.is_null() {
+                let _: () = msg_send![gpui_view, viewDidChangeEffectiveAppearance];
+            }
         }
     }
 
@@ -2923,6 +2956,7 @@ mod tests {
             style: isize,
             appearance: Option<Retained<AnyObject>>,
             interactive: bool,
+            content: Option<Retained<AnyObject>>,
             frame_writes: usize,
         }
 
@@ -3002,6 +3036,7 @@ mod tests {
                     style: -1,
                     appearance: None,
                     interactive: false,
+                    content: None,
                     frame_writes: 0,
                 });
                 (*obj)
@@ -3081,6 +3116,19 @@ mod tests {
             interactive: Bool,
         ) {
             unsafe { glass_state(obj).interactive = interactive.as_bool() };
+        }
+        extern "C" fn glass_content_view(obj: *mut AnyObject, _: Sel) -> *mut AnyObject {
+            unsafe {
+                glass_state(obj)
+                    .content
+                    .as_ref()
+                    .map_or(std::ptr::null_mut(), |view| {
+                        Retained::as_ptr(view) as *mut AnyObject
+                    })
+            }
+        }
+        extern "C" fn glass_set_content_view(obj: *mut AnyObject, _: Sel, view: *mut AnyObject) {
+            unsafe { glass_state(obj).content = Retained::retain(view) };
         }
         extern "C" fn native_identifier(_: *mut AnyObject, _: Sel) -> *mut AnyObject {
             std::ptr::null_mut()
@@ -3187,6 +3235,14 @@ mod tests {
                     sel!(setEffectIsInteractive:),
                     glass_set_effect_is_interactive as extern "C" fn(*mut AnyObject, Sel, Bool),
                 );
+                glass_decl.add_method(
+                    sel!(contentView),
+                    glass_content_view as extern "C" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+                );
+                glass_decl.add_method(
+                    sel!(setContentView:),
+                    glass_set_content_view as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
+                );
             }
             let glass_cls = glass_decl.register() as *const AnyClass as usize;
 
@@ -3232,13 +3288,13 @@ mod tests {
             obj
         };
 
-        assert!(macos::sync_native_floating_glass_backdrop(
+        macos::sync_native_floating_glass_backdrop(
             &superview,
             &native_view,
             glass_cls,
             Some(compact),
             1.0,
-        ));
+        );
         assert_eq!(s_state.subviews.len(), 2);
         assert_eq!(
             s_state.last_positioned,
@@ -3258,14 +3314,26 @@ mod tests {
             assert!(gs.interactive);
             assert_eq!(gs.frame_writes, 1);
         }
+        let show_glass = |name: &std::ffi::CStr| unsafe {
+            let name: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
+            let shown: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: name];
+            let content: *mut AnyObject = msg_send![glass_ptr, contentView];
+            let _: () = msg_send![content, setAppearance: shown];
+        };
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(compact),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameDarkAqua");
+
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(compact),
+                1.0,
+            ),
+            Some(true),
+        );
         assert_eq!(s_state.subviews.len(), 2);
         assert_eq!(unsafe { glass_state(glass_ptr).frame_writes }, 1);
 
@@ -3276,13 +3344,17 @@ mod tests {
             interactive: false,
             ..compact
         };
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(hovered_dark),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameAqua");
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(hovered_dark),
+                1.0,
+            ),
+            Some(false),
+        );
         assert_eq!(s_state.subviews.len(), 2);
         {
             let gs = unsafe { glass_state(glass_ptr) };
@@ -3292,22 +3364,29 @@ mod tests {
             assert_eq!(gs.frame_writes, 2);
         }
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                None,
+                1.0,
+            ),
             None,
-            1.0,
-        ));
+        );
         assert!(unsafe { glass_state(glass_ptr).hidden });
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(compact),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameDarkAqua");
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(compact),
+                1.0,
+            ),
+            Some(true),
+        );
         assert!(!unsafe { glass_state(glass_ptr).hidden });
 
         unsafe {
