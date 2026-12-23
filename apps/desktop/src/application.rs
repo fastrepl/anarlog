@@ -5405,4 +5405,119 @@ mod attachment_pause_tests {
         stop_and_settle(&capture);
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
+
+    #[gpui::test]
+    fn scheduled_audio_cleanup_keeps_a_deleted_recording_until_undo_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::wait_until;
+        use crate::workspace::{NoteEvent, OpenNote};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_saving_capture(&app, cx);
+        let session = app.session_id.clone();
+        let sessions = app.vault.join("sessions");
+        futures::executor::block_on(capture.start(session.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(session.clone())));
+        stop_and_settle(&capture);
+        let recording = sessions.join(session.0.as_ref()).join("audio.mp3");
+        let recorded = std::fs::read(&recording).unwrap();
+
+        let flag = |sql: &'static str, id: String| {
+            futures::executor::block_on(
+                app.runtime
+                    .submit(move |services| async move {
+                        sqlx::query_scalar::<_, bool>(sql)
+                            .bind(id)
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(crate::meeting::model::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let deleted = || {
+            flag(
+                "SELECT deleted_at IS NOT NULL FROM sessions WHERE id = ?",
+                session.0.to_string(),
+            )
+        };
+        let sweep = |id: &'static str, cx: &mut gpui::TestAppContext| {
+            let audio = sessions.join(id).join("audio.mp3");
+            std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+            std::fs::write(&audio, b"committed deletion").unwrap();
+            futures::executor::block_on(
+                app.runtime
+                    .submit(move |services| async move {
+                        for sql in [
+                            "INSERT INTO sessions (id, deleted_at) VALUES (?1, '2026-12-01T00:00:00.000Z')",
+                            "INSERT INTO session_attachments (id, session_id, source_type, source_id, deleted_at) VALUES ('session-audio:' || ?1, ?1, 'session_audio', 'primary', '2026-12-01T00:00:00.000Z')",
+                        ] {
+                            sqlx::query(sql)
+                                .bind(id)
+                                .execute(services.db.pool())
+                                .await
+                                .map_err(crate::meeting::model::failure)?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            wait_until(cx.executor(), "a scheduled audio sweep", || {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                !audio.exists()
+            });
+        };
+        let delete = |cx: &mut gpui::TestAppContext| {
+            let note = cx.read(|cx| app.app_entity.read(cx).workspace.read(cx).note().clone());
+            note.update(cx, |_, cx| {
+                cx.emit(NoteEvent::Request(OpenNote::Delete(
+                    vec![session.clone()].into(),
+                )))
+            });
+            wait_until(cx.executor(), "the deleted note", deleted);
+        };
+        let hold_undo = |held: bool, cx: &mut gpui::TestAppContext| {
+            let toasts = cx.read(|cx| app.app_entity.read(cx).toasts.clone());
+            toasts.update(cx, |toasts, cx| toasts.set_hidden(held, cx));
+        };
+
+        delete(cx);
+        hold_undo(true, cx);
+        sweep("zz-during-undo", cx);
+        hold_undo(false, cx);
+        let window = cx.read(|cx| app.app_entity.read(cx).window);
+        let undone = cx.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                toasts::trigger_action(&format!("undo-delete:{}", session.0), window, cx)
+            })
+            .unwrap()
+        });
+        assert!(undone);
+        wait_until(cx.executor(), "the restored note", || !deleted());
+        assert!(
+            std::fs::read(&recording).is_ok_and(|audio| audio == recorded),
+            "Undo must restore the note with its recording"
+        );
+
+        delete(cx);
+        wait_until(cx.executor(), "the end of the Undo window", || {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            !recording.exists()
+        });
+        sweep("zz-after-undo", cx);
+        assert!(flag(
+            "SELECT availability = 'absent' FROM attachment_local_state WHERE session_id = ?",
+            session.0.to_string(),
+        ));
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
 }
