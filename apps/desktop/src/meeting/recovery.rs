@@ -65,7 +65,7 @@ impl Drop for PendingDeletionHold {
     }
 }
 
-fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
+pub(super) fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
     let state = PENDING_DELETIONS
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
