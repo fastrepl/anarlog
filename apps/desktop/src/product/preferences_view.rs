@@ -1510,6 +1510,17 @@ mod tests {
         panic!("settings view did not settle");
     }
 
+    fn start_runtime(cx: &mut TestAppContext) -> (tempfile::TempDir, RuntimeHandle) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        (directory, runtime)
+    }
+
     fn execute(runtime: &RuntimeHandle, sql: &'static str) {
         futures::executor::block_on(
             runtime
@@ -1550,13 +1561,7 @@ mod tests {
 
     #[gpui::test]
     fn settings_show_and_save_real_values_while_every_watch_is_taken(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_runtime(cx);
         execute(
             &runtime,
             "INSERT INTO app_settings (id, value_json) VALUES
@@ -1619,14 +1624,8 @@ mod tests {
 
     #[gpui::test]
     fn unreadable_settings_show_no_controls_until_they_load(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_runtime(cx);
         execute(
             &runtime,
             "INSERT INTO app_settings (id, value_json)
@@ -1658,13 +1657,7 @@ mod tests {
 
     #[gpui::test]
     fn rapid_changes_to_one_setting_persist_the_last_value(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_runtime(cx);
         let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
         settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
 
@@ -1746,14 +1739,8 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[gpui::test]
     fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_runtime(cx);
         let (view, cx) =
             cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
         settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
