@@ -116,7 +116,7 @@ pub fn content(
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
                 let mut value: Value = serde_json::from_str(body).map_err(failure)?;
-                replace_attachments_with_names(&mut value);
+                replace_attachments_with_names(&mut value, options.format);
                 ensure_renderable(&value)?;
                 anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?
             }
@@ -190,18 +190,51 @@ pub fn content(
     })
 }
 
-fn replace_attachments_with_names(node: &mut Value) {
+fn replace_attachments_with_names(node: &mut Value, format: Format) {
     if node["type"] == "fileAttachment" {
         let name = node["attrs"]["name"]
             .as_str()
             .and_then(|name| name.rsplit(['/', '\\']).next())
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or("Attachment");
-        *node = json!({"type": "paragraph", "content": [{"type": "text", "text": name}]});
+            .unwrap_or_default()
+            .replace(char::is_control, " ");
+        let text = match (name.trim(), format) {
+            ("", _) => json!({"type": "text", "text": "Attachment"}),
+            (name, Format::Text) => json!({"type": "text", "text": shield(name)}),
+            (name, Format::Org) => {
+                let quote = if name.contains('~') { '=' } else { '~' };
+                json!({"type": "text", "text": shield(&format!("{quote}{name}{quote}"))})
+            }
+            (name, _) => json!({"type": "text", "text": name, "marks": [{"type": "code"}]}),
+        };
+        *node = json!({"type": "paragraph", "content": [text]});
     } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        children.iter_mut().for_each(replace_attachments_with_names);
+        for child in children {
+            replace_attachments_with_names(child, format);
+        }
     }
+}
+
+const SHIELD_BASE: u32 = 0xFFF00;
+
+fn shield(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_ascii() {
+                char::from_u32(SHIELD_BASE + ch as u32).unwrap_or(ch)
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+fn unshield(text: &str) -> String {
+    text.chars()
+        .map(|ch| match (ch as u32).checked_sub(SHIELD_BASE) {
+            Some(ascii @ 0..=0x7f) => char::from(ascii as u8),
+            _ => ch,
+        })
+        .collect()
 }
 
 fn ensure_renderable(value: &Value) -> Result<()> {
@@ -326,8 +359,8 @@ fn render_text(input: &anlg_export_core::ExportInput, format: Format) -> String 
             body.into()
         } else {
             match format {
-                Format::Text => markdown_to_text(body),
-                Format::Org => markdown_to_org(body),
+                Format::Text => unshield(&markdown_to_text(body)),
+                Format::Org => unshield(&markdown_to_org(body)),
                 _ => body.into(),
             }
         });

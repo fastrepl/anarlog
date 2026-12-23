@@ -2568,7 +2568,16 @@ fn all_shipping_export_formats_write_real_output() {
 }
 
 #[test]
-fn exports_name_attached_files_without_their_location() {
+fn exports_show_attached_file_names_literally_without_their_location() {
+    fn code_text(node: &Value) -> Vec<String> {
+        let marked = node["marks"][0]["type"] == "code";
+        let own = marked.then(|| node["text"].as_str().unwrap().to_owned());
+        let children = node["content"].as_array().into_iter().flatten();
+        own.into_iter()
+            .chain(children.flat_map(code_text))
+            .collect()
+    }
+
     let root = tempfile::tempdir().unwrap();
     let mut meeting = data::parse("md", "Files", "").unwrap().remove(0);
     let file = |name: &str| {
@@ -2578,13 +2587,21 @@ fn exports_name_attached_files_without_their_location() {
         }})
     };
     let text = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let names = [
+        "budget_v2_final.pdf",
+        "# plan.pdf",
+        "1. **a** [b](c) `d` ~e -- 预算.pdf",
+        "- plan.docx",
+    ];
     meeting.documents[0]["body_format"] = json!("prosemirror_json");
     meeting.documents[0]["body"] = json!(
         json!({"type":"doc","content":[
             text("Before"),
-            file("budget.pdf"),
+            file(names[0]),
+            file(names[1]),
+            file(names[2]),
             {"type":"bulletList","content":[
-                {"type":"listItem","content":[text("Item"), file("C:\\private-user\\plan.docx")]}
+                {"type":"listItem","content":[text("Item"), file("C:\\private-user\\- plan.docx")]}
             ]},
             file(""),
             text("After")
@@ -2599,21 +2616,30 @@ fn exports_name_attached_files_without_their_location() {
             ..Default::default()
         };
         export::export(&meeting, &options, &path).unwrap();
-        let bytes = fs::read(path).unwrap();
-        if format == Format::Pdf {
-            assert!(bytes.starts_with(b"%PDF"));
-            continue;
+        let output = if format == Format::Pdf {
+            export::content(&meeting, &options)
+                .unwrap()
+                .memo_md
+                .unwrap()
+        } else {
+            fs::read_to_string(path).unwrap()
+        };
+        let lines: Vec<_> = output.lines().map(str::trim).collect();
+        for shown in ["Before", "Attachment", "After"] {
+            assert!(lines.contains(&shown), "{format:?}: {output}");
         }
-        let output = String::from_utf8(bytes).unwrap();
-        for shown in [
-            "Before",
-            "budget.pdf",
-            "Item",
-            "plan.docx",
-            "Attachment",
-            "After",
-        ] {
-            assert!(output.contains(shown), "{format:?}: {output}");
+        match format {
+            Format::Text => assert!(names.iter().all(|name| lines.contains(name)), "{output}"),
+            Format::Org => {
+                for (name, quote) in names.iter().zip(["~", "~", "=", "~"]) {
+                    let verbatim = format!("{quote}{name}{quote}");
+                    assert!(lines.contains(&verbatim.as_str()), "{output}");
+                }
+            }
+            _ => {
+                let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                assert_eq!(code_text(&rendered), names, "{format:?}: {output}");
+            }
         }
         assert!(!output.contains("private"), "{format:?}: {output}");
     }
