@@ -480,7 +480,9 @@ fn sidebar(
         }
         click(cx, window, toggle.0, toggle.1);
         capture(cx, window, out, &name("closed-again"));
-        scroll_at(cx, window, width - 40., 5000.);
+        for _ in 0..3 {
+            scroll_at(cx, window, width - 40., 5000.);
+        }
         for (state, route) in [
             ("note", Route::Session(SessionId("s-sync".into()))),
             ("folder", Route::Folder("f-research".into())),
