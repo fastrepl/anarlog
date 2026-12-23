@@ -2568,6 +2568,58 @@ fn all_shipping_export_formats_write_real_output() {
 }
 
 #[test]
+fn exports_name_attached_files_without_their_location() {
+    let root = tempfile::tempdir().unwrap();
+    let mut meeting = data::parse("md", "Files", "").unwrap().remove(0);
+    let file = |name: &str| {
+        json!({"type":"fileAttachment","attrs":{
+            "attachmentId":"private-id", "name":name, "mimeType":"application/pdf", "size":42,
+            "src":"https://files.invalid/private-link", "path":"/home/private-user/private-link"
+        }})
+    };
+    let text = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(
+        json!({"type":"doc","content":[
+            text("Before"),
+            file("budget.pdf"),
+            {"type":"bulletList","content":[
+                {"type":"listItem","content":[text("Item"), file("C:\\private-user\\plan.docx")]}
+            ]},
+            file(""),
+            text("After")
+        ]})
+        .to_string()
+    );
+    for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+        let path = root.path().join(format!("files.{}", format.extension()));
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        export::export(&meeting, &options, &path).unwrap();
+        let bytes = fs::read(path).unwrap();
+        if format == Format::Pdf {
+            assert!(bytes.starts_with(b"%PDF"));
+            continue;
+        }
+        let output = String::from_utf8(bytes).unwrap();
+        for shown in [
+            "Before",
+            "budget.pdf",
+            "Item",
+            "plan.docx",
+            "Attachment",
+            "After",
+        ] {
+            assert!(output.contains(shown), "{format:?}: {output}");
+        }
+        assert!(!output.contains("private"), "{format:?}: {output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

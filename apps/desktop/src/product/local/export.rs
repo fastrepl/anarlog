@@ -1,7 +1,7 @@
 use std::{io::Write, path::Path};
 
 use desktop_runtime::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{data::CanonicalMeeting, failure};
 
@@ -115,7 +115,8 @@ pub fn content(
         let markdown = match document["body_format"].as_str() {
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
-                let value: Value = serde_json::from_str(body).map_err(failure)?;
+                let mut value: Value = serde_json::from_str(body).map_err(failure)?;
+                replace_attachments_with_names(&mut value);
                 ensure_renderable(&value)?;
                 anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?
             }
@@ -187,6 +188,20 @@ pub fn content(
             }),
         }),
     })
+}
+
+fn replace_attachments_with_names(node: &mut Value) {
+    if node["type"] == "fileAttachment" {
+        let name = node["attrs"]["name"]
+            .as_str()
+            .and_then(|name| name.rsplit(['/', '\\']).next())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Attachment");
+        *node = json!({"type": "paragraph", "content": [{"type": "text", "text": name}]});
+    } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        children.iter_mut().for_each(replace_attachments_with_names);
+    }
 }
 
 fn ensure_renderable(value: &Value) -> Result<()> {
