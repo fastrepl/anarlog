@@ -147,8 +147,8 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
-    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("drawer") {
-        drawer(&mut cx, window, &out);
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sidebar") {
+        sidebar(&mut cx, window, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
@@ -449,7 +449,7 @@ fn navigation(
     capture(cx, window, out, "nav-settings");
 }
 
-fn drawer(
+fn sidebar(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
@@ -461,46 +461,39 @@ fn drawer(
     } else {
         (22., 23.)
     };
-    let resize = |cx: &mut HeadlessAppContext, width: f32| {
+    for (width, height) in [(500., 606.), (1280., 800.)] {
         cx.update_window(window.into(), |_, window, cx| {
-            window.resize(size(px(width), px(WINDOW.1)));
+            window.resize(size(px(width), px(height)));
             window.bounds_changed(cx);
         })
         .unwrap();
         settle(cx);
-    };
-    open(cx, window, Route::Home);
-    for width in [704., 1280.] {
-        resize(cx, width);
-        home_top(cx, window);
-        pointer(cx, window, width - 40., 300.);
-        capture(cx, window, out, &format!("drawer-{width}-closed"));
+        open(cx, window, Route::Home);
+        for _ in 0..3 {
+            scroll_at(cx, window, width / 2. + 100., 5000.);
+        }
+        let name = |state: &str| format!("sidebar-{width}x{height}-{state}");
         pointer(cx, window, toggle.0, toggle.1);
-        capture(cx, window, out, &format!("drawer-{width}-hover"));
+        capture(cx, window, out, &name("closed"));
         click(cx, window, toggle.0, toggle.1);
-        pointer(cx, window, width - 40., 300.);
-        capture(cx, window, out, &format!("drawer-{width}-open"));
-        type_text(cx, window, &["escape"]);
-        capture(cx, window, out, &format!("drawer-{width}-dismissed"));
+        capture(cx, window, out, &name("open"));
+        for step in 1..=3 {
+            scroll_at(cx, window, width / 2. + 100., -40.);
+            capture(cx, window, out, &name(&format!("scrolled-{step}")));
+        }
+        click(cx, window, toggle.0, toggle.1);
+        capture(cx, window, out, &name("closed-again"));
+        for (state, route) in [
+            ("note", Route::Session(SessionId("s-sync".into()))),
+            ("folder", Route::Folder("f-research".into())),
+        ] {
+            open(cx, window, route);
+            capture(cx, window, out, &name(&format!("{state}-closed")));
+            type_text(cx, window, &["secondary-\\"]);
+            capture(cx, window, out, &name(state));
+            type_text(cx, window, &["secondary-\\"]);
+        }
     }
-    resize(cx, 704.);
-    pointer(cx, window, 664., 300.);
-    let window_handle: AnyWindowHandle = window.into();
-    cx.update_window(window_handle, |_, window, cx| {
-        window.draw(cx).clear(cx);
-        let keystroke =
-            gpui::Keystroke::parse_with_os("secondary-\\", cx.platform_info().os).unwrap();
-        window.dispatch_keystroke(keystroke, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    for frame in 0..8 {
-        capture(cx, window, out, &format!("drawer-motion-{frame}"));
-        cx.advance_clock(Duration::from_millis(24));
-        cx.run_until_parked();
-    }
-    settle(cx);
-    type_text(cx, window, &["escape"]);
 }
 
 fn list_sidebars(
@@ -3919,11 +3912,15 @@ fn pointer(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x
 }
 
 fn scroll(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
+    scroll_at(cx, window, 500., y);
+}
+
+fn scroll_at(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x: f32, y: f32) {
     input(
         cx,
         window,
         [PlatformInput::Scroll(ScrollEvent {
-            position: point(px(500.), px(400.)),
+            position: point(px(x), px(400.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,

@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    Animation, AnimationExt, AnyView, App, BoxShadow, Context, DispatchPhase, Entity, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, ScrollHandle,
-    Subscription, WeakEntity, Window, canvas, div, ease_out_quint, prelude::*, px, svg,
+    AnyView, App, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels, Render,
+    ScrollHandle, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -94,27 +93,20 @@ pub(crate) fn nav_item(
 
 impl WorkspaceView {
     pub fn sidebar_expanded(&self) -> bool {
-        self.current_route().custom_sidebar() || self.drawer_open
+        match self.current_route() {
+            Route::Home => self.home_sidebar,
+            route => route.custom_sidebar() || self.page_sidebar,
+        }
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.set_drawer(!self.drawer_open, cx);
-    }
-
-    pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
-        self.set_drawer(false, cx);
-    }
-
-    fn set_drawer(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.drawer_open == open || open && self.current_route().custom_sidebar() {
-            return;
+        match self.current_route() {
+            Route::Home => self.home_sidebar = !self.home_sidebar,
+            route if route.custom_sidebar() => return,
+            _ => self.page_sidebar = !self.page_sidebar,
         }
-        self.drawer_open = open;
-        self.drawer_press_inside = false;
-        if !open {
-            self.folders
-                .update(cx, |folders, cx| folders.close_folder_menu(cx));
-        }
+        self.folders
+            .update(cx, |folders, cx| folders.close_folder_menu(cx));
         cx.emit(WorkspaceAction::SidebarChanged);
         cx.notify();
     }
@@ -281,32 +273,18 @@ impl WorkspaceView {
         )
     }
 
-    pub(crate) fn toolbar_leading(
-        &self,
-        in_drawer: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let open = self.drawer_open;
+        let expanded = self.sidebar_expanded();
         let route = self.current_route();
-        let back_home = (route.note() && !in_drawer).then(|| {
+        let back_home = route.note().then(|| {
             back_home(colors, cx).on_click(
                 cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
             )
         });
-        let toggle = if route.custom_sidebar() || route.note() && !in_drawer {
-            None
-        } else if open {
-            Some(
-                div()
-                    .id("sidebar-toggle-space")
-                    .size(px(CHROME_BUTTON_SIZE)),
-            )
-        } else {
-            Some(self.drawer_toggle(window, cx))
-        };
-        let upcoming = !open && self.library.read(cx).has_upcoming_meeting();
+        let toggle = (!route.custom_sidebar() && (expanded || !route.note()))
+            .then(|| self.sidebar_toggle(window, cx));
+        let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
             .flex()
             .items_center()
@@ -336,8 +314,8 @@ impl WorkspaceView {
             .children(back_home)
     }
 
-    fn drawer_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let (id, label) = if self.drawer_open {
+    fn sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (id, label) = if self.sidebar_expanded() {
             ("hide-sidebar", "Hide sidebar")
         } else {
             ("show-sidebar", "Show sidebar")
@@ -385,7 +363,6 @@ impl WorkspaceView {
     pub(super) fn top_row(
         &self,
         with_control: bool,
-        in_drawer: bool,
         left: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
@@ -406,7 +383,7 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .when(with_control, |row| {
-                    row.child(self.toolbar_leading(in_drawer, window, cx))
+                    row.child(self.toolbar_leading(window, cx))
                 })
                 .child(crate::platform::windows::title_area()),
         )
@@ -415,19 +392,19 @@ impl WorkspaceView {
     pub(super) fn library_nav(
         &mut self,
         route: &Route,
-        in_drawer: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let left = if in_drawer { px(0.) } else { px(4.) };
-        let header = self.top_row(true, in_drawer, left, window, cx).map(|row| {
-            row.when(in_drawer, |row| {
+        let folders = !route.custom_sidebar();
+        let header = self.top_row(true, px(4.), window, cx).map(|row| {
+            row.when(folders, |row| {
                 row.pr_1().child(self.new_folder_button(window, cx))
             })
         });
         div()
             .flex()
             .flex_col()
+            .when(folders, |nav| nav.track_focus(&self.sidebar_focus))
             .when(self.sidebar_folders.editing(), |nav| {
                 nav.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_mouse_down_out(
@@ -440,95 +417,6 @@ impl WorkspaceView {
             })
             .children(header)
             .child(self.navigation(route, window, cx))
-    }
-
-    pub(super) fn drawer(
-        &mut self,
-        route: &Route,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        if !self.drawer_open || route.custom_sidebar() {
-            if self.drawer_focus.contains_focused(window, cx) {
-                self.focus.focus(window, cx);
-            }
-            return None;
-        }
-        let colors = theme(window);
-        let width = crate::zoom::sidebar_min_width(cx);
-        let shadow = if crate::ui::theme::is_dark(window) {
-            0.5
-        } else {
-            0.12
-        };
-        let workspace = cx.entity().downgrade();
-        let panel = self
-            .library_nav(route, true, window, cx)
-            .id("sidebar-drawer")
-            .track_focus(&self.drawer_focus)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(width)
-            .bg(colors.background)
-            .border_r_1()
-            .border_color(colors.border)
-            .shadow(vec![
-                BoxShadow::new(px(2.), px(0.), gpui::black().opacity(shadow)).blur_radius(px(16.)),
-            ])
-            .occlude()
-            .with_animation(
-                "sidebar-drawer-slide",
-                Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
-                move |panel, delta| panel.left(-width * (1. - delta)),
-            );
-        let pointer = canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                let pressed = workspace.clone();
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let inside = bounds.contains(&event.position);
-                        let _ = pressed.update(cx, |this, _| this.drawer_press_inside = inside);
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture
-                        && event.button == MouseButton::Left
-                        && !bounds.contains(&event.position)
-                    {
-                        let _ = workspace.update(cx, |this, cx| {
-                            if !std::mem::take(&mut this.drawer_press_inside) {
-                                this.close_drawer(cx);
-                            }
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full();
-        let toggle = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .h(title_bar_height(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
-            .flex()
-            .items_center()
-            .child(self.drawer_toggle(window, cx).occlude());
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(width)
-                .child(panel)
-                .child(pointer)
-                .child(toggle),
-        )
     }
 
     pub(super) fn navigation(
@@ -670,8 +558,7 @@ impl Render for TitleBarLeading {
         let control = self
             .0
             .update(cx, |workspace, cx| {
-                (!workspace.current_route().custom_sidebar())
-                    .then(|| workspace.toolbar_leading(false, window, cx))
+                (!workspace.sidebar_expanded()).then(|| workspace.toolbar_leading(window, cx))
             })
             .ok()
             .flatten();

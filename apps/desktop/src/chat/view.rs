@@ -659,18 +659,22 @@ impl ChatView {
         }
         let total = f32::from(window.viewport_size().width);
         let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
-        if !matches!(self.route, Route::Session(_)) {
+        let session = matches!(self.route, Route::Session(_));
+        if !session && self.sidebar_width == 0. {
             return width;
         }
-        let note = if self.note.is_some() {
+        let mut beside = if self.note.is_some() {
             crate::note_window::NOTE_MIN_WIDTH
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if total < note + RIGHT_PANEL_MIN_WIDTH {
+        if session {
+            beside += self.sidebar_width;
+        }
+        if total < beside + RIGHT_PANEL_MIN_WIDTH {
             return 0.;
         }
-        width.min(total - note)
+        width.min(total - beside)
     }
 
     fn toolbar_button(
