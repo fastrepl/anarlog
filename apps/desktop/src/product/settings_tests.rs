@@ -318,6 +318,33 @@ fn upcoming_meetings_filter_defaults_on_and_keeps_the_all_events_choice_after_re
 }
 
 #[test]
+fn notes_start_in_the_centered_column_and_keep_full_width_after_restart() {
+    block_on(async {
+        let mut fixture = Fixture::start().await;
+        let original = fixture.snapshot().await;
+        assert!(!Timeline::new(&original).note_full_width);
+        save(
+            &fixture.runtime,
+            "note_full_width".into(),
+            original["note_full_width"].clone(),
+            json!(true),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        fixture.runtime.shutdown().await.unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: fixture.directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        fixture.runtime = runtime;
+        assert!(Timeline::new(&fixture.snapshot().await).note_full_width);
+    });
+}
+
+#[test]
 fn workspace_binding_change_blocks_stale_synced_preference_and_correctly_scopes_retry() {
     block_on(async {
         let fixture = Fixture::start().await;
