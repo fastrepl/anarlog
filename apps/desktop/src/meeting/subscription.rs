@@ -1884,12 +1884,13 @@ fn credential_from_token_response(
 }
 
 fn oauth_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .user_agent(ANARLOG_USER_AGENT)
         .timeout(OAUTH_HTTP_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(failure)
+        .redirect(reqwest::redirect::Policy::none());
+    #[cfg(test)]
+    let client = client.no_proxy();
+    client.build().map_err(failure)
 }
 
 async fn send_json_request(
