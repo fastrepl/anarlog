@@ -140,9 +140,9 @@ test("keeps full-width title glyphs inside the right inset", () => {
   const cases = [
     {
       svg: createBlogOgSvg({ title }),
-      fontSize: 76,
-      left: 86,
-      right: 1114,
+      fontSize: 64,
+      left: 168,
+      right: 1032,
     },
     {
       svg: createSharedNoteOgSvg({ title }),
