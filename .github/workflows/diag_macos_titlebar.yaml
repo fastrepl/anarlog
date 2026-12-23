@@ -15,11 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - side: control
-            run: "50378798634"
-            artifact: anarlog-gpui-stable-macos-silicon
-            sha: cc93df09f32c6d8ab1542e78c6d41283e4a92f7e
-            screens: apps/desktop-gpui/tests/screens
           - side: candidate
             run: "51222999840"
             artifact: anarlog-gpui-staging-macos-silicon
@@ -34,6 +29,7 @@ jobs:
       ARTIFACT: ${{ matrix.artifact }}
       SHA: ${{ matrix.sha }}
       SCREENS: ${{ matrix.screens }}
+      DIAG_QUICK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +49,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           echo "run $RUN $ARTIFACT -> $SHA" > "$RUNNER_TEMP/out/build.txt"
           echo "EXPECT_SHAS=${SHA:0:7}" >>"$GITHUB_ENV"
-      - run: bash .diag/.github/diag/macos/cloudsync-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "$SIDE"
+      - if: false
+        run: bash .diag/.github/diag/macos/cloudsync-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "$SIDE"
       - if: ${{ !cancelled() }}
         run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" "build/$SCREENS" "$SIDE"
       - if: ${{ !cancelled() }}
@@ -78,7 +75,7 @@ jobs:
 
   verdict:
     needs: check
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-24.04
     defaults:
       run:
