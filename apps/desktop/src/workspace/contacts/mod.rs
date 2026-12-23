@@ -336,8 +336,13 @@ impl Contacts {
                 Err(error) => {
                     tracing::error!(%error, "contacts write failed");
                     cx.update(|cx| {
-                        crate::application::toasts::error(
-                            format!("Could not save the contact: {error}"),
+                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        crate::application::toasts::localized_error(
+                            crate::i18n::tf_resolved(
+                                "Could not save the contact: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
                             cx,
                         )
                     });

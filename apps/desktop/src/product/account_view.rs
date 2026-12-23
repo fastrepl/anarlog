@@ -336,7 +336,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) {
         let Some(cloud) = self.cloud.clone() else {
-            toasts::error(UNCONFIGURED, cx);
+            toasts::localized_error(crate::i18n::t_resolved(UNCONFIGURED, cx), cx);
             self.account_ui.signing_out = false;
             cx.notify();
             return;
@@ -408,12 +408,15 @@ impl ProductPane {
                         }
                         this.account_ui.signing_out = false;
                         if action == Action::SignOut {
-                            toasts::error(
-                                crate::i18n::t("Anarlog couldn't sign you out. Try again.", cx),
+                            toasts::localized_error(
+                                crate::i18n::t_resolved(
+                                    "Anarlog couldn't sign you out. Try again.",
+                                    cx,
+                                ),
                                 cx,
                             );
                         } else if !matches!(error, desktop_runtime::ServiceError::Cancelled) {
-                            toasts::error(error.to_string(), cx);
+                            toasts::localized_error(crate::i18n::service_error(&error, cx), cx);
                         }
                     }
                 }
@@ -432,7 +435,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) {
         let Some(cloud) = self.cloud.clone() else {
-            toasts::error(UNCONFIGURED, cx);
+            toasts::localized_error(crate::i18n::t_resolved(UNCONFIGURED, cx), cx);
             return;
         };
         self.account_ui.busy = true;
@@ -444,7 +447,7 @@ impl ProductPane {
                 if let Err(error) = result
                     && !matches!(error, desktop_runtime::ServiceError::Cancelled)
                 {
-                    toasts::error(error.to_string(), cx);
+                    toasts::localized_error(crate::i18n::service_error(&error, cx), cx);
                 }
                 cx.notify();
             });

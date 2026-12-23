@@ -640,7 +640,10 @@ impl PreferencesView {
         };
         match camera.watermark().set_enabled(enabled) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -651,7 +654,10 @@ impl PreferencesView {
         };
         match camera.watermark().set_auto_switch(auto_switch) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -665,7 +671,10 @@ impl PreferencesView {
             .set_background(camera_background_from_value(&value))
         {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -690,7 +699,10 @@ impl PreferencesView {
                         this.camera_adding = false;
                         match result {
                             Ok(state) => this.camera_state = Some(state),
-                            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+                            Err(error) => crate::application::toasts::localized_error(
+                                crate::i18n::service_error(&error, cx),
+                                cx,
+                            ),
                         }
                         cx.notify();
                     });
@@ -699,7 +711,10 @@ impl PreferencesView {
             }
             Err(error) => {
                 self.camera_adding = false;
-                crate::application::toasts::error(error.to_string(), cx);
+                crate::application::toasts::localized_error(
+                    crate::i18n::service_error(&error, cx),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -718,7 +733,10 @@ impl PreferencesView {
             return;
         };
         if let Err(error) = camera.watermark().open_extension_settings() {
-            crate::application::toasts::error(error.to_string(), cx);
+            crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            );
         }
     }
 

@@ -2433,8 +2433,11 @@ impl TranscriptView {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     copy_text.clone(),
                                                 ));
-                                                crate::application::toasts::success(
-                                                    "Draft copied to clipboard",
+                                                crate::application::toasts::localized_success(
+                                                    crate::i18n::t_resolved(
+                                                        "Draft copied to clipboard",
+                                                        cx,
+                                                    ),
                                                     cx,
                                                 );
                                             }))
@@ -3785,7 +3788,10 @@ impl TranscriptView {
                 let text = transcript_text(&self.segments);
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    crate::application::toasts::success("Transcript copied to clipboard", cx);
+                    crate::application::toasts::localized_success(
+                        crate::i18n::t_resolved("Transcript copied to clipboard", cx),
+                        cx,
+                    );
                 }
             }
             TabAction::ResumeListening => cx.emit(TranscriptEvent::ResumeListening),
@@ -3826,14 +3832,14 @@ impl TranscriptView {
                                             this.text_selection.reset();
                                             this.word_layouts.clear();
                                             this.pending_seek = None;
-                                            crate::application::toasts::success(
-                                                "Transcript cleared",
+                                            crate::application::toasts::localized_success(
+                                                crate::i18n::t_resolved("Transcript cleared", cx),
                                                 cx,
                                             );
                                         }
                                         Err(error) => {
-                                            crate::application::toasts::error(
-                                                error.to_string(),
+                                            crate::application::toasts::localized_error(
+                                                crate::i18n::service_error(&error, cx),
                                                 cx,
                                             );
                                         }
@@ -3844,7 +3850,10 @@ impl TranscriptView {
                         })
                         .detach();
                     }
-                    Err(error) => crate::application::toasts::error(error.to_string(), cx),
+                    Err(error) => crate::application::toasts::localized_error(
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    ),
                 }
             }
             TabAction::DeleteRecording => self.uploads.update(cx, |uploads, cx| {

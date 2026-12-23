@@ -187,7 +187,7 @@ impl Pending {
         format!("undo-delete:{key}")
     }
 
-    fn label(&self, title: &str, cx: &App) -> String {
+    fn label(&self, title: &str, cx: &App) -> (String, &'static str) {
         if self.batch {
             let count = self.ids.len();
             let note_label = if count == 1 {
@@ -195,19 +195,19 @@ impl Pending {
             } else {
                 crate::i18n::t("notes", cx)
             };
-            crate::i18n::tf(
+            crate::i18n::tf_resolved(
                 "{0} {noteLabel} deleted",
                 &[("0", count.to_string().as_str()), ("noteLabel", note_label)],
                 cx,
             )
         } else if title.trim().is_empty() {
-            crate::i18n::tf(
+            crate::i18n::tf_resolved(
                 "{title} deleted",
                 &[("title", crate::i18n::t("Untitled", cx))],
                 cx,
             )
         } else {
-            crate::i18n::tf("{title} deleted", &[("title", title)], cx)
+            crate::i18n::tf_resolved("{title} deleted", &[("title", title)], cx)
         }
     }
 }
@@ -254,8 +254,11 @@ impl WorkspaceView {
                 if let Some(pending) = pending.filter(|_| saved) {
                     this.tombstone(pending, cx);
                 } else {
-                    toasts::error(
-                        "Could not save this note's latest edits, so it was not deleted.",
+                    toasts::localized_error(
+                        crate::i18n::t_resolved(
+                            "Could not save this note's latest edits, so it was not deleted.",
+                            cx,
+                        ),
                         cx,
                     );
                 }
@@ -486,12 +489,14 @@ impl WorkspaceView {
             },
         };
         let view = cx.entity().downgrade();
+        let (label, locale) = pending.label(&title, cx);
         toasts::show(
-            toasts::Toast::info(pending.label(&title, cx))
+            toasts::Toast::info(label)
+                .locale(locale)
                 .id(toast_id)
                 .duration(UNDO_TIMEOUT)
                 .dismissible(false)
-                .action(crate::i18n::t("Undo", cx), move |_, cx| {
+                .localized_action(crate::i18n::t_resolved("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
             cx,
@@ -608,12 +613,15 @@ impl WorkspaceView {
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
                 cx.update(|cx| {
+                    let message = crate::i18n::t_resolved(
+                        "Note deleted, but its shared link could not be removed.",
+                        cx,
+                    );
                     toasts::show(
-                        toasts::Toast::warning(
-                            "Note deleted, but its shared link could not be removed.",
-                        )
-                        .id("shared-link-removal-failed")
-                        .sticky(),
+                        toasts::Toast::warning(message.text)
+                            .locale(message.locale)
+                            .id("shared-link-removal-failed")
+                            .sticky(),
                         cx,
                     )
                 });

@@ -150,7 +150,10 @@ impl ProviderView {
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                crate::application::toasts::error(error.to_string(), cx);
+                crate::application::toasts::localized_error(
+                    crate::i18n::service_error(&error, cx),
+                    cx,
+                );
                 return;
             }
         };
@@ -162,8 +165,14 @@ impl ProviderView {
                 match result {
                     Ok(Ok(value)) => done(&mut this.antigravity, value),
                     Ok(Err(Error::Cancelled)) | Err(ServiceError::Cancelled) => {}
-                    Ok(Err(error)) => crate::application::toasts::error(error.to_string(), cx),
-                    Err(error) => crate::application::toasts::error(error.to_string(), cx),
+                    Ok(Err(error)) => crate::application::toasts::localized_error(
+                        crate::i18n::message_resolved(&error.to_string(), cx),
+                        cx,
+                    ),
+                    Err(error) => crate::application::toasts::localized_error(
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    ),
                 }
                 this.refresh_antigravity(cx);
             });
