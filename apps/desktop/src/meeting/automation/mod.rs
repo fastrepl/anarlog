@@ -25,13 +25,22 @@ use self::{
     notify::{Prefs, ReminderEvent, Reminders, Step},
 };
 use crate::{
-    meeting::{MeetingServices, capture::Phase, live::LiveState},
+    meeting::{
+        MeetingServices,
+        capture::Phase,
+        live::LiveState,
+        schedule::{
+            apps::TEAMS_CALL_ASSERTION,
+            auto_stop::{CALL_POLL, CallWatch},
+        },
+    },
     platform::notifications::{Action, NotificationAdapter, Notifications},
     product::settings::{self, Snapshot},
 };
 
 const REMINDER_INTERVAL: Duration = Duration::from_secs(30);
 const SYNC_POLL: Duration = Duration::from_secs(2);
+const TEAMS: &str = "com.microsoft.teams2";
 
 #[derive(Clone, Debug)]
 pub enum Signal {
@@ -61,6 +70,13 @@ pub trait Platform: Send + Sync {
             && !std::env::current_exe().is_ok_and(|path| path.as_os_str() == id)
             && anlg_detect::list_mic_using_apps()
                 .is_ok_and(|apps| apps.iter().any(|app| app.id == id))
+    }
+    fn reports_teams_calls(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+    fn on_teams_call(&self) -> Option<bool> {
+        let apps = anlg_detect::list_apps_holding_power_assertion(TEAMS_CALL_ASSERTION).ok()?;
+        Some(apps.iter().any(|app| app.id == TEAMS))
     }
 }
 
@@ -110,6 +126,8 @@ pub struct MeetingAutomation {
     preferences: Option<Arc<Snapshot>>,
     detection: Detection,
     detection_timer: Option<Task<()>>,
+    teams_watch: Option<Task<()>>,
+    new_teams_call_confirmed: bool,
     reminders: Reminders,
     prompting: bool,
     offered: bool,
@@ -217,6 +235,8 @@ impl MeetingAutomation {
             preferences: None,
             detection: Detection::default(),
             detection_timer: None,
+            teams_watch: None,
+            new_teams_call_confirmed: false,
             reminders: Reminders::default(),
             prompting: false,
             offered: false,
@@ -391,11 +411,78 @@ impl MeetingAutomation {
                     .detection
                     .due(cx.background_executor().now(), &policy, || dnd)
                 {
+                    if app.id == TEAMS {
+                        this.watch_teams_call(cx);
+                    }
                     this.mic_detected(uuid::Uuid::new_v4().to_string(), vec![app], cx);
                 }
                 this.schedule_detection(cx);
             });
         }));
+    }
+
+    fn prompts_for_teams(&self) -> bool {
+        self.prefs().allows("notification_detect") && self.prefs().detection().tracks(TEAMS)
+    }
+
+    fn watch_teams_call(&mut self, cx: &mut Context<Self>) {
+        let platform = self.platform.clone();
+        let Some(platform) = platform.filter(|platform| platform.reports_teams_calls()) else {
+            return;
+        };
+        self.teams_watch = Some(cx.spawn(async move |this, cx| {
+            let teams = [TEAMS.to_owned()];
+            let mut watch = CallWatch::default();
+            let mut ended = false;
+            loop {
+                if !this
+                    .update(cx, |this, _| this.prompts_for_teams())
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                let platform = platform.clone();
+                let on_call = cx
+                    .background_spawn(async move { platform.on_teams_call() })
+                    .await;
+                let now = cx.background_executor().now();
+                if let Some(on_call) = on_call {
+                    let calls = if on_call { &teams[..] } else { &[] };
+                    let changes = watch.observe(calls, now);
+                    if ended && !changes.started.is_empty() {
+                        let _ = this.update(cx, |this, cx| this.new_teams_call(cx));
+                        return;
+                    }
+                    ended |= !changes.ended.is_empty();
+                } else if !ended {
+                    watch = CallWatch::default();
+                }
+                if !this
+                    .update(cx, |this, _| this.detection.cooling_down(TEAMS, now))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                cx.background_executor().timer(CALL_POLL).await;
+            }
+        }));
+    }
+
+    fn new_teams_call(&mut self, cx: &mut Context<Self>) {
+        if !self.prompts_for_teams() {
+            return;
+        }
+        let policy = self.prefs().detection();
+        let (teams, others): (Vec<_>, Vec<_>) =
+            self.on_mic.iter().cloned().partition(|app| app.id == TEAMS);
+        if !others.iter().any(|app| policy.tracks(&app.id)) {
+            self.offered = false;
+        }
+        self.new_teams_call_confirmed = true;
+        self.detection.end_cooldown(TEAMS);
+        self.detection
+            .mic_started(&teams, &policy, cx.background_executor().now());
+        self.schedule_detection(cx);
     }
 
     fn capture(cx: &App) -> Option<(Phase, Option<SessionId>)> {
@@ -469,12 +556,19 @@ impl MeetingAutomation {
     }
 
     pub(crate) fn ask_to_record(&mut self, key: String, app: MicApp, cx: &mut Context<Self>) {
+        let new_call = app.id == TEAMS && std::mem::take(&mut self.new_teams_call_confirmed);
         let detected = vec![app];
         let ignorable = apps::ignorable(&detected);
         self.prompting = true;
-        let nearby = nearby_event(&self.runtime);
+        let nearby = (!new_call).then(|| nearby_event(&self.runtime));
         cx.spawn(async move |this, cx| {
-            let nearby = match async { nearby?.receive().await }.await {
+            let nearby = async {
+                match nearby {
+                    Some(nearby) => nearby?.receive().await,
+                    None => Ok(None),
+                }
+            };
+            let nearby = match nearby.await {
                 Ok(nearby) => nearby,
                 Err(error) => {
                     tracing::warn!(%error, "nearby events unavailable");
@@ -1123,6 +1217,7 @@ pub(crate) mod tests {
         pub opened: Mutex<Vec<String>>,
         sink: Mutex<Option<Sink>>,
         pub locked: std::sync::atomic::AtomicBool,
+        pub on_teams_call: Mutex<Option<bool>>,
     }
 
     impl Recorder {
@@ -1138,6 +1233,14 @@ pub(crate) mod tests {
 
         fn using_mic(&self, _: &str) -> bool {
             true
+        }
+
+        fn reports_teams_calls(&self) -> bool {
+            true
+        }
+
+        fn on_teams_call(&self) -> Option<bool> {
+            *self.on_teams_call.lock().unwrap()
         }
 
         fn screen_unlocked(&self) -> bool {
@@ -1212,6 +1315,81 @@ pub(crate) mod tests {
         cx.run_until_parked();
         assert!(cx.read(|cx| !crate::application::lock::is_gated(cx)));
         assert!(!ready(cx).contains("Board offsite"));
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_second_teams_call_prompts_only_after_teams_reports_the_first_one_over(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let teams = MicApp::new(TEAMS, "Microsoft Teams");
+        let mut prompts = |on_mic: fn(u64) -> bool, on_call: fn(u64) -> Option<bool>| {
+            let recorder = Arc::new(Recorder::default());
+            cx.update(|cx| cx.set_global(Installed(recorder.clone())));
+            let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+            let automation = cx.update(|window, cx| {
+                cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+            });
+            let detected = Arc::new(Mutex::new(0));
+            let _detected = cx.update(|_, cx| {
+                let detected = detected.clone();
+                cx.subscribe(&automation, move |_, observed: &Observed, _| {
+                    if matches!(observed, Observed::MicDetected { .. }) {
+                        *detected.lock().unwrap() += 1;
+                    }
+                })
+            });
+            for second in 0..300 {
+                *recorder.on_teams_call.lock().unwrap() = on_call(second);
+                if on_mic(second) != (second > 0 && on_mic(second - 1)) {
+                    let apps = vec![teams.clone()];
+                    recorder.send(if on_mic(second) {
+                        Signal::MicStarted(apps)
+                    } else {
+                        Signal::MicStopped(apps)
+                    });
+                }
+                crate::test_support::wait_until(cx.executor(), "the prompt", || {
+                    recorder.shown.lock().unwrap().len() == *detected.lock().unwrap()
+                });
+                cx.executor().advance_clock(Duration::from_secs(1));
+            }
+            recorder.shown.lock().unwrap().len()
+        };
+        let gap = |second| !(60..100).contains(&second);
+
+        assert_eq!(prompts(gap, |second| Some(!(60..100).contains(&second))), 2);
+        assert_eq!(
+            prompts(|_| true, |second| Some(!(60..100).contains(&second))),
+            2,
+            "Teams can keep the microphone between calls"
+        );
+        assert_eq!(prompts(gap, |_| Some(true)), 1, "the same call went quiet");
+        assert_eq!(
+            prompts(gap, |second| Some(!(60..75).contains(&second))),
+            1,
+            "a fast rejoin is the same call"
+        );
+        assert_eq!(
+            prompts(gap, |second| Some(second >= 40)),
+            1,
+            "a start without a confirmed end is the same call"
+        );
+        assert_eq!(
+            prompts(gap, |second| (!(60..100).contains(&second)).then_some(true)),
+            1,
+            "an unreadable call state is not an end"
+        );
 
         block_on(runtime.shutdown()).unwrap();
     }
