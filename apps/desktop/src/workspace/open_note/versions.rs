@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::{NoteEvent, NoteView, icon, is_dark};
 use crate::ui::a11y::Accessible;
 use crate::{
-    chat::state::distance_to_now,
+    chat::{note_width, state::distance_to_now},
     contracts::LaneContext,
     editor::EditorPane,
     ui::theme::{MEDIUM, Theme, radius},
@@ -874,6 +874,11 @@ impl NoteView {
             .into_any_element()
     }
 
+    pub(super) fn kept_version_preview(&self) -> Option<Entity<EditorPane>> {
+        let (_, preview) = self.versions.viewing.as_ref()?.body.as_ref()?;
+        Some(preview.clone())
+    }
+
     pub(super) fn kept_version_view(
         &self,
         colors: Theme,
@@ -909,6 +914,13 @@ impl NoteView {
         };
         let close_label = crate::i18n::t("Close", cx);
         let border = colors.border.opacity(0.6);
+        let band = |row: gpui::Div| {
+            div()
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(border)
+                .child(note_width(row, self.full_width))
+        };
         let header = div()
             .flex()
             .flex_shrink_0()
@@ -917,9 +929,6 @@ impl NoteView {
             .gap_3()
             .px(px(12.))
             .py_2()
-            .bg(colors.muted.opacity(0.4))
-            .border_b_1()
-            .border_color(border)
             .child(
                 div()
                     .flex()
@@ -999,8 +1008,6 @@ impl NoteView {
                 .gap_3()
                 .px(px(12.))
                 .py_2()
-                .border_b_1()
-                .border_color(border)
                 .child(
                     div()
                         .flex()
@@ -1069,8 +1076,8 @@ impl NoteView {
                         cx.stop_propagation();
                     }
                 }))
-                .child(header)
-                .children(title)
+                .child(band(header).bg(colors.muted.opacity(0.4)))
+                .children(title.map(band))
                 .children(
                     viewing
                         .body

@@ -65,6 +65,7 @@ pub struct TranscriptView {
     error: Option<String>,
     live: Option<Entity<LiveState>>,
     scroll: BottomAnchor,
+    full_width: bool,
     was_live: bool,
     user_scrolled_away: bool,
     edit_mode: bool,
@@ -374,6 +375,7 @@ impl TranscriptView {
             error: None,
             live,
             scroll: BottomAnchor::new(false),
+            full_width: true,
             was_live: false,
             user_scrolled_away: false,
             edit_mode: false,
@@ -404,6 +406,13 @@ impl TranscriptView {
             _watch: watch,
             _live: observe,
             _uploads: observe_uploads,
+        }
+    }
+
+    pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        if self.full_width != full_width {
+            self.full_width = full_width;
+            cx.notify();
         }
     }
 
@@ -2559,6 +2568,9 @@ impl Render for TranscriptView {
             self.word_layouts.clear();
             self.pending_seek = None;
         }
+        let full_width = self.full_width;
+        let width =
+            |content: AnyElement| crate::chat::note_width(div().px_1().child(content), full_width);
         let transcript_label = crate::i18n::t_resolved("Transcript", cx);
         let frame = div()
             .id("note-transcript")
@@ -2801,6 +2813,7 @@ impl Render for TranscriptView {
                             .child(
                                 div()
                                     .id(("segment", index))
+                                    .debug_selector(move || format!("transcript-segment-{index}"))
                                     .role(gpui::Role::ListItem)
                                     .aria_label(spoken)
                                     .aria_selected(selected)
@@ -2883,20 +2896,20 @@ impl Render for TranscriptView {
                                     cx.notify();
                                 }
                             }))
-                            .px_1()
                             .pt_2()
                             .pb(px(80.))
                             .when_some(self.error.clone(), |view, error| {
-                                view.child(
+                                view.child(width(
                                     div()
                                         .px_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
-                                )
+                                        .child(format!("Transcript unavailable: {error}"))
+                                        .into_any_element(),
+                                ))
                             })
-                            .children(detached_panel)
-                            .children(children)
+                            .children(detached_panel.map(width))
+                            .children(children.into_iter().map(width))
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
                             })
@@ -3111,19 +3124,19 @@ impl Render for TranscriptView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .px_1()
                             .pt_2()
                             .when_some(self.error.clone(), |view, error| {
-                                view.child(
+                                view.child(width(
                                     div()
                                         .px_2()
                                         .pb_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
-                                )
+                                        .child(format!("Transcript unavailable: {error}"))
+                                        .into_any_element(),
+                                ))
                             })
-                            .child(detached)
+                            .child(width(detached))
                             .child(div().flex_1().min_h_0().child(status_view)),
                     )
                 } else {

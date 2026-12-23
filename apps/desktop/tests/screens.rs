@@ -659,7 +659,7 @@ fn self_label(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "self-label-transcript");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "self-label-speaker");
     type_text(cx, window, &["escape"]);
     let standup = SessionId("s-standup".into());
@@ -846,8 +846,8 @@ fn app_links_and_transcript_selection(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     click(cx, window, 777., 23.);
-    click(cx, window, 20., 460.);
-    click(cx, window, 20., 529.);
+    click(cx, window, 143., 460.);
+    click(cx, window, 143., 529.);
     capture(cx, window, out, "transcript-selection-bar");
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
@@ -1159,7 +1159,7 @@ fn ai_features(
     );
 }
 
-const BRIEF: (f32, f32) = (150., 150.);
+const BRIEF: (f32, f32) = (273., 150.);
 const MEETING_INFO: (f32, f32) = (790., 64.);
 const ENHANCE_SAM: (f32, f32) = (589., 199.);
 fn toasts(
@@ -2295,7 +2295,7 @@ fn note_depth(
     capture(cx, window, out, "transcript-vendor");
     click(cx, window, 777., 23.);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, 777., 23.);
@@ -2723,7 +2723,7 @@ fn note_title(
     set_live(cx, None);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "note-title-recorded");
-    click(cx, window, 40., 63.);
+    click(cx, window, 163., 63.);
     write(cx, window, "Vendor review");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-title-recorded-typed");
@@ -2813,7 +2813,7 @@ fn transcript_files(
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     click(cx, window, 777., 23.);
-    click(cx, window, 19., 205.);
+    click(cx, window, 142., 205.);
     type_text(cx, window, &["secondary-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
@@ -4120,7 +4120,7 @@ fn sync_versions(
     });
 }
 
-const KEPT_VERSION_VIEW: Point = (238., 106.);
+const KEPT_VERSION_VIEW: Point = (361., 106.);
 
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))

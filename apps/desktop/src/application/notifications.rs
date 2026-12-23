@@ -577,6 +577,7 @@ impl ApplicationView {
                                     show_folder,
                                     show_tags,
                                     upcoming_meetings_only,
+                                    note_full_width,
                                 } = settings::Timeline::new(&snapshot);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
@@ -593,6 +594,7 @@ impl ApplicationView {
                                         upcoming_meetings_only,
                                         cx,
                                     );
+                                    workspace.set_note_full_width(note_full_width, cx);
                                     workspace.set_calendar_week_start(week_start, cx);
                                     workspace.set_floating_bar_enabled(
                                         snapshot
