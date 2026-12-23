@@ -145,14 +145,14 @@ impl TargetState {
 
     fn open(&mut self) -> std::io::Result<&mut File> {
         if self.file.is_none() {
-            let file = OpenOptions::new()
+            let mut file = OpenOptions::new()
                 .create(true)
                 .write(true)
-                .append(self.append)
                 .truncate(!self.append)
                 .open(&self.path)?;
             if self.append {
                 self.synced_len = file.metadata()?.len();
+                file.seek(SeekFrom::End(0))?;
             }
             self.file = Some(file);
         }
@@ -1093,6 +1093,7 @@ mod tests {
     static BARRIER_SYNCS: AtomicUsize = AtomicUsize::new(0);
     static OUTAGE: AtomicBool = AtomicBool::new(false);
     static FAILED_SYNCS: AtomicUsize = AtomicUsize::new(0);
+    static RESUME_FAIL_NEXT_SYNC: AtomicBool = AtomicBool::new(false);
     static SYNC_GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
     const HELD_SYNC: Duration = Duration::from_secs(30);
 
@@ -1140,6 +1141,14 @@ mod tests {
 
     fn fail_first_three_syncs(file: &File) -> std::io::Result<()> {
         if FAILED_SYNCS.fetch_add(1, Ordering::SeqCst) < 3 {
+            Err(std::io::Error::other("temporary sync failure"))
+        } else {
+            file.sync_all()
+        }
+    }
+
+    fn fail_once_sync(file: &File) -> std::io::Result<()> {
+        if RESUME_FAIL_NEXT_SYNC.swap(false, Ordering::SeqCst) {
             Err(std::io::Error::other("temporary sync failure"))
         } else {
             file.sync_all()
@@ -1382,6 +1391,37 @@ mod tests {
         let wav = dir.path().join("archive.wav");
         anlg_mp3::decode_to_wav(&dir.path().join("audio.mp3"), &wav).unwrap();
         assert!(hound::WavReader::open(wav).unwrap().duration() >= SAMPLE_RATE * 149);
+    }
+
+    #[test]
+    fn resuming_non_empty_archive_preserves_bytes_and_recovers_after_dirty_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("audio.mp3");
+        let samples = vec![0.1; SAMPLE_RATE as usize];
+        let mut first = new_sink(dir.path(), 123, 0, true).unwrap();
+        for _ in 0..2 {
+            first.write(&samples, &samples).unwrap();
+        }
+        first.finish().unwrap();
+        let prior_bytes = std::fs::read(&archive).unwrap();
+        assert!(!prior_bytes.is_empty());
+
+        RESUME_FAIL_NEXT_SYNC.store(true, Ordering::SeqCst);
+        let mut config = test_config();
+        config.sync = fail_once_sync;
+        let mut resumed = ChunkedSink::new(dir.path(), 456, 2_000, true, false, config).unwrap();
+        for _ in 0..2 {
+            resumed.write(&samples, &samples).unwrap();
+        }
+        resumed.finish().unwrap();
+
+        assert!(!RESUME_FAIL_NEXT_SYNC.load(Ordering::SeqCst));
+        let combined = std::fs::read(&archive).unwrap();
+        assert!(combined.starts_with(&prior_bytes));
+        assert!(combined.len() > prior_bytes.len());
+        let wav = dir.path().join("resumed.wav");
+        anlg_mp3::decode_to_wav(&archive, &wav).unwrap();
+        assert!(hound::WavReader::open(wav).unwrap().duration() >= SAMPLE_RATE * 3);
     }
 
     #[test]
