@@ -33,7 +33,6 @@ const SHARED_NOTE_CACHE_CONTROL = "public, max-age=0, s-maxage=60";
 type BlogOgImageInput = {
   languageHints?: string[];
   title: string;
-  description?: string;
   date?: string;
   author?: string;
 };
@@ -308,16 +307,14 @@ async function createParticipantAvatarImages(participants: string[]) {
 
 export function createBlogOgSvg(input: BlogOgImageInput) {
   const fonts = getOgFontFamilies(
-    [input.title, input.description, input.author].filter(Boolean).join(" "),
+    [input.title, input.author].filter(Boolean).join(" "),
     input.languageHints,
   );
   const title = wrapText(clampText(input.title, 96), 76, 1028, 3);
-  const description = wrapText(clampText(input.description, 150), 32, 1024, 2);
   const meta = [input.author, formatDate(input.date)]
     .filter(Boolean)
     .join(" - ");
-  const titleStartY = title.length === 1 ? 246 : title.length === 2 ? 207 : 171;
-  const descriptionStartY = titleStartY + title.length * 86 + 36;
+  const titleStartY = 326 - (title.length - 1) * 43;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -337,12 +334,6 @@ export function createBlogOgSvg(input: BlogOgImageInput) {
     .map(
       (line, index) =>
         `<text x="86" y="${titleStartY + index * 86}" fill="#181613" font-family="${fonts.serif}" font-size="76" font-weight="400">${escapeXml(line)}</text>`,
-    )
-    .join("")}
-  ${description
-    .map(
-      (line, index) =>
-        `<text x="90" y="${descriptionStartY + index * 42}" fill="#57534e" font-family="${fonts.sans}" font-size="32" font-weight="500">${escapeXml(line)}</text>`,
     )
     .join("")}
   <text x="86" y="552" fill="#756b5d" font-family="${fonts.sans}" font-size="26" font-weight="600">${escapeXml(meta || "anarlog")}</text>

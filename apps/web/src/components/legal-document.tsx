@@ -74,7 +74,7 @@ export function LegalDocument({ doc }: { doc: Legal }) {
                 aria-hidden="true"
                 className="bg-border group-aria-[current=location]:bg-fg h-0.5 w-3 rounded-full group-hover:w-7 group-focus-visible:w-7 group-aria-[current=location]:w-7"
               />
-              <span className="border-border-subtle bg-surface text-fg absolute left-full hidden w-max max-w-72 rounded border px-2 py-1 text-xs shadow-sm group-hover:block group-focus-visible:block">
+              <span className="border-border-subtle bg-surface text-fg absolute left-full hidden w-max max-w-72 rounded-lg border px-2.5 py-1.5 text-xs shadow-sm group-hover:block group-focus-visible:block">
                 {text}
               </span>
             </a>
@@ -119,7 +119,7 @@ export function LegalDocument({ doc }: { doc: Legal }) {
             "prose-headings:font-sans prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#181613] prose-h2:scroll-mt-6 prose-h2:text-2xl prose-h3:text-xl",
             "prose-p:text-[#4f4940] prose-li:text-[#4f4940] prose-strong:text-[#181613]",
             "prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940]",
-            "prose-blockquote:rounded-[3px] prose-blockquote:border prose-blockquote:border-[#eadfce] prose-blockquote:bg-[#fffaf0] prose-blockquote:px-6 prose-blockquote:py-1 prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-[#363029] prose-blockquote:shadow-[0_18px_50px_rgba(68,54,36,0.08)]",
+            "prose-blockquote:rounded-2xl prose-blockquote:border prose-blockquote:border-[#eadfce] prose-blockquote:bg-[#fffaf0] prose-blockquote:px-6 prose-blockquote:py-1 prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-[#363029]",
             "[&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none",
           ])}
         >
