@@ -70,6 +70,12 @@ async fn alert(title: &str, message: &str, buttons: Option<(&str, &str)>) -> boo
     }
 }
 
+fn update_error(msgid: &str, error: &ServiceError) -> (String, &'static str) {
+    let locale = crate::i18n::active_locale();
+    let (error, _) = crate::i18n::service_error_for(locale, error);
+    crate::i18n::tf_resolved_for(locale, msgid, &[("error", &error)])
+}
+
 fn notify(title: &'static str, message: String, cx: &mut App) {
     cx.foreground_executor()
         .spawn(async move {
@@ -431,7 +437,7 @@ impl ApplicationView {
                 self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
-            Err(error) => self.status(&error.to_string(), cx),
+            Err(error) => self.status_error(&error, cx),
         }
     }
 
@@ -532,7 +538,10 @@ impl ApplicationView {
             TrayAction::StartMeeting => {
                 self.show_main(window, cx);
                 if self.writers_paused || self.closing {
-                    self.status("Finish pending work before starting capture.", cx);
+                    self.status(
+                        crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                        cx,
+                    );
                 } else {
                     self.workspace.update(cx, |view, cx| view.create(true, cx));
                 }
@@ -563,7 +572,7 @@ impl ApplicationView {
                         super::lock::main_hidden(cx);
                         self.sync_floating_bar(cx);
                     }
-                    Err(error) => self.status(&error.to_string(), cx),
+                    Err(error) => self.status_error(&error, cx),
                 }
             }
             TrayAction::Quit => self.quit_now(window, cx),
@@ -603,7 +612,10 @@ impl ApplicationView {
             cx.open_url(&link);
         }
         if self.writers_paused || self.closing {
-            self.status("Finish pending work before starting capture.", cx);
+            self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            );
             return;
         }
         let viewer = self
@@ -627,7 +639,17 @@ impl ApplicationView {
                         cx,
                     );
                 }
-                Err(error) => this.status(&format!("Note not created: {error}"), cx),
+                Err(error) => {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    this.status(
+                        crate::i18n::tf_resolved(
+                            "Note not created: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
@@ -822,8 +844,8 @@ impl ApplicationView {
             Ok(updater) => updater,
             Err(error) => {
                 return notify(
-                    "Update Check Failed",
-                    format!("Failed to check for updates: {error}"),
+                    crate::i18n::t("Update Check Failed", cx),
+                    update_error("Failed to check for updates: {error}", &error).0,
                     cx,
                 );
             }
@@ -837,7 +859,10 @@ impl ApplicationView {
                 Ok(None) => {
                     alert(
                         check_title,
-                        "There are currently no updates available.",
+                        crate::i18n::t_static(
+                            crate::i18n::active_locale(),
+                            "There are currently no updates available.",
+                        ),
                         None,
                     )
                     .await;
@@ -845,18 +870,23 @@ impl ApplicationView {
                 }
                 Err(error) => {
                     alert(
-                        "Update Check Failed",
-                        &format!("Failed to check for updates: {error}"),
+                        crate::i18n::t_static(crate::i18n::active_locale(), "Update Check Failed"),
+                        &update_error("Failed to check for updates: {error}", &error).0,
                         None,
                     )
                     .await;
                     return;
                 }
             };
+            let locale = crate::i18n::active_locale();
             let accepted = alert(
-                "Update Available",
-                &format!("Update v{version} is available!"),
-                Some((download, "Later")),
+                crate::i18n::t_static(locale, "Update Available"),
+                &crate::i18n::tf_for(
+                    locale,
+                    "Update v{version} is available!",
+                    &[("version", version.as_ref())],
+                ),
+                Some((download, crate::i18n::t_static(locale, "Later"))),
             )
             .await;
             if accepted {
@@ -950,8 +980,8 @@ impl ApplicationView {
             });
             if from_tray && let Ok(Some(error)) = &failed {
                 alert(
-                    "Update Failed",
-                    &format!("Failed to download update: {error}"),
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Update Failed"),
+                    &update_error("Failed to download update: {error}", error).0,
                     None,
                 )
                 .await;
@@ -1006,10 +1036,10 @@ impl ApplicationView {
         let installer = match installer {
             Ok(installer) => installer,
             Err(error) => {
-                let message = format!("Failed to install update: {error}");
+                let message = update_error("Failed to install update: {error}", &error);
                 match source {
-                    Source::Tray => notify("Update Failed", message, cx),
-                    Source::Toast => super::toasts::error(message, cx),
+                    Source::Tray => notify(crate::i18n::t("Update Failed", cx), message.0, cx),
+                    Source::Toast => super::toasts::localized_error(message, cx),
                 }
                 return None;
             }
@@ -1129,8 +1159,8 @@ impl ApplicationView {
                 && let Ok((_, Some(error))) = &outcome
             {
                 alert(
-                    "Update Failed",
-                    &format!("Failed to install update: {error}"),
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Update Failed"),
+                    &update_error("Failed to install update: {error}", error).0,
                     None,
                 )
                 .await;
@@ -1138,10 +1168,10 @@ impl ApplicationView {
             if source == Source::Toast
                 && let Ok((_, Some(error))) = &outcome
             {
-                let message = format!("Failed to install update: {error}");
+                let message = update_error("Failed to install update: {error}", error);
                 let _ = this.update(cx, |this, cx| {
                     if this.notifications.automatic_updates() == Some(true) {
-                        super::toasts::error(message, cx);
+                        super::toasts::localized_error(message, cx);
                     }
                 });
             }

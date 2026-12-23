@@ -8,6 +8,7 @@ import {
   Users,
   WarningCircle,
 } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
@@ -31,18 +32,11 @@ import {
   withoutDuplicateLeadingTitle,
 } from "@/lib/shared-notes";
 
-export const sharedPrimaryButtonClassName = cn([
-  "inline-flex min-h-9 items-center justify-center rounded-full bg-stone-900 px-4 text-white",
-  "text-sm font-semibold transition-colors hover:bg-stone-800",
-  "focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-  "disabled:cursor-not-allowed disabled:opacity-50",
-]);
+export const sharedPrimaryButtonClassName = buttonVariants();
 
-export const sharedSecondaryButtonClassName = cn([
-  "surface border-color-subtle inline-flex min-h-9 items-center justify-center rounded-full border px-4",
-  "text-color hover:bg-surface-subtle text-sm font-medium transition-colors",
-  "focus-visible:ring-2 focus-visible:ring-stone-500 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-]);
+export const sharedSecondaryButtonClassName = buttonVariants({
+  variant: "outline",
+});
 
 export function SharedNoteViewer({
   accessLabel,
@@ -237,7 +231,7 @@ export function SharedNoteTransientError({ retry }: { retry?: () => void }) {
           className={sharedPrimaryButtonClassName}
           onClick={retry ?? (() => window.location.reload())}
         >
-          <ArrowsClockwise className="mr-2 size-4" aria-hidden="true" />
+          <ArrowsClockwise className="size-4" aria-hidden="true" />
           Try again
         </button>
       }

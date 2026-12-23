@@ -944,10 +944,6 @@ pub fn render_row(
                         if !current {
                             return;
                         }
-                        let misspellings = this.row_misspellings(visible.row.id);
-                        if !misspellings.is_empty() {
-                            paint_misspellings(&visible, &misspellings, window, colors.destructive);
-                        }
                         if let Some(model) = &this.model {
                             paint_selection(
                                 &visible,
@@ -1317,30 +1313,6 @@ fn paint_changes(
                 accent.opacity(if dark { 0.7 } else { 0.55 }),
             ));
             left += px(10.);
-        }
-    }
-}
-
-fn paint_misspellings(
-    layout: &VisibleLayout,
-    misspellings: &[Range<usize>],
-    window: &mut Window,
-    color: gpui::Hsla,
-) {
-    let style = UnderlineStyle {
-        thickness: px(1.5),
-        color: Some(color),
-        wavy: true,
-    };
-    for range in misspellings {
-        for rect in layout.byte_rects(range.clone()) {
-            if rect.size.width > px(0.) {
-                window.paint_underline(
-                    point(rect.left(), rect.bottom() - px(2.)),
-                    rect.size.width,
-                    &style,
-                );
-            }
         }
     }
 }

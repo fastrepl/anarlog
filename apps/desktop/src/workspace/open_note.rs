@@ -56,7 +56,7 @@ use crate::{
         live::{LiveState, SessionMode},
         player_view::PlayerView,
         upload::{self, Job, UploadEvent, Uploads},
-        widgets::{dancing_sticks, spinner},
+        widgets::spinner,
     },
     product::{
         account,
@@ -2208,23 +2208,20 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
-            vec![
+            [
                 Some(MenuItem::new(
                     MeetingInfo,
                     "editor/Calendar04Icon.svg",
                     crate::i18n::t("Meeting info", cx),
                 )),
                 Some(MenuItem::new(
-                    MoveTo,
-                    "workspace/Folder01Icon.svg",
-                    crate::i18n::t("Move to", cx),
-                )),
-                self.home_menu_item(cx),
-                Some(MenuItem::new(
                     VersionHistory,
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
                 )),
+                self.details.lock_row.map(|(icon, label, disabled)| {
+                    MenuItem::new(Lock, icon, label).disabled(disabled)
+                }),
             ]
             .into_iter()
             .flatten()
@@ -2235,11 +2232,22 @@ impl NoteView {
             )
             .chain(self.recording_menu_items(cx))
             .collect(),
-            vec![MenuItem::new(
-                Export,
-                "editor/FileDownloadIcon.svg",
-                crate::i18n::t("Export", cx),
-            )],
+            [
+                Some(MenuItem::new(
+                    MoveTo,
+                    "workspace/Folder01Icon.svg",
+                    crate::i18n::t("Move to", cx),
+                )),
+                self.home_menu_item(cx),
+                Some(MenuItem::new(
+                    Export,
+                    "editor/FileDownloadIcon.svg",
+                    crate::i18n::t("Export", cx),
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             [
                 (!self.standalone).then(|| {
                     MenuItem::new(
@@ -2260,17 +2268,10 @@ impl NoteView {
             .into_iter()
             .flatten()
             .collect(),
-            self.details
-                .lock_row
-                .map(|(icon, label, disabled)| MenuItem::new(Lock, icon, label).disabled(disabled))
-                .into_iter()
-                .chain([MenuItem::new(
-                    Delete,
-                    "editor/TrashIcon.svg",
-                    crate::i18n::t("Delete", cx),
-                )
-                .disabled(self.versions.is_busy())])
-                .collect(),
+            vec![
+                MenuItem::new(Delete, "editor/TrashIcon.svg", crate::i18n::t("Delete", cx))
+                    .disabled(self.versions.is_busy()),
+            ],
         ])
     }
 
@@ -2352,8 +2353,13 @@ impl NoteView {
 
     fn close_submenus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let moving = std::mem::take(&mut self.folder_open);
-        if self.meeting_info.take().is_some() || moving {
-            if moving {
+        let info = self.meeting_info.take();
+        if info.is_some() || moving {
+            if moving
+                || info
+                    .as_ref()
+                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx))
+            {
                 self.menu_focus.focus(window, cx);
             }
             cx.notify();
@@ -2649,7 +2655,10 @@ impl NoteView {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
                     body, format,
                 )));
-                toasts::success("Memo copied to clipboard", cx);
+                toasts::localized_success(
+                    crate::i18n::t_resolved("Memo copied to clipboard", cx),
+                    cx,
+                );
             }
             (TabMenu::Summary(id), "Copy") => {
                 if let Some(summary) = self.details.summaries.iter().find(|s| s.id.0 == id) {
@@ -2658,7 +2667,14 @@ impl NoteView {
                         &summary.body_format,
                     )));
                     let title = self.summary_title(&id, cx);
-                    toasts::success(format!("{title} copied to clipboard"), cx);
+                    toasts::localized_success(
+                        crate::i18n::tf_resolved(
+                            "{title} copied to clipboard",
+                            &[("title", &title)],
+                            cx,
+                        ),
+                        cx,
+                    );
                 }
             }
             (TabMenu::Summary(_), "Regenerate") => self.regenerate(cx),
@@ -3263,16 +3279,6 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let amplitude = self
-            .current
-            .as_ref()
-            .zip(LiveState::global(cx))
-            .and_then(|(session, live)| {
-                live.read(cx)
-                    .session(&session.summary.id)
-                    .map(|live| live.amplitude)
-            })
-            .unwrap_or_default();
         let mode = self.mode;
         let views_label = crate::i18n::t_resolved("Session note views", cx);
         let memos_label = crate::i18n::t_shared("Memos", cx);
@@ -3324,7 +3330,7 @@ impl NoteView {
                 };
                 let (path, size, label): (&str, f32, SharedString) = match tab {
                     NoteTab::Summary(_) => (
-                        "editor/SparkleIcon.svg",
+                        "editor/SparklesIcon.svg",
                         16.,
                         summary
                             .as_ref()
@@ -3371,14 +3377,7 @@ impl NoteView {
                         },
                     )
                 } else if recording {
-                    dancing_sticks(
-                        "note-tab-live",
-                        amplitude,
-                        rgb(RECORD_RED).into(),
-                        (16., 16.),
-                        (2., 1.),
-                    )
-                    .into_any_element()
+                    icon(path, size, rgb(RECORD_RED).into()).into_any_element()
                 } else if finalizing {
                     spinner(
                         "note-tab-finalizing",
@@ -3674,12 +3673,14 @@ impl NoteView {
                 recording || finalizing,
                 !finalizing,
                 None,
+                None,
                 window,
                 cx,
             )
             .when(!finalizing, |button| {
                 button
                     .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
+                    .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
             }),
         )
     }
@@ -3886,7 +3887,12 @@ impl NoteView {
                 .size_full(),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let in_info = this
+                    .meeting_info
+                    .as_ref()
+                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx));
                 match event.keystroke.key.as_str() {
+                    "up" | "down" | "right" | "enter" if in_info => return,
                     "escape" => this.close_menu(window, cx),
                     "up" => this.step_menu(false, cx),
                     "down" => this.step_menu(true, cx),
@@ -3894,6 +3900,11 @@ impl NoteView {
                         let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
                             this.open_submenu(item.action, window, cx);
+                            if item.action == MenuAction::MeetingInfo
+                                && let Some((info, _)) = &this.meeting_info
+                            {
+                                info.focus_handle(cx).focus(window, cx);
+                            }
                         }
                     }
                     "left" => this.close_submenus(window, cx),
@@ -5174,10 +5185,8 @@ mod tests {
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
         let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_click(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_click(move_to, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         let picker = cx.debug_bounds("note-folder-picker").unwrap();
         assert!(
@@ -5217,6 +5226,18 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    fn menu_row(
+        note: &Entity<NoteView>,
+        action: MenuAction,
+        cx: &mut gpui::VisualTestContext,
+    ) -> gpui::Point<Pixels> {
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        let top = note
+            .read_with(cx, |note, cx| menu_row_top(&note.menu_items(cx), action))
+            .unwrap();
+        gpui::point(menu.left() + px(40.), menu.top() + top + px(16.))
+    }
+
     #[gpui::test]
     fn hovering_from_move_to_to_meeting_info_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -5244,11 +5265,11 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        let row = |offset: f32| gpui::point(menu.left() + px(40.), menu.top() + px(offset));
-        cx.simulate_mouse_move(row(57.), None, gpui::Modifiers::none());
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_mouse_move(move_to, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
-        cx.simulate_mouse_move(row(25.), None, gpui::Modifiers::none());
+        let meeting_info = menu_row(&note, MenuAction::MeetingInfo, cx);
+        cx.simulate_mouse_move(meeting_info, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
         assert!(
             cx.update(|window, cx| note.read(cx).menu_focus.is_focused(window)),
@@ -5257,6 +5278,21 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
+
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        cx.simulate_keystrokes("down right");
+        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
+        let selected = note.read_with(cx, |note, _| note.menu_index);
+        assert!(
+            cx.update(|window, cx| !note.read(cx).menu_focus.is_focused(window)),
+            "focus stayed on the menu"
+        );
+        cx.simulate_keystrokes("up enter");
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| note.menu
+            && note.menu_index == selected
+            && note.meeting_info.is_some()));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -5302,12 +5338,8 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_mouse_move(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            None,
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_mouse_move(move_to, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         assert!(!cx.update(|window, _| focus.is_focused(window)));
         cx.simulate_click(gpui::point(px(40.), px(500.)), gpui::Modifiers::none());
@@ -5383,11 +5415,8 @@ mod tests {
         let more = cx.debug_bounds("note-more").expect("the header shows More");
         cx.simulate_click(more.center(), gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        let menu = cx.debug_bounds("note-actions").unwrap();
-        cx.simulate_click(
-            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
-            gpui::Modifiers::none(),
-        );
+        let move_to = menu_row(&note, MenuAction::MoveTo, cx);
+        cx.simulate_click(move_to, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
         let picker = cx.debug_bounds("note-folder-picker").unwrap();
         cx.simulate_click(

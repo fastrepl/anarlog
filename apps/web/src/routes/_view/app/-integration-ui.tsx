@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { PuzzlePiece } from "@anlg/ui/components/icons";
 import { OutlookIcon } from "@anlg/ui/components/icons/outlook";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { Icon } from "@/components/icon";
@@ -24,30 +25,18 @@ import {
   thesvgColorAttio,
 } from "@/lib/icons/app";
 
-const BUTTON_BASE =
-  "flex h-12 w-full items-center justify-center gap-2 rounded-full text-base font-medium transition-[scale,opacity,background-color]";
-
 const BUTTON_VARIANTS = {
-  primary: "bg-fg text-white shadow-md hover:bg-fg/90",
-  danger: "bg-linear-to-t from-red-600 to-red-500 text-white shadow-md",
-  secondary:
-    "border border-neutral-300 bg-linear-to-b from-white to-stone-50 text-neutral-700 shadow-xs",
+  primary: "default",
+  danger: "destructive",
+  secondary: "outline",
 } as const;
-
-const BUTTON_INTERACTIVE =
-  "cursor-pointer hover:scale-[102%] hover:shadow-lg active:scale-[98%]";
-
-const BUTTON_DISABLED =
-  "disabled:cursor-not-allowed disabled:pointer-events-none disabled:opacity-70";
 
 export function integrationButtonClassName(
   variant: keyof typeof BUTTON_VARIANTS,
 ) {
   return cn([
-    BUTTON_BASE,
-    BUTTON_VARIANTS[variant],
-    BUTTON_INTERACTIVE,
-    BUTTON_DISABLED,
+    buttonVariants({ variant: BUTTON_VARIANTS[variant], size: "lg" }),
+    "h-auto min-h-11 w-full py-2 whitespace-normal",
   ]);
 }
 

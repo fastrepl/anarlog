@@ -125,6 +125,7 @@ pub fn mic_detected(
     nearby: Option<&NearbyEvent>,
     resources: Option<&Path>,
 ) -> Notification {
+    let locale = crate::i18n::active_locale();
     let ignorable = apps::ignorable(apps);
     let platform = apps::browser_platform(apps, nearby);
     let shown: Vec<MicApp> = ignorable
@@ -132,18 +133,21 @@ pub fn mic_detected(
         .map(|app| apps::display_app(app, platform))
         .collect();
     let footer = (!shown.is_empty()).then(|| NotificationFooter {
-        text: apps::ignore_footer_text(&shown),
-        action_label: if shown.len() == 1 {
-            "Ignore it"
-        } else {
-            "Ignore them"
-        }
+        text: apps::ignore_footer_text(&shown, locale),
+        action_label: crate::i18n::t_static(
+            locale,
+            if shown.len() == 1 {
+                "Ignore it"
+            } else {
+                "Ignore them"
+            },
+        )
         .into(),
         icon: apps::footer_icon(resources, &ignorable, platform),
     });
     let mut notification = Notification::builder()
         .key(key)
-        .title(apps::detected_title(nearby))
+        .title(apps::detected_title(nearby, locale))
         .message("")
         .timeout(BRIEF)
         .source(NotificationSource::MicDetected {
@@ -156,7 +160,7 @@ pub fn mic_detected(
                 .map(|event| vec![event.id.clone()])
                 .unwrap_or_default(),
         })
-        .action_label("Yes")
+        .action_label(crate::i18n::t_static(locale, "Yes"))
         .build();
     notification.footer = footer;
     if let Some(icon) = apps::detected_icon(resources, apps, platform) {
@@ -200,7 +204,10 @@ pub fn cloudsync_complete_for_locale(user: &str, locale: &str) -> Notification {
     Notification::builder()
         .key(format!("cloudsync-initial-sync-complete-{user}"))
         .title(crate::i18n::t_static(locale, "Cloud sync complete"))
-        .message("Your Anarlog data is ready on this device.")
+        .message(crate::i18n::t_static(
+            locale,
+            "Your Anarlog data is ready on this device.",
+        ))
         .action_label(crate::i18n::t_static(locale, "Open Anarlog"))
         .build()
 }
@@ -369,6 +376,11 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
             };
             (true, step)
         }
+        (Action::Option(_), None)
+            if !matches!(source, Some(NotificationSource::MicDetected { .. })) =>
+        {
+            (false, Step::Nothing)
+        }
         (Action::Option(index), None) => (
             true,
             Step::Listen {
@@ -499,6 +511,19 @@ mod tests {
                 }
             )
         );
+        for (index, event) in [(0, Some("event-1".into())), (1, None)] {
+            assert_eq!(
+                respond(Action::Option(index), &context("k", mic.clone(), None)),
+                (
+                    true,
+                    Step::Listen {
+                        event,
+                        triggers: vec!["us.zoom.xos".into()],
+                        listen: Some(true),
+                    }
+                )
+            );
+        }
         assert_eq!(
             respond(Action::Footer, &context("k", mic, None)),
             (false, Step::Ignore(vec!["us.zoom.xos".into()]))
@@ -523,6 +548,10 @@ mod tests {
                 &context("k", calendar, Some(NotificationAction::OpenMeeting))
             ),
             (false, Step::OpenMeeting("event-1".into()))
+        );
+        assert_eq!(
+            respond(Action::Option(0), &context("event-1", None, None)),
+            (false, Step::Nothing)
         );
         assert_eq!(
             respond(Action::Accept, &context("team-invitation:1", None, None)),

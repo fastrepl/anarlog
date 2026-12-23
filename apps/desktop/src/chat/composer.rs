@@ -726,7 +726,10 @@ impl Composer {
                     return;
                 }
                 if too_large {
-                    crate::application::toasts::error("Images must be 8 MB or smaller.", cx);
+                    crate::application::toasts::localized_error(
+                        crate::i18n::t_resolved("Images must be 8 MB or smaller.", cx),
+                        cx,
+                    );
                 }
                 for (name, mime, size, bytes) in files {
                     this.insert_attachment(name, mime, size, bytes, cx);

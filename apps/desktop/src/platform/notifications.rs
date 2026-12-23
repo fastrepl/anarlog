@@ -190,14 +190,16 @@ impl<A: NotificationAdapter> Notifications<A> {
             self.active.remove(key);
             return Err(ServiceError::Conflict);
         }
-        if let Action::Option(index) = action
-            && index >= notification.options.as_ref().map_or(0, Vec::len)
-        {
-            return Err(ServiceError::Conflict);
-        }
+        let options = notification.options.as_ref().map_or(0, Vec::len);
         let action = match action {
             Action::Accept => notification.action,
-            Action::Option(_) => notification.action_menu.as_ref().map(|menu| menu.action),
+            Action::Option(0) if options == 0 => {
+                let menu = notification.action_menu.as_ref();
+                Some(menu.ok_or(ServiceError::Conflict)?.action)
+            }
+            Action::Option(index) if options == 0 || index > options => {
+                return Err(ServiceError::Conflict);
+            }
             _ => None,
         };
         let context = NotificationContext {
@@ -222,6 +224,8 @@ impl NotificationAdapter for UnavailableNotifications {
 
 #[cfg(test)]
 mod tests {
+    use anlg_notification_interface::NotificationAction;
+
     use super::*;
 
     struct Host;
@@ -270,6 +274,43 @@ mod tests {
                 .action("meeting", Action::Timeout, now + Duration::from_secs(662))
                 .is_err()
         );
+
+        let calendar = || {
+            Notification::builder()
+                .title("Meeting")
+                .message("Soon")
+                .source(NotificationSource::CalendarEvent {
+                    event_id: "event-1".into(),
+                })
+                .action(NotificationAction::JoinAndRecord)
+        };
+        let menu = calendar().action_menu("Open meeting", NotificationAction::OpenMeeting);
+        let mic = Notification::builder()
+            .title("Meeting detected")
+            .message("")
+            .options(vec!["Standup".into()]);
+        for notification in [
+            menu.key("menu").build(),
+            calendar().key("plain").build(),
+            mic.key("mic").build(),
+        ] {
+            notifications.show(notification, now).unwrap();
+        }
+        for (key, index, chosen) in [
+            ("menu", 1, None),
+            ("menu", 0, Some(Some(NotificationAction::OpenMeeting))),
+            ("menu", 0, None),
+            ("plain", 0, None),
+            ("mic", 2, None),
+            ("mic", 1, Some(None)),
+        ] {
+            let context = notifications.action(key, Action::Option(index), now).ok();
+            assert_eq!(
+                context.map(|context| context.action),
+                chosen,
+                "{key} {index}"
+            );
+        }
     }
 
     #[test]

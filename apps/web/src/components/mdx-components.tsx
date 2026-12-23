@@ -1,6 +1,7 @@
 import { type ComponentType, useState, useSyncExternalStore } from "react";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { Image as OptimizedImage } from "@/components/image";
@@ -34,7 +35,7 @@ function Image({
       {...rest}
       src={src}
       alt={alt ?? ""}
-      className={cn(["my-6 w-full rounded-md", className])}
+      className={cn(["my-6 w-full rounded-xl", className])}
       layout="constrained"
       width={width}
       breakpoints={BLOG_IMAGE_BREAKPOINTS}
@@ -58,7 +59,7 @@ function CtaCard({
   return (
     <a
       href={getPublicPageLinkHref(href)}
-      className="my-6 block rounded-md border border-neutral-200 p-6 no-underline transition-colors hover:border-stone-400 hover:bg-stone-50"
+      className="border-border-subtle bg-surface hover:bg-surface-subtle my-6 block rounded-3xl border p-6 no-underline shadow-xs transition-colors"
     >
       {title && <div className="mb-1 text-base text-stone-800">{title}</div>}
       {description && (
@@ -67,7 +68,7 @@ function CtaCard({
       {cta && (
         <div className="flex items-center gap-1 text-sm text-stone-600">
           {cta}
-          <ArrowRight size={14} aria-hidden="true" />
+          <ArrowRight size={16} aria-hidden="true" />
         </div>
       )}
     </a>
@@ -88,7 +89,7 @@ function Callout({
         ? "bg-emerald-50 border-emerald-200"
         : "bg-stone-50 border-stone-200";
   return (
-    <aside className={`my-6 rounded-md border p-4 ${tone}`}>{children}</aside>
+    <aside className={`my-6 rounded-2xl border p-4 ${tone}`}>{children}</aside>
   );
 }
 
@@ -102,7 +103,7 @@ function Clip({ src }: { src: string }) {
   const ytMatch = src.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&]+)/);
   if (!ytMatch) return null;
   return (
-    <div className="not-prose my-6 w-full overflow-hidden rounded-md border border-neutral-200">
+    <div className="not-prose border-border-subtle my-6 w-full overflow-hidden rounded-2xl border">
       {consent.analytics || loadRequested ? (
         <iframe
           src={`https://www.youtube-nocookie.com/embed/${ytMatch[1]}`}
@@ -119,10 +120,7 @@ function Clip({ src }: { src: string }) {
           <button
             type="button"
             onClick={() => setLoadRequested(true)}
-            className={cn([
-              "rounded-full border border-neutral-200 bg-white px-4 py-2",
-              "text-sm text-neutral-700 transition-colors hover:bg-neutral-50",
-            ])}
+            className={buttonVariants({ variant: "outline" })}
           >
             Load video
           </button>
@@ -163,7 +161,7 @@ function BenchmarkChart({
   });
 
   return (
-    <figure className="not-prose my-7 rounded-sm border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 text-[var(--color-fg)] md:p-5">
+    <figure className="not-prose my-7 rounded-2xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] p-4 text-[var(--color-fg)] md:p-5">
       <figcaption className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-border-subtle)] pb-2.5">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="text-sm font-semibold tracking-tight text-[var(--color-fg)]">
@@ -267,7 +265,7 @@ function InlineCode({ children, ...props }: React.ComponentProps<"code">) {
   return (
     <code
       {...props}
-      className={`rounded bg-stone-100 px-1.5 py-0.5 font-mono text-sm text-stone-800 ${
+      className={`rounded-md bg-stone-100 px-1.5 py-0.5 font-mono text-sm text-stone-800 ${
         props.className ?? ""
       }`}
     >

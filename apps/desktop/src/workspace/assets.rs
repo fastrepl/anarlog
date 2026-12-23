@@ -68,6 +68,8 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowTurnBackwardIcon.svg"),
     ),
     ("Home03Icon", include_bytes!("icons/Home03Icon.svg")),
+    ("Tag01Icon", include_bytes!("icons/Tag01Icon.svg")),
+    ("Unlink02Icon", include_bytes!("icons/Unlink02Icon.svg")),
     ("WindowMinimize", include_bytes!("icons/WindowMinimize.svg")),
     ("WindowMaximize", include_bytes!("icons/WindowMaximize.svg")),
     ("WindowRestore", include_bytes!("icons/WindowRestore.svg")),
@@ -80,6 +82,44 @@ const IMAGES: &[(&str, &[u8])] = &[(
     include_bytes!("icons/AppleCalendar.png"),
 )];
 
+macro_rules! meeting_platforms {
+    ($($file:literal),* $(,)?) => {
+        const MEETING_PLATFORMS: &[(&str, &[u8])] = &[
+            $((
+                $file,
+                include_bytes!(concat!("../../packaging/resources/notification-icons/", $file)),
+            ),)*
+            ("webex.svg", include_bytes!("icons/WebexMark.svg")),
+        ];
+    };
+}
+
+meeting_platforms!(
+    "daily.png",
+    "discord.png",
+    "google-meet.svg",
+    "gotomeeting.png",
+    "jitsi.png",
+    "kakaotalk.png",
+    "line.png",
+    "messenger.png",
+    "microsoft-teams.svg",
+    "signal.png",
+    "slack.svg",
+    "telegram.png",
+    "whatsapp.png",
+    "whereby.png",
+    "x-calls.svg",
+    "zoom.svg",
+);
+
+pub fn meeting_platform(file: &str) -> Option<SharedString> {
+    MEETING_PLATFORMS
+        .iter()
+        .any(|(name, _)| *name == file)
+        .then(|| format!("workspace/meeting-platforms/{file}").into())
+}
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         if let Some(name) = path
@@ -91,6 +131,11 @@ impl AssetSource for Assets {
         }
         if let Some(name) = path.strip_prefix("workspace/")
             && let Some((_, bytes)) = IMAGES.iter().find(|(key, _)| *key == name)
+        {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        if let Some(name) = path.strip_prefix("workspace/meeting-platforms/")
+            && let Some((_, bytes)) = MEETING_PLATFORMS.iter().find(|(key, _)| *key == name)
         {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
@@ -126,6 +171,11 @@ impl AssetSource for Assets {
             IMAGES
                 .iter()
                 .map(|(name, _)| format!("workspace/{name}").into()),
+        );
+        paths.extend(
+            MEETING_PLATFORMS
+                .iter()
+                .map(|(name, _)| format!("workspace/meeting-platforms/{name}").into()),
         );
         paths.extend(
             crate::chat::assets::ICONS

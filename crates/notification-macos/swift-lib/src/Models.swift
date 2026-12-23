@@ -240,6 +240,10 @@ struct NotificationPayload: Codable {
     return actionVariant == .destructive
   }
 
+  var isCallToAction: Bool {
+    return !isDestructiveAction && action == .joinAndRecord
+  }
+
   var showsStopCountdown: Bool {
     return isDestructiveAction && actionLabel == "Stop" && timeoutSeconds > 0
   }

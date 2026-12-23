@@ -1,5 +1,7 @@
 import type { ErrorRouteComponent } from "@tanstack/react-router";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { captureOperationalError } from "@/lib/error-reporting";
 
@@ -47,7 +49,7 @@ export const ErrorPage: ErrorRouteComponent = ({ error }) => {
         </h1>
         <button
           type="button"
-          className="mt-6 inline-flex rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white"
+          className={buttonVariants({ size: "lg", className: "mt-6" })}
           onClick={() => window.location.reload()}
         >
           Try again

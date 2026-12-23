@@ -45,7 +45,7 @@ pub struct Selected {
     pub unavailable_here: bool,
 }
 
-pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
+pub fn choose(selected: Selected, fallback: Option<Target>, locale: &str) -> Result<Target> {
     let use_selected = selected.supported
         || fallback
             .as_ref()
@@ -55,14 +55,20 @@ pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
         selected.target.clone().or(fallback)
     } else {
         fallback.map(|fallback| Target {
-            replaced: Some(format!(
-                "{} is not available for batch transcription. Using {} instead.",
-                selected.label,
+            replaced: Some(crate::i18n::tf_for(
+                locale,
                 match fallback.provider {
-                    BatchProvider::Anarlog => "Pro cloud transcription",
-                    BatchProvider::Soniqo => "Soniqo batch transcription",
-                    _ => "on-device transcription",
-                }
+                    BatchProvider::Anarlog => {
+                        "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+                    }
+                    BatchProvider::Soniqo => {
+                        "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+                    }
+                    _ => {
+                        "{model} is not available for batch transcription. Using on-device transcription instead."
+                    }
+                },
+                &[("model", &selected.label)],
             )),
             ..fallback
         })
@@ -239,6 +245,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             unavailable_here,
         },
         fallback,
+        crate::i18n::active_locale(),
     )
     .map_err(|error| setup.map_or(error, Into::into))
 }
@@ -368,12 +375,17 @@ mod tests {
         assert_eq!(
             model(choose(
                 selected(Some(deepgram.clone()), true),
-                Some(cloud.clone())
+                Some(cloud.clone()),
+                "en"
             )),
             "nova-3"
         );
-        let replaced =
-            choose(selected(Some(deepgram.clone()), false), Some(cloud.clone())).unwrap();
+        let replaced = choose(
+            selected(Some(deepgram.clone()), false),
+            Some(cloud.clone()),
+            "en",
+        )
+        .unwrap();
         assert_eq!(replaced.model, "cloud");
         assert_eq!(
             replaced.replaced.as_deref(),
@@ -381,15 +393,18 @@ mod tests {
                 "nova-3 is not available for batch transcription. Using Pro cloud transcription instead."
             )
         );
-        assert_eq!(model(choose(selected(None, false), Some(cloud))), "cloud");
-        let error = choose(selected(Some(deepgram), false), None).unwrap_err();
+        assert_eq!(
+            model(choose(selected(None, false), Some(cloud), "en")),
+            "cloud"
+        );
+        let error = choose(selected(Some(deepgram), false), None, "en").unwrap_err();
         assert!(error.to_string().contains(
             "nova-3 is not available for batch transcription with the selected languages"
         ));
         let mut local = selected(Some(target(BatchProvider::Soniqo, "soniqo-x")), false);
         local.unavailable_here = true;
         assert!(
-            choose(local, None)
+            choose(local, None, "en")
                 .unwrap_err()
                 .to_string()
                 .contains("on this platform")
