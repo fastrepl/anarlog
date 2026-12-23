@@ -1268,6 +1268,8 @@ impl WorkspaceView {
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
         self.page_sidebar = false;
+        self.folders
+            .update(cx, |folders, cx| folders.close_folder_menu(cx));
         cx.emit(WorkspaceAction::SidebarChanged);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));

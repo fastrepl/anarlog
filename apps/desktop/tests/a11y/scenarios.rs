@@ -213,6 +213,26 @@ fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
 }
 
 #[test]
+fn escape_leaves_a_folder_page_reached_with_a_folder_menu_open() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-northwind".into()));
+    app.open(Route::Folder("f-research".into()));
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.keys(&["secondary-["]);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.key_press("escape");
+    assert_ne!(current_route(&app), Route::Folder("f-northwind".into()));
+}
+
+#[test]
 fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
     let app = Harness::start_with_fixtures(false);
     let tree = app.tree();
