@@ -10,6 +10,14 @@ final class Pattern: NSView {
     }
 
     override func draw(_: NSRect) {
+        let plain: [String: NSColor] = [
+            "light": NSColor(white: 0.97, alpha: 1), "dark": NSColor(white: 0.1, alpha: 1),
+        ]
+        if let color = CommandLine.arguments.dropFirst().first.flatMap({ plain[$0] }) {
+            color.setFill()
+            bounds.fill()
+            return
+        }
         let stripes: [NSColor] = [
             .white, NSColor(srgbRed: 0.05, green: 0.09, blue: 0.25, alpha: 1),
             NSColor(srgbRed: 1.0, green: 0.62, blue: 0.1, alpha: 1), .white,

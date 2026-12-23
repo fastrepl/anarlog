@@ -8,6 +8,7 @@ mkdir -p "$out"
 work=$(mktemp -d)
 swiftc -O "$here/pointer.swift" -o "$work/pointer" || exit 1
 swiftc -O "$here/backdrop.swift" -o "$work/backdrop" || exit 1
+swiftc -O "$here/panel.swift" -o "$work/panel" || exit 1
 
 note() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/log.txt"; }
 pointer() { "$work/pointer" "$@" 2>>"$out/pointer.err"; }
@@ -30,7 +31,8 @@ access() {
   note "set $1 to $2, reads $(defaults read com.apple.universalaccess "$1" 2>&1)"
 }
 place() {
-  read -r x y < <(state | sed -E 's/.* frame=(-?[0-9.]+),(-?[0-9.]+),.*/\1 \2/' | awk '{printf "%d %d\n", $1, $2}')
+  read -r x y w h < <(state | grep -oE 'frame=[-0-9.,]+' | head -n 1 | cut -d= -f2 | awk -F, '{printf "%d %d %d %d\n", $1, $2, $3, $4}')
+  [[ "$w" == 108 ]] || note "the bar is $w wide, not compact"
   stop="$((x + 39)) $((y + 44))"
   plate="$((x + 16)) $((y + 44))"
   pin="$((x + 85)) $((y + 44))"
@@ -41,7 +43,7 @@ start() {
   harness_pid=$!
   for _ in $(seq 1 30); do [[ -s "$out/bar-$run.log" ]] && break; sleep 1; done
   sleep 1
-  "$work/backdrop" >"$out/backdrop-$run.txt" 2>&1 &
+  "$work/backdrop" "${backdrop:-}" >"$out/backdrop-$run.txt" 2>&1 &
   backdrop_pid=$!
   sleep 3
   away
@@ -54,11 +56,28 @@ finish() {
   sleep 1
 }
 events() {
-  start "events-$1" "$1"
+  start "events" capture
   pointer move $plate
   sleep 1.5
   report "pointer on the edge of Stop"
   away
+  report "pointer away"
+  pointer click $pin
+  away
+  report "one click on Pin, pointer away"
+  pointer click $pin
+  away
+  report "second click on Pin, pointer away"
+  pointer drag $plate $((x + 16 - 260)) $((y + 44 - 180))
+  sleep 0.5
+  away
+  report "drag from the edge of Stop"
+  place
+  pointer drag $pin $((x + 85 + 200)) $((y + 44 + 60))
+  sleep 0.5
+  away
+  report "drag from Expand"
+  place
   pointer click $plate
   sleep 0.6
   report "one click on the edge of Stop"
@@ -66,17 +85,6 @@ events() {
   pointer click $stop
   sleep 0.6
   report "one click on the middle of Stop"
-  away
-  pointer click $pin
-  away
-  report "one click on Expand"
-  pointer click $pin
-  away
-  report "second click on Expand"
-  pointer drag $plate $((x + 16 - 260)) $((y + 44 - 180))
-  sleep 0.5
-  away
-  report "drag from the edge of Stop"
   finish
 }
 walk() {
@@ -89,6 +97,12 @@ walk() {
   shot "$mode-hover"
   away
   shot "$mode-left"
+  pointer click $pin
+  away
+  shot "$mode-pinned"
+  pointer click $pin
+  away
+  shot "$mode-unpinned"
 }
 film() {
   (screencapture -x -v -V 7 "$out/$run.mov" >>"$out/video.txt" 2>&1) &
@@ -99,19 +113,20 @@ film() {
   pointer move 60 150
   wait "$video"
 }
+panels() {
+  "$work/panel" "$1" >"$out/panel-$run-$1.txt" 2>&1 &
+  panel_pid=$!
+  sleep 3
+}
 look() {
-  appearance false
-  start "$1-compact" capture
-  walk light
-  [[ "$1" == clear ]] && film
-  appearance true
-  walk dark
-  finish
-  appearance false
-  start "$1-open" capture open
-  shot light
-  appearance true
-  shot dark
+  start "$1" capture
+  for mode in light dark; do
+    appearance "$([[ "$mode" == dark ]] && echo true || echo false)"
+    panels "$mode"
+    walk "$mode"
+    kill "$panel_pid"
+    [[ "$1" == clear ]] && film && mv "$out/clear.mov" "$out/clear-$mode.mov"
+  done
   finish
   appearance false
 }
@@ -125,14 +140,10 @@ pointer screen | tee -a "$out/system.txt"
 access reduceMotion false
 access reduceTransparency false
 appearance false
-events product
-events capture
-events accept
+events
 look clear
-start clear-accept accept
-walk light
-film
-finish
+backdrop=light look onlight
+backdrop=dark look ondark
 access reduceTransparency true
 look reduced
 exit 0

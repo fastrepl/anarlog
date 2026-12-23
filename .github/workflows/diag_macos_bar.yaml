@@ -5,6 +5,7 @@ on:
     paths: [.github/workflows/diag_macos_bar.yaml, .github/diag/macos-bar/**]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
@@ -19,46 +20,22 @@ jobs:
           - side: after
             sha: 4ffb05aae7d31e4985c5e798f1f46c0a4fa36ff8
     runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ matrix.sha }}
-          persist-credentials: false
-          submodules: recursive
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .diag
           persist-credentials: false
           sparse-checkout: .github/diag/macos-bar
-      - working-directory: apps/desktop
-        run: |
-          rustup show
-          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: apps/desktop
-          prefix-key: v0-gpui-macos
-          shared-key: gpui_macos
-          save-if: false
-      - run: |
-          mkdir -p apps/desktop/examples/bar_glass
-          cp .diag/.github/diag/macos-bar/bar_glass.rs apps/desktop/examples/bar_glass/main.rs
-          cp .diag/.github/diag/macos-bar/bar_probe.rs apps/desktop/examples/bar_glass/bar_probe.rs
-          sed -i '' 's/None => crate::i18n::t_static(locale, DEFAULT_SELF_LABEL).to_owned(),/None => "Alex Rivera (You)".to_owned(),/' apps/desktop/src/meeting/speaker.rs
-          git diff --stat
-          grep -c 'Alex Rivera (You)' apps/desktop/src/meeting/speaker.rs
-      - working-directory: apps/desktop
-        run: cargo build --locked --example bar_glass
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: diag-bar-harness-${{ matrix.side }}
-          path: apps/desktop/target/debug/examples/bar_glass
-          retention-days: 3
-      - run: bash .diag/.github/diag/macos-bar/capture.sh "$PWD/apps/desktop/target/debug/examples/bar_glass" "$RUNNER_TEMP/out"
-        timeout-minutes: 15
+          run-id: 51288990390
+          github-token: ${{ github.token }}
+          path: harness
+      - run: chmod +x harness/bar_glass
+      - run: bash .diag/.github/diag/macos-bar/capture.sh "$PWD/harness/bar_glass" "$RUNNER_TEMP/out"
+        timeout-minutes: 20
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
