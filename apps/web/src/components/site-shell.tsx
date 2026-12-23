@@ -2,6 +2,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { X } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
@@ -163,10 +164,7 @@ function MobileBar() {
             ))}
           </nav>
           <div className="flex items-center gap-3">
-            <Link
-              to="/download/"
-              className="flex h-8 items-center rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-4 text-sm text-white shadow-md transition-transform active:scale-[98%]"
-            >
+            <Link to="/download/" className={buttonVariants()}>
               Download
             </Link>
             <button
@@ -174,7 +172,11 @@ function MobileBar() {
               onClick={() => setOpen(!open)}
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
-              className="flex h-8 items-center rounded-full bg-linear-to-t from-neutral-200 to-neutral-100 px-3 text-neutral-600 shadow-xs transition-transform active:scale-[98%] md:hidden"
+              className={buttonVariants({
+                variant: "outline",
+                size: "icon",
+                className: "md:hidden",
+              })}
             >
               {open ? (
                 <X size={16} />
@@ -221,7 +223,7 @@ function MobileBar() {
               <Link
                 to="/download/"
                 onClick={close}
-                className="block w-full rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-4 py-3 text-center text-sm text-white shadow-md"
+                className={buttonVariants({ size: "lg", className: "w-full" })}
               >
                 Download
               </Link>

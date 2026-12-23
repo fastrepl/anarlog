@@ -7,11 +7,11 @@ This document is the single source of truth for Anarlog's visual identity on the
 ## Review
 
 Overall feeling from the marketing websites should be like from carefully crafted notebook that lives in the digital space: lines and grids from the notebook with handwritten patterns or dropped graphic on it (like cut from other sources) stays near the mono fonts, structured outputs and interfaces.
-Char is brand that values place for thoughts and slow pace of exploration. It transforms into layouts with a lot of air in them and free spaces. Less distracting colors and small elements.
+Anarlog is a brand that values place for thoughts and slow pace of exploration. It transforms into layouts with a lot of air in them and free spaces. Less distracting colors and small elements.
 
 ## Color
 
-The palette is warm neutral — built on an oklch grey scale with off-white and stone tones. The one moment of warmth is the brand yellow used for hero gradients and the footer. CTAs use a stone gradient. Everything else recedes.
+The palette is warm neutral — built on an oklch grey scale with off-white and stone tones. The one moment of warmth is the brand yellow used for hero gradients and the footer. Primary CTAs use a stone gradient. Everything else recedes.
 
 ### Grey scale (foundation)
 
@@ -21,36 +21,37 @@ These oklch values power most semantic tokens through `var()` references.
 | ------------ | ----------------------------- |
 | `--grey-900` | `oklch(0.3 0.0197 81.53)`     |
 | `--grey-700` | `oklch(0.4922 0.0127 67.79)`  |
+| `--grey-600` | `oklch(0.6182 0.0018 67.8)`   |
 | `--grey-500` | `oklch(0.7782 0.0018 67.8)`   |
 | `--grey-300` | `oklch(0.9213 0.0027 106.45)` |
 | `--grey-100` | `oklch(0.9558 0.0045 78.3)`   |
 
 ### Semantic palette
 
-| Role                   | Token                    | Value                         | Tailwind / utility class               |
-| ---------------------- | ------------------------ | ----------------------------- | -------------------------------------- |
-| Page background        | `--color-page`           | `#f2f1ef`                     | `bg-page`                              |
-| Surface                | `--color-surface`        | `#ffffff`                     | `bg-surface`, `.surface`               |
-| Surface muted          | `--color-surface-subtle` | `var(--grey-100)`             | `bg-surface-subtle`, `.surface-subtle` |
-| Primary text           | `--color-fg`             | `var(--grey-900)`             | `text-fg`, `.text-color`               |
-| Secondary text         | `--color-fg-muted`       | `#57534e`                     | `text-fg-muted`, `.text-color-muted`   |
-| Placeholder / disabled | `--color-fg-subtle`      | `var(--color-border)`         | `text-fg-subtle`                       |
-| Default border         | `--color-border`         | `var(--grey-500)`             | `.border-color-brand`, `.divide-brand` |
-| Hairline border        | `--color-border-subtle`  | `var(--grey-300)`             | `.border-color-subtle`                 |
-| Accent border          | `--color-border-bright`  | `oklch(0.5959 0.0333 78.6)`   | `.border-color-bright`                 |
-| Active border          | `--color-border-active`  | `oklch(0.9213 0.0027 106.45)` | —                                      |
-| Brand dark             | `--color-brand-dark`     | `#57534e`                     | `bg-brand-dark`                        |
-| Brand yellow           | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)`   | `.brand-yellow`                        |
-| Ink                    | `--color-ink`            | `#0059ff`                     | `text-ink`                             |
+| Role            | Token                    | Value                         | Tailwind / utility class                     |
+| --------------- | ------------------------ | ----------------------------- | -------------------------------------------- |
+| Page background | `--color-page`           | `#f2f1ef`                     | `bg-page`                                    |
+| Surface         | `--color-surface`        | `#ffffff`                     | `bg-surface`, `.surface`                     |
+| Surface muted   | `--color-surface-subtle` | `var(--grey-100)`             | `bg-surface-subtle`, `.surface-subtle`       |
+| Primary text    | `--color-fg`             | `var(--grey-900)`             | `text-fg`, `.text-color`                     |
+| Secondary text  | `--color-fg-secondary`   | `var(--grey-600)`             | `text-fg-secondary`, `.text-color-secondary` |
+| Muted text      | `--color-fg-muted`       | `var(--grey-500)`             | `text-fg-muted`, `.text-color-muted`         |
+| Default border  | `--color-border`         | `var(--grey-500)`             | `.border-color-brand`, `.divide-brand`       |
+| Hairline border | `--color-border-subtle`  | `var(--grey-300)`             | `.border-color-subtle`                       |
+| Accent border   | `--color-border-bright`  | `oklch(0.5959 0.0333 78.6)`   | `.border-color-bright`                       |
+| Active border   | `--color-border-active`  | `oklch(0.9213 0.0027 106.45)` | —                                            |
+| Brand dark      | `--color-brand-dark`     | `#57534e`                     | `bg-brand-dark`                              |
+| Brand yellow    | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)`   | `.brand-yellow`                              |
+| Ink             | `--color-ink`            | `#0059ff`                     | `text-ink`                                   |
 
 ### Usage rules
 
 - Never introduce a color outside this palette without updating the token set first.
-- `brand-dark` is used for checked states and emphasis. CTAs use `from-stone-600 to-stone-500` (Tailwind's stone scale), not a custom token gradient.
+- `brand-dark` is used for checked states, emphasis and focus outlines. Primary CTAs use `from-stone-600 to-stone-500` (Tailwind's stone scale), not a custom token gradient.
 - `brand-yellow` is the warm wash at the top of marketing pages and the footer gradient. It is **not** used for buttons or text.
 - `ink` is only for the handwritten margin note in the homepage hero.
 - Tailwind's `neutral-*` and `stone-*` scales appear in components as fallback, but semantic tokens above take precedence for brand-facing UI.
-- `--color-fg-subtle` deliberately aliases `--color-border` so that placeholder text and borders share the same value.
+- Shared components in `packages/ui` use these same tokens. Names such as `bg-popover`, `bg-accent` and `bg-primary` are not defined on the web and render nothing.
 
 ---
 
@@ -60,8 +61,8 @@ Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license;
 
 | Face | Font          | Variable      | Role                                                       |
 | ---- | ------------- | ------------- | ---------------------------------------------------------- |
-| Sans | Geist         | `--font-sans` | Body copy, labels, navigation                              |
-| Mono | Geist Mono    | `--font-mono` | Headings (h1/h2), button labels, small uppercase labels    |
+| Sans | Geist         | `--font-sans` | Body copy, button labels, navigation                       |
+| Mono | Geist Mono    | `--font-mono` | Headings (h1/h2), small uppercase labels                   |
 | Note | Reenie Beanie | `--font-note` | The handwritten margin note in the homepage hero, one line |
 
 `--font-hand` aliases `--font-mono` for headings that use the `font-hand` class. Redaction and the Noto catalog in `public/fonts/` are only used to render OG images on the server.
@@ -72,7 +73,7 @@ Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license;
 - `h1, h2` → `font-mono`, weight 500, tracking -0.02em, line-height 1.3; spans inside them inherit
 - `h3–h6, p, span, li` → `font-sans`
 - `p` → `font-size: 1.3rem`, `line-height: 1.5`
-- `button, [role="button"]` → `font-mono`
+- `button, [role="button"]` → `font-sans`
 
 ### Type scale principles
 
@@ -95,41 +96,41 @@ Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license;
 Shape and motion:
 
 - Interactive controls and single-line rows (buttons, icon buttons, inputs, selects, segmented tabs, chips/badges, avatars, and single-line menu/nav rows) use pill or circle shapes (`rounded-full`, paired with `corner-shape: round` in `packages/ui/src/styles/corners.css`). Multi-line containers (cards, popovers, dialogs, textareas, code blocks, and callouts) stay rounded rectangles.
-- Motion is near-instant. Transitions default to 70ms; use `duration-75` when a duration is needed, and no decorative easing or slow reveals. Continuous illustration loops (marquees, audio bars, spinners) keep their timing.
+- Motion is short and eased. Transitions default to 220ms with `--ease-smooth`; see [Motion](#motion). Continuous illustration loops (marquees, audio bars, spinners) keep their timing.
 
 ---
 
 ## Layout
 
-The marketing site uses a 3-column layout on large screens: left Sidebar, center content, right RightPanel.
+Marketing pages render inside `SiteShell`: a fixed side nav on large screens, the page content, and the footer.
 
 ### Breakpoints
 
 | Name            | Value              | Purpose                       |
 | --------------- | ------------------ | ----------------------------- |
 | `laptop`        | `72rem` (1152px)   | General responsive breakpoint |
-| `wide`          | `87.5rem` (1400px) | Wide sidebar/panel sizing     |
-| `xl` (Tailwind) | `1280px`           | Desktop sidebar appears       |
-| `md` (Tailwind) | `768px`            | Tablet header bar appears     |
+| `wide`          | `87.5rem` (1400px) | Wide side nav sizing          |
+| `xl` (Tailwind) | `1280px`           | Side nav replaces the top bar |
+| `md` (Tailwind) | `768px`            | Top bar shows inline links    |
 
 ### Key dimensions
 
 | Purpose                  | Value                                |
 | ------------------------ | ------------------------------------ |
-| Outer max-width          | `max-w-[1800px]` (3-column wrapper)  |
-| Content max-width        | `max-w-6xl` (footer, header bar)     |
-| Mobile top bar height    | `h-14` (56px)                        |
+| Outer max-width          | `max-w-[1800px]` (nav and content)   |
+| Top bar max-width        | `max-w-6xl`                          |
+| Top bar height           | `h-14` (56px)                        |
 | Scroll margin (anchors)  | `69px`                               |
 | Section vertical padding | `py-12` (mobile) / `py-16` (desktop) |
 | Card internal padding    | `p-4` (compact) / `p-8` (feature)    |
 
 ### Responsive layout tiers
 
-| Range                  | Layout                                            |
-| ---------------------- | ------------------------------------------------- |
-| `< md` (< 768px)       | Fixed top bar + hamburger dropdown, single column |
-| `md – xl` (768–1280px) | Fixed horizontal header bar, single column        |
-| `xl+` (1280px+)        | Sticky left Sidebar + content + sticky RightPanel |
+| Range                  | Layout                                          |
+| ---------------------- | ----------------------------------------------- |
+| `< md` (< 768px)       | Fixed top bar with a menu button, single column |
+| `md – xl` (768–1280px) | Fixed top bar with inline links, single column  |
+| `xl+` (1280px+)        | Fixed side nav and content                      |
 
 ---
 
@@ -138,7 +139,7 @@ The marketing site uses a 3-column layout on large screens: left Sidebar, center
 Marketing pages (homepage, product pages, etc.) have a warm yellow gradient wash at the top, rendered as two overlapping layers:
 
 1. A CSS gradient from `var(--brand-yellow)` to `transparent` covering `h-[180vh]`.
-2. A repeating noise texture at 30% opacity with a mask that fades it out downward. The noise is generated from `src/lib/brand-noise.ts`.
+2. A repeating noise texture at 30% opacity with a mask that fades it out downward. Both layers live in `PaperWash` in `src/components/site-shell.tsx`.
 
 Resource pages (docs, blog, gallery, changelog, etc.) skip this background.
 
@@ -165,34 +166,37 @@ All patterns use 24px spacing (23px gap + 1px line) and reference border color t
 
 ## Components
 
-### Primary CTA button
+### Buttons
 
-Warm stone gradient, pill shape (`rounded-full`), scales on hover. Used in header, hero, and CTA sections.
+Every button and button-shaped link comes from `buttonVariants` (or `Button`) in `packages/ui/src/components/ui/button.tsx`. It is the web counterpart of the desktop app's `Button` in `apps/desktop/src/ui/components/button.rs`: a flat pill with a medium-weight sans label, a 16px regular-weight icon and no gradient. Do not hand-write button classes.
 
 ```tsx
-<button
-  className={cn([
-    "flex h-8 items-center rounded-full px-4 text-sm text-white",
-    "bg-linear-to-t from-stone-600 to-stone-500",
-    "shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
-    "transition-all",
-  ])}
->
+<Link className={buttonVariants({ size: "hero" })} to="/download/">
   Download for free
-</button>;
+</Link>;
 ```
 
-Heights vary by context: `h-8` in header/sidebar, `h-9` in standalone, `h-12` in page-level CTA sections.
+| Variant               | Desktop variant | Use                                               |
+| --------------------- | --------------- | ------------------------------------------------- |
+| `default`             | Primary         | The one main action in a section, form or dialog  |
+| `outline`             | Outline         | An alternative beside a primary, or a card action |
+| `secondary`           |                 | A quiet filled action on a white card             |
+| `ghost`               | Ghost           | Icon buttons and toolbar actions                  |
+| `destructive`         |                 | Confirming a deletion or disconnect               |
+| `destructive-outline` |                 | Opening a destructive confirmation                |
 
-### Secondary / ghost button
+| Size      | Height               | Use                                      |
+| --------- | -------------------- | ---------------------------------------- |
+| `sm`      | 28px, as on desktop  | Dense toolbars and inline actions        |
+| `default` | 36px                 | Account, dialogs, shared notes, top bar  |
+| `lg`      | 44px                 | Forms and page sections                  |
+| `hero`    | 48px, 56px from `sm` | Homepage calls to action                 |
 
-Outline style, no fill. Used for secondary actions.
+`icon` (36px) and `icon-sm` (28px) are the circular sizes. Gold is the desktop app's recording color; do not use it for web actions.
 
-```tsx
-<button className="flex h-9 items-center border border-neutral-200 bg-white px-4 text-sm text-neutral-700 transition-colors hover:bg-neutral-50">
-  Get started
-</button>;
-```
+### Fields, tabs and text actions
+
+`src/components/controls.ts` holds the shared classes for the other controls: `fieldClassName` for single-line inputs, `segmentedGroupClassName` and `segmentedItemClassName` for two-way switches, `chipClassName` for filters, and `textActionClassName` for quiet actions such as "Back". Links inside prose and navigation stay links.
 
 ### Nav link
 
@@ -207,7 +211,7 @@ Text-only, dotted underline on hover.
 The standard hover class used across navigation is:
 
 ```tsx
-const MAIN_MENU_LINK_HOVER =
+const linkHover =
   "hover:underline hover:decoration-dotted hover:underline-offset-4";
 ```
 
@@ -216,7 +220,7 @@ const MAIN_MENU_LINK_HOVER =
 All-caps mono, wide tracking, muted.
 
 ```tsx
-<span className="text-fg-subtle font-mono text-xs font-semibold tracking-wider uppercase">
+<span className="text-fg-secondary font-mono text-xs font-semibold tracking-wider uppercase">
   Features
 </span>;
 ```
@@ -237,10 +241,10 @@ Or with `shadow-ring`:
 
 ### Hero container
 
-The homepage hero uses a bright-bordered container at full viewport height:
+The homepage hero uses a dark-bordered container that fills most of the viewport:
 
 ```tsx
-<div className="border-brand-bright min-h-[80vh] border">…</div>;
+<div className="border-fg min-h-[80vh] rounded-lg border">…</div>;
 ```
 
 ---
@@ -261,9 +265,10 @@ Do not re-render the wordmark as text in any font or alter its letterforms.
 
 ## Motion
 
-- **Default UI transitions**: transitions default to `70ms` via `--default-transition-duration` in `src/styles.css`.
-- **Interactive state and reveal transitions**: use near-instant timing (`duration-75` when an explicit utility duration is needed), with no decorative easing or slow reveals.
-- **Scale micro-interactions**: `hover:scale-[102%] active:scale-[98%]` — used on interactive cards and CTA buttons with default near-instant transition timing.
+- **Default UI transitions**: transitions default to `220ms` (`--transition-duration-fast`) with `--ease-smooth`, set through `--default-transition-duration` and `--default-transition-timing-function` in `src/styles.css`.
+- **Longer transitions**: use `duration-base` (`300ms`) for larger movements and `duration-slow` (`480ms`) for reveals.
+- **Button feedback**: buttons change fill on hover and move down 1px while pressed, as in the desktop app. They do not scale.
+- Respect `prefers-reduced-motion` for reveals and loops.
 - No bounce, no spring, and no decorative UI keyframes; continuous illustration loops (such as marquees, audio bars, and spinners) keep their loop timing.
 
 ### Animation utility classes
@@ -280,14 +285,4 @@ Do not re-render the wordmark as text in any font or alter its letterforms.
 
 ## Component folder structure
 
-```
-src/components/
-  admin/           # Internal admin tooling
-  mdx/             # MDX renderer overrides
-  notepad/         # Notepad product feature demos
-  sections/        # Composed page sections
-  transcription/   # Transcription product feature demos
-  *.tsx            # Flat root — layout, navigation, and shared components
-```
-
-Most components currently live flat in the `components/` root (sidebar, footer, CTA section, download button, etc.). The `layout/` and `ui/` subdirectories described in earlier plans have not been created yet. When touching a file, consider moving it to the appropriate subfolder as part of that PR.
+Shared components live flat in `src/components/`; homepage sections live in `src/components/home-page/`. Components used by more than one package live in `packages/ui`.

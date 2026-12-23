@@ -294,7 +294,7 @@ function WorkspaceInvitationTransientError({ retry }: { retry: () => void }) {
           className={sharedPrimaryButtonClassName}
           onClick={retry}
         >
-          <ArrowsClockwise className="mr-2 size-4" aria-hidden="true" />
+          <ArrowsClockwise className="size-4" aria-hidden="true" />
           Try again
         </button>
       }

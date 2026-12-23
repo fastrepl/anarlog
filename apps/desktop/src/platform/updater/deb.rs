@@ -53,9 +53,9 @@ fn install_with(programs: &Programs, package: &Path) -> Result<()> {
         simulate_apt_install_with(OsStr::new(programs.apt_get), package).map_err(failure)?;
     if !simulation.status.success() {
         log_output("deb_update_dependencies_unavailable", &simulation);
-        return Err(failure(format!(
-            "The update needs system packages apt can't install, so Anarlog stays on its current version ({}). Run `sudo apt update`, then try the update again.",
-            reason(&simulation)
+        return Err(failure(crate::i18n::source_message(
+            crate::i18n::UPDATE_DEPENDENCIES_UNAVAILABLE,
+            &[("reason", &reason(&simulation))],
         )));
     }
 
@@ -317,7 +317,10 @@ fn looks_like_stale_apt_index(text: &str) -> bool {
 }
 
 fn install_failed(reason: &str) -> ServiceError {
-    failure(format!("The update failed to install: {reason}"))
+    failure(crate::i18n::source_message(
+        crate::i18n::UPDATE_INSTALL_FAILED,
+        &[("reason", reason)],
+    ))
 }
 
 fn reason(output: &Output) -> String {

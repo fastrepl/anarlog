@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod composer;
+mod dock;
 pub mod markdown;
 pub mod search;
 pub mod state;
@@ -138,10 +139,10 @@ pub struct ChatView {
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
-    restore_sidebar: bool,
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    dock: dock::Dock,
     focus_composer: bool,
     voice: voice::VoicePhase,
     toasts: Option<Entity<crate::application::toasts::Toasts>>,
@@ -238,10 +239,10 @@ impl ChatView {
             copied: None,
             markdown: markdown::Interaction::default(),
             right_fraction: 0.3,
-            restore_sidebar: false,
             revealed_at: None,
             reveals: 0,
             panel_bounds: Default::default(),
+            dock: Default::default(),
             focus_composer: false,
             voice: voice::VoicePhase::Idle,
             toasts: None,
@@ -292,8 +293,6 @@ impl ChatView {
     }
 
     fn set_mode(&mut self, mode: ChatMode, cx: &mut Context<Self>) {
-        let right = ChatMode::RightPanelOpen;
-        let (was_right, is_right) = (self.mode == right, mode == right);
         if mode != self.mode {
             self.history_open = false;
             self.history_transition = None;
@@ -310,37 +309,14 @@ impl ChatView {
         if !mode.is_open() {
             self.voice_event(voice::VoiceEvent::Cancel, cx);
         }
-        if was_right == is_right || self.note.is_some() {
-            return;
-        }
-        let (workspace, chat) = (self.workspace.clone(), cx.weak_entity());
-        cx.defer(move |cx| {
-            let Ok(expanded) = workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded())
-            else {
-                return;
-            };
-            let restore = chat
-                .update(cx, |chat, _| {
-                    if is_right {
-                        chat.restore_sidebar = expanded;
-                        false
-                    } else {
-                        std::mem::take(&mut chat.restore_sidebar) && !expanded
-                    }
-                })
-                .unwrap_or(false);
-            if restore {
-                let _ = workspace.update(cx, |workspace, cx| workspace.restore_sidebar(cx));
-            }
-        });
     }
 
     pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
-        if route != self.route && route.note() {
-            self.restore_sidebar = false;
-        }
         let mode = self.mode.after_navigation(&self.route, &route);
         self.context = state::context_session(self.context.take(), &route);
+        if self.route != route {
+            self.dock = dock::Dock::default();
+        }
         self.route = route;
         self.set_mode(mode, cx);
         cx.notify();
@@ -1038,16 +1014,16 @@ impl ChatView {
     fn show_toast(
         &mut self,
         tone: voice::Tone,
-        message: impl Into<gpui::SharedString>,
+        message: impl Into<crate::application::toasts::Localized>,
         cx: &mut Context<Self>,
     ) {
         use crate::application::toasts::{self, Toast};
-        let message = message.into();
+        let (message, locale) = message.into().parts();
         let toast = match tone {
             voice::Tone::Warning => Toast::warning(message.clone()),
             voice::Tone::Error => Toast::error(message.clone()),
         };
-        let toast = toast.id(message);
+        let toast = toast.id(message).locale(locale);
         match &self.toasts {
             Some(stack) => toasts::show_in(stack, toast, cx),
             None => toasts::show(toast, cx),
@@ -1072,7 +1048,7 @@ impl ChatView {
                 if recording {
                     self.show_toast(
                         voice::Tone::Warning,
-                        crate::i18n::t(
+                        crate::i18n::t_resolved(
                             "Voice input is unavailable while Anarlog is recording a meeting.",
                             cx,
                         ),
@@ -1083,7 +1059,7 @@ impl ChatView {
                 let Some(backend) = cx.try_global::<voice::Voice>().cloned() else {
                     self.show_toast(
                         voice::Tone::Error,
-                        crate::i18n::t("Could not start voice input", cx),
+                        crate::i18n::t_resolved("Could not start voice input", cx),
                         cx,
                     );
                     return;
@@ -1122,7 +1098,7 @@ impl ChatView {
             (Starting(..), Started(Err(_))) => {
                 self.show_toast(
                     voice::Tone::Error,
-                    crate::i18n::t("Could not start voice input", cx),
+                    crate::i18n::t_resolved("Could not start voice input", cx),
                     cx,
                 );
                 Idle
@@ -1161,12 +1137,12 @@ impl ChatView {
                     }
                     Ok(_) => self.show_toast(
                         voice::Tone::Warning,
-                        crate::i18n::t("No speech detected", cx),
+                        crate::i18n::t_resolved("No speech detected", cx),
                         cx,
                     ),
                     Err(_) => self.show_toast(
                         voice::Tone::Error,
-                        crate::i18n::t("Could not transcribe voice input", cx),
+                        crate::i18n::t_resolved("Could not transcribe voice input", cx),
                         cx,
                     ),
                 }

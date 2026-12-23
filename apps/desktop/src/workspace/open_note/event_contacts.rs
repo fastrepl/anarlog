@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{Result, RuntimeHandle, SessionId};
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -41,22 +41,9 @@ struct Changes {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Outcome {
-    Created,
     NotFound,
     UpToDate,
     Enhanced,
-}
-
-impl Outcome {
-    pub(super) fn toast(self) -> crate::application::toasts::Toast {
-        use crate::application::toasts::Toast;
-        match self {
-            Self::Created => Toast::success("Contact created"),
-            Self::NotFound => Toast::info("No contact detail found"),
-            Self::UpToDate => Toast::info("Contact already up to date"),
-            Self::Enhanced => Toast::success("Contact enhanced"),
-        }
-    }
 }
 
 fn regex(pattern: &str) -> Regex {
@@ -420,44 +407,32 @@ fn plan(
     user: Option<&Person>,
     participant: Option<(&str, &Person)>,
     contacts: Vec<Contact>,
-) -> (Outcome, Changes, bool) {
+) -> (Outcome, Changes) {
     let contacts = normalize_contacts(contacts, &[]);
-    let not_found = (Outcome::NotFound, Changes::default(), false);
+    let not_found = (Outcome::NotFound, Changes::default());
     let Some((_, participant)) = participant.filter(|(source, _)| *source != "excluded") else {
         return not_found;
     };
-    let pick = |own: Option<&str>, fallback: &str| {
-        own.filter(|value| !value.is_empty())
-            .unwrap_or(fallback)
-            .to_owned()
+    let Some(human) = human else {
+        return not_found;
     };
-    let name = pick(human.map(|human| human.name.as_str()), &participant.name);
-    let email = pick(human.map(|human| human.email.as_str()), &participant.email);
+    let pick = |own: &str, fallback: &str| if own.is_empty() { fallback } else { own }.to_owned();
+    let name = pick(&human.name, &participant.name);
+    let email = pick(&human.email, &participant.email);
     let Some(contact) = contact_for(&name, &email, &contacts)
         .cloned()
         .or_else(|| contact_from_identity(&name, &email))
     else {
         let matched = human_id == user_id && !contacts.is_empty();
         return if matched {
-            (Outcome::UpToDate, Changes::default(), false)
+            (Outcome::UpToDate, Changes::default())
         } else {
             not_found
         };
     };
     if human_id == user_id || is_current_user(&contact, user) {
-        return (Outcome::UpToDate, Changes::default(), false);
+        return (Outcome::UpToDate, Changes::default());
     }
-    let Some(human) = human else {
-        return (
-            Outcome::Created,
-            Changes {
-                name: Some(contact.name),
-                email: contact.email,
-                company: contact.company,
-            },
-            true,
-        );
-    };
     let current = human.name.trim();
     let update_name = current.is_empty()
         || contact
@@ -480,7 +455,7 @@ fn plan(
     } else {
         Outcome::Enhanced
     };
-    (outcome, changes, false)
+    (outcome, changes)
 }
 
 fn person(row: Option<&Value>) -> Option<Person> {
@@ -509,13 +484,15 @@ pub(super) async fn enhance(
                 vec![json!(session)],
             )
             .await?;
-            let row = rows.first().ok_or(ServiceError::Conflict)?;
+            let Some(row) = rows.first() else {
+                return Ok(Outcome::NotFound);
+            };
             let user_id = row["owner_user_id"].as_str().unwrap_or_default().to_owned();
             let event: Value =
                 serde_json::from_str(row["event_json"].as_str().unwrap_or_default())
                     .unwrap_or(Value::Null);
             if !event.is_object() || user_id.is_empty() {
-                return Err(failure("Event unavailable"));
+                return Ok(Outcome::NotFound);
             }
             let attendees = query(super::brief::SESSION_EVENT_SQL, vec![json!(session)]).await?;
             let participants = query(
@@ -623,7 +600,7 @@ pub(super) async fn enhance(
                         },
                     )
                 });
-            let (outcome, changes, create) = plan(
+            let (outcome, changes) = plan(
                 &human_id,
                 &user_id,
                 human.as_ref(),
@@ -633,34 +610,19 @@ pub(super) async fn enhance(
                     .map(|(source, person)| (source.as_str(), person)),
                 contacts,
             );
-            if create || changes != Changes::default() {
-                let created_has_email = create.then(|| {
-                    changes
-                        .email
-                        .as_deref()
-                        .is_some_and(|email| !email.trim().is_empty())
-                });
+            if let Some(seen) = human.filter(|_| changes != Changes::default()) {
                 ops::apply(
                     services.db.pool(),
                     Write::Enhance {
                         id: human_id,
                         owner: user_id,
-                        create,
+                        seen: [seen.name, seen.email, seen.organization],
                         name: changes.name,
                         email: changes.email,
                         company: changes.company,
                     },
                 )
                 .await?;
-                if let Some(has_email) = created_has_email {
-                    crate::telemetry::track(
-                        "contact_created",
-                        &[
-                            ("entry_point", json!("session_participants")),
-                            ("has_email", json!(has_email)),
-                        ],
-                    );
-                }
             }
             Ok(outcome)
         })?
@@ -719,9 +681,69 @@ mod tests {
                 )
             );
             assert_eq!(
-                enhance(&runtime, session, "ana".into()).await.unwrap(),
+                enhance(&runtime, session.clone(), "ana".into())
+                    .await
+                    .unwrap(),
                 Outcome::UpToDate
             );
+            sql(
+                "UPDATE humans SET name = '', deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'ana'",
+            )
+            .await;
+            assert_eq!(
+                enhance(&runtime, session, "ana".into()).await.unwrap(),
+                Outcome::NotFound
+            );
+            assert_eq!(
+                sql("SELECT deleted_at FROM humans WHERE id = 'ana'").await[0]["deleted_at"],
+                json!("2026-01-01T00:00:00Z")
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn enrichment_never_overwrites_a_contact_edited_after_it_was_read() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let row = runtime
+                .submit(|services| async move {
+                    let pool = services.db.pool();
+                    sqlx::query(
+                        "INSERT INTO humans(id,owner_user_id,name) VALUES ('ana','me','Ana Manual')",
+                    )
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    ops::apply(
+                        pool,
+                        Write::Enhance {
+                            id: "ana".into(),
+                            owner: "me".into(),
+                            seen: [String::new(), String::new(), String::new()],
+                            name: Some("Ana Lima".into()),
+                            email: Some("ana.lima@initech.com".into()),
+                            company: Some("Initech".into()),
+                        },
+                    )
+                    .await?;
+                    sqlx::query_as::<_, (String, String, String)>(
+                        "SELECT name, email, organization_id FROM humans WHERE id = 'ana'",
+                    )
+                    .fetch_one(pool)
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(row, ("Ana Manual".into(), String::new(), String::new()));
             runtime.shutdown().await.unwrap();
         });
     }

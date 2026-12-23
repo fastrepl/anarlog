@@ -432,14 +432,6 @@ impl Timeline {
             .find_map(|(index, row)| row.label().map(|label| (index, label)))
     }
 
-    pub fn label_after(&self, row: usize) -> Option<(usize, &Arc<str>)> {
-        self.rows
-            .iter()
-            .enumerate()
-            .skip(row + 1)
-            .find_map(|(index, row)| row.label().map(|label| (index, label)))
-    }
-
     pub fn next_refresh(&self) -> Duration {
         let Some(now) = self.now else {
             return Duration::from_secs(60);
@@ -785,6 +777,7 @@ mod tests {
             event_start: "".into(),
             event_end: "".into(),
             event_all_day: false,
+            event_color: "".into(),
             has_event: false,
             has_content: false,
         }
@@ -1331,14 +1324,11 @@ mod tests {
         );
         let sticky = |row| {
             let (index, label) = timeline.label_for(row).unwrap();
-            (
-                label.to_string(),
-                timeline.label_after(index).map(|(i, _)| i),
-            )
+            (index, label.to_string())
         };
-        assert_eq!(sticky(1), ("Upcoming".into(), Some(2)));
-        assert_eq!(sticky(3), ("Yesterday".into(), Some(4)));
-        assert_eq!(sticky(5), ("4 days ago".into(), None));
+        assert_eq!(sticky(1), (0, "Upcoming".into()));
+        assert_eq!(sticky(3), (2, "Yesterday".into()));
+        assert_eq!(sticky(5), (4, "4 days ago".into()));
     }
 
     #[test]

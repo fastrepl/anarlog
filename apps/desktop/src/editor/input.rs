@@ -8,7 +8,7 @@ use super::{
     EditorPane, clipboard,
     model::{EditorModel, Selection},
 };
-use crate::ui::caret::Caret;
+use crate::{contracts::EditorEvent, ui::caret::Caret};
 
 impl EditorPane {
     pub(super) fn key(
@@ -17,6 +17,22 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.revision();
+        self.apply_key(event, window, cx);
+        self.typed(before, cx);
+    }
+
+    fn revision(&self) -> Option<u64> {
+        self.model.as_ref().map(|model| model.revision)
+    }
+
+    pub(super) fn typed(&self, before: Option<u64>, cx: &mut Context<Self>) {
+        if self.revision() != before {
+            cx.emit(EditorEvent::Typed);
+        }
+    }
+
+    fn apply_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
@@ -777,7 +793,9 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text(range, text, cx);
+        if self.replace_text(range, text, cx) {
+            cx.emit(EditorEvent::Typed);
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -801,6 +819,7 @@ impl EntityInputHandler for EditorPane {
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
         self.edited(before, result, cx);
+        self.typed(Some(before), cx);
     }
     fn bounds_for_range(
         &mut self,

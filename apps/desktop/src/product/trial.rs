@@ -346,10 +346,13 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     let base = div()
         .id(id)
+        .debug_selector(|| id.into())
         .a11y_button(label.text)
         .a11y_language(label.locale)
-        .h(px(32.))
-        .px_4()
+        .min_h(px(32.))
+        .max_w_full()
+        .px_3()
+        .py_1()
         .flex()
         .items_center()
         .justify_center()
@@ -357,7 +360,13 @@ fn button(
         .text_xs()
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()
-        .child(label.text);
+        .child(
+            div()
+                .debug_selector(|| format!("{id}-label"))
+                .min_w_0()
+                .text_center()
+                .child(label.text),
+        );
     if primary {
         let dark = colors.background.l < 0.5;
         let (bg, fg): (Hsla, Hsla) = if dark {
@@ -372,11 +381,21 @@ fn button(
     } else {
         let hover = colors.background.opacity(0.8);
         base.border_1()
+            .px(px(11.))
             .border_color(colors.border.opacity(0.7))
             .bg(colors.background.opacity(0.5))
             .shadow_xs()
             .hover(move |style| style.bg(hover))
     }
+}
+
+fn actions(dismiss: gpui::Stateful<gpui::Div>, confirm: gpui::Stateful<gpui::Div>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .child(dismiss.flex_1())
+        .child(confirm.flex_1())
 }
 
 fn choice(
@@ -648,74 +667,62 @@ impl Render for TrialDialogs {
             ),
             Dialog::Reminder { days } => {
                 let threshold = if days <= 3 { 3 } else { 7 };
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap_2()
-                    .child(
-                        button(
-                            "trial-not-now",
-                            crate::i18n::t_resolved("Not now", cx),
-                            false,
-                            &colors,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                    )
-                    .child(
-                        button(
-                            "trial-add-payment",
-                            crate::i18n::t_resolved("Add payment method", cx),
-                            true,
-                            &colors,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            crate::telemetry::track(
-                                "trial_payment_method_clicked",
-                                &[
-                                    ("days_remaining", json!(days)),
-                                    ("reminder_threshold", json!(threshold)),
-                                ],
-                            );
-                            this.open_web(
-                                "/app/portal",
-                                vec![("intent", "payment_method_update".into())],
-                                cx,
-                            )
-                        })),
-                    )
-            }
-            Dialog::Ended => div()
-                .grid()
-                .grid_cols(2)
-                .gap_2()
-                .child(
+                actions(
                     button(
-                        "trial-later",
-                        crate::i18n::t_resolved("Maybe later", cx),
+                        "trial-not-now",
+                        crate::i18n::t_resolved("Not now", cx),
                         false,
                         &colors,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                )
-                .child(
                     button(
-                        "trial-upgrade",
-                        crate::i18n::t_resolved("Upgrade to Pro", cx),
+                        "trial-add-payment",
+                        crate::i18n::t_resolved("Add payment method", cx),
                         true,
                         &colors,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         crate::telemetry::track(
-                            "upgrade_clicked",
+                            "trial_payment_method_clicked",
                             &[
-                                ("target_plan", json!("pro")),
-                                ("period", json!("monthly")),
-                                ("source", json!("trial_ended")),
+                                ("days_remaining", json!(days)),
+                                ("reminder_threshold", json!(threshold)),
                             ],
                         );
-                        this.open_web("/app/checkout", vec![("source", "trial_ended".into())], cx)
+                        this.open_web(
+                            "/app/portal",
+                            vec![("intent", "payment_method_update".into())],
+                            cx,
+                        )
                     })),
-                ),
+                )
+            }
+            Dialog::Ended => actions(
+                button(
+                    "trial-later",
+                    crate::i18n::t_resolved("Maybe later", cx),
+                    false,
+                    &colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                button(
+                    "trial-upgrade",
+                    crate::i18n::t_resolved("Upgrade to Pro", cx),
+                    true,
+                    &colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::telemetry::track(
+                        "upgrade_clicked",
+                        &[
+                            ("target_plan", json!("pro")),
+                            ("period", json!("monthly")),
+                            ("source", json!("trial_ended")),
+                        ],
+                    );
+                    this.open_web("/app/checkout", vec![("source", "trial_ended".into())], cx)
+                })),
+            ),
         };
         let size = window.viewport_size();
         gpui::deferred(
@@ -726,9 +733,11 @@ impl Render for TrialDialogs {
                         .id("trial-dialog-backdrop")
                         .w(size.width)
                         .h(size.height)
+                        .py_4()
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .justify_center()
+                        .overflow_y_scroll()
                         .bg(gpui::black().opacity(0.4))
                         .occlude()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -770,6 +779,7 @@ impl Render for TrialDialogs {
                                         ))
                                 })
                                 .w(px(if processing { 360. } else { 320. }))
+                                .my_auto()
                                 .p_5()
                                 .flex()
                                 .flex_col()
@@ -999,6 +1009,38 @@ mod tests {
         );
         drop(dialogs);
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    struct ReminderActions;
+
+    impl Render for ReminderActions {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let colors = theme(window);
+            let label = |text| crate::i18n::t_resolved_for("ru", text);
+            div().w(px(278.)).child(actions(
+                button("not-now", label("Not now"), false, &colors),
+                button("add-payment", label("Add payment method"), true, &colors),
+            ))
+        }
+    }
+
+    #[gpui::test]
+    fn long_translated_labels_stay_inside_their_buttons(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| ReminderActions);
+        cx.run_until_parked();
+        for (button, label) in [
+            ("not-now", "not-now-label"),
+            ("add-payment", "add-payment-label"),
+        ] {
+            let button = cx.debug_bounds(button).unwrap();
+            let label = cx.debug_bounds(label).unwrap();
+            assert!(
+                label.left() >= button.left() + px(12.)
+                    && label.right() <= button.right() - px(12.),
+                "{label:?} leaves {button:?}"
+            );
+            assert_eq!(button.size.height, px(32.), "the label wraps");
+        }
     }
 
     #[gpui::test]
