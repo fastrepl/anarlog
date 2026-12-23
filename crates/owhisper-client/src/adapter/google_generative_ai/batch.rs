@@ -259,6 +259,45 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn sends_the_matching_recorded_model_for_each_live_generation() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        for (live, recorded) in [
+            ("gemini-transcribe-live-1", "gemini-transcribe-1"),
+            ("gemini-3.5-transcribe-live", "gemini-3.5-transcribe"),
+        ] {
+            let _mock = Mock::given(method("POST"))
+                .and(path("/interactions"))
+                .and(body_partial_json(serde_json::json!({ "model": recorded })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "test-interaction",
+                    "status": "completed",
+                    "outputs": [{"type": "text", "text": "Hello."}]
+                })))
+                .mount_as_scoped(&server)
+                .await;
+            let client = crate::BatchClient::<GoogleGenerativeAiAdapter>::builder()
+                .api_base(server.uri())
+                .api_key("test-key")
+                .params(ListenParams {
+                    model: Some(live.to_string()),
+                    ..Default::default()
+                })
+                .build();
+            let response = client
+                .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+                .await
+                .unwrap();
+            assert_eq!(
+                response.results.channels[0].alternatives[0].transcript,
+                "Hello."
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn rejects_incomplete_transcriptions_even_when_they_contain_words() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
