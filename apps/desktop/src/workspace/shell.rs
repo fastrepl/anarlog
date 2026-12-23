@@ -109,7 +109,8 @@ pub struct WorkspaceView {
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
-    pub(super) drawer_open: bool,
+    pub(super) home_sidebar: bool,
+    pub(super) page_sidebar: bool,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -123,8 +124,7 @@ pub struct WorkspaceView {
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
-    pub(super) drawer_focus: FocusHandle,
-    pub(super) drawer_press_inside: bool,
+    pub(super) sidebar_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
@@ -631,7 +631,8 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            drawer_open: false,
+            home_sidebar: false,
+            page_sidebar: false,
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -645,8 +646,7 @@ impl WorkspaceView {
             picker_open: false,
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
-            drawer_focus: cx.focus_handle(),
-            drawer_press_inside: false,
+            sidebar_focus: cx.focus_handle(),
             return_focus: None,
             pending: None,
             pending_create: None,
@@ -1267,7 +1267,8 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        self.close_drawer(cx);
+        self.page_sidebar = false;
+        cx.emit(WorkspaceAction::SidebarChanged);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1748,11 +1749,7 @@ impl WorkspaceView {
         }
         self.return_focus = window.focused(cx);
         self.picker_open = true;
-        let offset = gpui::px(if self.current_route().custom_sidebar() {
-            2.
-        } else {
-            0.
-        });
+        let offset = gpui::px(if self.sidebar_expanded() { 2. } else { 0. });
         let active = match self.current_route() {
             Route::Session(id) => Some(id),
             _ => None,
@@ -1834,15 +1831,19 @@ impl WorkspaceView {
             && !modifiers.alt
             && !modifiers.shift
         {
-            if self.drawer_open {
-                self.close_drawer(cx);
-            } else if self.chat.read(cx).is_open() {
+            cx.stop_propagation();
+            if self
+                .folders
+                .update(cx, |folders, cx| folders.close_folder_menu(cx))
+            {
+                return;
+            }
+            if self.chat.read(cx).is_open() {
                 self.chat
                     .update(cx, |chat, cx| chat.event(ChatEvent::Close, window, cx));
             } else {
                 self.leave_overlay(cx);
             }
-            cx.stop_propagation();
         }
     }
 
@@ -2057,7 +2058,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_folder_drawer_opens_only_on_request(cx: &mut gpui::TestAppContext) {
+    fn the_folder_sidebar_opens_only_on_request(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
