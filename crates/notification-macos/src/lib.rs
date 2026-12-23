@@ -84,9 +84,11 @@ struct NotificationPayload<'a> {
     action_variant: Option<&'a anlg_notification_interface::NotificationActionVariant>,
     action: Option<&'a anlg_notification_interface::NotificationAction>,
     action_menu: Option<&'a anlg_notification_interface::NotificationActionMenu>,
+    countdown: Option<NotificationCountdown>,
     options: Option<&'a [String]>,
     footer: Option<&'a NotificationFooter>,
     icon: Option<&'a NotificationIcon>,
+    labels: &'a NotificationLabels,
 }
 
 fn resolve_default_icon(
@@ -104,7 +106,7 @@ fn resolve_default_icon(
     resolved
 }
 
-pub fn show(notification: &anlg_notification_interface::Notification) {
+pub fn show(notification: &anlg_notification_interface::Notification, labels: &NotificationLabels) {
     let notification = resolve_default_icon(notification);
 
     let key = notification
@@ -126,9 +128,11 @@ pub fn show(notification: &anlg_notification_interface::Notification) {
         action_variant: notification.action_variant.as_ref(),
         action: notification.action.as_ref(),
         action_menu: notification.action_menu.as_ref(),
+        countdown: notification.countdown,
         options: notification.options.as_deref(),
         footer: notification.footer.as_ref(),
         icon: notification.icon.as_ref(),
+        labels,
     };
 
     let json = serde_json::to_string(&payload).unwrap();

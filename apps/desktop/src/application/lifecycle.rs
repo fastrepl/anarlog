@@ -581,17 +581,20 @@ impl ApplicationView {
     }
 
     pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
+        let version = crate::platform::package::VERSION;
+        let sha = env!("ANARLOG_GIT_SHA");
+        let details = format!("- App Name: Anarlog\n- App Version: {version}\n- SHA:\n  {sha}");
         let message = format!(
-            "- App Name: Anarlog\n- App Version: {}\n- SHA:\n  {}",
-            crate::platform::package::VERSION,
-            env!("ANARLOG_GIT_SHA")
+            "- {}\n- {}\n- SHA:\n  {sha}",
+            crate::i18n::tf("App Name: {name}", &[("name", "Anarlog")], cx),
+            crate::i18n::tf("App Version: {version}", &[("version", version)], cx),
         );
         let title = crate::i18n::t("About Anarlog", cx);
         let copy = crate::i18n::t("Copy", cx);
         let cancel = crate::i18n::t("Cancel", cx);
         cx.spawn(async move |_, cx| {
             if alert(title, &message, Some((copy, cancel))).await {
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(details)));
             }
         })
         .detach();

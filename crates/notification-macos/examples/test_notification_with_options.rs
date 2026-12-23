@@ -41,7 +41,7 @@ fn main() {
             ])
             .build();
 
-        show(&notification);
+        show(&notification, &NotificationLabels::english());
         std::thread::sleep(timeout.add(Duration::from_secs(5)));
         std::process::exit(0);
     });

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use anlg_desktop_identity::vault::UnfinishedMove;
 use desktop_runtime::{RuntimeHandle, RuntimeState, StartupStatus};
@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::{
+    i18n::{current_locale, t_resolved_for, tf_resolved_for},
     platform::package,
     ui::{
         a11y::Accessible,
@@ -67,7 +68,7 @@ impl Global for StartupGate {}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Notice {
-    Loading(SharedString),
+    Loading(StartupStatus),
     NeedsUpdate(SharedString),
     UnfinishedMove(UnfinishedMove),
     MoveFromElsewhere(UnfinishedMove),
@@ -76,11 +77,28 @@ enum Notice {
 
 struct Refusal {
     title: &'static str,
-    detail: SharedString,
-    locale: &'static str,
+    detail: (String, &'static str),
     paths: Option<(String, String)>,
     email_url: Option<&'static str>,
     copy_text: String,
+}
+
+pub fn saved_language(database: &Path) -> String {
+    if crate::device_only::policy_error().is_some() || !database.is_file() {
+        return String::new();
+    }
+    crate::telemetry::read_stored_settings(
+        database,
+        &[
+            "ai_language",
+            "legacy_settings_document",
+            "legacy_main_values_document",
+        ],
+        Duration::from_millis(250),
+    )
+    .and_then(|rows| crate::product::settings::decode(&rows).ok())
+    .and_then(|settings| Some(settings.get("ai_language")?.value.as_str()?.to_owned()))
+    .unwrap_or_default()
 }
 
 pub fn install(runtime: &RuntimeHandle, cx: &mut App) {
@@ -139,47 +157,65 @@ fn mark_copied(cx: &mut App) {
 }
 
 fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
-    let detail = match (state, status) {
+    match (state, status) {
         (RuntimeState::Closed(Err(error)), _)
             if error
                 .to_string()
                 .contains("created by a newer version of Anarlog") =>
         {
-            return Some(Notice::NeedsUpdate(error.to_string().into()));
+            Some(Notice::NeedsUpdate(error.to_string().into()))
         }
         (RuntimeState::Closed(Err(_)), _) if crate::device_only::policy_error().is_some() => {
-            return crate::device_only::policy_error().map(Notice::ManagedPolicy);
+            crate::device_only::policy_error().map(Notice::ManagedPolicy)
         }
         (RuntimeState::Closed(Err(_)), StartupStatus::UnfinishedMove(pending)) => {
-            return Some(Notice::UnfinishedMove(pending.clone()));
+            Some(Notice::UnfinishedMove(pending.clone()))
         }
         (RuntimeState::Closed(Err(_)), StartupStatus::MoveFromElsewhere(recorded)) => {
-            return Some(Notice::MoveFromElsewhere(recorded.clone()));
+            Some(Notice::MoveFromElsewhere(recorded.clone()))
         }
-        (RuntimeState::Starting, StartupStatus::Opening) => {
-            "Checking your local database. This is taking longer than expected.".into()
-        }
-        (RuntimeState::Starting, StartupStatus::WaitingForLock) => {
-            "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready.".into()
-        }
-        (RuntimeState::Starting, StartupStatus::Migrating { current, total }) => format!(
-            "Migrating your local database ({current} of {total}). This may take a few minutes."
-        )
-        .into(),
-        _ => return None,
-    };
-    Some(Notice::Loading(detail))
+        (
+            RuntimeState::Starting,
+            StartupStatus::Opening
+            | StartupStatus::WaitingForLock
+            | StartupStatus::Migrating { .. },
+        ) => Some(Notice::Loading(status.clone())),
+        _ => None,
+    }
+}
+
+fn loading_detail(status: &StartupStatus, locale: &str) -> (String, &'static str) {
+    match status {
+        StartupStatus::Migrating { current, total } => tf_resolved_for(
+            locale,
+            "Migrating your local database ({current} of {total}). This may take a few minutes.",
+            &[
+                ("current", &current.to_string()),
+                ("total", &total.to_string()),
+            ],
+        ),
+        StartupStatus::WaitingForLock => tf_resolved_for(
+            locale,
+            "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready.",
+            &[],
+        ),
+        StartupStatus::Opening
+        | StartupStatus::UnfinishedMove(_)
+        | StartupStatus::MoveFromElsewhere(_) => tf_resolved_for(
+            locale,
+            "Checking your local database. This is taking longer than expected.",
+            &[],
+        ),
+    }
 }
 
 fn show_in_system_language(notice: &Notice, system: Option<&str>, cx: &mut App) {
-    if let (Notice::ManagedPolicy(_) | Notice::MoveFromElsewhere(_), Some(locale)) =
-        (notice, system)
-    {
+    if let (Notice::ManagedPolicy(_), Some(locale)) = (notice, system) {
         crate::i18n::set_locale(locale, cx);
     }
 }
 
-fn refusal_for(notice: &Notice, cx: &App) -> Option<Refusal> {
+fn refusal_for(notice: &Notice, locale: &str) -> Option<Refusal> {
     let version = format!(
         "{} ({})",
         package::VERSION,
@@ -190,35 +226,28 @@ fn refusal_for(notice: &Notice, cx: &App) -> Option<Refusal> {
         Notice::Loading(_) => None,
         Notice::NeedsUpdate(error) => Some(Refusal {
             title: "Anarlog needs an update",
-            detail: NEEDS_UPDATE.into(),
-            locale: crate::i18n::SOURCE_LOCALE,
+            detail: tf_resolved_for(locale, NEEDS_UPDATE, &[]),
             paths: None,
             email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20update%20help"),
             copy_text: format!(
                 "Issue: Database requires a newer version of Anarlog\nVersion: {version}\nOS: {os}\nError: {error}"
             ),
         }),
-        Notice::ManagedPolicy(error) => {
-            let title = crate::i18n::t_resolved("Anarlog can't open on this computer yet", cx);
-            Some(Refusal {
-                title: title.text,
-                detail: crate::i18n::t(POLICY_UNREADABLE, cx).into(),
-                locale: title.locale,
-                paths: None,
-                email_url: None,
-                copy_text: format!(
-                    "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
-                ),
-            })
-        }
+        Notice::ManagedPolicy(error) => Some(Refusal {
+            title: "Anarlog can't open on this computer yet",
+            detail: tf_resolved_for(locale, POLICY_UNREADABLE, &[]),
+            paths: None,
+            email_url: None,
+            copy_text: format!(
+                "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
+            ),
+        }),
         Notice::MoveFromElsewhere(recorded) => {
             let from = recorded.from.display().to_string();
             let to = recorded.to.display().to_string();
-            let title = crate::i18n::t_resolved("Anarlog can't open on this computer yet", cx);
             Some(Refusal {
-                title: title.text,
-                detail: crate::i18n::t(FOLDER_ELSEWHERE, cx).into(),
-                locale: title.locale,
+                title: "Anarlog can't open on this computer yet",
+                detail: tf_resolved_for(locale, FOLDER_ELSEWHERE, &[]),
                 email_url: None,
                 copy_text: format!(
                     "Issue: Recorded storage folder is not on this computer\nVersion: {version}\nOS: {os}\nSetting: vault_path in {}\nPrevious folder: {from}\nCurrent folder: {to}",
@@ -232,11 +261,11 @@ fn refusal_for(notice: &Notice, cx: &App) -> Option<Refusal> {
             let to = pending.to.display().to_string();
             Some(Refusal {
                 title: "Anarlog can't open your notes yet",
-                locale: crate::i18n::SOURCE_LOCALE,
-                detail: format!(
-                    "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
-                )
-                .into(),
+                detail: tf_resolved_for(
+                    locale,
+                    "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move.",
+                    &[("from", &from), ("to", &to)],
+                ),
                 copy_text: format!(
                     "Issue: Unfinished storage move\nVersion: {version}\nOS: {os}\nPrevious folder: {from}\nCurrent folder: {to}"
                 ),
@@ -276,7 +305,7 @@ fn path_row(label: &'static str, value: String, mono: Option<SharedString>, colo
 
 fn support_link(
     id: &'static str,
-    label: &'static str,
+    (label, locale): (String, &'static str),
     text: &'static str,
     url: &'static str,
     focus: &FocusHandle,
@@ -288,6 +317,7 @@ fn support_link(
         .id(id)
         .track_focus(focus)
         .a11y_link(label)
+        .a11y_language(locale)
         .px_1()
         .rounded(radius::SM)
         .border_1()
@@ -317,15 +347,17 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
     let notice = gate.notice.as_ref()?;
     let colors = theme(window);
     let mono = cx.try_global::<UiFonts>().map(|_| monospace_font(cx));
-    let refusal = refusal_for(notice, cx);
-    let detail: SharedString = match (&refusal, notice) {
+    let locale = current_locale(cx);
+    let refusal = refusal_for(notice, locale);
+    let (detail, detail_locale) = match (&refusal, notice) {
         (Some(refusal), _) => refusal.detail.clone(),
-        (None, Notice::Loading(detail)) => detail.clone(),
+        (None, Notice::Loading(status)) => loading_detail(status, locale),
         (None, _) => unreachable!(),
     };
-    let locale = refusal
+    let detail = SharedString::from(detail);
+    let title = refusal
         .as_ref()
-        .map_or(crate::i18n::SOURCE_LOCALE, |refusal| refusal.locale);
+        .map(|refusal| t_resolved_for(locale, refusal.title));
     let copied = gate.copied;
     let focus = gate.focus.clone();
     if refusal.is_some() && !focus.contains_window_focus(window) {
@@ -346,8 +378,9 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
             .child(
                 div()
                     .id("startup-gate")
-                    .when_some(refusal.as_ref().map(|r| r.title), |view, title| {
-                        view.a11y_group(gpui::Role::Region, title)
+                    .when_some(title, |view, title| {
+                        view.a11y_group(gpui::Role::Region, title.text)
+                            .a11y_language(title.locale)
                             .track_focus(&focus.gate)
                     })
                     .capture_key_down(|event: &KeyDownEvent, window, cx| {
@@ -373,22 +406,22 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                     .items_center()
                     .gap_3()
                     .text_center()
-                    .when_some(refusal.as_ref().map(|r| r.title), |view, title| {
+                    .when_some(title, |view, title| {
                         view.child(
                             div()
                                 .id("startup-title")
-                                .a11y_heading(title, 1)
-                                .a11y_language(locale)
+                                .a11y_heading(title.text, 1)
+                                .a11y_language(title.locale)
                                 .text_size(px(16.))
                                 .font(crate::ui::theme::heading_font())
-                                .child(title),
+                                .child(title.text),
                         )
                     })
                     .child(
                         div()
                             .id("startup-detail")
                             .a11y_text(detail.clone())
-                            .a11y_language(locale)
+                            .a11y_language(detail_locale)
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(colors.muted_foreground)
@@ -398,13 +431,13 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                         let copy_text = refusal.copy_text;
                         let copy_focus = focus.copy_details.clone();
                         let quit_focus = focus.quit.clone();
-                        let copy_label = crate::i18n::t_resolved(
+                        let copy_label = t_resolved_for(
+                            locale,
                             if copied {
                                 "Copied details"
                             } else {
                                 "Copy details"
                             },
-                            cx,
                         );
                         view.when_some(refusal.paths, |view, (from, to)| {
                             view.child(
@@ -421,13 +454,13 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     .flex_col()
                                     .gap_2()
                                     .child(path_row(
-                                        crate::i18n::t("Previous folder", cx),
+                                        t_resolved_for(locale, "Previous folder").text,
                                         from,
                                         mono.clone(),
                                         &colors,
                                     ))
                                     .child(path_row(
-                                        crate::i18n::t("Current folder", cx),
+                                        t_resolved_for(locale, "Current folder").text,
                                         to,
                                         mono.clone(),
                                         &colors,
@@ -444,10 +477,14 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                 .gap_y_1()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Support:")
+                                .child(t_resolved_for(locale, "Support:").text)
                                 .child(support_link(
                                     "startup-support-email",
-                                    "Email team@fastrepl.com",
+                                    tf_resolved_for(
+                                        locale,
+                                        "Email {name}",
+                                        &[("name", SUPPORT_EMAIL)],
+                                    ),
                                     SUPPORT_EMAIL,
                                     email_url,
                                     &focus.email,
@@ -456,7 +493,10 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                 ))
                                 .child(support_link(
                                     "startup-support-discord",
-                                    "Discord (anarlog.so/discord)",
+                                    (
+                                        "Discord (anarlog.so/discord)".into(),
+                                        crate::i18n::SOURCE_LOCALE,
+                                    ),
                                     SUPPORT_DISCORD_URL,
                                     SUPPORT_DISCORD_URL,
                                     &focus.discord,
@@ -508,7 +548,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         .child(copy_label.text),
                                 )
                                 .child({
-                                    let quit = crate::i18n::t_resolved("Quit", cx);
+                                    let quit = t_resolved_for(locale, "Quit");
                                     div()
                                         .id("startup-quit")
                                         .track_focus(&focus.quit)
@@ -549,7 +589,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                 }),
                         )
                         .when(copied, |view| {
-                            let copied = crate::i18n::t_resolved("Details copied to clipboard", cx);
+                            let copied = t_resolved_for(locale, "Details copied to clipboard");
                             view.child(
                                 div()
                                     .id("startup-copy-status")
@@ -580,14 +620,45 @@ mod tests {
             let policy = Notice::ManagedPolicy("invalid setting");
             show_in_system_language(&policy, Some("ko-KR"), cx);
             assert_eq!(crate::i18n::current_locale(cx), "ko");
-            let refusal = refusal_for(&policy, cx).unwrap();
+            let refusal = refusal_for(&policy, "ko").unwrap();
             assert!(
                 refusal
                     .copy_text
                     .starts_with("Issue: Managed settings could not be applied\n")
             );
             assert!(refusal.copy_text.ends_with("Error: invalid setting"));
+
+            crate::i18n::set_locale("ja", cx);
+            let elsewhere = Notice::MoveFromElsewhere(UnfinishedMove {
+                from: "/old".into(),
+                to: "/new".into(),
+            });
+            show_in_system_language(&elsewhere, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "ja");
             crate::i18n::set_locale("en", cx);
         });
+    }
+
+    #[test]
+    fn the_saved_language_is_readable_before_the_library_opens() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("app.db");
+        assert_eq!(saved_language(&database), "");
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let options = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&database)
+                .create_if_missing(true);
+            let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE app_settings (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+                 INSERT INTO app_settings VALUES ('ai_language', '\"ko\"');",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+        });
+        assert_eq!(saved_language(&database), "ko");
     }
 }
