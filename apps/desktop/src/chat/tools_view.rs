@@ -20,7 +20,27 @@ use crate::{
     workspace::{edit_review, navigation::Route, proposals},
 };
 
-fn tool_title(name: &str) -> String {
+fn tool_title(name: &str, cx: &gpui::App) -> String {
+    let known = match name {
+        "list_folders" => Some("List folders"),
+        "create_folder" => Some("Create folder"),
+        "move_meetings_to_folder" => Some("Move meetings to folder"),
+        "get_meeting" => Some("Get meeting"),
+        "get_meeting_transcript" => Some("Get meeting transcript"),
+        "get_recurring_meeting_history" => Some("Get recurring meeting history"),
+        "search_meeting_content" => Some("Search meeting content"),
+        "read_folder_material" => Some("Read folder material"),
+        "find_related_meetings" => Some("Find related meetings"),
+        "search_contacts" => Some("Search contacts"),
+        "search_calendar_events" => Some("Search calendar events"),
+        "web_search" => Some("Web search"),
+        "apply_session_correction" => Some("Apply session correction"),
+        "move_meeting_contents" => Some("Move meeting contents"),
+        _ => None,
+    };
+    if let Some(title) = known {
+        return crate::i18n::t(title, cx).to_owned();
+    }
     let mut text = name.replace('_', " ");
     if let Some(first) = text.get(..1) {
         text.replace_range(..1, &first.to_uppercase());
@@ -43,22 +63,23 @@ fn local_time(value: &Value) -> Option<String> {
     })
 }
 
-fn search_input(input: &Value) -> (String, Vec<String>) {
+fn search_input(input: &Value, locale: &str) -> (Option<String>, Vec<String>) {
     let query = input["query"]
         .as_str()
         .unwrap_or_default()
         .trim()
         .to_owned();
     let mut details = vec![if query.is_empty() {
-        "Query: none".to_owned()
+        crate::i18n::t_static(locale, "Query: none").to_owned()
     } else {
-        format!("Query: {query}")
+        crate::i18n::tf_for(locale, "Query: {query}", &[("query", &query)])
     }];
     let created = &input["filters"]["created_at"];
     match created["kind"].as_str() {
-        Some("relative") => details.push(format!(
-            "Date: recent {} day(s), including today",
-            created["recent_days"]
+        Some("relative") => details.push(crate::i18n::tf_for(
+            locale,
+            "Date: recent {days} day(s), including today",
+            &[("days", &created["recent_days"].to_string())],
         )),
         Some("absolute") => {
             let bounds = ["gte", "lte", "gt", "lt", "eq"]
@@ -66,23 +87,26 @@ fn search_input(input: &Value) -> (String, Vec<String>) {
                 .filter_map(|key| local_time(&created[*key]).map(|at| format!("{key} {at}")))
                 .collect::<Vec<_>>();
             if !bounds.is_empty() {
-                details.push(format!("Date: {}", bounds.join(", ")));
+                details.push(crate::i18n::tf_for(
+                    locale,
+                    "Date: {range}",
+                    &[("range", &bounds.join(", "))],
+                ));
             }
         }
         _ => {}
     }
     if let Some(limit) = input["limit"].as_i64() {
-        details.push(format!("Limit: {limit}"));
+        details.push(crate::i18n::tf_for(
+            locale,
+            "Limit: {limit}",
+            &[("limit", &limit.to_string())],
+        ));
     }
-    let title = if query.is_empty() {
-        "meetings".to_owned()
-    } else {
-        query
-    };
     if input.is_null() {
-        return ("meetings".into(), Vec::new());
+        return (None, Vec::new());
     }
-    (title, details)
+    ((!query.is_empty()).then_some(query), details)
 }
 
 fn search_results(output: &Value, untitled: &str) -> Vec<(String, String, String, Value)> {
@@ -285,18 +309,18 @@ impl ChatView {
     }
 
     fn generic_row(&self, tool: &ToolPart, colors: &Theme, cx: &gpui::App) -> Div {
-        let name = tool_title(&tool.name);
+        let name = tool_title(&tool.name, cx);
         if tool.running() {
             return div().child(self.flat_title(
                 &tool.id,
                 "chat/Wrench01Icon.svg",
-                format!("Running {name}…"),
+                crate::i18n::tf("Running {name}…", &[("name", &name)], cx),
                 true,
                 colors,
             ));
         }
         let title = if tool.failed() {
-            format!("{name} failed")
+            crate::i18n::tf("{name} failed", &[("name", &name)], cx)
         } else {
             name
         };
@@ -355,13 +379,24 @@ impl ChatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (query, details) = search_input(&tool.input);
-        let title = match tool.state.as_str() {
-            "input-streaming" => "Preparing search...".to_owned(),
-            "input-available" => format!("Searching for: {query}"),
-            "output-available" => format!("Searched for: {query}"),
-            "output-error" if !tool.input.is_null() => format!("Search failed: {query}"),
-            "output-error" => "Search failed".to_owned(),
+        let (query, details) = search_input(&tool.input, crate::i18n::current_locale(cx));
+        let title = match (tool.state.as_str(), query.as_deref()) {
+            ("input-streaming", _) => crate::i18n::t("Preparing search...", cx).to_owned(),
+            ("input-available", Some(query)) => {
+                crate::i18n::tf("Searching for: {query}", &[("query", query)], cx)
+            }
+            ("input-available", None) => crate::i18n::t("Searching for: meetings", cx).to_owned(),
+            ("output-available", Some(query)) => {
+                crate::i18n::tf("Searched for: {query}", &[("query", query)], cx)
+            }
+            ("output-available", None) => crate::i18n::t("Searched for: meetings", cx).to_owned(),
+            ("output-error", Some(query)) => {
+                crate::i18n::tf("Search failed: {query}", &[("query", query)], cx)
+            }
+            ("output-error", None) if !tool.input.is_null() => {
+                crate::i18n::t("Search failed: meetings", cx).to_owned()
+            }
+            ("output-error", None) => crate::i18n::t("Search failed", cx).to_owned(),
             _ => crate::i18n::t("Search", cx).to_owned(),
         };
         let muted = colors.muted_foreground;
@@ -389,7 +424,7 @@ impl ChatView {
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(muted)
-                            .child("No results found"),
+                            .child(crate::i18n::t("No results found", cx)),
                     )
                 } else {
                     content.child(self.carousel(&tool.id, results, colors, window, cx))
@@ -400,7 +435,11 @@ impl ChatView {
                     .text_sm()
                     .line_height(px(20.))
                     .text_color(rgb(0xef4444))
-                    .child(format!("Error: {}", tool.error.clone().unwrap_or_default())),
+                    .child(crate::i18n::tf(
+                        "Error: {error}",
+                        &[("error", tool.error.as_deref().unwrap_or_default())],
+                        cx,
+                    )),
             ),
             _ => detail_lines,
         };
@@ -436,16 +475,21 @@ impl ChatView {
         let muted = colors.muted_foreground;
         let arrow = |path: &'static str, left: bool, target: usize| {
             let key = id.to_owned();
+            let label = crate::i18n::t_resolved(
+                if left {
+                    "Previous results"
+                } else {
+                    "Next results"
+                },
+                cx,
+            );
             div()
                 .id(SharedString::from(format!(
                     "chat-carousel-{}-{id}",
                     if left { "previous" } else { "next" }
                 )))
-                .a11y_button(if left {
-                    "Previous results"
-                } else {
-                    "Next results"
-                })
+                .a11y_button(label.text)
+                .a11y_language(label.locale)
                 .absolute()
                 .top_0()
                 .bottom_0()
@@ -557,7 +601,11 @@ impl ChatView {
                                                             .text_color(muted)
                                                             .line_clamp(3)
                                                             .child(if excerpt.is_empty() {
-                                                                "No excerpt available".to_owned()
+                                                                crate::i18n::t(
+                                                                    "No excerpt available",
+                                                                    cx,
+                                                                )
+                                                                .to_owned()
                                                             } else {
                                                                 excerpt
                                                             }),
@@ -595,18 +643,21 @@ impl ChatView {
             .try_global::<AiViewServices>()
             .is_some_and(|services| services.approvals.is_pending(&tool.id))
             && !self.deciding.contains_key(&id);
-        let label = match (memo, running, failed, status) {
-            (true, true, ..) if pending => "Edit memo — review tab opened",
-            (false, true, ..) if pending => "Edit summary — review tab opened",
-            (true, _, true, _) => "Memo edit failed",
-            (false, _, true, _) => "Summary edit failed",
-            (true, _, _, Some("applied")) => "Memo updated",
-            (false, _, _, Some("applied")) => "Summary updated",
-            (true, _, _, Some("declined")) => "Memo edit declined",
-            (false, _, _, Some("declined")) => "Summary edit declined",
-            (true, ..) => "Edit memo",
-            (false, ..) => "Edit summary",
-        };
+        let label = crate::i18n::t(
+            match (memo, running, failed, status) {
+                (true, true, ..) if pending => "Edit memo — review tab opened",
+                (false, true, ..) if pending => "Edit summary — review tab opened",
+                (true, _, true, _) => "Memo edit failed",
+                (false, _, true, _) => "Summary edit failed",
+                (true, _, _, Some("applied")) => "Memo updated",
+                (false, _, _, Some("applied")) => "Summary updated",
+                (true, _, _, Some("declined")) => "Memo edit declined",
+                (false, _, _, Some("declined")) => "Summary edit declined",
+                (true, ..) => "Edit memo",
+                (false, ..) => "Edit summary",
+            },
+            cx,
+        );
         let red = |value: u32| -> gpui::Hsla { rgb(value).into() };
         let icon_color = if failed {
             red(0xef4444)

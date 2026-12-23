@@ -19,38 +19,45 @@ use crate::ui::theme::{MEDIUM, Theme, radius};
 const NO_BREAK_SPACE: &str = "\u{a0}";
 const HEIGHT: f32 = 24.;
 
-pub fn display_parts(attrs: &Value) -> (String, String) {
-    display_parts_for_locale(attrs, crate::i18n::SOURCE_LOCALE)
-}
-
 pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String, String) {
     let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
+    let tf = |msgid: &str, args: &[(&str, &str)]| crate::i18n::tf_for(locale, msgid, args);
     let text = |key: &str| attrs[key].as_str().filter(|value| !value.is_empty());
-    let titled = |label: &str| match text("resourceTitle") {
-        Some(title) => format!("{label}: {title}"),
-        None => label.into(),
+    let titled = |label: &'static str, template: &str| match text("resourceTitle") {
+        Some(title) => tf(template, &[("title", title)]),
+        None => tr(label).into(),
     };
-    let numbered = |label: &str| match text("resourceId") {
-        Some(id) => format!("{label} {id}"),
-        None => label.into(),
+    let numbered = |label: &'static str, template: &str| match text("resourceId") {
+        Some(id) => tf(template, &[("id", id)]),
+        None => tr(label).into(),
+    };
+    let saved_view = match crate::i18n::t_resolved_for(locale, "Saved view") {
+        view if view.locale == crate::i18n::SOURCE_LOCALE => "View",
+        view => view.text,
     };
     let workspace = |fallback: &str| text("workspace").unwrap_or(fallback).to_owned();
     let kind = text("kind").unwrap_or_default();
     match text("provider").unwrap_or("github") {
         "github" => {
-            let number = attrs["number"].as_u64().unwrap_or_default();
+            let number = attrs["number"].as_u64().unwrap_or_default().to_string();
+            let number = number.as_str();
             let sub = text("subId").unwrap_or_default();
             let subline = match kind {
-                "issue" => format!("Issue #{number}"),
-                "pull_request" => format!("PR #{number}"),
-                "issue_comment" => format!("Comment on #{number}"),
-                "pull_request_review_comment" => format!("Review on #{number}"),
-                "discussion" => format!("Discussion #{number}"),
-                "discussion_comment" => format!("Comment on Discussion #{number}"),
-                "commit" => format!("Commit {}", sub.chars().take(7).collect::<String>()),
-                "release" => format!("Release {sub}"),
-                "action_run" => format!("Run {sub}"),
-                "workflow" => format!("Workflow {sub}"),
+                "issue" => tf("Issue #{number}", &[("number", number)]),
+                "pull_request" => tf("PR #{number}", &[("number", number)]),
+                "issue_comment" => tf("Comment on #{number}", &[("number", number)]),
+                "pull_request_review_comment" => tf("Review on #{number}", &[("number", number)]),
+                "discussion" => tf("Discussion #{number}", &[("number", number)]),
+                "discussion_comment" => {
+                    tf("Comment on Discussion #{number}", &[("number", number)])
+                }
+                "commit" => tf(
+                    "Commit {sha}",
+                    &[("sha", &sub.chars().take(7).collect::<String>())],
+                ),
+                "release" => tf("Release {name}", &[("name", sub)]),
+                "action_run" => tf("Run {id}", &[("id", sub)]),
+                "workflow" => tf("Workflow {name}", &[("name", sub)]),
                 _ => String::new(),
             };
             (
@@ -65,8 +72,8 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         "slack" => {
             let channel = text("channelId").unwrap_or_default();
             let subline = match kind {
-                "message" => format!("Message in #{channel}"),
-                "thread" => format!("Thread in #{channel}"),
+                "message" => tf("Message in #{channel}", &[("channel", channel)]),
+                "thread" => tf("Thread in #{channel}", &[("channel", channel)]),
                 _ => format!("#{channel}"),
             };
             (workspace(""), subline)
@@ -74,38 +81,43 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         "discord" => (
             "Discord".into(),
             match kind {
-                "invite" => format!("Invite {}", text("inviteCode").unwrap_or_default()),
-                "channel" => "Channel".into(),
-                _ => "Message".into(),
+                "invite" => tf(
+                    "Invite {code}",
+                    &[("code", text("inviteCode").unwrap_or_default())],
+                ),
+                "channel" => tr("Channel").into(),
+                _ => tr("Message").into(),
             },
         ),
         "linear" => (
             workspace("Linear"),
             match kind {
-                "issue" => numbered("Issue"),
+                "issue" => numbered("Issue", "Issue {id}"),
                 "workspace" => tr("Workspace").into(),
-                "document" => titled("Document"),
-                "initiative" => titled("Initiative"),
-                "project" => titled("Project"),
-                "route" => titled("Route"),
-                "team" => titled(tr("Team")),
-                _ => titled(tr("View")),
+                "document" => titled("Document", "Document: {title}"),
+                "initiative" => titled("Initiative", "Initiative: {title}"),
+                "project" => titled("Project", "Project: {title}"),
+                "route" => titled("Route", "Route: {title}"),
+                "team" => titled("Team", "Team: {title}"),
+                _ => text("resourceTitle").map_or(saved_view.into(), |title| {
+                    tf("View: {title}", &[("title", title)])
+                }),
             },
         ),
         "notion" => (
             workspace("Notion"),
             match kind {
                 "workspace" => tr("Workspace").into(),
-                "database" => titled("Database"),
-                _ => titled("Page"),
+                "database" => titled("Database", "Database: {title}"),
+                _ => titled("Page", "Page: {title}"),
             },
         ),
         "google" => {
             let (header, subline) = match kind {
-                "document" => ("Google Docs", "Document"),
-                "spreadsheet" => ("Google Sheets", "Spreadsheet"),
-                "presentation" => ("Google Slides", "Presentation"),
-                "form" => ("Google Forms", "Form"),
+                "document" => ("Google Docs", tr("Document")),
+                "spreadsheet" => ("Google Sheets", tr("Spreadsheet")),
+                "presentation" => ("Google Slides", tr("Presentation")),
+                "form" => ("Google Forms", tr("Form")),
                 "folder" => ("Google Drive", tr("Folder")),
                 _ => ("Google Drive", tr("File")),
             };
@@ -113,28 +125,29 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
         }
         "figma" => (
             "Figma".into(),
-            titled(match kind {
-                "board" => "FigJam board",
-                "prototype" => "Prototype",
-                "slides" => "Slides",
-                _ => "Design file",
-            }),
+            match kind {
+                "board" => titled("FigJam board", "FigJam board: {title}"),
+                "prototype" => titled("Prototype", "Prototype: {title}"),
+                "slides" => titled("Slides", "Slides: {title}"),
+                _ => titled("Design file", "Design file: {title}"),
+            },
         ),
         "atlassian" => match kind {
             "jira_issue" => (
                 workspace("Jira"),
-                text("resourceId").map_or("Jira issue".into(), |id| format!("Jira {id}")),
+                text("resourceId")
+                    .map_or(tr("Jira issue").into(), |id| tf("Jira {id}", &[("id", id)])),
             ),
             "confluence_space" => (
                 workspace("Confluence"),
-                text("resourceId").map_or("Confluence space".into(), |id| {
-                    format!("Confluence space {id}")
+                text("resourceId").map_or(tr("Confluence space").into(), |id| {
+                    tf("Confluence space {id}", &[("id", id)])
                 }),
             ),
             _ => (
                 workspace("Confluence"),
-                text("resourceTitle").map_or("Confluence page".into(), |title| {
-                    format!("Confluence: {title}")
+                text("resourceTitle").map_or(tr("Confluence page").into(), |title| {
+                    tf("Confluence: {title}", &[("title", title)])
                 }),
             ),
         },
@@ -151,20 +164,20 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
                 _ => return (text("url").unwrap_or(provider).into(), String::new()),
             };
             let subline = match kind {
-                "base" => "Base".into(),
-                "board" => titled("Board"),
-                "card" => titled("Card"),
-                "event" => titled("Event"),
-                "file" => titled(tr("File")),
+                "base" => tr("Base").into(),
+                "board" => titled("Board", "Board: {title}"),
+                "card" => titled("Card", "Card: {title}"),
+                "event" => titled("Event", "Event: {title}"),
+                "file" => titled("File", "File: {title}"),
                 "folder" => tr("Folder").into(),
-                "meeting" => numbered(tr("Meeting")),
-                "project" => numbered("Project"),
-                "recording" => "Recording".into(),
-                "share" => "Shared view".into(),
-                "table" => "Table".into(),
-                "task" => numbered("Task"),
-                "video" => "Video".into(),
-                _ => tr("View").into(),
+                "meeting" => numbered("Meeting", "Meeting {id}"),
+                "project" => numbered("Project", "Project {id}"),
+                "recording" => tr("Recording").into(),
+                "share" => tr("Shared view").into(),
+                "table" => tr("Table").into(),
+                "task" => numbered("Task", "Task {id}"),
+                "video" => tr("Video").into(),
+                _ => saved_view.into(),
             };
             (header.into(), subline)
         }
@@ -172,7 +185,11 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
 }
 
 pub fn label(attrs: &Value) -> String {
-    let (header, subline) = display_parts(attrs);
+    label_for_locale(attrs, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn label_for_locale(attrs: &Value, locale: &'static str) -> String {
+    let (header, subline) = display_parts_for_locale(attrs, locale);
     format!("{header} {subline}")
 }
 
@@ -530,4 +547,29 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::display_parts_for_locale;
+
+    #[test]
+    fn link_chip_sublines_follow_the_display_locale_instead_of_english() {
+        let attrs = json!({"provider": "zoom", "kind": "recording"});
+        let (header, subline) = display_parts_for_locale(&attrs, "zh");
+        assert_eq!(header, "Zoom");
+        assert_ne!(subline, "Recording");
+        assert_eq!(subline, crate::i18n::t_static("zh", "Recording"));
+    }
+
+    #[test]
+    fn saved_view_chips_do_not_borrow_the_view_menu_translation() {
+        let attrs = json!({"provider": "linear", "kind": "view", "workspace": "Acme"});
+        assert_eq!(display_parts_for_locale(&attrs, "en").1, "View");
+        let menu = crate::i18n::t_static("de", "View");
+        assert_ne!(menu, "View");
+        assert_ne!(display_parts_for_locale(&attrs, "de").1, menu);
+    }
 }

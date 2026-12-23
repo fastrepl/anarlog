@@ -1970,13 +1970,6 @@ enum TabAction {
     DeleteRecording,
 }
 
-fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
-    match action {
-        TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
-        _ => crate::i18n::LocalizedText::english(label),
-    }
-}
-
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
     segments
         .iter()
@@ -2082,6 +2075,12 @@ impl TranscriptView {
     fn row_label(&self, row: &Row, cx: &App) -> SharedString {
         if row.is_self {
             speaker::self_display_label(self.self_identity.display_name(), cx).into()
+        } else if row.key.speaker_human_id.is_none()
+            && let Some(number) = row.label.strip_prefix("Speaker ").filter(|number| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+        {
+            crate::i18n::tf("Speaker {number}", &[("number", number)], cx).into()
         } else {
             row.label.clone()
         }
@@ -2438,12 +2437,12 @@ impl TranscriptView {
                             .flex_col()
                             .gap_1()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child("Segment changed elsewhere; draft kept for recovery:"),
-                            )
+                            .child(div().text_xs().text_color(colors.muted_foreground).child(
+                                crate::i18n::t(
+                                    "Segment changed elsewhere; draft kept for recovery:",
+                                    cx,
+                                ),
+                            ))
                             .child(
                                 div()
                                     .text_sm()
@@ -2483,7 +2482,7 @@ impl TranscriptView {
                                                     cx,
                                                 );
                                             }))
-                                            .child("Copy draft"),
+                                            .child(crate::i18n::t("Copy draft", cx)),
                                     )
                                     .child(
                                         div()
@@ -2502,7 +2501,7 @@ impl TranscriptView {
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.discard_editor_draft(&detached_id, cx);
                                             }))
-                                            .child("Dismiss"),
+                                            .child(crate::i18n::t("Dismiss", cx)),
                                     ),
                             )
                     },
@@ -2773,9 +2772,10 @@ impl Render for TranscriptView {
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .child(
+                                        .child(crate::i18n::t(
                                             "Updated elsewhere — review before saving or splitting.",
-                                        )
+                                            cx,
+                                        ))
                                         .child(
                                             div()
                                                 .flex()
@@ -2804,7 +2804,7 @@ impl Render for TranscriptView {
                                                                 );
                                                             },
                                                         ))
-                                                        .child("Use latest"),
+                                                        .child(crate::i18n::t("Use latest", cx)),
                                                 )
                                                 .when(can_keep, |actions| {
                                                     actions.child(
@@ -2828,7 +2828,7 @@ impl Render for TranscriptView {
                                                                     );
                                                                 },
                                                             ))
-                                                            .child("Keep draft"),
+                                                            .child(crate::i18n::t("Keep draft", cx)),
                                                     )
                                                 }),
                                         ),
@@ -2934,7 +2934,17 @@ impl Render for TranscriptView {
                                         .px_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
+                                        .child(crate::i18n::tf(
+                                            "Transcript unavailable: {error}",
+                                            &[(
+                                                "error",
+                                                &super::display_message(
+                                                    &error,
+                                                    crate::i18n::current_locale(cx),
+                                                ),
+                                            )],
+                                            cx,
+                                        )),
                                 )
                             })
                             .children(detached_panel)
@@ -2984,8 +2994,8 @@ impl Render for TranscriptView {
                                     colors.muted_foreground,
                                 ))
                                 .into_any_element(),
-                            "Finalizing transcript...",
-                            "Transcript is still being written.",
+                            crate::i18n::t("Finalizing transcript...", cx),
+                            crate::i18n::t("Transcript is still being written.", cx),
                         )
                     } else {
                         let listening = crate::i18n::t_resolved("Listening…", cx);
@@ -2998,7 +3008,10 @@ impl Render for TranscriptView {
                             colors,
                             waveform(colors),
                             title,
-                            "Transcript will appear here when the first segment arrives.",
+                            crate::i18n::t(
+                                "Transcript will appear here when the first segment arrives.",
+                                cx,
+                            ),
                         )
                     }
                     .children(on_device)
@@ -3030,8 +3043,11 @@ impl Render for TranscriptView {
                             (3., 3.),
                         )
                         .into_any_element(),
-                        "Batch transcription mode",
-                        "Recording continues. Your transcript will be generated after you stop.",
+                        crate::i18n::t("Batch transcription mode", cx),
+                        crate::i18n::t(
+                            "Recording continues. Your transcript will be generated after you stop.",
+                            cx,
+                        ),
                     )
                     .children(on_device)
                     .into_any_element(),
@@ -3060,7 +3076,7 @@ impl Render for TranscriptView {
                             .text_color(colors.muted_foreground)
                             .into_any_element(),
                         crate::i18n::t("Transcription failed", cx),
-                        error,
+                        super::display_message(&error, crate::i18n::current_locale(cx)),
                     )
                     .child(
                         div()
@@ -3162,7 +3178,17 @@ impl Render for TranscriptView {
                                         .pb_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
+                                        .child(crate::i18n::tf(
+                                            "Transcript unavailable: {error}",
+                                            &[(
+                                                "error",
+                                                &super::display_message(
+                                                    &error,
+                                                    crate::i18n::current_locale(cx),
+                                                ),
+                                            )],
+                                            cx,
+                                        )),
                                 )
                             })
                             .child(detached)
@@ -3246,7 +3272,11 @@ impl TranscriptView {
                     .child(
                         div()
                             .id(("speaker", index))
-                            .a11y_button(format!("Speaker: {label}"))
+                            .a11y_button(crate::i18n::tf(
+                                "Speaker: {name}",
+                                &[("name", &label)],
+                                cx,
+                            ))
                             .aria_expanded(open)
                             .my(px(-2.))
                             .py(px(2.))
@@ -3613,8 +3643,8 @@ impl TranscriptView {
         let rows = self.tab_menu_items(cx);
         let items: Vec<_> = rows
             .iter()
-            .map(|(action, label, disabled)| {
-                resource_list::MenuItem::new(tab_menu_label(*action, label, cx).text)
+            .map(|(_, label, disabled)| {
+                resource_list::MenuItem::new(crate::i18n::t_resolved(label, cx).text)
                     .disabled(*disabled)
             })
             .collect();
@@ -3691,7 +3721,7 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = tab_menu_label(action, label, cx);
+                        let resolved = crate::i18n::t_resolved(label, cx);
                         crate::i18n::locale_scope(
                             SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                             resolved.locale,

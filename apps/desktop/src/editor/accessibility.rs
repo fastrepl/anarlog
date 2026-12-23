@@ -713,8 +713,10 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
                     .attr("url")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                let label =
-                    super::app_link::label(span.node.fields.get("attrs").unwrap_or(&Value::Null));
+                let label = super::app_link::label_for_locale(
+                    span.node.fields.get("attrs").unwrap_or(&Value::Null),
+                    crate::i18n::active_locale(),
+                );
                 Some((label, url))
             } else {
                 span.marks.iter().find_map(|mark| {
@@ -728,7 +730,7 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
                         {
                             href.clone()
                         } else {
-                            "Link".to_owned()
+                            crate::i18n::t_static(crate::i18n::active_locale(), "Link").to_owned()
                         };
                         Some((label, href))
                     } else {
@@ -739,7 +741,7 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
             if let Some((label, url)) = link_info {
                 let mut node = accesskit::Node::new(Role::Link);
                 node.set_label(if label.trim().is_empty() {
-                    "Link".to_owned()
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Link").to_owned()
                 } else {
                     label
                 });
@@ -794,7 +796,7 @@ fn emit_list_subtree<B: A11yTreeSink>(
         "taskList" => ("Task list", accesskit::ListStyle::Other),
         _ => ("Bullet list", accesskit::ListStyle::Disc),
     };
-    node.set_label(label);
+    node.set_label(crate::i18n::t_static(crate::i18n::active_locale(), label));
     node.set_list_style(list_style);
     let mut list_bounds = Vec::new();
     for item in &list.items {

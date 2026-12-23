@@ -1,6 +1,8 @@
 use desktop_runtime::{Result, ServiceError};
 
 const MAX_TEXT_BYTES: usize = 100_000;
+pub(super) const ACCESS_FAILURE: &str = "Turn on Anarlog in System Settings > Privacy & Security > {pane}. If it's already on, quit and reopen Anarlog.";
+pub(super) const SCOPED_ACCESS_FAILURE: &str = "Turn on Anarlog in System Settings > Privacy & Security > {pane}, including the app you're dictating into. If it's already on, quit and reopen Anarlog.";
 
 pub trait Insertion: Send + Sync {
     fn capture(&self) -> Result<String>;
@@ -34,14 +36,12 @@ fn capture_failure(reason: &str, os_version: &str) -> String {
     match reason {
         "access" => {
             let pane = crate::platform::permissions::accessibility_pane(os_version);
-            let scope = if pane == "System & App Protection Override" {
-                ", including the app you're dictating into"
+            let template = if pane == "System & App Protection Override" {
+                SCOPED_ACCESS_FAILURE
             } else {
-                ""
+                ACCESS_FAILURE
             };
-            format!(
-                "Turn on Anarlog in System Settings > Privacy & Security > {pane}{scope}. If it's already on, quit and reopen Anarlog."
-            )
+            template.replace("{pane}", pane)
         }
         "secure" => "Dictation doesn't type into password fields.".into(),
         _ => "Click into a text field, then start dictation again.".into(),

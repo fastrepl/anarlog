@@ -881,7 +881,7 @@ fn control(
             crate::i18n::t_resolved_for(style.locale, "Copy")
         }
         "chat/Download01Icon.svg" => crate::i18n::t_resolved_for(style.locale, "Download"),
-        _ => crate::i18n::LocalizedText::english("Open fullscreen"),
+        _ => crate::i18n::t_resolved_for(style.locale, "Open fullscreen"),
     };
     let button = configure(
         div()

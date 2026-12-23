@@ -74,19 +74,19 @@ pub fn choose(selected: Selected, fallback: Option<Target>, locale: &str) -> Res
         })
     };
     target.ok_or_else(|| {
-        failed(if selected.target.is_some() && !selected.unavailable_here {
-            format!(
-                "{} is not available for batch transcription with the selected languages. Choose languages it supports, or configure another speech-to-text provider.",
-                selected.label
-            )
-        } else {
-            format!(
-                "{} is not available for batch transcription on this platform. Configure a batch-capable speech-to-text provider.",
-                selected.label
-            )
-        })
+        failed(
+            if selected.target.is_some() && !selected.unavailable_here {
+                LANGUAGES_UNSUPPORTED
+            } else {
+                PLATFORM_UNSUPPORTED
+            }
+            .replace("{provider}", &selected.label),
+        )
     })
 }
+
+pub(super) const LANGUAGES_UNSUPPORTED: &str = "{provider} is not available for batch transcription with the selected languages. Choose languages it supports, or configure another speech-to-text provider.";
+pub(super) const PLATFORM_UNSUPPORTED: &str = "{provider} is not available for batch transcription on this platform. Configure a batch-capable speech-to-text provider.";
 
 const LOCAL_AVAILABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 

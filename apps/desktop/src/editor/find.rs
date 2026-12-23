@@ -347,7 +347,7 @@ impl FindBar {
             TextInput::new(crate::i18n::t("Search...", cx), cx)
                 .inline()
                 .text_size(px(12.))
-                .label("Find")
+                .label(crate::i18n::t("Find", cx))
         });
         let replacement = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Replace with...", cx), cx)
@@ -362,13 +362,17 @@ impl FindBar {
         });
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let query_placeholder = crate::i18n::t("Search...", cx);
+            let query_label = crate::i18n::t("Find", cx);
             this.query.update(cx, |input, cx| {
                 input.set_placeholder(query_placeholder);
+                input.set_label(query_label);
                 cx.notify();
             });
             let replace_placeholder = crate::i18n::t("Replace with...", cx);
+            let replace_label = crate::i18n::t("Replace", cx);
             this.replacement.update(cx, |input, cx| {
                 input.set_placeholder(replace_placeholder);
+                input.set_label(replace_label);
                 cx.notify();
             });
             cx.notify();
@@ -517,8 +521,8 @@ impl FindBar {
         };
         let label = match id {
             "find-match-case" => crate::i18n::t("Match case", cx),
-            "find-whole-word" => "Whole word",
-            "find-toggle-replace" => "Toggle replace",
+            "find-whole-word" => crate::i18n::t("Whole word", cx),
+            "find-toggle-replace" => crate::i18n::t("Toggle replace", cx),
             "find-previous" => crate::i18n::t("Previous match", cx),
             "find-next" => crate::i18n::t("Next match", cx),
             "find-close" => crate::i18n::t("Close", cx),

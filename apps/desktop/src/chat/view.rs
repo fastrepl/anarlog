@@ -875,6 +875,7 @@ impl ChatView {
 
     fn history_menu(&self, width: f32, colors: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let now = Utc::now();
+        let menu_label = crate::i18n::t_resolved("Recent chats", cx);
         let items = self.groups.iter().map(|group| {
             let active = self.group.as_ref() == Some(&group.id);
             let id = group.id.clone();
@@ -949,7 +950,8 @@ impl ChatView {
         });
         div()
             .id("chat-history-menu")
-            .a11y_group(gpui::Role::Menu, "Recent chats")
+            .a11y_group(gpui::Role::Menu, menu_label.text)
+            .a11y_language(menu_label.locale)
             .overflow_y_scroll()
             .px(floating::MENU_PADDING)
             .pb(floating::MENU_PADDING)
@@ -1526,12 +1528,13 @@ impl ChatView {
                 );
             }
             if let Phase::Failed(error) = &self.phase {
+                let (message, message_locale) = crate::i18n::tf_resolved(error, &[], cx);
                 let retry_label = crate::i18n::t_resolved("Retry", cx);
                 content = content.child(
                     div().flex().py_2().child(
                         div()
                             .id("chat-error")
-                            .a11y_status(error.clone(), true)
+                            .a11y_status_language(message.clone(), true, message_locale)
                             .group("chat-error")
                             .relative()
                             .max_w_full()
@@ -1544,7 +1547,7 @@ impl ChatView {
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(rgb(0xdc2626))
-                            .child(SharedString::from(error.clone()))
+                            .child(SharedString::from(message))
                             .when(context_length_error(error), |view| {
                                 let help_label =
                                     crate::i18n::t_resolved("Learn how to fix this", cx);
@@ -1613,6 +1616,7 @@ impl ChatView {
         let max_height = (f32::from(window.viewport_size().height) * 0.7).min(576.);
         let show_recent =
             !self.entries.is_empty() && !self.scroll.is_pinned() && !self.scroll.is_at_bottom();
+        let messages_label = crate::i18n::t_resolved("Messages", cx);
         div()
             .id("chat-body")
             .relative()
@@ -1623,7 +1627,8 @@ impl ChatView {
             .child(
                 div()
                     .id("chat-scroll")
-                    .a11y_group(gpui::Role::List, "Messages")
+                    .a11y_group(gpui::Role::List, messages_label.text)
+                    .a11y_language(messages_label.locale)
                     .flex()
                     .flex_col()
                     .min_h_0()
@@ -1690,6 +1695,11 @@ impl ChatView {
                     .gap(px(2.))
                     .children(self.queue.iter().map(|queued| {
                         let (id, text) = (queued.id, &queued.text);
+                        let (remove_label, remove_locale) = crate::i18n::tf_resolved(
+                            "Remove queued message: {text}",
+                            &[("text", text)],
+                            cx,
+                        );
                         div()
                             .id(SharedString::from(format!("chat-queued-{id}")))
                             .a11y_text(text.clone())
@@ -1720,7 +1730,8 @@ impl ChatView {
                             .child(
                                 div()
                                     .id(SharedString::from(format!("chat-queued-remove-{id}")))
-                                    .a11y_button(format!("Remove queued message: {text}"))
+                                    .a11y_button(remove_label)
+                                    .a11y_language(remove_locale)
                                     .size(px(24.))
                                     .rounded(radius::FULL)
                                     .flex()
@@ -2091,12 +2102,13 @@ impl ChatView {
             locale: crate::i18n::current_locale(cx),
         };
         let viewport = window.viewport_size();
+        let table_label = crate::i18n::t_resolved("Table", cx);
         Some(
             deferred(
                 anchored().position(point(px(0.), px(0.))).child(
                     div()
                         .id("chat-table-fullscreen")
-                        .a11y_dialog("Table")
+                        .a11y_dialog_language(table_label.text, table_label.locale)
                         .occlude()
                         .w(viewport.width)
                         .h(viewport.height)

@@ -512,6 +512,11 @@ impl EditorPane {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            this.projection.clear();
+            cx.notify();
+        })
+        .detach();
         let caret = Caret::new(&focus, window, cx);
         let list_count = document.root.children.render_blocks();
         let list = ListState::new(list_count, ListAlignment::Top, px(400.));
@@ -633,6 +638,11 @@ impl EditorPane {
             .detach();
         cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            this.projection.clear();
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<crate::product::cloud::attachments::CloudSyncPreference>(|this, cx| {
             this.device_cloud_sync_enabled =
                 Some(crate::product::cloud::attachments::cloud_sync_enabled(cx));
@@ -1265,10 +1275,10 @@ impl EditorPane {
             .map(|suggestion| MenuItem::new(suggestion.clone()))
             .collect();
         if items.is_empty() {
-            items.push(MenuItem::new("No suggestions").disabled(true));
+            items.push(MenuItem::new(crate::i18n::t("No suggestions", cx)).disabled(true));
         }
-        items.push(MenuItem::new("Ignore Spelling").after_separator());
-        items.push(MenuItem::new("Add to Dictionary"));
+        items.push(MenuItem::new(crate::i18n::t("Ignore Spelling", cx)).after_separator());
+        items.push(MenuItem::new(crate::i18n::t("Add to Dictionary", cx)));
         let chosen = menu.clone();
         if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
             this.choose_native_spelling(chosen, &root, index, window, cx)
@@ -4354,8 +4364,8 @@ impl EditorPane {
             .text_sm()
             .cursor_pointer()
             .when(!self.read_only, |view| {
-                view.child("Remove")
-                    .a11y_button("Remove attachment")
+                view.child(crate::i18n::t("Remove", cx))
+                    .a11y_button(crate::i18n::t("Remove attachment", cx))
                     .a11y_press(cx, move |this, _, cx| {
                         if let Some(model) = &mut this.model {
                             let before = model.revision;
@@ -4453,9 +4463,9 @@ impl EditorPane {
             div()
                 .id(("image-resize", id * 2 + u64::from(left)))
                 .a11y_button(if left {
-                    "Resize image from left"
+                    crate::i18n::t("Resize image from left", cx)
                 } else {
-                    "Resize image from right"
+                    crate::i18n::t("Resize image from right", cx)
                 })
                 .absolute()
                 .top(gpui::relative(0.5))
@@ -4692,7 +4702,19 @@ impl EditorPane {
                 let path = preview.path.clone();
                 let image = preview.mime.starts_with("image/");
                 let name = preview.name.clone();
-                let size = preview.size;
+                let size = crate::i18n::tf(
+                    "{size} KB",
+                    &[("size", &format!("{:.1}", preview.size as f64 / 1024.))],
+                    cx,
+                );
+                let file_label = crate::i18n::tf(
+                    "{name}, {size} KB",
+                    &[
+                        ("name", &name),
+                        ("size", &format!("{:.1}", preview.size as f64 / 1024.)),
+                    ],
+                    cx,
+                );
                 let backup = is_local_owner.then(|| preview.backup.clone()).flatten();
                 let drag_label: SharedString = name.clone().into();
                 let reorderable = !self.read_only && self.is_top_level_atom(start, node.id);
@@ -4734,7 +4756,7 @@ impl EditorPane {
                                 |drag, _, _, cx| cx.new(|_| drag.clone()),
                             )
                         })
-                        .a11y_button(format!("{}, {:.1} KB", name, size as f64 / 1024.))
+                        .a11y_button(file_label)
                         .a11y_press(cx, {
                             let path = path.clone();
                             move |this, _, cx| this.open_attachment_file(path.clone(), cx)
@@ -4759,11 +4781,12 @@ impl EditorPane {
                             )
                         })
                         .child(
-                            div().min_w_0().flex_1().text_sm().child(name).child(
-                                div()
-                                    .text_xs()
-                                    .child(format!("{:.1} KB", size as f64 / 1024.)),
-                            ),
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_sm()
+                                .child(name)
+                                .child(div().text_xs().child(size)),
                         )
                         .when_some(backup_control, |view, control| view.child(control))
                         .child(self.attachment_remove_control(start, node.id, cx))
@@ -4772,7 +4795,8 @@ impl EditorPane {
             }
             Some(Err(error)) => {
                 let colors = theme(window);
-                let message = error.message.clone();
+                let message = crate::i18n::t_for(crate::i18n::current_locale(cx), &error.message)
+                    .into_owned();
                 let backup = is_local_owner
                     .then(|| error.backup.clone())
                     .flatten()
@@ -5736,7 +5760,11 @@ impl EditorPane {
         };
         let anchor = self.model.as_ref().map(|model| model.selection.anchor);
         let marked = self.model.as_ref().and_then(EditorModel::marked_range);
-        let placeholder_text = self.placeholder.clone();
+        let locale = crate::i18n::current_locale(cx);
+        let placeholder_text = self
+            .placeholder
+            .as_ref()
+            .map(|text| SharedString::from(crate::i18n::t_for(locale, text).into_owned()));
         let first_row = cached
             .as_ref()
             .and_then(|block| block.rows.first())
@@ -5861,7 +5889,8 @@ impl EditorPane {
                                 RowPlace::Body
                             },
                             placeholder(row).or_else(|| {
-                                (is_title(row) && row.text.is_empty()).then(|| "Untitled".into())
+                                (is_title(row) && row.text.is_empty())
+                                    .then(|| crate::i18n::t_shared("Untitled", cx))
                             }),
                             marked.clone(),
                             window,
@@ -6103,9 +6132,10 @@ impl EditorPane {
             .as_ref()
             .and_then(EditorModel::active_link_href)
             .unwrap_or_default();
+        let label = crate::i18n::t("Link URL", cx);
         let input = cx.new(|cx| {
             let mut field = TextInput::new("https://…", cx)
-                .label("Link URL")
+                .label(label)
                 .text_size(px(13.));
             if !existing.is_empty() {
                 field.set_text(existing, cx);
@@ -6409,7 +6439,7 @@ impl Render for EditorPane {
                 Some(
                     div()
                         .id("slash-menu")
-                        .a11y_group(gpui::Role::ListBox, "Commands")
+                        .a11y_group(gpui::Role::ListBox, crate::i18n::t("Commands", cx))
                         .absolute()
                         .left(menu_position.x)
                         .top(menu_position.y)
@@ -6432,11 +6462,12 @@ impl Render for EditorPane {
                                     .line_height(px(15.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(colors.muted_foreground)
-                                    .child("COMMANDS"),
+                                    .child(crate::i18n::t("Commands", cx).to_uppercase()),
                             )
                         })
                         .children(items.into_iter().enumerate().map(
                             |(index, (command, label))| {
+                                let label = crate::i18n::t(label, cx);
                                 div()
                                     .id(("slash-option", index))
                                     .a11y_option(label, index == menu.selected)
@@ -6499,7 +6530,7 @@ impl Render for EditorPane {
             .map(|menu| {
                 div()
                     .id("mention-menu")
-                    .a11y_group(gpui::Role::ListBox, "Mentions")
+                    .a11y_group(gpui::Role::ListBox, crate::i18n::t("Mentions", cx))
                     .absolute()
                     .left(menu_position.x)
                     .top(menu_position.y)
@@ -6564,7 +6595,8 @@ impl Render for EditorPane {
                                 )
                         },
                     ))
-                    .children(menu.results.error.clone().map(|error| {
+                    .children(menu.results.error.as_deref().map(|error| {
+                        let error = super::display_message(error, crate::i18n::current_locale(cx));
                         div()
                             .id("mention-error")
                             .a11y_status(error.clone(), false)
@@ -6581,7 +6613,7 @@ impl Render for EditorPane {
             let learn_ix = suggestion_count + 1;
             div()
                 .id("spell-menu")
-                .a11y_group(gpui::Role::Menu, "Spelling")
+                .a11y_group(gpui::Role::Menu, crate::i18n::t("Spelling", cx))
                 .absolute()
                 .left(menu.position.x)
                 .top(menu.position.y)
@@ -6602,7 +6634,7 @@ impl Render for EditorPane {
                             .py_1()
                             .text_sm()
                             .text_color(colors.muted_foreground)
-                            .child("No suggestions"),
+                            .child(crate::i18n::t("No suggestions", cx)),
                     )
                 })
                 .children(
@@ -6642,7 +6674,7 @@ impl Render for EditorPane {
                 .child(
                     div()
                         .id("spell-ignore")
-                        .a11y_menu_item("Ignore Spelling")
+                        .a11y_menu_item(crate::i18n::t("Ignore Spelling", cx))
                         .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
                         .h(px(28.))
                         .px_3()
@@ -6660,12 +6692,12 @@ impl Render for EditorPane {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child("Ignore Spelling"),
+                        .child(crate::i18n::t("Ignore Spelling", cx)),
                 )
                 .child(
                     div()
                         .id("spell-learn")
-                        .a11y_menu_item("Add to Dictionary")
+                        .a11y_menu_item(crate::i18n::t("Add to Dictionary", cx))
                         .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
                         .h(px(28.))
                         .px_3()
@@ -6683,7 +6715,7 @@ impl Render for EditorPane {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child("Add to Dictionary"),
+                        .child(crate::i18n::t("Add to Dictionary", cx)),
                 )
         });
         let weak_focus = cx.weak_entity();
@@ -6730,7 +6762,9 @@ impl Render for EditorPane {
             ))
             .role(gpui::Role::MultilineTextInput)
             .when_some(self.placeholder.clone(), |view, placeholder| {
-                view.aria_placeholder(placeholder)
+                view.aria_placeholder(
+                    crate::i18n::t_for(crate::i18n::current_locale(cx), &placeholder).into_owned(),
+                )
             })
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
                 if crate::ui::a11y::is_window_input_blocked(window, cx) {
@@ -6980,15 +7014,18 @@ impl Render for EditorPane {
                 }),
             )
             .when(!self.message.is_empty(), |container| {
-                container.child(div().p_2().text_sm().child(self.message.clone()))
+                container.child(div().p_2().text_sm().child(super::display_message(
+                    &self.message,
+                    crate::i18n::current_locale(cx),
+                )))
             })
             .when(
                 !self.pending_attachment_previews().is_empty() && self.can_mutate_document(),
                 |view| {
                     let label = if self.pending_attachment_previews().len() == 1 {
-                        "Insert uploaded attachment at cursor"
+                        crate::i18n::t("Insert uploaded attachment at cursor", cx)
                     } else {
-                        "Insert uploaded attachments at cursor"
+                        crate::i18n::t("Insert uploaded attachments at cursor", cx)
                     };
                     view.child(
                         div()
@@ -7029,7 +7066,7 @@ impl Render for EditorPane {
                     view.child(gpui::deferred(
                         div()
                             .id("format-toolbar")
-                            .a11y_group(gpui::Role::Toolbar, "Format selection")
+                            .a11y_group(gpui::Role::Toolbar, crate::i18n::t("Format selection", cx))
                             .absolute()
                             .left(toolbar_position.x)
                             .top(toolbar_position.y)
@@ -7065,7 +7102,7 @@ impl Render for EditorPane {
                                             let on = active(kind);
                                             div()
                                                 .id(kind)
-                                                .a11y_button(label)
+                                                .a11y_button(crate::i18n::t(label, cx))
                                                 .aria_toggled(crate::ui::a11y::toggled(on))
                                                 .a11y_press(cx, move |this, _, cx| {
                                                     if let Some(model) = &mut this.model {
@@ -7127,7 +7164,7 @@ impl Render for EditorPane {
                                 bar.child(
                                     div()
                                         .id("comment-selection")
-                                        .a11y_button("Comment")
+                                        .a11y_button(crate::i18n::t("Comment", cx))
                                         .a11y_press(cx, |this, _, cx| {
                                             this.request_comment_on_selection(cx);
                                         })
@@ -7154,7 +7191,7 @@ impl Render for EditorPane {
                                                 .size(px(14.))
                                                 .text_color(colors.muted_foreground),
                                         )
-                                        .child("Comment"),
+                                        .child(crate::i18n::t("Comment", cx)),
                                 )
                             }),
                     ))
@@ -7166,7 +7203,7 @@ impl Render for EditorPane {
                     view.child(
                         div()
                             .id("link-editor")
-                            .a11y_group(gpui::Role::Group, "Link")
+                            .a11y_group(gpui::Role::Group, crate::i18n::t("Link", cx))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -7188,14 +7225,14 @@ impl Render for EditorPane {
                             .child(
                                 div()
                                     .id("save-link")
-                                    .a11y_button("Apply")
+                                    .a11y_button(crate::i18n::t("Apply", cx))
                                     .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
                                     .px_3()
                                     .py_1()
                                     .rounded(crate::ui::theme::radius::FULL)
                                     .text_sm()
                                     .cursor_pointer()
-                                    .child("Apply")
+                                    .child(crate::i18n::t("Apply", cx))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, window, cx| {
@@ -7207,14 +7244,14 @@ impl Render for EditorPane {
                             .child(
                                 div()
                                     .id("remove-link")
-                                    .a11y_button("Remove")
+                                    .a11y_button(crate::i18n::t("Remove", cx))
                                     .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
                                     .px_3()
                                     .py_1()
                                     .rounded(crate::ui::theme::radius::FULL)
                                     .text_sm()
                                     .cursor_pointer()
-                                    .child("Remove")
+                                    .child(crate::i18n::t("Remove", cx))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, window, cx| {
@@ -7230,24 +7267,24 @@ impl Render for EditorPane {
                 container.child(
                     div()
                         .id("retry-editor-save")
-                        .a11y_button("Unsaved · Retry save")
+                        .a11y_button(crate::i18n::t("Unsaved · Retry save", cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx)))
-                        .child("Unsaved · Retry save"),
+                        .child(crate::i18n::t("Unsaved · Retry save", cx)),
                 )
             })
             .when(self.shows_merge_external(), |container| {
                 container.child(
                     div()
                         .id("merge-editor-remote")
-                        .a11y_button("Merge nonoverlapping remote changes")
+                        .a11y_button(crate::i18n::t("Merge nonoverlapping remote changes", cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
-                        .child("Merge nonoverlapping remote changes"),
+                        .child(crate::i18n::t("Merge nonoverlapping remote changes", cx)),
                 )
             })
             .child(

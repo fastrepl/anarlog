@@ -1031,6 +1031,7 @@ impl Composer {
                 Anchor::BottomLeft,
             )
         };
+        let menu_label = crate::i18n::t_resolved("Mentions", cx);
         let items = mention.items.iter().enumerate().map(|(index, item)| {
             let path = match item.kind {
                 MentionKind::Session => "editor/NoteIcon.svg",
@@ -1091,7 +1092,8 @@ impl Composer {
                     .child(
                         div()
                             .id("chat-mention-menu")
-                            .a11y_group(gpui::Role::ListBox, "Mentions")
+                            .a11y_group(gpui::Role::ListBox, menu_label.text)
+                            .a11y_language(menu_label.locale)
                             .occlude()
                             .max_w(px(280.))
                             .p_1()
@@ -1433,7 +1435,7 @@ impl Render for Composer {
                 },
             ))
             .role(gpui::Role::MultilineTextInput)
-            .aria_label("Chat draft")
+            .aria_label(crate::i18n::t("Chat draft", cx))
             .aria_placeholder(self.placeholder.clone())
             .when(window.is_a11y_active(), |view| {
                 let (text, selection) = crate::editor::accessibility::plain_text(
