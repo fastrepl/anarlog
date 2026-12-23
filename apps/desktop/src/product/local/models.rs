@@ -459,7 +459,7 @@ impl ModelService {
                 (url, child, own)
             }
             LocalModel::GgufLlm(_) => {
-                self.spawn_llama(&model.install_path(&self.runtime.directory), &cancel)
+                self.spawn_llama(&model.install_path(&self.runtime.directory), &[], &cancel)
                     .await?
             }
         };
@@ -478,6 +478,7 @@ impl ModelService {
     async fn spawn_llama(
         &self,
         path: &std::path::Path,
+        extra_args: &[&str],
         cancel: &CancellationToken,
     ) -> Result<(String, Child, anlg_http::OwnServer)> {
         let port = free_port()?;
@@ -498,6 +499,7 @@ impl ModelService {
             .args(["--ctx-size", &LLAMA_CONTEXT.to_string(), "--parallel", "1"])
             .args(["--offline", "--no-ui", "--no-slots"])
             .args(["--cors-origins", "localhost", "--reasoning", "off"])
+            .args(extra_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -544,7 +546,9 @@ impl ModelService {
             return Ok(current.url.clone());
         }
         *server = None;
-        let (url, child, own) = self.spawn_llama(&path, &cancel).await?;
+        let (url, child, own) = self
+            .spawn_llama(&path, &["--cache-ram", "0"], &cancel)
+            .await?;
         *server = Some(LanguageServer {
             path,
             url: url.clone(),
@@ -671,6 +675,57 @@ mod tests {
         std::fs::write(engines.path().join("llama-server"), b"").unwrap();
         if gguf.is_available_on_current_platform() {
             assert_eq!(service.state(gguf).await.unwrap().unavailable, None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_the_device_only_engine_starts_without_a_prompt_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = directory.path().join("llama-server");
+        crate::platform::process::write_test_script(
+            &engine,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
+        );
+        let service = ModelService::new(
+            directory.path().to_owned(),
+            EngineResources {
+                argmax: directory.path().join("argmax"),
+                llama_server: engine,
+                argmax_api_key: String::new(),
+            },
+        );
+        let launched = || {
+            let args = std::fs::read_to_string(directory.path().join("llama-server.args")).unwrap();
+            args.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+
+        let stopped = service
+            .start_language_model(directory.path().join("a.gguf"), CancellationToken::new())
+            .await;
+        assert!(stopped.is_err());
+        assert!(
+            launched()
+                .windows(2)
+                .any(|args| args == ["--cache-ram", "0"])
+        );
+
+        let gguf = anlg_local_model::GgufLlmModel::Llama3p2_3bQ4;
+        let model = LocalModel::GgufLlm(gguf.clone());
+        if model.is_available_on_current_platform() {
+            let path = model.install_path(directory.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(gguf.model_size()).unwrap();
+            assert!(
+                service
+                    .start(model, CancellationToken::new())
+                    .await
+                    .is_err()
+            );
+            let args = launched();
+            assert!(args.contains(&path.display().to_string()));
+            assert!(!args.iter().any(|arg| arg == "--cache-ram"));
         }
     }
 
