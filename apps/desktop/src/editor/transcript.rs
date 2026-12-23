@@ -7442,14 +7442,10 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn transcript_names_the_user_from_their_profile_without_a_this_is_me_contact(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    #[test]
+    fn transcript_names_the_user_from_their_profile_without_a_this_is_me_contact() {
         use crate::workspace::contacts::ops::{self, Write};
 
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
@@ -7473,25 +7469,33 @@ mod tests {
               '[{"id":"w3:user_speaker_assignment:segment","word_id":"w3","type":"user_speaker_assignment","value":"{\"human_id\":\"00000000-0000-0000-0000-000000000000\",\"scope\":\"segment\",\"word_ids\":[\"w3\"]}"}]')"#,
         );
         let runtime_view = runtime.clone();
-        let (view, cx) = cx
-            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
-        let labels = |cx: &mut gpui::VisualTestContext| {
-            view.read_with(cx, |view, cx| {
-                view.rows(cx)
-                    .iter()
-                    .map(|row| view.row_label(row, cx).to_string())
-                    .collect::<Vec<_>>()
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(800.), px(600.)),
+            |_| {},
+            move |_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx),
+        );
+        let update = |update: &dyn Fn(&TranscriptView, &mut Context<TranscriptView>)| {
+            window.app.update(|cx| {
+                window
+                    .window
+                    .update(cx, |view, _, cx| update(view, cx))
+                    .unwrap()
             })
         };
-        let wait_labels = |cx: &mut gpui::VisualTestContext, expected: [&str; 4]| {
-            settle(cx, &|cx| labels(cx) == expected);
+        let labels = |view: &TranscriptView, cx: &App| {
+            view.rows(cx)
+                .iter()
+                .map(|row| view.row_label(row, cx).to_string())
+                .collect::<Vec<_>>()
+        };
+        let wait_labels = |expected: [&str; 4]| {
+            crate::test_support::block_until(&format!("{expected:?}"), || {
+                window.update_view(|view, _, cx| labels(view, cx) == expected)
+            });
         };
 
-        wait_labels(
-            cx,
-            ["You", "Alex Rivera (You)", "Speaker 1", "Alex Rivera (You)"],
-        );
-        view.read_with(cx, |view, cx| {
+        wait_labels(["You", "Alex Rivera (You)", "Speaker 1", "Alex Rivera (You)"]);
+        update(&|view, cx| {
             assert_eq!(
                 transcript_text(&view.segments),
                 "You: Theirs.\n\nYou: Mine.\n\nSpeaker 1: Remote.\n\nAlex Rivera: Assigned."
@@ -7520,10 +7524,7 @@ mod tests {
             &runtime,
             r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":9000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
         );
-        wait_labels(
-            cx,
-            ["Speaker 1", "Speaker 1", "Speaker 2", "Alex Rivera (You)"],
-        );
+        wait_labels(["Speaker 1", "Speaker 1", "Speaker 2", "Alex Rivera (You)"]);
         sql(
             &runtime,
             "UPDATE sessions SET metadata_json = '{}' WHERE id = 's'",
@@ -7533,17 +7534,14 @@ mod tests {
             &runtime,
             "UPDATE humans SET name = 'alex@lumen.example' WHERE name = 'Alex Rivera'",
         );
-        wait_labels(cx, ["You", "You", "Speaker 1", "You"]);
+        wait_labels(["You", "You", "Speaker 1", "You"]);
         sql(
             &runtime,
             "UPDATE humans SET name = 'Alex Rivera' WHERE name = 'alex@lumen.example'",
         );
-        wait_labels(
-            cx,
-            ["You", "Alex Rivera (You)", "Speaker 1", "Alex Rivera (You)"],
-        );
+        wait_labels(["You", "Alex Rivera (You)", "Speaker 1", "Alex Rivera (You)"]);
 
-        cx.update(|_, cx| {
+        update(&|_, cx| {
             cx.set_global(account::Account {
                 user: Some(account::User {
                     id: "account".into(),
@@ -7553,14 +7551,16 @@ mod tests {
                 ..Default::default()
             });
         });
-        assert_eq!(labels(cx), ["You", "You", "Speaker 1", "Alex Rivera"]);
-        wait_labels(cx, ["You", "Sam Ko (You)", "Speaker 1", "Alex Rivera"]);
+        update(&|view, cx| {
+            assert_eq!(labels(view, cx), ["You", "You", "Speaker 1", "Alex Rivera"]);
+        });
+        wait_labels(["You", "Sam Ko (You)", "Speaker 1", "Alex Rivera"]);
 
         sql(
             &runtime,
             "UPDATE sessions SET owner_user_id = 'teammate' WHERE id = 's'",
         );
-        wait_labels(cx, ["You", "You", "Speaker 1", "Alex Rivera"]);
+        wait_labels(["You", "You", "Speaker 1", "Alex Rivera"]);
 
         futures::executor::block_on(
             ops::submit(&runtime, Write::SetSelfHuman(Some("h-jane".into())))
@@ -7568,7 +7568,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        wait_labels(cx, ["You", "Jane Doe (You)", "Speaker 1", "Alex Rivera"]);
+        wait_labels(["You", "Jane Doe (You)", "Speaker 1", "Alex Rivera"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
