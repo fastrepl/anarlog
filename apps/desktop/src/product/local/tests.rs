@@ -2440,7 +2440,8 @@ async fn imports_are_atomic_conflict_preserving_and_keep_opaque_documents() {
             &ExportOptions {
                 memo: true,
                 ..Default::default()
-            }
+            },
+            &mut Vec::new(),
         )
         .is_err()
     );
@@ -2510,6 +2511,7 @@ fn source_formats_preserve_unicode_speakers_timing_and_original_fields() {
                 transcript: true,
                 ..Default::default()
             },
+            &mut Vec::new(),
         )
         .unwrap();
         let items = output.transcript.unwrap().items;
@@ -2591,8 +2593,10 @@ fn exports_show_attached_file_names_literally_without_their_location() {
         "budget_v2_final.pdf",
         "# plan.pdf",
         "1. **a** [b](c) `d` ~e= f -- 预算.pdf",
+        "x\u{FDD0}y_v2_.pdf",
         "- plan.docx",
     ];
+    let noncharacters = "\u{FDD0} plain text \u{FDEF}";
     meeting.documents[0]["body_format"] = json!("prosemirror_json");
     meeting.documents[0]["body"] = json!(
         json!({"type":"doc","content":[
@@ -2600,6 +2604,8 @@ fn exports_show_attached_file_names_literally_without_their_location() {
             file(names[0]),
             file(names[1]),
             file(names[2]),
+            text(noncharacters),
+            file(names[3]),
             {"type":"bulletList","content":[
                 {"type":"listItem","content":[text("Item"), file("C:\\private-user\\- plan.docx")]}
             ]},
@@ -2617,7 +2623,7 @@ fn exports_show_attached_file_names_literally_without_their_location() {
         };
         export::export(&meeting, &options, &path).unwrap();
         let output = if format == Format::Pdf {
-            export::content(&meeting, &options)
+            export::content(&meeting, &options, &mut Vec::new())
                 .unwrap()
                 .memo_md
                 .unwrap()
@@ -2625,7 +2631,7 @@ fn exports_show_attached_file_names_literally_without_their_location() {
             fs::read_to_string(path).unwrap()
         };
         let lines: Vec<_> = output.lines().map(str::trim).collect();
-        for shown in ["Before", "Attachment", "After"] {
+        for shown in ["Before", noncharacters, "Attachment", "After"] {
             assert!(lines.contains(&shown), "{format:?}: {output}");
         }
         match format {
@@ -2720,7 +2726,7 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
                 transcript: true,
                 ..Default::default()
             };
-            let content = export::content(&meeting, &options).unwrap();
+            let content = export::content(&meeting, &options, &mut Vec::new()).unwrap();
             export::export(&meeting, &options, &path).unwrap();
             let text = fs::read_to_string(&path).unwrap();
             let speakers = content
