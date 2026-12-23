@@ -306,7 +306,7 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
   );
 });
 
-test("note search matches typed words without matching ProseMirror metadata", async () => {
+test("note search matches visible ProseMirror content and skips metadata", async () => {
   for (const [title, bodyText] of [
     [
       "quick chat with Mike",
@@ -327,12 +327,40 @@ test("note search matches typed words without matching ProseMirror metadata", as
       bodyFormat: "prosemirror_json",
     });
   }
+  db.prepare(
+    `UPDATE session_documents
+     SET body = json_insert(body, '$.content[#]', json(?), '$.content[#]', json(?))
+     WHERE session_id = ? AND kind = 'note'`,
+  ).run(
+    JSON.stringify({
+      type: "paragraph",
+      content: [
+        {
+          type: "mention-@",
+          attrs: { label: "Juniper", id: "hidden-id-person" },
+        },
+      ],
+    }),
+    JSON.stringify({
+      type: "fileAttachment",
+      attrs: { name: "agenda.pdf", attachmentId: "hidden-id-file" },
+    }),
+    "quick chat with Mike",
+  );
+
   const { results } = useSessionSearch("type", null);
   assert.deepEqual(
     results.map((row) => row.title),
     ["stuff to fix"],
   );
   assert.deepEqual(useSessionSearch("content", null).results, []);
+  assert.deepEqual(useSessionSearch("hidden-id", null).results, []);
+  for (const term of ["Juniper", "agenda.pdf"]) {
+    assert.deepEqual(
+      useSessionSearch(term, null).results.map((row) => row.title),
+      ["quick chat with Mike"],
+    );
+  }
 });
 
 test("new notes join the default note home", async () => {

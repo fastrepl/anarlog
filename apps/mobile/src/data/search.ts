@@ -38,10 +38,19 @@ WHERE sessions.deleted_at IS NULL
       WHEN note.body_format <> 'prosemirror_json' THEN note.body LIKE ?3 ESCAPE '\\'
       WHEN json_valid(note.body) THEN EXISTS (
         SELECT 1 FROM json_tree(note.body, '$.content') AS part
-        WHERE part.key = 'text' AND part.type = 'text'
-          AND part.path NOT GLOB '*.attrs*'
-          AND part.path NOT GLOB '*.marks*'
-          AND part.atom LIKE ?3 ESCAPE '\\'
+        WHERE part.fullkey NOT GLOB '*.attrs*'
+          AND part.fullkey NOT GLOB '*.marks*'
+          AND CASE
+            WHEN part.key = 'text' AND part.type = 'text' THEN part.atom
+            WHEN part.type = 'object' THEN CASE
+              WHEN json_extract(part.value, '$.type') = 'mention-@'
+                AND json_type(part.value, '$.attrs.label') = 'text'
+                THEN json_extract(part.value, '$.attrs.label')
+              WHEN json_extract(part.value, '$.type') = 'fileAttachment'
+                AND json_type(part.value, '$.attrs.name') = 'text'
+                THEN json_extract(part.value, '$.attrs.name')
+            END
+          END LIKE ?3 ESCAPE '\\'
       )
     END
   )
