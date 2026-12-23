@@ -1,6 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import allArticleSummaries from "article-summaries";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
+import { chipClassName } from "@/components/controls";
 import { SiteShell } from "@/components/site-shell";
 import { transcriptionGuideSections } from "@/lib/blog-related";
 import {
@@ -92,7 +95,7 @@ function TranscriptionGuides() {
               <a
                 key={section.id}
                 href={`#${section.id}`}
-                className="border-border-subtle hover:bg-surface-subtle rounded-full border px-4 py-2 text-sm"
+                className={chipClassName(false)}
               >
                 {section.title}
               </a>
@@ -115,7 +118,7 @@ function TranscriptionGuides() {
                     <Link
                       to="/blog/$slug/"
                       params={{ slug: article.slug }}
-                      className="border-border-subtle hover:bg-surface-subtle block h-full rounded-lg border p-5 transition-colors"
+                      className="border-border-subtle hover:bg-surface-subtle block h-full rounded-2xl border p-5 transition-colors"
                     >
                       <h3 className="text-lg leading-snug font-semibold tracking-tight">
                         {article.title}
@@ -145,10 +148,7 @@ function TranscriptionGuides() {
             check your platform before choosing an offline setup.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-5">
-            <Link
-              to="/download/"
-              className="rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-6 py-3 text-sm text-white"
-            >
+            <Link to="/download/" className={buttonVariants({ size: "lg" })}>
               Try Anarlog
             </Link>
             <a

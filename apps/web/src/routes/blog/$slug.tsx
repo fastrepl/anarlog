@@ -4,6 +4,7 @@ import type { Article, ArticleSummary } from "content-collections";
 import type { ComponentProps } from "react";
 
 import { ArrowLeft, ArrowRight } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 
 import { mdxComponents } from "@/components/mdx-components";
 import { SiteShell } from "@/components/site-shell";
@@ -163,7 +164,7 @@ function Component() {
         {showToc && (
           <nav
             aria-label="Table of contents"
-            className="mb-10 border border-[var(--color-border-subtle)] bg-[var(--color-surface-subtle)] px-5 py-4"
+            className="border-border-subtle bg-surface-subtle mb-10 rounded-2xl border px-5 py-4"
           >
             <p className="text-xs font-semibold tracking-[0.08em] text-[var(--grey-700)] uppercase">
               On this page
@@ -189,7 +190,7 @@ function Component() {
           </nav>
         )}
 
-        <article className="blog-prose prose prose-stone prose-headings:font-sans prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#756b5d] prose-p:text-[#363029] prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940] prose-strong:text-[#181613] prose-li:text-[#363029] prose-img:rounded-md max-w-none">
+        <article className="blog-prose prose prose-stone prose-headings:font-sans prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#756b5d] prose-p:text-[#363029] prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940] prose-strong:text-[#181613] prose-li:text-[#363029] prose-img:rounded-xl max-w-none">
           <MDXContent code={article.mdx} components={blogMdxComponents} />
         </article>
 
@@ -257,7 +258,7 @@ function BlogArticleCta() {
   return (
     <aside
       aria-label="Try Anarlog for free"
-      className="border-color-subtle mt-20 rounded-sm border bg-[#faf7f1] px-5 py-8 md:px-7"
+      className="border-border-subtle bg-surface mt-20 rounded-3xl border p-6 shadow-xs md:p-8"
     >
       <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
         <div>
@@ -270,10 +271,13 @@ function BlogArticleCta() {
         </div>
         <Link
           to="/download/"
-          className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-[#181613] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#363029]"
+          className={buttonVariants({
+            size: "lg",
+            className: "self-start md:self-auto",
+          })}
         >
           Try for free
-          <ArrowRight size={17} weight="bold" aria-hidden="true" />
+          <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     </aside>
