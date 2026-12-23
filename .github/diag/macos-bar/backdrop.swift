@@ -2,6 +2,12 @@ import AppKit
 
 final class Pattern: NSView {
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        print("backdrop pressed at \(NSEvent.mouseLocation)")
+        fflush(stdout)
+    }
 
     override func draw(_: NSRect) {
         let stripes: [NSColor] = [
@@ -36,6 +42,7 @@ let area = NSScreen.main!.visibleFrame
 let window = NSWindow(
     contentRect: area, styleMask: [.titled], backing: .buffered, defer: false)
 window.setFrame(area, display: true)
+window.isMovable = false
 window.title = "Synthetic backdrop"
 let pattern = Pattern(frame: NSRect(origin: .zero, size: area.size))
 pattern.wantsLayer = true

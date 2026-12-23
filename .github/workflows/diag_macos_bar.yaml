@@ -52,6 +52,11 @@ jobs:
           grep -c 'Alex Rivera (You)' apps/desktop/src/meeting/speaker.rs
       - working-directory: apps/desktop
         run: cargo build --locked --example bar_glass
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-bar-harness-${{ matrix.side }}
+          path: apps/desktop/target/debug/examples/bar_glass
+          retention-days: 3
       - run: bash .diag/.github/diag/macos-bar/capture.sh "$PWD/apps/desktop/target/debug/examples/bar_glass" "$RUNNER_TEMP/out"
         timeout-minutes: 15
       - if: ${{ !cancelled() }}

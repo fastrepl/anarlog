@@ -17,7 +17,12 @@ func post(_ type: CGEventType, _ at: CGPoint, clicks: Int64 = 1) {
 }
 
 func move(_ to: CGPoint) {
-    post(.mouseMoved, to)
+    let from = CGEvent(source: nil)!.location
+    for step in 1...12 {
+        let t = Double(step) / 12
+        post(.mouseMoved, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+        usleep(8_000)
+    }
     usleep(300_000)
 }
 

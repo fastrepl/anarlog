@@ -61,7 +61,10 @@ fn meeting() -> LiveMeeting {
 }
 
 fn main() {
-    let out = std::path::PathBuf::from(std::env::args().nth(1).expect("output file"));
+    let mut args = std::env::args().skip(1);
+    let out = std::path::PathBuf::from(args.next().expect("output file"));
+    let variant = args.next().expect("variant");
+    let expanded = args.next().is_some();
     let zoom = Zoom::load(out.with_extension("zoom.json"));
     zoom.application().with_assets(Assets).run(move |cx| {
         cx.set_global(zoom);
@@ -99,11 +102,15 @@ fn main() {
         let window = cx
             .open_window(options, |window, cx| {
                 configure_floating_panel(window);
-                probe::allow_capture(window);
+                probe::prepare(window, &variant);
                 window
                     .observe_window_appearance(|window, _| window.refresh())
                     .detach();
-                let bar = cx.new(|cx| FloatingBar::new(live, cx));
+                let bar = cx.new(|cx| {
+                    let mut bar = FloatingBar::new(live, cx);
+                    bar.set_expanded(expanded, cx);
+                    bar
+                });
                 cx.subscribe(&bar, move |_, event, _| {
                     let FloatingEvent::Stop = event;
                     counted.set(counted.get() + 1);
@@ -113,6 +120,19 @@ fn main() {
             })
             .expect("the bar window");
         cx.activate(true);
+        let mut maps =
+            std::fs::File::create(out.with_extension("hits.txt")).expect("hit map file");
+        cx.spawn(async move |cx| {
+            let started = std::time::Instant::now();
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let map = cx
+                    .update_window(window.into(), |_, window, _| probe::hits(window))
+                    .expect("the bar window stays open");
+                writeln!(maps, "{:.3}\n{map}", started.elapsed().as_secs_f32()).expect("hit map");
+            }
+        })
+        .detach();
         cx.spawn(async move |cx| {
             let started = std::time::Instant::now();
             let mut last = String::new();

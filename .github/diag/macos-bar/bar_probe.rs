@@ -42,10 +42,45 @@ fn native_view(window: &impl HasWindowHandle) -> *mut AnyObject {
     }
 }
 
-pub fn allow_capture(window: &impl HasWindowHandle) {
+pub fn prepare(window: &impl HasWindowHandle, variant: &str) {
     unsafe {
         let panel: *mut AnyObject = msg_send![native_view(window), window];
-        let _: () = msg_send![panel, setSharingType: 1usize];
+        if variant != "product" {
+            let _: () = msg_send![panel, setSharingType: 1usize];
+        }
+        if variant == "accept" {
+            let _: () = msg_send![panel, setIgnoresMouseEvents: Bool::NO];
+        }
+    }
+}
+
+pub fn hits(window: &impl HasWindowHandle) -> String {
+    unsafe {
+        let panel: *mut AnyObject = msg_send![native_view(window), window];
+        let own: isize = msg_send![panel, windowNumber];
+        let frame: Rect = msg_send![panel, frame];
+        let step = if frame.size.width > 200.0 { 12.0 } else { 3.0 };
+        let mut map = String::new();
+        let mut y = step / 2.0;
+        while y < frame.size.height {
+            let mut x = step / 2.0;
+            while x < frame.size.width {
+                let at = Point {
+                    x: frame.origin.x + x,
+                    y: frame.origin.y + frame.size.height - y,
+                };
+                let top: isize = msg_send![
+                    class!(NSWindow),
+                    windowNumberAtPoint: at,
+                    belowWindowWithWindowNumber: 0isize
+                ];
+                map.push(if top == own { '#' } else { '.' });
+                x += step;
+            }
+            map.push('\n');
+            y += step;
+        }
+        map
     }
 }
 
@@ -98,7 +133,7 @@ pub fn describe(window: &impl HasWindowHandle) -> String {
                 bounds.size.height,
                 hidden.as_bool(),
             ));
-            if name == "NSGlassEffectView" {
+            if name.ends_with("NSGlassEffectView") {
                 let radius: f64 = msg_send![sibling, cornerRadius];
                 let style: isize = msg_send![sibling, style];
                 let appearance: *mut AnyObject = msg_send![sibling, effectiveAppearance];
