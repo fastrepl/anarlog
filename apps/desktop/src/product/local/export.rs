@@ -97,7 +97,7 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
 
 pub fn missing_characters_toast(cx: &gpui::App) -> Toast {
     let message = i18n::t_resolved(
-        "PDF saved. Some characters may appear as boxes. Install a font that supports them, restart Anarlog, then export again.",
+        "PDF saved. Some characters may appear as boxes. Check that a supported font such as Noto Sans CJK SC is installed, restart Anarlog, then export again.",
         cx,
     );
     Toast::warning(message.text)
