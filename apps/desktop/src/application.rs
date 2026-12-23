@@ -4290,6 +4290,114 @@ mod attachment_pause_tests {
         }
 
         #[gpui::test]
+        fn open_meeting_on_a_reminder_only_opens_its_link_even_while_recording(
+            cx: &mut TestAppContext,
+        ) {
+            use crate::{meeting::automation::Request, platform::notifications::Action};
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, capture, platform, _visual) = setup(cx);
+            let automation = cx.read(|cx| app.app_entity.read(cx).automation.clone());
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let _requests = cx.update(|cx| {
+                let requests = requests.clone();
+                cx.subscribe(&automation, move |_, request: &Request, _| {
+                    requests.lock().unwrap().push(format!("{request:?}"));
+                })
+            });
+            let start = (chrono::Utc::now() + chrono::TimeDelta::minutes(4)).to_rfc3339();
+            block_on(app.runtime.submit(move |services| async move {
+                for id in ["ev-open", "ev-join", "ev-next"] {
+                    services.executor.execute(
+                        format!(
+                            "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json, meeting_link) \
+                             VALUES ('{id}', 'Standup', '{start}', '', 0, '[]', 'https://meet.example.test/{id}')"
+                        ),
+                        vec![],
+                    ).await.map_err(crate::meeting::model::failure)?;
+                }
+                Ok(())
+            }).unwrap().receive()).unwrap();
+            wait_until(cx.executor(), "the reminders", || {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                platform.shown.lock().unwrap().len() == 3
+            });
+            let press = |event: &str, action| {
+                let shown = platform.shown.lock().unwrap();
+                let key = shown
+                    .iter()
+                    .filter_map(|notification| notification.key.clone())
+                    .find(|key| key.contains(event))
+                    .unwrap();
+                platform.send(Signal::Notification(key, action));
+            };
+            let notes = || {
+                let count = app.runtime.submit(|services| async move {
+                    services
+                        .executor
+                        .execute("SELECT id FROM sessions".into(), vec![])
+                        .await
+                        .map(|rows| rows.len())
+                        .map_err(crate::meeting::model::failure)
+                });
+                block_on(count.unwrap().receive()).unwrap()
+            };
+            let settle = |cx: &mut TestAppContext| {
+                block_on(app.runtime.flush().unwrap().receive()).unwrap();
+                cx.run_until_parked();
+                block_on(capture.stop_sessions(Vec::new()).unwrap())
+                    .unwrap()
+                    .unwrap();
+            };
+            let before = notes();
+
+            press("ev-open", Action::Option(1));
+            press("ev-open", Action::Option(0));
+            press("ev-open", Action::Option(0));
+            wait_until(cx.executor(), "the meeting link", || {
+                !platform.opened.lock().unwrap().is_empty()
+            });
+            settle(cx);
+            assert_eq!(
+                *platform.opened.lock().unwrap(),
+                ["https://meet.example.test/ev-open"]
+            );
+            assert!(requests.lock().unwrap().is_empty());
+            assert_eq!(settled(&capture), (Phase::Idle, None));
+            assert_eq!(notes(), before);
+
+            press("ev-join", Action::Accept);
+            wait_until(cx.executor(), "join and record", || {
+                platform.opened.lock().unwrap().len() == 2
+                    && capture.take_update(u64::MAX).phase == Phase::Listening
+            });
+            let recording = capture.active_capture();
+            assert!(recording.is_some());
+            requests.lock().unwrap().clear();
+            let before = notes();
+
+            press("ev-next", Action::Option(0));
+            press("ev-next", Action::Option(0));
+            wait_until(cx.executor(), "the next meeting link", || {
+                platform.opened.lock().unwrap().len() > 2
+            });
+            settle(cx);
+            assert_eq!(
+                platform.opened.lock().unwrap()[1..],
+                [
+                    "https://meet.example.test/ev-join",
+                    "https://meet.example.test/ev-next"
+                ]
+            );
+            assert!(requests.lock().unwrap().is_empty());
+            assert_eq!(settled(&capture).0, Phase::Listening);
+            assert_eq!(capture.active_capture(), recording);
+            assert_eq!(notes(), before);
+            stop_and_settle(&capture);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
         fn clicking_the_gauge_starts_now_and_does_not_restart_after_stop(cx: &mut TestAppContext) {
             let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
             let (app, capture, platform, mut visual) = setup(cx);

@@ -1120,6 +1120,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Recorder {
         pub shown: Mutex<Vec<Notification>>,
+        pub opened: Mutex<Vec<String>>,
         sink: Mutex<Option<Sink>>,
         pub locked: std::sync::atomic::AtomicBool,
     }
@@ -1158,7 +1159,8 @@ pub(crate) mod tests {
 
         fn request_attention(&self) {}
 
-        fn open_url(&self, _: &str) -> Result<()> {
+        fn open_url(&self, url: &str) -> Result<()> {
+            self.opened.lock().unwrap().push(url.into());
             Ok(())
         }
 
