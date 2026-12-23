@@ -2590,7 +2590,7 @@ fn exports_show_attached_file_names_literally_without_their_location() {
     let names = [
         "budget_v2_final.pdf",
         "# plan.pdf",
-        "1. **a** [b](c) `d` ~e -- 预算.pdf",
+        "1. **a** [b](c) `d` ~e= f -- 预算.pdf",
         "- plan.docx",
     ];
     meeting.documents[0]["body_format"] = json!("prosemirror_json");
@@ -2631,9 +2631,8 @@ fn exports_show_attached_file_names_literally_without_their_location() {
         match format {
             Format::Text => assert!(names.iter().all(|name| lines.contains(name)), "{output}"),
             Format::Org => {
-                for (name, quote) in names.iter().zip(["~", "~", "=", "~"]) {
-                    let verbatim = format!("{quote}{name}{quote}");
-                    assert!(lines.contains(&verbatim.as_str()), "{output}");
+                for name in names {
+                    assert!(lines.contains(&format!(": {name}").as_str()), "{output}");
                 }
             }
             _ => {

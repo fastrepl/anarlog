@@ -201,8 +201,7 @@ fn replace_attachments_with_names(node: &mut Value, format: Format) {
             ("", _) => json!({"type": "text", "text": "Attachment"}),
             (name, Format::Text) => json!({"type": "text", "text": shield(name)}),
             (name, Format::Org) => {
-                let quote = if name.contains('~') { '=' } else { '~' };
-                json!({"type": "text", "text": shield(&format!("{quote}{name}{quote}"))})
+                json!({"type": "text", "text": shield(&format!(": {name}"))})
             }
             (name, _) => json!({"type": "text", "text": name, "marks": [{"type": "code"}]}),
         };
@@ -214,25 +213,27 @@ fn replace_attachments_with_names(node: &mut Value, format: Format) {
     }
 }
 
-const SHIELD_BASE: u32 = 0xFFF00;
+const PUNCTUATION: &str = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+const SHIELD_BASE: u32 = 0xFDD0;
 
 fn shield(text: &str) -> String {
     text.chars()
         .map(|ch| {
-            if ch.is_ascii() {
-                char::from_u32(SHIELD_BASE + ch as u32).unwrap_or(ch)
-            } else {
-                ch
-            }
+            PUNCTUATION
+                .find(ch)
+                .and_then(|index| char::from_u32(SHIELD_BASE + index as u32))
+                .unwrap_or(ch)
         })
         .collect()
 }
 
 fn unshield(text: &str) -> String {
     text.chars()
-        .map(|ch| match (ch as u32).checked_sub(SHIELD_BASE) {
-            Some(ascii @ 0..=0x7f) => char::from(ascii as u8),
-            _ => ch,
+        .map(|ch| {
+            (ch as u32)
+                .checked_sub(SHIELD_BASE)
+                .and_then(|index| PUNCTUATION.chars().nth(index as usize))
+                .unwrap_or(ch)
         })
         .collect()
 }
