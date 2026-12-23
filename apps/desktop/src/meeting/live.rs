@@ -259,7 +259,7 @@ impl LiveState {
         let Some(session) = session else {
             return;
         };
-        let reply = runtime.watch_query(
+        let reply = runtime.follow_query(
             format!(
                 "SELECT inputs.*, {} AS profile FROM ({NOTE_SPEAKER_INPUTS_SQL}) inputs",
                 super::speaker::PROFILE_SQL

@@ -2,18 +2,19 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
     time::Duration,
 };
 
 use anlg_db_core::Db;
+use anlg_db_execute::DbExecutor;
 use anlg_db_reactive::{
     DependencyAnalysis, DependencyTarget, LiveQueryRuntime, QueryEventSink,
     SubscriptionRegistration,
 };
 use futures::FutureExt;
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::{
@@ -22,6 +23,7 @@ use crate::{
 };
 
 pub const MAX_WATCH_ROWS: usize = 1000;
+const WAITING_REFRESH: Duration = Duration::from_secs(2);
 
 struct SizeBound(usize);
 
@@ -110,6 +112,7 @@ struct Sink {
     terminal_error: Arc<Mutex<Option<ServiceError>>>,
     metrics: Arc<crate::metrics::Metrics>,
     invalidate_on_refresh: bool,
+    accepted: Arc<OnceLock<bool>>,
 }
 
 impl QueryEventSink for Sink {
@@ -149,6 +152,9 @@ impl QueryEventSink for Sink {
     }
 
     fn send_error(&self, error: String) -> std::result::Result<(), String> {
+        if !*self.accepted.get_or_init(|| false) {
+            return Ok(());
+        }
         let error = ServiceError::Failed(error.into());
         if self.errors.try_send(error.clone()).is_err() {
             *self.terminal_error.lock().map_err(|e| e.to_string())? = Some(error);
@@ -169,6 +175,7 @@ pub struct QueryWatch {
     terminal_error: Arc<Mutex<Option<ServiceError>>>,
     refreshes: Option<watch::Receiver<u64>>,
     registry: Arc<WatchRegistry>,
+    open: bool,
     slot: Option<OwnedSemaphorePermit>,
 }
 
@@ -181,9 +188,10 @@ impl QueryWatch {
     }
 
     pub async fn unsubscribe(mut self) -> Result<()> {
-        let Some(slot) = self.slot.take() else {
+        if !std::mem::take(&mut self.open) {
             return Ok(());
-        };
+        }
+        let slot = self.slot.take();
         let registry = self.registry.clone();
         let id = self.registration.id.clone();
         match self
@@ -205,9 +213,10 @@ impl QueryWatch {
 
 impl Drop for QueryWatch {
     fn drop(&mut self) {
-        let Some(slot) = self.slot.take() else {
+        if !std::mem::take(&mut self.open) {
             return;
-        };
+        }
+        let slot = self.slot.take();
         let registry = self.registry.clone();
         let id = self.registration.id.clone();
         self.registry.executor.spawn(async move {
@@ -424,15 +433,20 @@ impl RuntimeHandle {
                 .into(),
             vec![],
             true,
+            false,
         )
     }
 
     pub fn watch_query(&self, sql: String, params: Vec<Value>) -> Result<Reply<QueryWatch>> {
-        self.watch_query_policy(sql, params, false)
+        self.watch_query_policy(sql, params, false, false)
+    }
+
+    pub fn follow_query(&self, sql: String, params: Vec<Value>) -> Result<Reply<QueryWatch>> {
+        self.watch_query_policy(sql, params, false, true)
     }
 
     pub fn watch_changes(&self, sql: String, params: Vec<Value>) -> Result<Reply<QueryWatch>> {
-        self.watch_query_policy(sql, params, true)
+        self.watch_query_policy(sql, params, true, false)
     }
 
     pub fn read_rows(&self, sql: String, params: Vec<Value>) -> Result<Reply<Vec<Value>>> {
@@ -460,11 +474,8 @@ impl RuntimeHandle {
         target: WatchTarget,
     ) -> Result<Reply<QueryWatch>> {
         self.submit(move |services| async move {
-            let slot = services
-                .watch_slots
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| ServiceError::Busy)?;
+            let watch_slots = services.watch_slots.clone();
+            let mut slot = watch_slots.clone().try_acquire_owned().ok();
             let interest = services.register_watch_target(target.clone());
             let mut change_rx = services.db.change_notifier().subscribe();
             let initial_table_seq = services
@@ -544,11 +555,19 @@ impl RuntimeHandle {
                         if !triggered {
                             continue;
                         }
+                        let delay = if slot.is_some() {
+                            Duration::from_millis(10)
+                        } else {
+                            WAITING_REFRESH
+                        };
                         tokio::select! {
                             biased;
                             _ = stop.cancelled() => break,
                             _ = snapshots.closed() => break,
-                            _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                        if slot.is_none() {
+                            slot = watch_slots.clone().try_acquire_owned().ok();
                         }
                         while matches!(
                             change_rx.try_recv(),
@@ -613,7 +632,8 @@ impl RuntimeHandle {
                 terminal_error,
                 refreshes: Some(refreshes_rx),
                 registry,
-                slot: Some(slot),
+                open: true,
+                slot: None,
             })
         })
     }
@@ -623,13 +643,13 @@ impl RuntimeHandle {
         sql: String,
         params: Vec<Value>,
         invalidate_on_refresh: bool,
+        wait_for_slot: bool,
     ) -> Result<Reply<QueryWatch>> {
         self.submit(move |services| async move {
-            let slot = services
-                .watch_slots
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| ServiceError::Busy)?;
+            let slot = services.watch_slots.clone().try_acquire_owned().ok();
+            if slot.is_none() && !wait_for_slot {
+                return Err(ServiceError::Busy);
+            }
             let (snapshots, receiver) = watch::channel(WatchSnapshot {
                 sequence: 0,
                 observed_seq: None,
@@ -637,23 +657,55 @@ impl RuntimeHandle {
             });
             let (errors, error_receiver) = mpsc::channel(8);
             let terminal_error = Arc::new(Mutex::new(None));
-            let registry = services.watches;
-            let registration = registry
-                .runtime
-                .subscribe(
+            let registry = services.watches.clone();
+            let sink = Sink {
+                snapshots,
+                errors,
+                terminal_error: terminal_error.clone(),
+                metrics: services.metrics.clone(),
+                invalidate_on_refresh,
+                accepted: Arc::new(OnceLock::from(true)),
+            };
+            let registration = if slot.is_some() {
+                let registration = registry
+                    .runtime
+                    .subscribe(sql, params, sink)
+                    .await
+                    .map_err(failure)?;
+                registry.ids.lock().await.insert(registration.id.clone());
+                registration
+            } else {
+                let changes = services.db.change_notifier().subscribe();
+                let rows = services
+                    .executor
+                    .execute(sql.clone(), params.clone())
+                    .await
+                    .map_err(failure)?;
+                sink.send_result(rows).map_err(failure)?;
+                let registration = SubscriptionRegistration {
+                    id: Uuid::new_v4().to_string(),
+                    analysis: DependencyAnalysis::NonReactive {
+                        reason: "waiting for a watch slot".into(),
+                    },
+                };
+                let stop = CancellationToken::new();
+                let task = registry.executor.spawn(follow_without_slot(
+                    registry.clone(),
+                    services.executor,
+                    services.watch_slots,
                     sql,
                     params,
-                    Sink {
-                        snapshots,
-                        errors,
-                        terminal_error: terminal_error.clone(),
-                        metrics: services.metrics,
-                        invalidate_on_refresh,
-                    },
-                )
-                .await
-                .map_err(failure)?;
-            registry.ids.lock().await.insert(registration.id.clone());
+                    sink,
+                    changes,
+                    stop.clone(),
+                ));
+                registry
+                    .serialized
+                    .lock()
+                    .await
+                    .insert(registration.id.clone(), SerializedWatch { stop, task });
+                registration
+            };
             Ok(QueryWatch {
                 registration,
                 snapshots: receiver,
@@ -661,9 +713,87 @@ impl RuntimeHandle {
                 terminal_error,
                 refreshes: None,
                 registry,
-                slot: Some(slot),
+                open: true,
+                slot,
             })
         })
+    }
+}
+
+async fn follow_without_slot<C: Clone>(
+    registry: Arc<WatchRegistry>,
+    executor: DbExecutor,
+    watch_slots: Arc<Semaphore>,
+    sql: String,
+    params: Vec<Value>,
+    sink: Sink,
+    mut changes: broadcast::Receiver<C>,
+    stop: CancellationToken,
+) {
+    let snapshots = sink.snapshots.clone();
+    let ended = async {
+        tokio::select! {
+            _ = stop.cancelled() => {}
+            _ = snapshots.closed() => {}
+        }
+    };
+    tokio::pin!(ended);
+    let mut retry = false;
+    loop {
+        if !retry {
+            tokio::select! {
+                biased;
+                _ = &mut ended => return,
+                change = changes.recv() => if matches!(change, Err(broadcast::error::RecvError::Closed)) {
+                    return;
+                },
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = &mut ended => return,
+            _ = tokio::time::sleep(WAITING_REFRESH) => {}
+        }
+        while matches!(
+            changes.try_recv(),
+            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
+        ) {}
+        if let Ok(_slot) = watch_slots.clone().try_acquire_owned() {
+            let accepted = Arc::new(OnceLock::new());
+            let live = Sink {
+                accepted: accepted.clone(),
+                ..sink.clone()
+            };
+            if let Ok(registration) = registry
+                .runtime
+                .subscribe(sql.clone(), params.clone(), live)
+                .await
+            {
+                let reactive = matches!(registration.analysis, DependencyAnalysis::Reactive { .. });
+                let promoted = *accepted.get_or_init(|| reactive);
+                if promoted {
+                    ended.as_mut().await;
+                }
+                let _ = registry.runtime.unsubscribe(&registration.id).await;
+                if promoted {
+                    return;
+                }
+            }
+        }
+        let sent = match executor.execute(sql.clone(), params.clone()).await {
+            Ok(rows) => {
+                retry = false;
+                sink.send_result(rows)
+            }
+            Err(_) if !retry => {
+                retry = true;
+                Ok(())
+            }
+            Err(error) => sink.send_error(error.to_string()),
+        };
+        if sent.is_err() {
+            return;
+        }
     }
 }
 
@@ -685,6 +815,7 @@ mod tests {
             terminal_error: Arc::new(Mutex::new(None)),
             metrics: Arc::new(crate::metrics::Metrics::default()),
             invalidate_on_refresh: false,
+            accepted: Arc::new(OnceLock::from(true)),
         };
         sink.send_result(vec![]).unwrap();
         assert_eq!(receiver.borrow_and_update().sequence, 1);
@@ -741,6 +872,92 @@ mod tests {
         .unwrap();
         next.unsubscribe().await.unwrap();
         drop(unsub);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_waiting_watch_survives_a_failed_promotion_and_releases_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(crate::Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let execute = async |statements: &'static [&'static str]| {
+            runtime
+                .submit(move |services| async move {
+                    for sql in statements {
+                        services
+                            .executor
+                            .execute((*sql).into(), vec![])
+                            .await
+                            .map_err(failure)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        };
+        execute(&[
+            "CREATE TABLE probe (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+            "INSERT INTO probe (id, value) VALUES ('p', 'before')",
+        ])
+        .await;
+        let (slots, registry) = runtime
+            .submit(|services| async move { Ok((services.watch_slots, services.watches)) })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let mut taken = slots
+            .clone()
+            .acquire_many_owned(crate::MAX_WATCHES as u32)
+            .await
+            .unwrap();
+        let mut watch = runtime
+            .follow_query("SELECT value FROM probe".into(), vec![])
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(watch.snapshots.borrow().rows[0]["value"], "before");
+
+        drop(taken.split(1));
+        execute(&["ALTER TABLE probe RENAME TO hidden"]).await;
+        execute(&["UPDATE hidden SET value = 'after'"]).await;
+        let error = tokio::time::timeout(Duration::from_secs(20), watch.errors.recv())
+            .await
+            .unwrap();
+        assert!(error.is_some());
+        assert!(watch.terminal_error().is_none());
+        let slot = tokio::time::timeout(Duration::from_secs(20), slots.clone().acquire_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        drop(slot);
+
+        execute(&["ALTER TABLE hidden RENAME TO probe"]).await;
+        for value in ["after", "live"] {
+            if value == "live" {
+                execute(&["UPDATE probe SET value = 'live'"]).await;
+            }
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                watch
+                    .snapshots
+                    .wait_for(|snapshot| snapshot.rows[0]["value"] == value),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
+        assert_eq!(slots.available_permits(), 0);
+
+        watch.unsubscribe().await.unwrap();
+        assert_eq!(slots.available_permits(), 1);
+        assert!(registry.serialized.lock().await.is_empty());
         runtime.shutdown().await.unwrap();
     }
 }

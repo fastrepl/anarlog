@@ -789,7 +789,7 @@ impl NoteView {
             },
         ));
         let templates_cancel = CancellationToken::new();
-        resource_list::watch(
+        resource_list::follow(
             &runtime,
             templates::LIBRARY_SQL,
             templates_cancel.clone(),
@@ -1713,7 +1713,7 @@ impl NoteView {
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
         self.details_pending = true;
-        let reply = self.runtime.watch_query(
+        let reply = self.runtime.follow_query(
             format!("SELECT s.*,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_id,
@@ -5070,6 +5070,47 @@ mod tests {
             settle(cx, |_| true);
             centered(cx, "record-note");
         }
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_recorded_note_keeps_its_tabs_when_every_watch_is_taken(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        let open = block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        let mut taken = Vec::new();
+        while let Ok(watch) = block_on(
+            runtime
+                .watch_query("SELECT 1".into(), vec![])
+                .unwrap()
+                .receive(),
+        ) {
+            taken.push(watch);
+        }
+        workspace.update(cx, |view, cx| view.open_session(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some() && !note.details_pending
+            })
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.message, "");
+            assert!(note.tabs().contains(&NoteTab::Transcript));
+        });
+        assert!(cx.debug_bounds("record-note").is_none());
         block_on(runtime.shutdown()).unwrap();
     }
 
