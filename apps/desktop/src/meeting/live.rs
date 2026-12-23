@@ -6,7 +6,7 @@ use anlg_listener_core::{DegradedError, LiveTranscriptSegment};
 use desktop_runtime::{CancellationToken, RuntimeHandle, SessionId};
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver, future::poll_fn};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, SharedString, Task};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::MeetingServices;
 use super::capture::{CaptureEvent, CaptureUpdate, Health, Phase, Transcription};
@@ -33,14 +33,19 @@ pub struct NoteSpeakers {
 }
 
 impl NoteSpeakers {
-    fn from_transcript(transcript: SessionTranscript, folded: Option<SessionTranscript>) -> Self {
+    fn from_transcript(
+        transcript: SessionTranscript,
+        folded: Option<SessionTranscript>,
+        profile: &Value,
+    ) -> Self {
+        let me = transcript.self_identity.clone().with_profile(profile);
         let mut assigned = HashMap::new();
         for segment in &transcript.segments {
             let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
                 continue;
             };
             let label = SharedString::from(segment.speaker_label.clone());
-            let is_self = transcript.self_identity.human_id.as_deref() == Some(human_id);
+            let is_self = me.own_id() == Some(human_id);
             for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
                 assigned.insert(id.clone(), (label.clone(), is_self));
             }
@@ -62,7 +67,7 @@ impl NoteSpeakers {
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
             microphone_owner,
-            self_name: transcript.self_identity.name.map(SharedString::from),
+            self_name: me.display_name().map(SharedString::new),
             speaker_intervals: transcript
                 .speaker_context
                 .map(|context| context.intervals)
@@ -131,6 +136,7 @@ pub struct LiveState {
     substituted: Option<super::config::Setup>,
     note_speakers: Option<(SessionId, Arc<NoteSpeakers>)>,
     note_speakers_watch: Option<(SessionId, CancellationToken, Task<()>)>,
+    viewer: Option<Arc<str>>,
     capture: Option<(Reports, Task<()>)>,
 }
 
@@ -223,9 +229,15 @@ impl LiveState {
         session: Option<SessionId>,
         cx: &mut Context<Self>,
     ) {
-        if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == session.as_ref() {
+        let viewer = crate::product::account::current(cx)
+            .user
+            .map(|user| user.id);
+        if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == session.as_ref()
+            && self.viewer == viewer
+        {
             return;
         }
+        self.viewer = viewer;
         if let Some((_, cancel, _)) = self.note_speakers_watch.take() {
             cancel.cancel();
         }
@@ -235,7 +247,13 @@ impl LiveState {
         let Some(session) = session else {
             return;
         };
-        let reply = runtime.watch_query(NOTE_SPEAKER_INPUTS_SQL.into(), vec![json!(session)]);
+        let reply = runtime.watch_query(
+            format!(
+                "SELECT inputs.*, {} AS profile FROM ({NOTE_SPEAKER_INPUTS_SQL}) inputs",
+                super::speaker::PROFILE_SQL
+            ),
+            vec![json!(session), json!(self.viewer)],
+        );
         let store = TranscriptStore(runtime.clone());
         let cancel = CancellationToken::new();
         let followed = session.clone();
@@ -249,7 +267,12 @@ impl LiveState {
                 }
             };
             loop {
-                watch.snapshots.borrow_and_update();
+                let profile = watch
+                    .snapshots
+                    .borrow_and_update()
+                    .rows
+                    .first()
+                    .map_or(Value::Null, |row| row["profile"].clone());
                 let transcript = match store.load(followed.clone(), reads.clone()) {
                     Ok(reply) => reply.receive().await.ok(),
                     Err(_) => None,
@@ -271,7 +294,7 @@ impl LiveState {
                 .map(|(transcript, folded)| {
                     (
                         followed.clone(),
-                        Arc::new(NoteSpeakers::from_transcript(transcript, folded)),
+                        Arc::new(NoteSpeakers::from_transcript(transcript, folded, &profile)),
                     )
                 });
                 if this
@@ -292,6 +315,12 @@ impl LiveState {
             }
         });
         self.note_speakers_watch = Some((session, cancel, task));
+    }
+
+    pub fn follow_account(&mut self, runtime: &RuntimeHandle, cx: &mut Context<Self>) {
+        if let Some((session, ..)) = &self.note_speakers_watch {
+            self.follow_note_speakers(runtime, Some(session.clone()), cx);
+        }
     }
 
     fn stop_following(&mut self, session: &SessionId, cx: &mut Context<Self>) {

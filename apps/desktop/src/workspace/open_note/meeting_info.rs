@@ -27,7 +27,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
     meeting::{
-        speaker::{SelfIdentity, self_display_label},
+        speaker::{PROFILE_SQL, SelfIdentity, self_display_label},
         widgets::spinner,
     },
     ui::{
@@ -91,7 +91,7 @@ pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s
                    WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
                    ELSE trim(setting.value_json) END
                  WHERE setting.id = 'self_human_id') AS me ON 1
-             WHERE s.id = ? AND s.deleted_at IS NULL";
+             WHERE s.id = ?1 AND s.deleted_at IS NULL";
 
 impl Clock {
     fn format(&self, at: DateTime<Utc>, date: bool) -> String {
@@ -255,7 +255,8 @@ fn people(row: &Value) -> People {
     let me = SelfIdentity::from_human(
         row["self_human_id"].as_str().map(str::to_owned),
         row["self_name"].as_str(),
-    );
+    )
+    .with_profile(&row["profile"]);
     let ids: Vec<&str> = [me.human_id.as_deref(), row["owner_id"].as_str()]
         .into_iter()
         .flatten()
@@ -477,9 +478,11 @@ pub struct MeetingInfo {
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
+    viewer: Option<Arc<str>>,
     remove_focus: RefCell<HashMap<Arc<str>, FocusHandle>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
+    _account: Subscription,
     _input: Subscription,
     _template_picker: Subscription,
 }
@@ -508,6 +511,16 @@ impl MeetingInfo {
             }
             InputEvent::Submitted => this.add_selected(cx),
             InputEvent::Rejected => {}
+        });
+        let account = cx.observe_global::<crate::product::account::Account>(|this, cx| {
+            let viewer = crate::product::account::current(cx)
+                .user
+                .map(|user| user.id);
+            if this.viewer != viewer {
+                this.me.profile = None;
+                this.watch(cx);
+                cx.notify();
+            }
         });
         let template_picker = cx.new(|cx| {
             SeriesTemplatePicker::new(
@@ -552,9 +565,11 @@ impl MeetingInfo {
             window,
             enriched: HashSet::new(),
             enriching: None,
+            viewer: None,
             remove_focus: RefCell::default(),
             cancel: CancellationToken::new(),
             _watch: None,
+            _account: account,
             _input: subscription,
             _template_picker: template_picker_sub,
         };
@@ -569,9 +584,13 @@ impl MeetingInfo {
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {
-        let reply = self
-            .runtime
-            .watch_query(INFO_QUERY.into(), vec![json!(self.session)]);
+        self.viewer = crate::product::account::current(cx)
+            .user
+            .map(|user| user.id);
+        let reply = self.runtime.watch_query(
+            format!("SELECT info.*, {PROFILE_SQL} AS profile FROM ({INFO_QUERY}) info"),
+            vec![json!(self.session), json!(self.viewer)],
+        );
         self._watch = Some(cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
                 return;
@@ -1578,7 +1597,7 @@ impl MeetingInfo {
         {
             return None;
         }
-        let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
+        let label = SharedString::from(self_display_label(self.me.display_name(), cx));
         let avatar = avatar::facehash(&label, PERSON_AVATAR).into_any_element();
         Some(self.person_row(
             "self".into(),
@@ -1608,7 +1627,7 @@ impl MeetingInfo {
             .map(|participant| {
                 let name: SharedString = if participant.is_me {
                     let own = participant.own_name.as_ref();
-                    self_display_label(self.me.name.as_deref().or(Some(own)), cx).into()
+                    self_display_label(self.me.display_name().or(Some(own)), cx).into()
                 } else {
                     participant.name.clone().into()
                 };
@@ -2624,9 +2643,45 @@ mod tests {
         settle(&|view| view.attended && !view.participants.is_empty());
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
         assert_eq!(participants(), before);
+
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
+        sql(
+            "INSERT INTO humans (id,name) VALUES ('00000000-0000-0000-0000-000000000000','Alex Kim')",
+        );
+        settle(&|view| view.me.display_name() == Some("Alex Kim"));
+        assert!(
+            window
+                .draw_tree()
+                .all()
+                .iter()
+                .any(|node| node.value() == Some("Alex Kim (You)"))
+        );
+        let update = |update: &dyn Fn(&MeetingInfo, &mut Context<MeetingInfo>)| {
+            window.app.update(|cx| {
+                window
+                    .window
+                    .update(cx, |view, _, cx| update(view, cx))
+                    .unwrap()
+            })
+        };
+        update(&|_, cx| {
+            cx.set_global(crate::product::account::Account {
+                user: Some(crate::product::account::User {
+                    id: "h-maya".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                ..Default::default()
+            })
+        });
+        update(&|view, _| assert_eq!(view.me.display_name(), None));
+        settle(&|view| view.me.display_name() == Some("Maya Chen"));
+        update(&|_, cx| cx.set_global(crate::product::account::Account::default()));
+        sql("DELETE FROM humans WHERE id = '00000000-0000-0000-0000-000000000000'");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
 
         sql(
             r#"UPDATE sessions SET event_json = '{"title":"Pricing sync","tracking_id":"trk","calendar_id":"cal"}' WHERE id = 's'"#,
@@ -2655,7 +2710,7 @@ mod tests {
         settle(&|view| view.attended && view.me.human_id.is_none() && view.participants.len() == 2);
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
@@ -2668,7 +2723,7 @@ mod tests {
         });
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");

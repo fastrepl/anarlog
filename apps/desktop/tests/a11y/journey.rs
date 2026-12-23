@@ -113,7 +113,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
     app.press(tree.find(Role::Button, "Go home").id);
     app.press(app.tree().find(Role::Button, "Record").id);
-    until_transcribed(&app);
+    until_transcribed(&app, "You");
 
     app.press(app.tree().find(Role::Button, "Stop").id);
     let summary_tab = app.until("the summary tab", |tree| {
@@ -272,7 +272,7 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
@@ -312,7 +312,7 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(id) if id != first));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
@@ -373,7 +373,7 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
 
     app.press(tree.find(Role::Button, "Record").id);
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     app.open(Route::Home);
     let tree = app.tree();
@@ -457,10 +457,10 @@ fn use_local_providers(app: &Harness, stt: &FakeStt, exports: &tempfile::TempDir
 
 fn record_until_transcribed(app: &Harness) {
     app.press(app.tree().find(Role::Button, "Record").id);
-    until_transcribed(app);
+    until_transcribed(app, "Alex Rivera (You)");
 }
 
-fn until_transcribed(app: &Harness) {
+fn until_transcribed(app: &Harness, speaker: &str) {
     let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
         tree.try_find(Role::Button, "Stop")?;
         let views = tree.try_find(Role::TabList, "Session note views")?;
@@ -471,7 +471,7 @@ fn until_transcribed(app: &Harness) {
         tree.try_find(Role::List, "Transcript")?
             .items(Role::ListItem)
             .into_iter()
-            .any(|segment| segment.label() == format!("You: {SPOKEN}"))
+            .any(|segment| segment.label() == format!("{speaker}: {SPOKEN}"))
             .then_some(())
     });
 }

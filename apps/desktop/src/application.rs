@@ -291,6 +291,11 @@ impl ApplicationView {
             }),
             cx.observe_global::<crate::product::account::Account>(|this, cx| {
                 this.refresh_brief_after_account_or_client(false, cx);
+                let runtime = this.runtime.clone();
+                this.meeting_host
+                    .live()
+                    .clone()
+                    .update(cx, |live, cx| live.follow_account(&runtime, cx));
                 cx.notify();
             }),
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
