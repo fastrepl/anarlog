@@ -218,7 +218,10 @@ impl DeviceApproval {
             |this, result, cx| match result {
                 Ok(_) => {
                     this.close(cx);
-                    toasts::success("New device approved", cx);
+                    toasts::localized_success(
+                        crate::i18n::t_resolved("New device approved", cx),
+                        cx,
+                    );
                 }
                 Err(error) => this.refused(error, cx),
             },
@@ -240,7 +243,7 @@ impl DeviceApproval {
     fn refused(&mut self, error: ServiceError, cx: &mut Context<Self>) {
         if error.to_string() == REQUEST_CHANGED {
             self.close(cx);
-            toasts::info(REQUEST_CHANGED, cx);
+            toasts::localized_info(crate::i18n::t_resolved(REQUEST_CHANGED, cx), cx);
         } else {
             self.show_error(error);
         }

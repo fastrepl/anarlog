@@ -13246,7 +13246,10 @@ mod tests {
         };
 
         settle(&view, cx);
+        let sign_out = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let sign_out_url = format!("http://{}/", sign_out.local_addr().unwrap());
         view.update(cx, |view, cx| {
+            view.oauth_endpoints.chatgpt_plan_discovery_url = sign_out_url;
             view.chatgpt_callback_port = 0;
             view.select_kind(ProviderKind::Llm, cx);
         });

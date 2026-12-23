@@ -496,11 +496,16 @@ impl TemplatesView {
                     None => _ = crate::log_err!(result.as_ref()),
                 }
                 if let Err(error) = &result {
+                    let (error, _) = crate::i18n::service_error(error, cx);
+                    let (message, locale) = crate::i18n::tf_resolved(
+                        "Could not save the template: {error}",
+                        &[("error", &error)],
+                        cx,
+                    );
                     crate::application::toasts::show(
-                        crate::application::toasts::Toast::error(format!(
-                            "Could not save the template: {error}"
-                        ))
-                        .id(SAVE_FAILED),
+                        crate::application::toasts::Toast::error(message)
+                            .locale(locale)
+                            .id(SAVE_FAILED),
                         cx,
                     );
                 }
@@ -541,10 +546,17 @@ impl TemplatesView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(value) => then(this, value, cx),
-                    Err(error) => crate::application::toasts::error(
-                        format!("Could not update templates: {error}"),
-                        cx,
-                    ),
+                    Err(error) => {
+                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        crate::application::toasts::localized_error(
+                            crate::i18n::tf_resolved(
+                                "Could not update templates: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
+                            cx,
+                        )
+                    }
                 }
                 cx.notify();
             });

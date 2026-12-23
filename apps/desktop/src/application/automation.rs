@@ -49,9 +49,10 @@ impl ApplicationView {
                 })
                 .detach();
             }
-            Request::NewMeeting(_) => {
-                self.status("Finish pending work before starting capture.", cx)
-            }
+            Request::NewMeeting(_) => self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            ),
             Request::OpenSettings(section) => {
                 self.open_product(ProductRoute::Settings, window, cx);
                 if let Some(product) = &self.product {

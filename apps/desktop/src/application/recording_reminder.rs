@@ -383,7 +383,10 @@ impl ApplicationView {
                         );
                     } else if record.is_none() {
                         view.status(
-                            "Recording check timed out. Click Record to start manually.",
+                            crate::i18n::t_resolved(
+                                "Recording check timed out. Click Record to start manually.",
+                                cx,
+                            ),
                             cx,
                         );
                     }

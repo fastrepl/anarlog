@@ -19,8 +19,11 @@ const ACCOUNT: &str = "6f0c2a8e-3b1d-4e57-9a64-0d2b7c5e1f93";
 const SPOKEN: &str = "Globex offered net sixty payment terms for the annual contract. Support moves to a shared Slack channel next month, and Maya sends the signed order form by Friday so legal can approve the reseller terms.";
 const SUMMARY: &str = "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n\n## Next steps\n\n- Maya sends the signed order form by Friday.";
 
+static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[test]
 fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_markdown_export() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -113,7 +116,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
     app.press(tree.find(Role::Button, "Go home").id);
     app.press(app.tree().find(Role::Button, "Record").id);
-    until_transcribed(&app);
+    until_transcribed(&app, "You");
 
     app.press(app.tree().find(Role::Button, "Stop").id);
     let summary_tab = app.until("the summary tab", |tree| {
@@ -183,6 +186,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
 #[test]
 fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -238,6 +242,7 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
 
 #[test]
 fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -272,13 +277,14 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
 
 #[test]
 fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -312,7 +318,7 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(id) if id != first));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 }
@@ -321,6 +327,7 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
 fn assistive_tech_can_stop_the_recording_while_typing_keeps_the_dock_away() {
     use gpui::AppContext;
 
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -358,6 +365,7 @@ fn assistive_tech_can_stop_the_recording_while_typing_keeps_the_dock_away() {
 
 #[test]
 fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -373,7 +381,7 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
 
     app.press(tree.find(Role::Button, "Record").id);
-    until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     app.open(Route::Home);
     let tree = app.tree();
@@ -457,10 +465,10 @@ fn use_local_providers(app: &Harness, stt: &FakeStt, exports: &tempfile::TempDir
 
 fn record_until_transcribed(app: &Harness) {
     app.press(app.tree().find(Role::Button, "Record").id);
-    until_transcribed(app);
+    until_transcribed(app, "Alex Rivera (You)");
 }
 
-fn until_transcribed(app: &Harness) {
+fn until_transcribed(app: &Harness, speaker: &str) {
     let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
         tree.try_find(Role::Button, "Stop")?;
         let views = tree.try_find(Role::TabList, "Session note views")?;
@@ -471,7 +479,7 @@ fn until_transcribed(app: &Harness) {
         tree.try_find(Role::List, "Transcript")?
             .items(Role::ListItem)
             .into_iter()
-            .any(|segment| segment.label() == format!("You: {SPOKEN}"))
+            .any(|segment| segment.label() == format!("{speaker}: {SPOKEN}"))
             .then_some(())
     });
 }

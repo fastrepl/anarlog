@@ -631,7 +631,7 @@ impl TeamsView {
                         if panel.dialog.is_some() {
                             panel.dialog_error = Some(error.to_string());
                         } else {
-                            toasts::error(error.to_string(), cx);
+                            toasts::localized_error(crate::i18n::service_error(&error, cx), cx);
                         }
                     }
                 }
@@ -733,7 +733,9 @@ impl TeamsView {
                         toasts::dismiss(&team_invitations::toast_id(&invitation.invitation_id), cx);
                         this.refresh(cx);
                     }
-                    Err(error) => toasts::error(error.to_string(), cx),
+                    Err(error) => {
+                        toasts::localized_error(crate::i18n::service_error(&error, cx), cx)
+                    }
                 }
                 cx.notify();
             });

@@ -318,7 +318,7 @@ impl WorkspaceView {
             .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(message) if !message.is_empty() => crate::application::toasts::info(message, cx),
-                Err(error) => this.set_status(error.to_string(), cx),
+                Err(error) => this.set_status(crate::i18n::service_error(&error, cx), cx),
                 _ => {}
             });
         })
@@ -437,7 +437,10 @@ impl WorkspaceView {
                 cx.open_url(url)
             }
             EditorEvent::OpenLink(_) => this.set_status(
-                "This link scheme is not supported by the native preview.".into(),
+                crate::i18n::t_resolved(
+                    "This link scheme is not supported by the native preview.",
+                    cx,
+                ),
                 cx,
             ),
             EditorEvent::MentionHuman(id) => this.open_route(Route::Human(id.0.clone()), false, cx),
@@ -494,7 +497,10 @@ impl WorkspaceView {
             NoteEvent::Failed => {
                 this.pending = None;
                 this.set_status(
-                    "Could not open the destination. The current tab is unchanged.".into(),
+                    crate::i18n::t_resolved(
+                        "Could not open the destination. The current tab is unchanged.",
+                        cx,
+                    ),
                     cx,
                 );
             }
@@ -586,7 +592,14 @@ impl WorkspaceView {
                 }
                 Err(error) => {
                     crate::application::lock::library_failed(cx);
-                    this.set_status(format!("Could not open the isolated library: {error}"), cx)
+                    this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Could not open the isolated library: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    )
                 }
             });
         })
@@ -663,8 +676,12 @@ impl WorkspaceView {
         }
     }
 
-    pub fn set_status(&mut self, message: String, cx: &mut Context<Self>) {
-        crate::application::toasts::error(message, cx);
+    pub fn set_status(
+        &mut self,
+        message: impl Into<crate::application::toasts::Localized>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::application::toasts::localized_error(message, cx);
     }
 
     pub(crate) fn handle_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
@@ -708,9 +725,14 @@ impl WorkspaceView {
                             .update(cx, |library, cx| library.set_opening(None, cx));
                         match result {
                             Ok(id) => this.open_session(id, cx),
-                            Err(error) => {
-                                this.set_status(format!("Could not open event: {error}"), cx)
-                            }
+                            Err(error) => this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not open event: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            ),
                         }
                     });
                 })
@@ -726,7 +748,14 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     if let Err(error) = async { reply?.receive().await }.await {
                         let _ = this.update(cx, |this, cx| {
-                            this.set_status(format!("Could not delete event: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not delete event: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         });
                     }
                 })
@@ -741,7 +770,14 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     if let Err(error) = job.await {
                         let _ = this.update(cx, |this, cx| {
-                            this.set_status(format!("Could not show note folder: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not show note folder: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         });
                     }
                 })
@@ -750,7 +786,10 @@ impl WorkspaceView {
             OpenNote::Delete(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
                     self.set_status(
-                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::t_resolved(
+                            "Finish resolving or restoring this note before deleting it.",
+                            cx,
+                        ),
                         cx,
                     );
                     return;
@@ -760,7 +799,10 @@ impl WorkspaceView {
             OpenNote::DeleteSelected(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
                     self.set_status(
-                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::t_resolved(
+                            "Finish resolving or restoring this note before deleting it.",
+                            cx,
+                        ),
                         cx,
                     );
                     return;
@@ -786,7 +828,10 @@ impl WorkspaceView {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
-            self.set_status("Stop the recording before moving this note.".into(), cx);
+            self.set_status(
+                crate::i18n::t_resolved("Stop the recording before moving this note.", cx),
+                cx,
+            );
             return;
         }
         let saving = cx
@@ -794,7 +839,10 @@ impl WorkspaceView {
             .is_some_and(|services| ids.iter().any(|id| services.capture.is_active(id)));
         if saving {
             self.set_status(
-                "Wait for the recording to finish saving before moving this note.".into(),
+                crate::i18n::t_resolved(
+                    "Wait for the recording to finish saving before moving this note.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -805,7 +853,14 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => this.reload(cx),
-                    Err(error) => this.set_status(format!("Could not move the note: {error}"), cx),
+                    Err(error) => this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Could not move the note: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -1086,7 +1141,7 @@ impl WorkspaceView {
             }
             Some(_) => "Save or restore unsaved edits before closing or changing tabs.",
         };
-        self.set_status(status.into(), cx);
+        self.set_status(crate::i18n::t_resolved(status, cx), cx);
         false
     }
 
@@ -1131,7 +1186,10 @@ impl WorkspaceView {
         self.pending_create = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
-                "Finish resolving or restoring this note before changing tabs.".into(),
+                crate::i18n::t_resolved(
+                    "Finish resolving or restoring this note before changing tabs.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -1335,7 +1393,7 @@ impl WorkspaceView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(error.to_string(), cx);
+                        this.set_status(crate::i18n::service_error(&error, cx), cx);
                         this.reload(cx);
                     });
                     return;
@@ -1352,7 +1410,14 @@ impl WorkspaceView {
                 if this
                     .update(cx, |this, cx| {
                         if let Some(error) = error {
-                            this.set_status(format!("Library watch failed: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Library watch failed: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         } else {
                             this.reload(cx);
                         }
@@ -1395,7 +1460,14 @@ impl WorkspaceView {
                     .library
                     .update(cx, |library, cx| library.set_events(events, cx)),
                 Err(desktop_runtime::ServiceError::Cancelled) => {}
-                Err(error) => this.set_status(format!("Calendar events failed: {error}"), cx),
+                Err(error) => this.set_status(
+                    crate::i18n::tf_resolved(
+                        "Calendar events failed: {error}",
+                        &[("error", &crate::i18n::service_error(&error, cx).0)],
+                        cx,
+                    ),
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1414,12 +1486,16 @@ impl WorkspaceView {
                 Ok(reply) => match reply.receive().await {
                     Ok(watch) => watch,
                     Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| {
+                            this.set_status(crate::i18n::service_error(&error, cx), cx)
+                        });
                         return;
                     }
                 },
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_status(crate::i18n::service_error(&error, cx), cx)
+                    });
                     return;
                 }
             };
@@ -1509,7 +1585,11 @@ impl WorkspaceView {
                     Ok(page) => this.show_page(page, cx),
                     Err(error) => {
                         this.set_status(
-                            format!("Library refresh failed: {error}. Previous notes retained."),
+                            crate::i18n::tf_resolved(
+                                "Library refresh failed: {error}. Previous notes retained.",
+                                &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                cx,
+                            ),
                             cx,
                         );
                         cx.notify();
@@ -1634,10 +1714,17 @@ impl WorkspaceView {
                             this.auto_start = listen.then_some(id);
                             this.note.update(cx, |note, cx| note.show(session, cx));
                         } else {
-                            this.set_status("The new note was created and is available in the library. Save current edits before opening it.".into(), cx);
+                            this.set_status(crate::i18n::t_resolved("The new note was created and is available in the library. Save current edits before opening it.", cx), cx);
                         }
                     }
-                    Err(error) => this.set_status(format!("Note not created: {error}"), cx),
+                    Err(error) => this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Note not created: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });

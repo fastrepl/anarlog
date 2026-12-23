@@ -368,9 +368,14 @@ pub fn parse(key: &str) -> Option<SessionId> {
 pub fn prompt(key: String, pending: &Pending) -> Notification {
     let mut notification = Notification::builder()
         .key(key)
-        .title("Did your meeting end?")
-        .message(format!(
-            "Anarlog will stop listening in {PROMPT_SECONDS} seconds."
+        .title(crate::i18n::t_static(
+            crate::i18n::active_locale(),
+            "Did your meeting end?",
+        ))
+        .message(crate::i18n::tf_for(
+            crate::i18n::active_locale(),
+            "Anarlog will stop listening in {seconds} seconds.",
+            &[("seconds", &PROMPT_SECONDS.to_string())],
         ))
         .timeout(Duration::from_secs(PROMPT_SECONDS))
         .action_label("Stop")
