@@ -1278,9 +1278,9 @@ impl LibraryView {
 
     fn title_label(&self, colors: Theme) -> Option<gpui::AnyElement> {
         let top = self.scroll.logical_scroll_top();
-        let passed = top
-            .item_ix
-            .saturating_sub(usize::from(top.offset_in_item < px(SECTION_GAP)));
+        let passed = top.item_ix.saturating_sub(usize::from(
+            top.offset_in_item < px(SECTION_GAP + LABEL_HEIGHT),
+        ));
         let (index, label) = self.timeline.label_for(passed)?;
         let text = section_label(label.clone(), colors);
         if index > 0 {
