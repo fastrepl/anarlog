@@ -1,6 +1,15 @@
+use std::{
+    fs::File,
+    io::Write as _,
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
+
 use objc2::{
-    Encode, Encoding, class, msg_send,
-    runtime::{AnyObject, Bool},
+    Encode, Encoding, class, ffi, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
+    sel,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -48,9 +57,107 @@ pub fn prepare(window: &impl HasWindowHandle, variant: &str) {
         if variant != "product" {
             let _: () = msg_send![panel, setSharingType: 1usize];
         }
-        if variant == "accept" {
-            let _: () = msg_send![panel, setIgnoresMouseEvents: Bool::NO];
+        if variant == "retrack" {
+            let view = native_view(window);
+            let areas: *mut AnyObject = msg_send![view, trackingAreas];
+            let area: *mut AnyObject = msg_send![areas, firstObject];
+            if let Some(area) = Retained::retain(area) {
+                let _: () = msg_send![view, removeTrackingArea: &*area];
+                let _: () = msg_send![view, addTrackingArea: &*area];
+            }
         }
+    }
+}
+
+static EVENTS: Mutex<Option<(File, Instant)>> = Mutex::new(None);
+static MOVED: OnceLock<Imp> = OnceLock::new();
+static EXITED: OnceLock<Imp> = OnceLock::new();
+
+fn log_event(name: &str, event: *mut AnyObject) {
+    let at: Point = unsafe { msg_send![event, locationInWindow] };
+    if let Ok(mut events) = EVENTS.lock()
+        && let Some((file, started)) = events.as_mut()
+    {
+        let _ = writeln!(
+            file,
+            "{:.3} {name} {:.1},{:.1}",
+            started.elapsed().as_secs_f32(),
+            at.x,
+            at.y
+        );
+    }
+}
+
+fn forward(original: &OnceLock<Imp>, view: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    let original = *original.get().expect("the original handler");
+    let original: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) =
+        unsafe { std::mem::transmute(original) };
+    original(view, sel, event);
+}
+
+extern "C-unwind" fn moved(view: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    log_event("mouseMoved", event);
+    forward(&MOVED, view, sel, event);
+}
+
+extern "C-unwind" fn exited(view: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    log_event("mouseExited", event);
+    forward(&EXITED, view, sel, event);
+}
+
+extern "C-unwind" fn entered(_: &AnyObject, _: Sel, event: *mut AnyObject) {
+    log_event("mouseEntered", event);
+}
+
+type Handler = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
+
+pub fn watch(window: &impl HasWindowHandle, path: &std::path::Path) {
+    *EVENTS.lock().expect("event log") = Some((
+        File::create(path).expect("event log file"),
+        Instant::now(),
+    ));
+    unsafe {
+        let class = (*native_view(window)).class();
+        for (sel, handler, original) in [
+            (sel!(mouseMoved:), moved as Handler, &MOVED),
+            (sel!(mouseExited:), exited as Handler, &EXITED),
+        ] {
+            let method = class.instance_method(sel).expect("a GPUI handler");
+            original
+                .set(method.implementation())
+                .expect("handlers are watched once");
+            method.set_implementation(std::mem::transmute::<Handler, Imp>(handler));
+        }
+        let added = ffi::class_addMethod(
+            class as *const AnyClass as *mut AnyClass,
+            sel!(mouseEntered:),
+            std::mem::transmute::<Handler, Imp>(entered as Handler),
+            c"v@:@".as_ptr(),
+        );
+        println!("mouseEntered watched: {}", added.as_bool());
+    }
+}
+
+pub fn tracking(window: &impl HasWindowHandle) -> String {
+    unsafe {
+        let view = native_view(window);
+        let panel: *mut AnyObject = msg_send![view, window];
+        let ignores: Bool = msg_send![panel, ignoresMouseEvents];
+        let moves: Bool = msg_send![panel, acceptsMouseMovedEvents];
+        let style: usize = msg_send![panel, styleMask];
+        let areas: *mut AnyObject = msg_send![view, trackingAreas];
+        let count: usize = msg_send![areas, count];
+        let mut line = format!(
+            "ignoresMouseEvents={} acceptsMouseMovedEvents={} styleMask={style:#x} areas={count}",
+            ignores.as_bool(),
+            moves.as_bool(),
+        );
+        for index in 0..count {
+            let area: *mut AnyObject = msg_send![areas, objectAtIndex: index];
+            let options: usize = msg_send![area, options];
+            line.push_str(&format!(" options={options:#x}"));
+        }
+        line
     }
 }
 
@@ -142,6 +249,18 @@ pub fn describe(window: &impl HasWindowHandle) -> String {
                     " radius={radius:.2} style={style} appearance={}",
                     text(appearance)
                 ));
+                let content: *mut AnyObject = msg_send![sibling, contentView];
+                if !content.is_null() {
+                    let bounds: Rect = msg_send![content, frame];
+                    let shown: *mut AnyObject = msg_send![content, effectiveAppearance];
+                    let shown: *mut AnyObject = msg_send![shown, name];
+                    line.push_str(&format!(
+                        " content={}x{} shows={}",
+                        bounds.size.width,
+                        bounds.size.height,
+                        text(shown)
+                    ));
+                }
             }
         }
         line

@@ -8,7 +8,7 @@ mkdir -p "$out"
 work=$(mktemp -d)
 swiftc -O "$here/pointer.swift" -o "$work/pointer" || exit 1
 swiftc -O "$here/backdrop.swift" -o "$work/backdrop" || exit 1
-swiftc -O "$here/panel.swift" -o "$work/panel" || exit 1
+swiftc -O "$here/tracker.swift" -o "$work/tracker" || echo "tracker did not compile"
 
 note() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/log.txt"; }
 pointer() { "$work/pointer" "$@" 2>>"$out/pointer.err"; }
@@ -55,36 +55,58 @@ finish() {
   wait "$harness_pid" "$backdrop_pid" 2>/dev/null
   sleep 1
 }
-events() {
-  start "events" capture
+slide() { pointer move $(($1 - 5)) "$2"; pointer move $(($1 + 5)) "$2"; }
+lines() { grep -c "$2" "$1" 2>/dev/null; }
+native() {
+  local f="$out/bar-$run.native.txt"
+  note "$run $1: native entered=$(lines "$f" mouseEntered) moved=$(lines "$f" mouseMoved) exited=$(lines "$f" mouseExited)"
+}
+tracker() {
+  for label in plain restyled; do
+    note "tracker $label $1: entered=$(lines "$out/tracker.txt" "$label mouseEntered") moved=$(lines "$out/tracker.txt" "$label mouseMoved") exited=$(lines "$out/tracker.txt" "$label mouseExited")"
+  done
+}
+control() {
+  [[ -x "$work/tracker" ]] || return
+  "$work/tracker" >"$out/tracker.txt" 2>&1 &
+  local tracker_pid=$!
+  sleep 3
+  tracker "before moving"
+  for left in 300 500; do
+    pointer move $((left + 54)) 960
+    sleep 1
+    tracker "one jump to x=$left"
+    slide $((left + 54)) 960
+    sleep 1
+    tracker "slide at x=$left"
+    away
+    tracker "away from x=$left"
+  done
+  kill "$tracker_pid"
+  wait "$tracker_pid" 2>/dev/null
+}
+hover() {
+  start "$1" "$1"
+  native "before moving"
   pointer move $plate
   sleep 1.5
-  report "pointer on the edge of Stop"
+  native "one jump onto Stop"
+  shot "jump"
   away
-  report "pointer away"
-  pointer click $pin
-  away
-  report "one click on Pin, pointer away"
-  pointer click $pin
-  away
-  report "second click on Pin, pointer away"
-  pointer drag $plate $((x + 16 - 260)) $((y + 44 - 180))
-  sleep 0.5
-  away
-  report "drag from the edge of Stop"
-  place
-  pointer drag $pin $((x + 85 + 200)) $((y + 44 + 60))
-  sleep 0.5
-  away
-  report "drag from Expand"
-  place
-  pointer click $plate
-  sleep 0.6
-  report "one click on the edge of Stop"
-  away
+  native "away after the jump"
+  report "away after the jump"
+  for turn in 1 2 3; do
+    slide $stop
+    sleep 1.5
+    native "slide $turn on Stop"
+    shot "slide-$turn"
+    away
+    native "away after slide $turn"
+    report "away after slide $turn"
+  done
   pointer click $stop
   sleep 0.6
-  report "one click on the middle of Stop"
+  report "one click on Stop"
   finish
 }
 walk() {
@@ -92,11 +114,10 @@ walk() {
   away
   place
   shot "$mode-rest"
-  pointer move $stop
+  slide $stop
   sleep 1.5
   shot "$mode-hover"
   away
-  shot "$mode-left"
   pointer click $pin
   away
   shot "$mode-pinned"
@@ -108,24 +129,36 @@ film() {
   (screencapture -x -v -V 7 "$out/$run.mov" >>"$out/video.txt" 2>&1) &
   local video=$!
   sleep 2
-  pointer move $stop
-  sleep 2
+  slide $stop
+  sleep 1.5
   pointer move 60 150
   wait "$video"
 }
-panels() {
-  "$work/panel" "$1" >"$out/panel-$run-$1.txt" 2>&1 &
-  panel_pid=$!
-  sleep 3
-}
 look() {
   start "$1" capture
+  for mode in ${2:-light dark}; do
+    appearance "$([[ "$mode" == dark ]] && echo true || echo false)"
+    walk "$mode"
+    [[ "$1" == clear ]] && film && mv "$out/clear.mov" "$out/clear-$mode.mov"
+  done
+  finish
+  appearance false
+}
+swap() {
+  kill "$backdrop_pid"
+  wait "$backdrop_pid" 2>/dev/null
+  "$work/backdrop" "$1" >>"$out/backdrop-$run.txt" 2>&1 &
+  backdrop_pid=$!
+  sleep 4
+}
+still() {
+  backdrop=light start "still" still
   for mode in light dark; do
     appearance "$([[ "$mode" == dark ]] && echo true || echo false)"
-    panels "$mode"
-    walk "$mode"
-    kill "$panel_pid"
-    [[ "$1" == clear ]] && film && mv "$out/clear.mov" "$out/clear-$mode.mov"
+    for color in light dark light dark; do
+      swap "$color"
+      shot "$mode-$color-$((++count))"
+    done
   done
   finish
   appearance false
@@ -140,10 +173,15 @@ pointer screen | tee -a "$out/system.txt"
 access reduceMotion false
 access reduceTransparency false
 appearance false
-events
-look clear
+count=0
+control
+hover product-hover
 backdrop=light look onlight
 backdrop=dark look ondark
+still
+hover retrack
+look clear
 access reduceTransparency true
-look reduced
+backdrop=light look reduced-onlight dark
+backdrop=dark look reduced-ondark light
 exit 0

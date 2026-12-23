@@ -30,8 +30,9 @@ const CAPTIONS: [(bool, i32, &str); 6] = [
     (false, 2, "See you then."),
 ];
 
-fn meeting() -> LiveMeeting {
+fn meeting(still: bool) -> LiveMeeting {
     let mut meeting = LiveMeeting::new(SessionId("synthetic".into()), SessionMode::Active);
+    meeting.warning = still.then(|| "Synthetic warning".into());
     meeting.amplitude = 0.35;
     meeting.segments = CAPTIONS
         .iter()
@@ -73,7 +74,7 @@ fn main() {
         UiFonts::init(cx);
         cx.set_corner_smoothing(radius::SMOOTHING);
         let live = LiveState::install(cx);
-        live.update(cx, |state, cx| state.set(Some(meeting()), cx));
+        live.update(cx, |state, cx| state.set(Some(meeting(variant == "still")), cx));
         let size = container_size(false, true);
         let display = cx.primary_display().expect("a display");
         let visible = display.visible_bounds();
@@ -103,6 +104,8 @@ fn main() {
             .open_window(options, |window, cx| {
                 configure_floating_panel(window);
                 probe::prepare(window, &variant);
+                probe::watch(window, &out.with_extension("native.txt"));
+                println!("{}", probe::tracking(window));
                 window
                     .observe_window_appearance(|window, _| window.refresh())
                     .detach();
