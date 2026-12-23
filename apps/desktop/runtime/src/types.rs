@@ -41,6 +41,8 @@ pub enum ServiceError {
 
 pub type Result<T> = std::result::Result<T, ServiceError>;
 
+pub const PROFILE_IN_USE: &str = "Profile is already open in another process: {path}";
+
 pub(crate) fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }

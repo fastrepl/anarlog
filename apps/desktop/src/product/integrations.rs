@@ -137,7 +137,10 @@ pub async fn wait_for_connection(
             return Ok(connection);
         }
         if std::time::Instant::now() >= deadline {
-            return Err(failure(format!("{name} sign-in timed out. Try again.")));
+            return Err(failure(crate::i18n::source_message(
+                crate::i18n::INTEGRATION_SIGN_IN_TIMED_OUT,
+                &[("name", name)],
+            )));
         }
         cx.background_executor().timer(POLL).await;
     }
