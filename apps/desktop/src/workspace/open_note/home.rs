@@ -143,16 +143,20 @@ impl NoteView {
             let _ = this.update(cx, |this, cx| {
                 this.home.moving = None;
                 match result {
-                    Ok(preview) if preview.shared => {
-                        toasts::error(i18n::t("Stop sharing this note first.", cx), cx)
-                    }
+                    Ok(preview) if preview.shared => toasts::localized_error(
+                        i18n::t_resolved("Stop sharing this note first.", cx),
+                        cx,
+                    ),
                     Ok(preview) if preview.not_on_this_device => {
-                        toasts::error(i18n::t(NOT_ON_THIS_DEVICE, cx), cx)
+                        toasts::localized_error(i18n::t_resolved(NOT_ON_THIS_DEVICE, cx), cx)
                     }
                     Ok(preview) => this.home.confirm = Some(preview.backed_up_attachments),
                     Err(error) => {
                         tracing::error!(%error, "note home preview failed");
-                        toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                        toasts::localized_error(
+                            i18n::t_resolved("Couldn't move this note.", cx),
+                            cx,
+                        )
                     }
                 }
                 cx.notify();
@@ -204,25 +208,30 @@ impl NoteView {
             let _ = this.update(cx, |this, cx| {
                 this.home.moving = None;
                 match result {
-                    Ok(Ok(anlg_db_app::HomeMove::Moved)) => toasts::success(
+                    Ok(Ok(anlg_db_app::HomeMove::Moved)) => toasts::localized_success(
                         match target {
-                            Home::Device => i18n::t(DEVICE_DESCRIPTION, cx),
-                            _ => i18n::t("Moved to Personal.", cx),
+                            Home::Device => i18n::t_resolved(DEVICE_DESCRIPTION, cx),
+                            _ => i18n::t_resolved("Moved to Personal.", cx),
                         },
                         cx,
                     ),
-                    Ok(Ok(anlg_db_app::HomeMove::Pending)) => toasts::success(
-                        i18n::t(
+                    Ok(Ok(anlg_db_app::HomeMove::Pending)) => toasts::localized_success(
+                        i18n::t_resolved(
                             "Deleting its files from cloud backup. The note moves once that's done.",
                             cx,
                         ),
                         cx,
                     ),
                     Ok(Err(None)) => this.preview_home_move(cx),
-                    Ok(Err(Some(refusal))) => toasts::error(i18n::t(refusal, cx), cx),
+                    Ok(Err(Some(refusal))) => {
+                        toasts::localized_error(i18n::t_resolved(refusal, cx), cx)
+                    }
                     Err(error) => {
                         tracing::error!(%error, "note home move failed");
-                        toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                        toasts::localized_error(
+                            i18n::t_resolved("Couldn't move this note.", cx),
+                            cx,
+                        )
                     }
                 }
                 cx.notify();
@@ -253,9 +262,12 @@ impl NoteView {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |_, cx| match result {
-                Ok(0) => toasts::success(i18n::t("This note stays in Personal.", cx), cx),
-                Ok(_) => toasts::success(
-                    i18n::t(
+                Ok(0) => toasts::localized_success(
+                    i18n::t_resolved("This note stays in Personal.", cx),
+                    cx,
+                ),
+                Ok(_) => toasts::localized_success(
+                    i18n::t_resolved(
                         "This note stays in Personal. Backup is back on for its files, and any already deleted upload again.",
                         cx,
                     ),
@@ -263,7 +275,10 @@ impl NoteView {
                 ),
                 Err(error) => {
                     tracing::error!(%error, "note home move cancel failed");
-                    toasts::error(i18n::t("Couldn't move this note.", cx), cx)
+                    toasts::localized_error(
+                        i18n::t_resolved("Couldn't move this note.", cx),
+                        cx,
+                    )
                 }
             });
         })

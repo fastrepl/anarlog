@@ -397,8 +397,11 @@ impl WorkspaceView {
                 let dropped = failed.iter().chain(&skipped).cloned().collect();
                 this.advance(&key, Event::Dropped(dropped), cx);
                 if !failed.is_empty() {
-                    toasts::error(
-                        crate::i18n::t("Could not delete this note. Please try again.", cx),
+                    toasts::localized_error(
+                        crate::i18n::t_resolved(
+                            "Could not delete this note. Please try again.",
+                            cx,
+                        ),
                         cx,
                     );
                     if let Some(id) = failed.iter().find(|id| open.contains(id)) {
@@ -567,7 +570,10 @@ impl WorkspaceView {
                 }
                 if !remaining.is_empty() {
                     recovery_holds.retain(|(id, _)| remaining.contains(id));
-                    toasts::error(crate::i18n::t("Could not restore deleted note", cx), cx);
+                    toasts::localized_error(
+                        crate::i18n::t_resolved("Could not restore deleted note", cx),
+                        cx,
+                    );
                     this.add_deletion(key, remaining, batch, tombstone, recovery_holds, title, cx);
                 } else {
                     drop(recovery_holds);
@@ -814,6 +820,88 @@ mod tests {
             editor.replace_content(&body.to_string(), cx)
         });
         editor
+    }
+
+    #[test]
+    fn failed_delete_and_restore_toasts_announce_the_language_they_show() {
+        use gpui::{ParentElement as _, Styled as _};
+
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+
+        struct Host {
+            workspace: Entity<WorkspaceView>,
+            toasts: Entity<toasts::Toasts>,
+        }
+
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div().size_full().child(self.toasts.clone())
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let window = TestA11yWindow::open(
+            gpui::size(gpui::px(800.), gpui::px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |window, cx| Host {
+                workspace: cx.new(|cx| WorkspaceView::new(context, ready, window, cx)),
+                toasts: toasts::install(cx),
+            },
+        );
+        block_until("the library", || {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        let note = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = note.summary.id;
+        let delete = |id: &SessionId| {
+            window.update_view(|host, _, cx| {
+                host.workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(std::slice::from_ref(id), false, cx)
+                })
+            })
+        };
+        delete(&session);
+        block_until("the deletion", || {
+            window.draw_tree();
+            deleted(&runtime, &session)
+        });
+        block_on(runtime.shutdown()).unwrap();
+
+        for locale in ["ru", "ko"] {
+            window.set_locale(locale);
+            window.update_view(|host, _, cx| {
+                host.workspace
+                    .update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx))
+            });
+            delete(&SessionId("other".into()));
+            for msgid in [
+                "Could not restore deleted note",
+                "Could not delete this note. Please try again.",
+            ] {
+                let expected = i18n::t_resolved_for(locale, msgid);
+                let tree = window.draw_tree();
+                let toast = tree.find(gpui::Role::Alert, expected.text);
+                assert_eq!(toast.raw().language(), Some(expected.locale));
+            }
+        }
+        assert_eq!(
+            i18n::t_resolved_for("ru", "Could not restore deleted note").locale,
+            "ru"
+        );
     }
 
     #[gpui::test]
