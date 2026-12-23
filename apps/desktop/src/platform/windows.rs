@@ -106,6 +106,8 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 
+pub(crate) const MAIN_MIN_WIDTH: f32 = 500.;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WindowIdentity {
     Main,
@@ -198,7 +200,7 @@ pub fn restore(
 impl WindowIdentity {
     pub fn options(&self, restored_logical: Option<Frame>, cx: &App) -> Result<WindowOptions> {
         let (width, height, minimum) = match self {
-            Self::Main => (910.0, 600.0, (500.0, 500.0)),
+            Self::Main => (910.0, 600.0, (MAIN_MIN_WIDTH, 500.0)),
             Self::Note(_) => (720.0, 820.0, (420.0, 500.0)),
         };
         let bounds = match restored_logical {
@@ -390,6 +392,11 @@ impl FloatingPlacement {
             gpui::px((self.frame.width / self.scale) as f32),
             gpui::px((self.frame.height / self.scale) as f32),
         )
+    }
+
+    pub(crate) fn x_when_wider(&self, by: f64) -> f64 {
+        let edge = self.work_area.right().max(self.frame.right());
+        (edge - self.frame.width - by).clamp(self.work_area.x.min(self.frame.x), self.frame.x)
     }
 
     pub fn pointer_in_window(&self) -> (f32, f32) {
@@ -2596,6 +2603,38 @@ pub(crate) mod appkit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_grows_to_the_right_until_it_would_leave_the_screen() {
+        let frame = |x, width| FloatingFrame {
+            x,
+            y: 0.,
+            width,
+            height: 606.,
+        };
+        for (x, wider) in [
+            (100., 100.),
+            (732., 732.),
+            (940., 732.),
+            (1000., 792.),
+            (-50., -50.),
+        ] {
+            let placement = FloatingPlacement {
+                frame: frame(x, 500.),
+                work_area: frame(0., 1440.),
+                pointer: (0., 0.),
+                scale: 1.,
+            };
+            assert_eq!(placement.x_when_wider(208.), wider, "from {x}");
+        }
+        let placement = FloatingPlacement {
+            frame: frame(1500., 500.),
+            work_area: frame(1440., 600.),
+            pointer: (0., 0.),
+            scale: 1.,
+        };
+        assert_eq!(placement.x_when_wider(208.), 1440.);
+    }
 
     #[test]
     fn restore_respects_titlebar_scale_and_offscreen_recovery() {

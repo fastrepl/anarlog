@@ -13,6 +13,7 @@ pub mod edit_review;
 pub mod folder_picker;
 pub mod folders;
 pub mod folders_view;
+mod home_width;
 mod icon_picker;
 mod layout;
 mod library;

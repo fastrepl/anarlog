@@ -194,6 +194,8 @@ impl Platform for A11yPlatform {
         Ok(Box::new(Window {
             bounds: options.bounds,
             scale_factor: self.scale_factor,
+            foreground: self.foreground.clone(),
+            resized: Rc::default(),
             state,
             input_handler: None,
             atlas: Arc::new(gpui::HeadlessAtlas::default()),
@@ -341,9 +343,13 @@ impl Platform for A11yPlatform {
     fn on_keyboard_layout_change(&self, _: Box<dyn FnMut()>) {}
 }
 
+type Resized = Rc<RefCell<Option<Box<dyn FnMut(Size<Pixels>, f32)>>>>;
+
 struct Window {
     bounds: Bounds<Pixels>,
     scale_factor: f32,
+    foreground: ForegroundExecutor,
+    resized: Resized,
     state: Rc<RefCell<WindowState>>,
     input_handler: Option<PlatformInputHandler>,
     atlas: Arc<dyn PlatformAtlas>,
@@ -385,6 +391,14 @@ impl PlatformWindow for Window {
 
     fn resize(&mut self, size: Size<Pixels>) {
         self.bounds.size = size;
+        let (resized, scale_factor) = (self.resized.clone(), self.scale_factor);
+        self.foreground
+            .spawn(async move {
+                if let Some(resized) = resized.borrow_mut().as_mut() {
+                    resized(size, scale_factor);
+                }
+            })
+            .detach();
     }
 
     fn scale_factor(&self) -> f32 {
@@ -479,7 +493,9 @@ impl PlatformWindow for Window {
 
     fn on_hover_status_change(&self, _: Box<dyn FnMut(bool)>) {}
 
-    fn on_resize(&self, _: Box<dyn FnMut(Size<Pixels>, f32)>) {}
+    fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
+        *self.resized.borrow_mut() = Some(callback);
+    }
 
     fn on_moved(&self, _: Box<dyn FnMut()>) {}
 

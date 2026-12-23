@@ -14,6 +14,11 @@ use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 const HOME_COLUMN_WIDTH: f32 = 640.;
 const SIDEBAR_GAP: f32 = 4.;
+const PAGE_DIVIDER: f32 = 1.;
+
+pub(super) fn folders_column_width(cx: &gpui::App) -> f32 {
+    f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
+}
 
 impl WorkspaceView {
     fn empty_action(
@@ -297,9 +302,9 @@ impl Render for WorkspaceView {
             self.focus.focus(window, cx);
         }
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
-        self.chat.update(cx, |chat, _| {
+        self.chat.update(cx, |chat, cx| {
             chat.set_sidebar_width(if folders_column {
-                sidebar_width + 2. * SIDEBAR_GAP
+                folders_column_width(cx)
             } else {
                 0.
             })
@@ -457,7 +462,9 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .bg(colors.card)
             .when(column, |surface| {
-                surface.border_l_1().border_color(colors.border)
+                surface
+                    .border_l(px(PAGE_DIVIDER))
+                    .border_color(colors.border)
             })
             .children(top_row)
             .children(title_row_under.map(|row| row.absolute().top_0().left_0().right_0()))
