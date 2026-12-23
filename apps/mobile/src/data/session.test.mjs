@@ -41,6 +41,7 @@ const hooks = registerHooks({
 });
 const { createSession, saveSessionNote, useSessionDetail } =
   await import("./session.ts");
+const { useSessionSearch } = await import("./search.ts");
 const { useSessionVersionHistory, restoreHistoryEntry } =
   await import("./conflicts.ts");
 const { createNoteDraft } = await import("../note/note-draft.ts");
@@ -302,6 +303,29 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
       )
       .get().body,
     "# Planning\n\nRemote",
+  );
+});
+
+test("note search matches typed words without matching ProseMirror metadata", async () => {
+  for (const [title, bodyText] of [
+    ["test1", "今天开会"],
+    ["test2", "Discuss Type support"],
+    ["test3", "下周跟进"],
+  ]) {
+    db.prepare("INSERT INTO sessions (id, title) VALUES (?, ?)").run(
+      title,
+      title,
+    );
+    await saveSessionNote(title, {
+      title,
+      bodyText,
+      bodyFormat: "prosemirror_json",
+    });
+  }
+  const { results } = useSessionSearch("type", null);
+  assert.deepEqual(
+    results.map((row) => row.title),
+    ["test2"],
   );
 });
 
