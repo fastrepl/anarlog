@@ -45,6 +45,7 @@ pub struct A11yPlatform {
     pub quit: std::cell::Cell<bool>,
     pub button_layout: Cell<Option<WindowButtonLayout>>,
     appearance: Rc<Cell<WindowAppearance>>,
+    pub screen: Rc<Cell<Size<Pixels>>>,
     scale_factor: f32,
 }
 
@@ -67,6 +68,7 @@ impl A11yPlatform {
             quit: Default::default(),
             button_layout: Cell::new(None),
             appearance: Rc::default(),
+            screen: Rc::new(Cell::new(gpui::size(px(1920.), px(1080.)))),
             scale_factor,
         })
     }
@@ -94,7 +96,7 @@ impl A11yPlatform {
 }
 
 #[derive(Debug)]
-struct Display;
+struct Display(Size<Pixels>);
 
 impl PlatformDisplay for Display {
     fn id(&self) -> DisplayId {
@@ -106,7 +108,7 @@ impl PlatformDisplay for Display {
     }
 
     fn bounds(&self) -> Bounds<Pixels> {
-        Bounds::new(point(px(0.), px(0.)), gpui::size(px(1920.), px(1080.)))
+        Bounds::new(point(px(0.), px(0.)), self.0)
     }
 
     fn refresh_interval(&self) -> Option<Duration> {
@@ -171,11 +173,11 @@ impl Platform for A11yPlatform {
     fn unhide_other_apps(&self) {}
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        vec![Rc::new(Display)]
+        vec![Rc::new(Display(self.screen.get()))]
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        Some(Rc::new(Display))
+        Some(Rc::new(Display(self.screen.get())))
     }
 
     fn on_displays_changed(&self, _: Box<dyn FnMut()>) {}
@@ -196,6 +198,7 @@ impl Platform for A11yPlatform {
             scale_factor: self.scale_factor,
             foreground: self.foreground.clone(),
             resized: Rc::default(),
+            screen: self.screen.clone(),
             state,
             input_handler: None,
             atlas: Arc::new(gpui::HeadlessAtlas::default()),
@@ -350,6 +353,7 @@ struct Window {
     scale_factor: f32,
     foreground: ForegroundExecutor,
     resized: Resized,
+    screen: Rc<Cell<Size<Pixels>>>,
     state: Rc<RefCell<WindowState>>,
     input_handler: Option<PlatformInputHandler>,
     atlas: Arc<dyn PlatformAtlas>,
@@ -410,7 +414,7 @@ impl PlatformWindow for Window {
     }
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        Some(Rc::new(Display))
+        Some(Rc::new(Display(self.screen.get())))
     }
 
     fn mouse_position(&self) -> Point<Pixels> {

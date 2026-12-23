@@ -191,6 +191,78 @@ fn the_window_keeps_its_size_across_pages_until_the_home_sidebar_closes() {
 }
 
 #[test]
+fn quick_sidebar_toggles_settle_on_the_last_state() {
+    let app = Harness::start();
+    let toggle = |times| {
+        for _ in 0..times {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace()
+                            .clone()
+                            .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+                    })
+                    .unwrap()
+            });
+        }
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle(2);
+    assert_eq!(window_size(&app), (500., 606.));
+    toggle(3);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(2);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(1);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+#[test]
+fn the_room_for_the_sidebar_follows_the_screen_the_window_is_on() {
+    let app = Harness::start();
+    let screen = |width| {
+        app.platform
+            .screen
+            .set(gpui::size(gpui::px(width), gpui::px(800.)));
+    };
+    screen(600.);
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app).0, 600.);
+    screen(1920.);
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| window.bounds_changed(cx))
+            .unwrap()
+    });
+    app.settle();
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn clicking_inside_floating_chat_beside_the_sidebar_keeps_it_open() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    resize(&app, 900., 606.);
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let chat = bounds(Role::Complementary, "Chat");
+    assert!(chat.x0 < bounds(Role::List, "Timeline").x1, "it floats");
+    app.click(center(bounds(Role::MultilineTextInput, "Chat draft")));
+    app.click(center(bounds(Role::Complementary, "Chat")));
+    let chat = bounds(Role::Complementary, "Chat");
+    app.click(gpui::point(
+        center(chat).x,
+        gpui::px((chat.y0 - 20.) as f32),
+    ));
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
 fn a_maximized_window_makes_room_for_the_sidebar_once_restored() {
     let app = Harness::start();
     let maximize = |maximized, width, height| {

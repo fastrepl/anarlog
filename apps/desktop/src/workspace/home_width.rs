@@ -1,4 +1,4 @@
-use gpui::{Context, Window, px, size};
+use gpui::{Context, Pixels, Size, Window, px, size};
 
 use super::{layout::folders_column_width, navigation::Route, shell::WorkspaceView};
 use crate::platform::windows::{
@@ -13,16 +13,25 @@ struct Span {
 
 #[derive(Default)]
 pub(super) struct HomeWidth {
-    fitted: Option<(bool, bool, f32)>,
+    fitted: Option<(bool, bool, f32, Option<Size<Pixels>>)>,
     widened: Option<(Span, Span)>,
+    pending: Option<Span>,
 }
 
 impl WorkspaceView {
+    pub(super) fn window_bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home_width.pending = None;
+        self.fit_home(window, cx);
+    }
+
     pub(crate) fn fit_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let beside = self.home_sidebar && self.current_route() == Route::Home;
         let resizable = !window.is_fullscreen() && !window.is_maximized();
         let factor = crate::zoom::factor(cx);
-        let fitted = Some((beside, resizable, factor));
+        let screen = window
+            .display(cx)
+            .map(|display| display.visible_bounds().size);
+        let fitted = Some((beside, resizable, factor, screen));
         if self.home_width.fitted == fitted {
             return;
         }
@@ -35,10 +44,11 @@ impl WorkspaceView {
         let minimum = f32::from(minimum) * factor;
         let placement = floating_placement(window, cx).filter(|_| !cfg!(target_os = "linux"));
         let viewport = window.viewport_size();
-        let now = Span {
+        let width = f32::from(viewport.width) * factor;
+        let now = self.home_width.pending.unwrap_or(Span {
             x: placement.map_or(0., |placement| placement.frame.x),
-            width: f32::from(viewport.width) * factor,
-        };
+            width,
+        });
         let before = self
             .home_width
             .widened
@@ -51,9 +61,8 @@ impl WorkspaceView {
                 },
                 ..before
             });
-        let native = |width: f32| {
-            f64::from((width - now.width) / factor)
-                * placement.map_or(0., |placement| placement.scale)
+        let native = |target: f32| {
+            f64::from((target - width) / factor) * placement.map_or(0., |placement| placement.scale)
         };
         let next = if beside && now.width + 0.5 < minimum {
             let next = Span {
@@ -73,6 +82,7 @@ impl WorkspaceView {
         } else {
             return;
         };
+        self.home_width.pending = Some(next);
         match placement {
             Some(placement) if (next.x - now.x).abs() >= 1. => set_floating_frame(
                 window,

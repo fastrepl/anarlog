@@ -684,7 +684,7 @@ impl WorkspaceView {
                 templates_subscription,
                 automations_subscription,
                 folders_subscription,
-                cx.observe_window_bounds(window, Self::fit_home),
+                cx.observe_window_bounds(window, Self::window_bounds_changed),
             ],
         }
     }
