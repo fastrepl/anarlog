@@ -2310,7 +2310,9 @@ impl SharePopover {
             .pt(px(13.))
             .pb(px(12. + (ROW + 1.) * progress))
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_1()
             .child(
                 div()
@@ -2322,13 +2324,14 @@ impl SharePopover {
                     .bg(colors.border.opacity(0.6)),
             )
             .child(
-                div().flex_1().min_w_0().flex().items_center().child(
+                div().flex_auto().min_w_0().flex().items_center().child(
                     div()
                         .relative()
                         .min_w_0()
                         .child(
                             div()
                                 .id("share-general-access")
+                                .debug_selector(|| "share-general-access".into())
                                 .role(gpui::Role::ComboBox)
                                 .aria_label(general_access.text)
                                 .aria_value(value.label(&workspaces))
@@ -2452,6 +2455,7 @@ impl SharePopover {
                         .child(
                             div()
                                 .id("share-copy-link")
+                                .debug_selector(|| "share-copy-link".into())
                                 .a11y_button(copy_link.text)
                                 .a11y_disabled_language(!copy_enabled, copy_link.locale)
                                 .h_full()
@@ -3029,6 +3033,30 @@ mod tests {
                             .collect::<Vec<_>>(),
                     )
         })
+    }
+
+    #[gpui::test]
+    fn a_long_access_label_gets_its_own_row(cx: &mut gpui::TestAppContext) {
+        let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let team = GeneralAccess::Workspace("w-team".into());
+        for (access, wraps) in [(GeneralAccess::Restricted, false), (team, true)] {
+            popover.update(cx, |popover, cx| {
+                popover.workspaces = Arc::from([ShareWorkspace {
+                    id: "w-team".into(),
+                    name: "Northwind Traders International".into(),
+                }]);
+                popover.optimistic = Some(access);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let access = cx.debug_bounds("share-general-access").unwrap();
+            let copy = cx.debug_bounds("share-copy-link").unwrap();
+            assert_eq!(
+                copy.top() >= access.bottom(),
+                wraps,
+                "{access:?} beside {copy:?}"
+            );
+        }
     }
 
     #[gpui::test]
