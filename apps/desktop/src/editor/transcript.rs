@@ -2163,8 +2163,8 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;
                 if failed {
-                    crate::application::toasts::error(
-                        crate::i18n::t("Something went wrong", cx),
+                    crate::application::toasts::localized_error(
+                        crate::i18n::t_resolved("Something went wrong", cx),
                         cx,
                     );
                 } else {
