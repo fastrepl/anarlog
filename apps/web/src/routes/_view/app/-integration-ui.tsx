@@ -36,7 +36,7 @@ export function integrationButtonClassName(
 ) {
   return cn([
     buttonVariants({ variant: BUTTON_VARIANTS[variant], size: "lg" }),
-    "w-full",
+    "h-auto min-h-11 w-full py-2 whitespace-normal",
   ]);
 }
 

@@ -3,12 +3,12 @@ import { cn } from "@anlg/utils";
 
 export const authPrimaryButtonClassName = cn([
   buttonVariants({ size: "lg" }),
-  "w-full",
+  "h-auto min-h-11 w-full py-2 whitespace-normal",
 ]);
 
 export const authSecondaryButtonClassName = cn([
   buttonVariants({ variant: "outline", size: "lg" }),
-  "w-full",
+  "h-auto min-h-11 w-full py-2 whitespace-normal",
 ]);
 
 export const authNoticeClassName =

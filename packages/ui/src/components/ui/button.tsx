@@ -5,7 +5,7 @@ import * as React from "react";
 import { squircleFocusVisibleClassName } from "@anlg/ui/lib/squircle";
 import { cn } from "@anlg/utils";
 
-const buttonVariants = cva(
+const variants = cva(
   cn([
     squircleFocusVisibleClassName,
     "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full font-sans text-sm font-medium whitespace-nowrap",
@@ -42,10 +42,14 @@ const buttonVariants = cva(
   },
 );
 
+function buttonVariants(props?: Parameters<typeof variants>[0]) {
+  return cn([variants(props)]);
+}
+
 export interface ButtonProps
   extends
     React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
+    VariantProps<typeof variants> {
   asChild?: boolean;
 }
 
@@ -54,7 +58,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button";
     return (
       <Comp
-        className={cn([buttonVariants({ variant, size, className })])}
+        className={buttonVariants({ variant, size, className })}
         {...props}
         ref={ref}
       />

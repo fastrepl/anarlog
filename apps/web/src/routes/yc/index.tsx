@@ -187,7 +187,10 @@ function YcPerkPage() {
                         onChange={(event) =>
                           field.handleChange(event.target.value)
                         }
-                        className={cn([fieldClassName, "h-12 px-5 text-base"])}
+                        className={cn([
+                          fieldClassName,
+                          "h-12 px-5 sm:text-base",
+                        ])}
                         aria-invalid={field.state.meta.errors.length > 0}
                       />
                       <FieldError errors={field.state.meta.errors} />
