@@ -2628,8 +2628,10 @@ impl NoteView {
                     }
                     Err(ServiceError::Cancelled) => false,
                     Ok(None) | Err(_) => {
+                        let message = crate::i18n::t_resolved(ERROR, cx);
                         toasts::show(
-                            toasts::Toast::error(crate::i18n::t(ERROR, cx))
+                            toasts::Toast::error(message.text)
+                                .locale(message.locale)
                                 .id("pre-meeting-brief-error"),
                             cx,
                         );

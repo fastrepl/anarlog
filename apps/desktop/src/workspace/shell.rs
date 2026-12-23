@@ -233,6 +233,11 @@ impl WorkspaceView {
         });
     }
 
+    pub fn set_note_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        self.note
+            .update(cx, |note, cx| note.set_full_width(full_width, cx));
+    }
+
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.note
             .update(cx, |note, cx| note.set_floating_bar_enabled(enabled, cx));
@@ -574,6 +579,11 @@ impl WorkspaceView {
                     .take()
                     .and_then(|mut list| list.2.try_recv().ok().flatten());
                 let page = Arc::new(page);
+                if let Some(timeline) = &timeline {
+                    note.update(cx, |note, cx| {
+                        note.set_full_width(timeline.note_full_width, cx)
+                    });
+                }
                 library.update(cx, |library, cx| {
                     if let Some(timeline) = timeline {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
@@ -1630,6 +1640,7 @@ impl WorkspaceView {
                     return;
                 }
                 if let Ok(Some(timeline)) = timeline.try_recv() {
+                    this.set_note_full_width(timeline.note_full_width, cx);
                     this.library.update(cx, |library, cx| {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
                         library.set_metadata(timeline.show_folder, timeline.show_tags, cx);

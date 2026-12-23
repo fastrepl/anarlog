@@ -265,6 +265,7 @@ pub struct EditorPane {
     drag_position: Option<Point<Pixels>>,
     drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
+    full_width: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
@@ -571,6 +572,7 @@ impl EditorPane {
             drag_position: None,
             drag_scroll: None,
             bottom_inset: px(0.),
+            full_width: true,
             wrap_end: false,
             preferred_x: None,
             viewport: None,
@@ -934,6 +936,7 @@ impl EditorPane {
             drag_position: None,
             drag_scroll: None,
             bottom_inset: px(0.),
+            full_width: true,
             wrap_end: false,
             preferred_x: None,
             viewport: None,
@@ -2718,6 +2721,14 @@ impl EditorPane {
     pub fn set_bottom_inset(&mut self, inset: Pixels, cx: &mut Context<Self>) {
         if self.bottom_inset != inset {
             self.bottom_inset = inset;
+            cx.notify();
+        }
+    }
+
+    pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        if self.full_width != full_width {
+            self.full_width = full_width;
+            self.list.remeasure();
             cx.notify();
         }
     }
@@ -6400,6 +6411,7 @@ impl Render for EditorPane {
         let entity = cx.entity();
         let handler = entity.clone();
         let viewport_entity = entity.clone();
+        let full_width = self.full_width;
         let menu =
             self.slash.as_ref().and_then(|menu| {
                 let items = menu.items();
@@ -6980,12 +6992,13 @@ impl Render for EditorPane {
                 }),
             )
             .when(!self.message.is_empty(), |container| {
-                container.child(
+                container.child(crate::chat::note_width(
                     div()
                         .p_2()
                         .text_sm()
                         .child(crate::device_only::display(self.message.clone(), cx)),
-                )
+                    self.full_width,
+                ))
             })
             .when(
                 !self.pending_attachment_previews().is_empty() && self.can_mutate_document(),
@@ -6995,7 +7008,7 @@ impl Render for EditorPane {
                     } else {
                         "Insert uploaded attachments at cursor"
                     };
-                    view.child(
+                    view.child(crate::chat::note_width(
                         div()
                             .id("insert-upload")
                             .px_3()
@@ -7006,7 +7019,8 @@ impl Render for EditorPane {
                                 cx.listener(|this, _, _, cx| this.insert_pending_attachment(cx)),
                             )
                             .child(label),
-                    )
+                        self.full_width,
+                    ))
                 },
             )
             .when(
@@ -7232,7 +7246,7 @@ impl Render for EditorPane {
                 },
             )
             .when(self.shows_retry_save(), |container| {
-                container.child(
+                container.child(crate::chat::note_width(
                     div()
                         .id("retry-editor-save")
                         .a11y_button("Unsaved · Retry save")
@@ -7241,10 +7255,11 @@ impl Render for EditorPane {
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx)))
                         .child("Unsaved · Retry save"),
-                )
+                    self.full_width,
+                ))
             })
             .when(self.shows_merge_external(), |container| {
-                container.child(
+                container.child(crate::chat::note_width(
                     div()
                         .id("merge-editor-remote")
                         .a11y_button("Merge nonoverlapping remote changes")
@@ -7253,7 +7268,8 @@ impl Render for EditorPane {
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
                         .child("Merge nonoverlapping remote changes"),
-                )
+                    self.full_width,
+                ))
             })
             .child(
                 div()
@@ -7267,12 +7283,11 @@ impl Render for EditorPane {
                         list(self.list.clone(), move |index, window, cx| {
                             let block =
                                 entity.update(cx, |this, cx| this.render_block(index, window, cx));
-                            if index == 0
-                                && let Some(render) = entity.read(cx).first_block.clone()
-                            {
-                                return render(block, window, cx);
-                            }
-                            block
+                            let block = match entity.read(cx).first_block.clone() {
+                                Some(render) if index == 0 => render(block, window, cx),
+                                _ => block,
+                            };
+                            crate::chat::note_width(block, full_width)
                         })
                         .size_full()
                         .pb(self.bottom_inset),

@@ -459,8 +459,26 @@ pub fn capture_warning(health: &Health, interrupted: bool) -> Option<&'static st
 }
 
 pub fn on_device_notice(setup: super::config::Setup, cx: &App) -> String {
-    let device = crate::i18n::t("This recording started with on-device transcription.", cx);
-    format!("{} {device}", crate::i18n::t(setup.message(), cx))
+    on_device_notice_resolved(setup, cx).0
+}
+
+pub fn on_device_notice_resolved(setup: super::config::Setup, cx: &App) -> (String, &'static str) {
+    join_sentences(
+        crate::i18n::t_resolved(setup.message(), cx),
+        crate::i18n::t_resolved("This recording started with on-device transcription.", cx),
+    )
+}
+
+pub(crate) fn join_sentences(
+    first: crate::i18n::LocalizedText,
+    second: crate::i18n::LocalizedText,
+) -> (String, &'static str) {
+    let locale = if first.locale == second.locale {
+        first.locale
+    } else {
+        crate::i18n::SOURCE_LOCALE
+    };
+    (format!("{} {}", first.text, second.text), locale)
 }
 
 const LOCAL_PROVIDERS: [&str; 3] = ["soniqo", "apple_speech", "local_file"];

@@ -14,6 +14,7 @@ use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
+    chat::note_width,
     contracts::{ProductRoute, WorkspaceEvent},
     editor::holds::{EditorRevisions, NoteHolds},
     meeting::{
@@ -1942,7 +1943,7 @@ impl NoteView {
                     crate::i18n::t("Tip: The Anarlog team loves our users!", cx),
                 )
             };
-            return frame
+            let frame = frame
                 .pb_2()
                 .flex()
                 .flex_col()
@@ -1971,8 +1972,8 @@ impl NoteView {
                                 .border_color(colors.muted_foreground.opacity(0.6)),
                         )
                         .child(tip),
-                )
-                .into_any_element();
+                );
+            return note_width(frame, self.full_width);
         }
         let body = frame
             .pb(px(96.))
@@ -2013,7 +2014,7 @@ impl NoteView {
             .id("summary-streaming")
             .size_full()
             .overflow_y_scroll()
-            .child(body)
+            .child(note_width(body, self.full_width))
             .into_any_element()
     }
 
