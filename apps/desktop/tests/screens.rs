@@ -469,20 +469,20 @@ fn sidebar(
         .unwrap();
         settle(cx);
         open(cx, window, Route::Home);
+        for _ in 0..3 {
+            scroll_at(cx, window, width / 2. + 100., 5000.);
+        }
         let name = |state: &str| format!("sidebar-{width}x{height}-{state}");
         pointer(cx, window, toggle.0, toggle.1);
         capture(cx, window, out, &name("closed"));
         click(cx, window, toggle.0, toggle.1);
         capture(cx, window, out, &name("open"));
         for step in 1..=3 {
-            scroll_at(cx, window, width - 40., -40.);
+            scroll_at(cx, window, width / 2. + 100., -40.);
             capture(cx, window, out, &name(&format!("scrolled-{step}")));
         }
         click(cx, window, toggle.0, toggle.1);
         capture(cx, window, out, &name("closed-again"));
-        for _ in 0..3 {
-            scroll_at(cx, window, width - 40., 5000.);
-        }
         for (state, route) in [
             ("note", Route::Session(SessionId("s-sync".into()))),
             ("folder", Route::Folder("f-research".into())),
