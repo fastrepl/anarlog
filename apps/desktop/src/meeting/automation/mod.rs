@@ -1349,29 +1349,40 @@ pub(crate) mod tests {
     fn a_second_teams_call_prompts_only_after_teams_reports_the_first_one_over(
         cx: &mut gpui::TestAppContext,
     ) {
+        use crate::product::settings::{Revision, Setting};
         use futures::executor::block_on;
 
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
+        let no_reminders = Setting {
+            value: json!(false),
+            revision: Revision::default(),
+            source: "Database",
+        };
+        let preferences: Arc<Snapshot> =
+            Arc::new([("notification_event".to_owned(), no_reminders)].into());
         let teams = MicApp::new(TEAMS, "Microsoft Teams");
         let mut prompts = |on_mic: fn(u64) -> bool, on_call: fn(u64) -> Option<bool>| {
             let recorder = Arc::new(Recorder::default());
             cx.update(|cx| cx.set_global(Installed(recorder.clone())));
             let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
             let automation = cx.update(|window, cx| {
-                cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+                cx.new(|cx| {
+                    let mut automation = MeetingAutomation::new(runtime.clone(), None, window, cx);
+                    automation.set_preferences(preferences.clone());
+                    automation
+                })
             });
-            let detected = Arc::new(Mutex::new(0));
-            let _detected = cx.update(|_, cx| {
-                let detected = detected.clone();
-                cx.subscribe(&automation, move |_, observed: &Observed, _| {
-                    if matches!(observed, Observed::MicDetected { .. }) {
-                        *detected.lock().unwrap() += 1;
+            let offers = Arc::new(Mutex::new(0));
+            let _offers = cx.update(|_, cx| {
+                let offers = offers.clone();
+                cx.subscribe(&automation, move |_, request: &Request, _| {
+                    if matches!(request, Request::AskToRecord { .. }) {
+                        *offers.lock().unwrap() += 1;
                     }
                 })
             });
@@ -1385,12 +1396,10 @@ pub(crate) mod tests {
                         Signal::MicStopped(apps)
                     });
                 }
-                crate::test_support::wait_until(cx.executor(), "the prompt", || {
-                    recorder.shown.lock().unwrap().len() == *detected.lock().unwrap()
-                });
+                cx.run_until_parked();
                 cx.executor().advance_clock(Duration::from_secs(1));
             }
-            recorder.shown.lock().unwrap().len()
+            *offers.lock().unwrap()
         };
         let gap = |second| !(60..100).contains(&second);
 
