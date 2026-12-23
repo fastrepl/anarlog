@@ -1543,7 +1543,6 @@ impl Render for FloatingBar {
                 height: f32::from(bar.size.height),
                 corner_radius: f32::from(bar_radius),
                 dark,
-                tinted: false,
                 interactive: !open,
             }),
             crate::zoom::factor(cx),
