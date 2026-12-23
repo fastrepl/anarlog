@@ -1061,7 +1061,10 @@ impl ApplicationView {
                     self.capture_notice = Some(session.clone());
                 }
                 if let Some(substituted) = *substituted {
-                    toasts::info(crate::meeting::live::on_device_notice(substituted, cx), cx);
+                    toasts::localized_info(
+                        crate::meeting::live::on_device_notice_resolved(substituted, cx),
+                        cx,
+                    );
                 }
                 return;
             }
