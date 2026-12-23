@@ -11,15 +11,27 @@ description: "Choose the right Anarlog build for macOS, Windows, or Linux."
 | --- | --- | --- |
 | macOS | Apple Silicon DMG | For Macs with an M-series chip. Requires macOS 15 or later. |
 | macOS | Intel DMG | For Intel-based Macs. Requires macOS 15 or later. |
+| Windows | WinGet | Installs the Microsoft Store build from a terminal on Windows 10 and 11 (x64). Windows support is in beta. |
 | Windows | Windows x64 EXE | For 64-bit Windows PCs. Windows support is in beta. |
 | Windows | Microsoft Store | For Windows 10 and 11. Windows support is in beta. |
 | Linux | x64 or ARM64 AppImage | Portable build. Linux support is in beta. |
 | Linux | x64 or ARM64 DEB | For Debian, Ubuntu, and compatible distributions. Linux support is in beta. |
+| Linux | Homebrew | Installs the x64 or ARM64 AppImage from a terminal. Linux support is in beta. |
 | Linux | Arch Linux PKGBUILD | For x64 or ARM64 Arch-based distributions. Linux support is in beta. |
 
 On a Mac, open **Apple menu → About This Mac** if you do not know whether it uses an Apple or Intel chip.
 
+Linux builds need glibc 2.39 or later, as in Debian 13 and Ubuntu 24.04. On older releases the package installs, but Anarlog doesn't start. Run `ldd --version` to check yours.
+
 ## macOS
+
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask anarlog
+```
+
+Or install from the DMG:
 
 1. Download the DMG that matches your Mac.
 2. Open the DMG and move Anarlog to **Applications**.
@@ -28,10 +40,27 @@ On a Mac, open **Apple menu → About This Mac** if you do not know whether it u
 
 ## Windows
 
+### WinGet
+
+In PowerShell or Command Prompt:
+
+```powershell
+winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget
+winget install --id XPDLN196NKSW10 --source msstore
+```
+
+The first command adds the Microsoft Visual C++ runtime that Anarlog needs. The second installs Anarlog from Microsoft Store. WinGet asks you to accept the source and Store terms the first time.
+
+WinGet is included with Windows 11 and with current versions of Windows 10 through [App Installer](https://learn.microsoft.com/windows/package-manager/winget/).
+
+### Installer or Microsoft Store
+
 1. Download the **Windows x64** installer or [get Anarlog from Microsoft Store](https://apps.microsoft.com/detail/XPDLN196NKSW10).
-2. For the direct download, run the EXE and follow the installer. Microsoft Store handles installation and updates automatically.
+2. For the direct download, run the EXE and follow the installer. If Windows reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install the [Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
 3. Open Anarlog and complete setup.
 4. Allow microphone and system-audio access when prompted.
+
+The Microsoft Store version, which WinGet also installs, can trail the latest release. Anarlog updates itself after you open it.
 
 ## Linux
 
@@ -40,6 +69,8 @@ On a Mac, open **Apple menu → About This Mac** if you do not know whether it u
 On Debian, Ubuntu, or a compatible distribution, add Anarlog's signed repository to get updates through APT:
 
 ```bash
+sudo apt update && sudo apt install -y curl ca-certificates
+
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://anarlog.so/apt/anarlog-archive-keyring.asc \
   | sudo tee /etc/apt/keyrings/anarlog.asc > /dev/null
@@ -67,28 +98,43 @@ To install a downloaded package directly:
 sudo apt install ./anarlog-*.deb
 ```
 
-### AppImage
+### Homebrew
 
-For an AppImage, make it executable and open it:
+On any distribution with [Homebrew](https://brew.sh), install the AppImage and add it to your app menu:
 
 ```bash
-chmod +x ./anarlog-*.AppImage
-./anarlog-*.AppImage
+brew install --cask anarlog
+```
+
+Homebrew puts the app at `~/Applications/Anarlog.AppImage`.
+
+### AppImage
+
+Download the latest AppImage for your processor, check it against the published SHA-256 checksum, and open it only if the check passes:
+
+```bash
+app="anarlog-linux-$(uname -m).AppImage"
+curl -fL --remote-name-all "https://github.com/fastrepl/anarlog/releases/latest/download/$app"{,.sha256} \
+  && sha256sum -c "$app.sha256" \
+  && chmod +x "$app" \
+  && "./$app"
 ```
 
 Anarlog draws its window with Vulkan, or with EGL and OpenGL when no Vulkan driver is installed. The DEB recommends `libvulkan1` and `mesa-vulkan-drivers`; with the AppImage, install your distribution's Vulkan driver if the window stays black.
 
 ### Arch Linux
 
-Build the maintained `anarlog-bin` package with `makepkg`:
+With `base-devel` installed, build Anarlog's `anarlog-bin` package with `makepkg`:
 
 ```bash
-git clone https://github.com/fastrepl/anarlog.git
-cd anarlog/packaging/aur/anarlog-bin
+mkdir -p anarlog-bin && cd anarlog-bin
+curl -fsSLO https://raw.githubusercontent.com/fastrepl/anarlog/main/packaging/aur/anarlog-bin/PKGBUILD
 makepkg -si
 ```
 
-The PKGBUILD downloads the stable DEB for your architecture, verifies its checksum, and installs it through pacman.
+The PKGBUILD downloads the stable DEB for your architecture, verifies its checksum, and installs it through pacman. Run the same commands again to update.
+
+The `anarlog-bin` package in the AUR is maintained by the community, not by Anarlog.
 
 ## Platform differences
 
