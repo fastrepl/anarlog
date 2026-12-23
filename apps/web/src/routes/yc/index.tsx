@@ -3,8 +3,10 @@ import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 
 import { ArrowUpRight, Check, CircleNotch } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
+import { fieldClassName } from "@/components/controls";
 import { SiteShell } from "@/components/site-shell";
 import { fetchUser } from "@/functions/auth";
 import { applyYcPerk, submitYcPerkRequest } from "@/functions/yc-perk";
@@ -124,11 +126,11 @@ function YcPerkPage() {
           <div className="mx-auto mt-8 max-w-xl">
             {requestSucceeded ? (
               <div
-                className="mx-auto max-w-lg rounded-[3px] border border-[#eadfce] bg-[#fffaf0] p-6 text-left shadow-[0_18px_50px_rgba(68,54,36,0.12)]"
+                className="border-border-subtle bg-surface mx-auto max-w-lg rounded-3xl border p-6 text-left shadow-xs"
                 role="status"
               >
                 <div className="flex size-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <Check size={20} weight="bold" aria-hidden="true" />
+                  <Check size={20} aria-hidden="true" />
                 </div>
                 <h2 className="mt-5 text-xl font-semibold tracking-tight">
                   You’re verified.
@@ -142,7 +144,10 @@ function YcPerkPage() {
                   <Link
                     to="/app/account/"
                     reloadDocument
-                    className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-[#181613] px-5 text-sm font-medium text-white transition-colors hover:bg-[#363029]"
+                    className={buttonVariants({
+                      size: "lg",
+                      className: "mt-5",
+                    })}
                   >
                     View account
                   </Link>
@@ -183,11 +188,8 @@ function YcPerkPage() {
                           field.handleChange(event.target.value)
                         }
                         className={cn([
-                          "min-h-13 w-full rounded-full border bg-white px-5 text-base text-[#181613] shadow-sm transition outline-none",
-                          "placeholder:text-[#918a80] focus:border-[#756b5d] focus:ring-3 focus:ring-[#d8d3cc]/40",
-                          field.state.meta.errors.length > 0
-                            ? "border-red-500"
-                            : "border-[#d8d3cc]",
+                          fieldClassName,
+                          "h-12 px-5 sm:text-base",
                         ])}
                         aria-invalid={field.state.meta.errors.length > 0}
                       />
@@ -228,12 +230,15 @@ function YcPerkPage() {
                 <button
                   type="submit"
                   disabled={requestMutation.isPending}
-                  className="mx-auto mt-2 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#363029] disabled:cursor-not-allowed disabled:opacity-60"
+                  className={buttonVariants({
+                    size: "lg",
+                    className: "mx-auto mt-2",
+                  })}
                 >
                   {requestMutation.isPending ? (
                     <>
                       <CircleNotch
-                        className="size-5 animate-spin"
+                        className="size-4 animate-spin"
                         aria-hidden="true"
                       />
                       Submitting…
