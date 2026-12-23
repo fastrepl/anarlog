@@ -611,7 +611,17 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                 }
                 Err(error) => {
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
-                    cx.update(|cx| super::toasts::error(format!("Interrupted recording recovery failed: {error}"), cx));
+                    cx.update(|cx| {
+                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        super::toasts::localized_error(
+                            crate::i18n::tf_resolved(
+                                "Interrupted recording recovery failed: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
+                            cx,
+                        )
+                    });
                 }
             }
             cx.update(|cx| {

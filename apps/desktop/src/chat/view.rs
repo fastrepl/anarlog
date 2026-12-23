@@ -28,6 +28,7 @@ use crate::{
 
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
+const NOTE_INSET: f32 = 12.;
 const FIELD_HEIGHT: f32 = 40.;
 const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
@@ -35,6 +36,8 @@ const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
 const FLOATING_BOTTOM: f32 = 12.;
 const HOME_LIFT: f32 = 6.;
+const DOCK_TOP: f32 = 8.;
+const OVERLAY_INSET: f32 = 80.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
 
@@ -122,6 +125,7 @@ pub fn dock_button(
     live: bool,
     enabled: bool,
     on_mic: Option<&str>,
+    shortcut: Option<String>,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
@@ -141,18 +145,29 @@ pub fn dock_button(
             rgb(0x78350f),
             Theme::light().foreground,
         ),
-        (true, _) => (
-            gradient(0xdc2626, 0xb91c1c),
-            gradient(0xdc2626, 0xc52121),
-            gradient(0xb91c1c, 0xa51818),
-            rgb(0x7f1d1d),
-            gpui::white(),
+        (true, false) => (
+            gradient(0xfffafa, 0xfeecec),
+            gradient(0xfff5f5, 0xfee4e4),
+            gradient(0xfddede, 0xfee9e9),
+            rgb(0xdc2626),
+            rgb(0xc81e1e).into(),
+        ),
+        (true, true) => (
+            gradient(0x33201e, 0x2b1a18),
+            gradient(0x3b2422, 0x321d1b),
+            gradient(0x291816, 0x311e1c),
+            rgb(0x991b1b),
+            rgb(0xf87171).into(),
         ),
     };
     let edge = Hsla::from(edge);
     let (raised, sunk) = relief(
         edge,
-        gpui::white().opacity(if live { 0.25 } else { 0.7 }),
+        gpui::white().opacity(match (live, dark) {
+            (true, true) => 0.08,
+            (true, false) => 0.9,
+            (false, _) => 0.7,
+        }),
         dark,
     );
     let (glyph, size) = if live {
@@ -213,15 +228,29 @@ pub fn dock_button(
                 .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
         .child(div().min_w_0().truncate().child(label.text))
-        .when_some(on_mic, |button, app| {
-            let hint: SharedString = crate::i18n::tf(
-                "{0} is using the mic. Click to start recording.",
-                &[("0", app)],
-                cx,
-            )
-            .into();
-            button.tooltip(crate::ui::components::tooltip(hint))
+        .when_some(shortcut.clone(), |button, keys| {
+            button.aria_keyshortcuts(keys)
         })
+        .when_some(
+            match (on_mic, shortcut) {
+                (Some(app), keys) => Some(
+                    [
+                        Some(crate::i18n::tf(
+                            "{0} is using the mic. Click to start recording.",
+                            &[("0", app)],
+                            cx,
+                        )),
+                        keys,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                ),
+                (None, keys) => keys,
+            },
+            |button, hint| button.tooltip(crate::ui::components::tooltip(hint)),
+        )
 }
 
 fn level(color: Hsla, cx: &App) -> AnyElement {
@@ -330,11 +359,36 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
+fn cta_column() -> Div {
+    div()
+        .w_full()
+        .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
+        .px(px(CTA_MARGIN))
+}
+
+pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
+    if full_width {
+        return content.into_any_element();
+    }
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .child(
+            cta_column()
+                .min_w_0()
+                .px(px(CTA_MARGIN - NOTE_INSET))
+                .child(content),
+        )
+        .into_any_element()
+}
+
 pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     match chat.read(cx).mode {
         ChatMode::RightPanelOpen => 0.,
         ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
-            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
+            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
         }
     }
 }
@@ -346,7 +400,7 @@ pub fn overlay_inset(
     cx: &App,
 ) -> Pixels {
     if overlay.is_some() && reserved_width(chat, window, cx) == 0. {
-        px(80.)
+        px(OVERLAY_INSET)
     } else {
         px(0.)
     }
@@ -356,6 +410,7 @@ pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
     button: Option<Stateful<Div>>,
+    shortcut: Option<String>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -393,6 +448,17 @@ pub fn overlay(
                     button.max_w_full().rounded(radius::FULL)
                 }
             });
+            let slides = with_field && matches!(route, Route::Session(_));
+            let away = if slides {
+                chat.read(cx).dock_away(cx)
+            } else {
+                0.
+            };
+            if slides && chat.read(cx).is_dock_moving(cx) {
+                window.request_animation_frame();
+            }
+            let near = chat.clone();
+            let press = chat.clone();
             let cta = if matches!(route, Route::Task(_)) {
                 crate::i18n::t_resolved("Work on this task", cx)
             } else {
@@ -407,11 +473,10 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        div()
-                            .w_full()
-                            .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
-                            .px(px(CTA_MARGIN))
-                            .pt_2()
+                        cta_column()
+                            .relative()
+                            .top(px(OVERLAY_INSET * away))
+                            .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()
@@ -426,6 +491,9 @@ pub fn overlay(
                                         .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)
+                                        .when_some(shortcut.clone(), |field, keys| {
+                                            field.aria_keyshortcuts(keys)
+                                        })
                                         .flex_1()
                                         .min_w_0()
                                         .flex()
@@ -442,10 +510,40 @@ pub fn overlay(
                                                 chat.event(ChatEvent::Open, window, cx)
                                             })
                                         })
-                                        .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                                        .on_a11y_action(
+                                            gpui::AccessibleAction::Click,
+                                            move |_, window, cx| {
+                                                if !crate::ui::a11y::is_window_input_blocked(
+                                                    window, cx,
+                                                ) {
+                                                    press.update(cx, |chat, cx| {
+                                                        chat.event(ChatEvent::Open, window, cx)
+                                                    });
+                                                }
+                                            },
+                                        )
+                                        .child(div().flex_1().min_w_0().truncate().child(cta.text))
+                                        .children(
+                                            shortcut
+                                                .map(|keys| div().flex_none().pl_2().child(keys)),
+                                        ),
                                 )
                             }),
                     )
+                    .when(slides, |dock| {
+                        dock.child(
+                            div()
+                                .id("dock-pointer")
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(OVERLAY_INSET))
+                                .on_mouse_move(move |_, _, cx| {
+                                    near.update(cx, |chat, cx| chat.pointer_near_dock(cx))
+                                }),
+                        )
+                    })
                     .into_any_element(),
             )
         }

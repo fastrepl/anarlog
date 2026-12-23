@@ -48,8 +48,12 @@ fn error_message(error: &ServiceError) -> SharedString {
 }
 
 fn parse_recording_hotkey(shortcut: &str) -> Result<HotKey> {
-    let key = HotKey::from_str(shortcut)
-        .map_err(|error| failed(format!("Invalid recording shortcut: {error}")))?;
+    let key = HotKey::from_str(shortcut).map_err(|error| {
+        failed(crate::i18n::source_message(
+            crate::i18n::INVALID_RECORDING_SHORTCUT,
+            &[("error", &error.to_string())],
+        ))
+    })?;
     if key.mods.is_empty() {
         return Err(failed(
             "Choose a shortcut with Control, Alt, Shift, or Command.",
@@ -253,8 +257,9 @@ impl<B: ShortcutBackend> ShortcutHub<B> {
                 .replace_with_outcome(&all, force)
                 .map_err(|error| {
                     self.recording_shortcut = previous;
-                    failed(format!(
-                        "Could not register recording shortcut. It may be used by another app: {error}"
+                    failed(crate::i18n::source_message(
+                        crate::i18n::RECORDING_SHORTCUT_UNAVAILABLE,
+                        &[("error", &error.to_string())],
                     ))
                 })?;
             return match (shortcut, outcome) {
@@ -308,8 +313,9 @@ impl<B: ShortcutBackend> ShortcutHub<B> {
         let all = self.desired_bindings()?;
         if let Err(error) = self.backend.replace_with_outcome(&all, false) {
             self.recording_shortcut = None;
-            return Err(failed(format!(
-                "Could not register recording shortcut. It may be used by another app: {error}"
+            return Err(failed(crate::i18n::source_message(
+                crate::i18n::RECORDING_SHORTCUT_UNAVAILABLE,
+                &[("error", &error.to_string())],
             )));
         }
         Ok(RecordingConfigureOutcome::Ready { assigned: None })
@@ -337,8 +343,9 @@ impl<B: ShortcutBackend> ShortcutHub<B> {
             .map(|_| ())
             .map_err(|error| {
                 self.recording_shortcut = None;
-                failed(format!(
-                    "Could not register recording shortcut. It may be used by another app: {error}"
+                failed(crate::i18n::source_message(
+                    crate::i18n::RECORDING_SHORTCUT_UNAVAILABLE,
+                    &[("error", &error.to_string())],
                 ))
             })
     }
@@ -411,8 +418,9 @@ impl<B: ShortcutBackend> ShortcutHub<B> {
                 if let Some(configured) = &self.dictation_configured {
                     configured.store(self.dictation_shortcut.is_some(), Ordering::SeqCst);
                 }
-                Err(failed(format!(
-                    "Could not register dictation shortcut. It may be used by another app: {error}"
+                Err(failed(crate::i18n::source_message(
+                    crate::i18n::DICTATION_SHORTCUT_UNAVAILABLE,
+                    &[("error", &error.to_string())],
                 )))
             }
         }

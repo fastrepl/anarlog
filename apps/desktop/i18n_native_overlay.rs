@@ -2,6 +2,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            ("Record", "녹음"),
             (
                 "This meeting was too short for an automatic summary.",
                 "회의가 짧아 자동 요약을 건너뛰었어요.",
@@ -227,6 +228,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            ("Record", "録音"),
             (
                 "This meeting was too short for an automatic summary.",
                 "会議が短かったため、自動要約は作成しませんでした。",
@@ -456,6 +458,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            ("Record", "Grabar"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La reunión fue demasiado corta para un resumen automático.",
@@ -691,6 +694,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            ("Record", "Enregistrer"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La réunion était trop courte pour un résumé automatique.",
@@ -929,6 +933,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            ("Record", "Aufnehmen"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Das Meeting war zu kurz für eine automatische Zusammenfassung.",
@@ -1372,6 +1377,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            ("Record", "Gravar"),
             (
                 "This meeting was too short for an automatic summary.",
                 "A reunião foi curta demais para um resumo automático.",
@@ -1604,6 +1610,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            ("Record", "Registra"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La riunione era troppo breve per un riepilogo automatico.",
@@ -2294,6 +2301,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            ("Record", "تسجيل"),
             (
                 "This meeting was too short for an automatic summary.",
                 "كان الاجتماع قصيرًا جدًا لإنشاء ملخص تلقائي.",
@@ -2514,6 +2522,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            ("Record", "Opnemen"),
             (
                 "This meeting was too short for an automatic summary.",
                 "De vergadering was te kort voor een automatische samenvatting.",
@@ -2746,6 +2755,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            ("Record", "Nagrywaj"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Spotkanie było za krótkie na automatyczne podsumowanie.",
@@ -2978,6 +2988,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            ("Record", "Kayıt"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Toplantı otomatik özet için çok kısaydı.",
@@ -3213,6 +3224,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            ("Record", "Ghi âm"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Cuộc họp quá ngắn để tự động tóm tắt.",
@@ -3448,6 +3460,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            ("Record", "Spela in"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Mötet var för kort för en automatisk sammanfattning.",
@@ -3680,6 +3693,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            ("Record", "Записати"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Зустріч була надто короткою для автоматичного підсумку.",
@@ -3903,6 +3917,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            ("Record", "Rekam"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Rapat terlalu singkat untuk ringkasan otomatis.",
@@ -4129,6 +4144,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Record", "บันทึก"),
             (
                 "This meeting was too short for an automatic summary.",
                 "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
@@ -4349,6 +4365,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            ("Record", "रिकॉर्ड करें"),
             (
                 "This meeting was too short for an automatic summary.",
                 "मीटिंग स्वचालित सारांश के लिए बहुत छोटी थी।",

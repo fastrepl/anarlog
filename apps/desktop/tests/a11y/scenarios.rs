@@ -780,7 +780,7 @@ fn note_find_does_not_take_focus_from_new_folder() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Show sidebar", "New"] {
+    for name in ["Show sidebar", "Record"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
@@ -799,8 +799,7 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         "{}",
         timeline.outline()
     );
-    assert!(timeline.items(Role::Heading).len() > 1);
-    timeline.find(Role::Heading, "Upcoming");
+    tree.find(Role::Heading, "Upcoming");
     timeline.find(Role::Heading, "Today");
     assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
     let upcoming = timeline.find(Role::List, "Upcoming");
@@ -877,7 +876,7 @@ fn zone_where_it_is(hour: i64, minute: i64) -> String {
 }
 
 #[test]
-fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
+fn the_dock_leads_with_record_on_home_and_the_notes_record_on_its_page() {
     let app = Harness::start();
     let tree = app.tree();
     for name in ["Search", "Sort notes"] {
@@ -889,10 +888,10 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
             .bounds()
             .expect("a laid-out button")
     };
-    let (new, ask) = (bounds(&tree, "New"), bounds(&tree, "Ask anything"));
+    let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
     assert!(
-        ((new.y0 + new.y1) - (ask.y0 + ask.y1)).abs() < 2. && new.x1 <= ask.x0,
-        "{new:?} {ask:?}"
+        ((record.y0 + record.y1) - (ask.y0 + ask.y1)).abs() < 2. && record.x1 <= ask.x0,
+        "{record:?} {ask:?}"
     );
 
     let new_note = || {
@@ -903,7 +902,7 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
         }])
     };
     let notes = note_count(&app);
-    app.click(center(new));
+    new_note();
     assert!(
         matches!(current_route(&app), Route::Session(_)),
         "{:?}",
@@ -912,7 +911,6 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     assert_eq!(note_count(&app), notes + 1);
 
     let tree = app.tree();
-    assert!(tree.try_find(Role::Button, "New").is_none());
     assert!(
         tree.try_find(Role::Button, "Stop").is_none(),
         "{}",
@@ -982,45 +980,52 @@ fn the_end_of_a_long_note_clears_a_floating_record_bar_and_only_that() {
     assert!(code + tail <= record.y0, "{code} + {tail} {record:?}");
 }
 
-#[cfg(debug_assertions)]
 #[test]
-fn a_newer_note_or_page_drops_news_pending_microphone_read() {
-    use futures::FutureExt as _;
+fn the_home_dock_names_the_ask_and_record_shortcuts() {
     let app = Harness::start();
-    let hold = || {
-        let (release, held) = futures::channel::oneshot::channel::<()>();
-        app.app.update(|cx| {
-            cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
-                std::sync::Arc::new(crate::journey::InCall(Some(held.shared()))),
-            ))
-        });
-        release
-    };
-    let notes = note_count(&app);
-
-    let release = hold();
-    app.press(app.tree().find(Role::Button, "New").id);
-    app.keys(&[if cfg!(target_os = "macos") {
-        "cmd-n"
+    let tree = app.tree();
+    let (ask, record) = if cfg!(target_os = "macos") {
+        ("⌘J", "⇧⌘N")
     } else {
-        "ctrl-n"
-    }]);
-    let plain = current_route(&app);
-    assert_eq!(note_count(&app), notes + 1);
-    release.send(()).unwrap();
-    app.settle();
-    assert_eq!(note_count(&app), notes + 1);
-    assert_eq!(current_route(&app), plain);
-    assert!(app.tree().try_find(Role::Button, "Stop").is_none());
+        ("Ctrl+J", "Ctrl+Shift+N")
+    };
+    assert_eq!(
+        tree.find(Role::Button, "Ask anything")
+            .raw()
+            .keyboard_shortcut(),
+        Some(ask)
+    );
+    assert_eq!(
+        tree.find(Role::Button, "Record").raw().keyboard_shortcut(),
+        Some(record)
+    );
 
-    let release = hold();
-    app.open(Route::Home);
-    app.press(app.tree().find(Role::Button, "New").id);
-    app.open(Route::Folder("f-northwind".into()));
-    release.send(()).unwrap();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
     app.settle();
-    assert_eq!(note_count(&app), notes + 1);
-    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let tree = app.window_tree(note);
+    assert_eq!(
+        tree.find(Role::Button, "Ask anything")
+            .raw()
+            .keyboard_shortcut(),
+        None,
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]
@@ -1055,7 +1060,7 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     assert_eq!(note_count(&app), notes);
 }
 
-fn note_count(app: &Harness) -> i64 {
+pub(crate) fn note_count(app: &Harness) -> i64 {
     let reply = app
         .runtime
         .submit(|services| async move {
@@ -1235,9 +1240,16 @@ fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
         .expect("a laid-out Ask bar");
     let x = gpui::px(bar.x0 as f32 + 40.);
     let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
-    scroll_until(&app, margin, |tree| note_at(tree, margin).is_some());
+    let notes = center(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    scroll_until(&app, notes, |tree| note_at(tree, margin).is_some());
     let first = note_at(&app.tree(), margin).unwrap();
-    scroll_until(&app, margin, |tree| {
+    scroll_until(&app, notes, |tree| {
         note_at(tree, margin).is_some_and(|note| note != first)
     });
 
@@ -1259,9 +1271,9 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
         .expect("a laid-out timeline");
     let heading = gpui::point(
         gpui::px(((timeline.x0 + timeline.x1) / 2.) as f32),
-        gpui::px(timeline.y0 as f32 + 10.),
+        gpui::px(timeline.y0 as f32 - 10.),
     );
-    scroll_until(&app, heading, |tree| {
+    scroll_until(&app, center(timeline), |tree| {
         note_at(tree, heading).is_some_and(|note| {
             tree.try_find(Role::List, "Upcoming")
                 .is_none_or(|upcoming| {
@@ -1387,6 +1399,11 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     assert!(
         meetings.y0 >= f64::from(row),
         "{meetings:?} under the {row}px row"
+    );
+    let record = bounds(Role::Button, "Record");
+    assert!(
+        timeline.y0 >= f64::from(row) && timeline.y1 < record.y0,
+        "{timeline:?} scrolls between the {row}px row and {record:?}"
     );
 
     app.press(app.tree().find(Role::Button, "Show sidebar").id);

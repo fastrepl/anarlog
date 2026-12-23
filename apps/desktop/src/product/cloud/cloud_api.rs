@@ -650,7 +650,12 @@ impl CloudApi {
                     .as_str()
                     .map_or_else(|| format!("http_{status}"), str::to_owned),
                 message: error["message"].as_str().map_or_else(
-                    || format!("Cloud API request failed ({status})."),
+                    || {
+                        crate::i18n::source_message(
+                            crate::i18n::CLOUD_API_REQUEST_FAILED,
+                            &[("status", &status.to_string())],
+                        )
+                    },
                     str::to_owned,
                 ),
             });
