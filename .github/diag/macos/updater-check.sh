@@ -8,7 +8,7 @@
 # example the fixture was never contacted or a menu was not readable through AX); only FAIL fails
 # the step. Expected path (application.rs → watch_updates → update_pass → check_feed): the first
 # feed check starts right after launch, ANARLOG_NATIVE_UPDATE_URL replaces the endpoint for every
-# channel (platform/updater/feed.rs), reqwest sends plain http to loopback, and FEED_CHECK_TIMEOUT
+# channel (platform/updater/feed.rs), updates require https so the listener stalls the TLS handshake, and FEED_CHECK_TIMEOUT
 # (30 s) cancels the stalled request.
 #
 #   updater-check.sh <app-path> <out-dir>
@@ -67,18 +67,18 @@ on run argv
       perform action "AXPress" of target
     end ignoring
     delay 1
-    set rows to ""
+    set found to ""
     try
       repeat with i in (menu items of menu 1 of target)
         set t to ""
         try
           set t to title of i
         end try
-        set rows to rows & t & "|" & ((enabled of i) as text) & linefeed
+        set found to found & t & "|" & ((enabled of i) as text) & linefeed
       end repeat
     end try
     key code 53
-    return rows
+    return found
   end tell
 end run
 EOF
@@ -90,9 +90,9 @@ launch_with_feed() {
   local label=$1 feed=$2 start
   start=$(date +%s)
   if [[ -n "$feed" ]]; then
-    ANARLOG_NATIVE_UPDATE_URL="$feed" ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$label.txt" 2>&1 &
+    RUST_LOG=warn,desktop_gpui=info ANARLOG_NATIVE_UPDATE_URL="$feed" ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$label.txt" 2>&1 &
   else
-    ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$label.txt" 2>&1 &
+    RUST_LOG=warn,desktop_gpui=info ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$label.txt" 2>&1 &
   fi
   pid=$!
   took=$(first_window "$start")
@@ -108,11 +108,10 @@ note "normal launch: first window after ${normal}s"
 quit_app
 sleep 3
 
-launch_with_feed stall "http://127.0.0.1:47591/{{target}}/{{arch}}/{{current_version}}"
+launch_with_feed stall "https://127.0.0.1:47591/{{target}}/{{arch}}/{{current_version}}"
 took_stall=$took
 took=$normal
 note "stalled-feed launch: first window after ${took_stall}s"
-contacted=$(grep -c accepted "$out/stall-feed.txt" 2>/dev/null || echo 0)
 if [[ "$took_stall" == none && "$normal" == none ]]; then
   check stall INCONCLUSIVE "no window reached AX in either launch"
 elif [[ "$took_stall" == none ]]; then
@@ -124,13 +123,20 @@ elif [[ "$normal" == none ]]; then
 else
   check stall FAIL "window after ${took_stall}s with a stalled feed (normal ${normal}s)"
 fi
+sleep 50
+contacted=$(grep -c accepted "$out/stall-feed.txt" 2>/dev/null)
+contacted=${contacted:-0}
 if (( contacted > 0 )); then
   check fixture PASS "the signed build used the loopback feed: $contacted connection(s)"
 else
   check fixture INCONCLUSIVE "the loopback feed was never contacted; the stall was not exercised, so the tray result below says nothing about stalls"
 fi
 
-sleep 40
+if grep -q "update check failed" "$out/app-stall.txt"; then
+  check timeout PASS "$(grep -o "update check failed.*" "$out/app-stall.txt" | head -1)"
+else
+  check timeout INCONCLUSIVE "no 'update check failed' line 50s after launch (see app-stall.txt)"
+fi
 tray=$(menu_rows tray)
 printf '%s\n' "$tray" >"$out/tray-rows.txt"
 screencapture -x "$out/tray-screen.png" || true
@@ -141,9 +147,9 @@ app_row=$(update_row "$appmenu")
 if [[ -z "$tray_row" ]]; then
   check tray INCONCLUSIVE "no update row readable in the tray menu through AX"
 elif [[ "$tray_row" == "Check for Updates|true" ]]; then
-  check tray PASS "40s after launch the tray offers an enabled Check for Updates (stall exercised: $contacted)"
+  check tray PASS "50s after launch the tray offers an enabled Check for Updates (stall exercised: $contacted)"
 elif (( contacted > 0 )); then
-  check tray FAIL "tray update row is '$tray_row' 40s after a stalled check"
+  check tray FAIL "tray update row is '$tray_row' 50s after a stalled check"
 else
   check tray INCONCLUSIVE "tray update row is '$tray_row' and the stall was not exercised"
 fi

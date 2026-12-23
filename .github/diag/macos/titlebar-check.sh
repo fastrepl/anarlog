@@ -637,6 +637,10 @@ if ! wait_for '[ew] sidebar' 45 home; then
   echo "::error::Home did not render"
   finish
 fi
+if [[ -n "${DIAG_QUICK:-}" ]]; then
+  quit
+  exit 0
+fi
 # From 2.0.21 the sidebar is a drawer over the page: closed on Home, dismissed by a press outside it.
 drawer=
 has 'Hide sidebar' || drawer=1

@@ -111,13 +111,17 @@ end run
 EOF
 }
 
-wait_cta() {
-  local label=$1 secs=$2 found=""
-  for _ in $(seq 1 "$secs"); do
-    found=$(ax cta "$label")
+swiftc -O "$here/panel.swift" -o "$out/panel" 2>"$out/panel-build.err" || note "panel.swift did not build"
+panel() { local mode=$1; shift; "$out/panel" "$mode" "$pid" "$@" 2>>"$out/panel.err"; }
+
+wait_panel() {
+  local end=$((SECONDS + $1)) found=""
+  while ((SECONDS < end)); do
+    found=$(panel find)
     [[ -n "$found" ]] && break
     sleep 1
   done
+  [[ -n "$found" ]] && sleep 1.5 && found=$(panel find)
   echo "$found"
 }
 
@@ -151,15 +155,23 @@ linked() {
   local mode=$1 id="reminder-link-$1" found cta win
   appearance "$([[ $mode == dark ]] && echo true || echo false)"
   seed "$id" "https://example.invalid/m"
-  found=$(wait_cta "Join & record" 150)
+  found=$(wait_panel 270)
   if [[ -z "$found" ]]; then
-    check "$mode" INCONCLUSIVE "no AX window held a 'Join & record' button within 150s"
+    check "$mode" INCONCLUSIVE "no reminder panel on screen within 270s"
     screencapture -x "$out/$mode-missing-screen.png" || true
     return
   fi
-  cta=${found%% *}
-  win=${found#* }
-  check "$mode" PASS "reminder panel at $win, Join & record at $cta"
+  win=$found
+  note "$mode panel shown at $win"
+  panel dump >"$out/$mode-ax.txt"
+  cta=$(panel button "Join & record")
+  if [[ -n "$cta" ]]; then
+    check "$mode" PASS "reminder panel at $win, Join & record at $cta"
+  else
+    IFS=, read -r px py pw ph <<<"$win"
+    cta="$((px + pw - 132)),$((py + ph / 2 - 15)),88,30"
+    check "$mode" INCONCLUSIVE "reminder panel at $win, but no 'Join & record' button in AX (see $mode-ax.txt); measuring the button by position"
+  fi
   screencapture -x "$out/$mode-link-screen.png" || true
   screencapture -x -o -R"$win" "$out/$mode-link-panel.png" || true
   screencapture -x -o -R"$cta" "$out/$mode-cta.png" || true
@@ -170,16 +182,16 @@ linked() {
   check "$mode" "$verdict" "cta $(head -1 "$out/$mode-cta.txt")"
 
   local trigger
-  trigger=$(ax trigger "Join & record" "Open meeting")
+  trigger=$(panel trigger "Join & record" "Open meeting")
   if [[ -z "$trigger" ]]; then
     check "$mode" INCONCLUSIVE "no untitled 'Open meeting' trigger in the panel window; nothing pressed"
   else
     check "$mode" PASS "menu trigger is an untitled AXButton described 'Open meeting' at $trigger"
     local before after
     before=$(sessions)
-    [[ "$(ax press "Join & record" "Open meeting")" == pressed ]] || check "$mode" INCONCLUSIVE "trigger press not delivered"
+    [[ "$(panel press "Join & record" "Open meeting")" == pressed ]] || check "$mode" INCONCLUSIVE "trigger press not delivered"
     sleep 1.5
-    if [[ "$(ax menuitem "" "Open meeting")" == open ]]; then
+    if [[ "$(panel menuitem "Open meeting")" == open ]]; then
       check "$mode" PASS "the trigger opened a menu with an 'Open meeting' item"
     else
       check "$mode" INCONCLUSIVE "no 'Open meeting' menu item visible to AX after the trigger press"
@@ -188,7 +200,7 @@ linked() {
     osascript -e 'tell application "System Events" to key code 53' 2>>"$out/osascript.err"
     sleep 1.5
     after=$(sessions)
-    if [[ -n "$(ax cta "Join & record")" && "$(ax menuitem "" "Open meeting")" != open ]]; then
+    if [[ -n "$(panel find)" && "$(panel menuitem "Open meeting")" != open ]]; then
       check "$mode" PASS "Escape closed the menu and the panel stayed"
     else
       check "$mode" INCONCLUSIVE "after Escape the menu still shows or the panel is gone (it may have expired)"
@@ -204,15 +216,16 @@ linked() {
     fi
   fi
 
-  if [[ -z "$(ax trigger "Join & record" "Close")" ]]; then
-    check "$mode" INCONCLUSIVE "no untitled 'Close' button in the panel window; panel left to expire"
+  if [[ -z "$(panel trigger "Join & record" "Close")" ]]; then
+    check "$mode" INCONCLUSIVE "no untitled 'Close' button in the panel (it stays hidden until hover); panel left to expire"
+    wait_gone
     return
   fi
-  ax press "Join & record" "Close" >/dev/null
+  panel press "Join & record" "Close" >/dev/null
   local gone=""
   for _ in $(seq 1 5); do
     sleep 1
-    [[ -z "$(ax cta "Join & record")" ]] && { gone=1; break; }
+    [[ -z "$(panel find)" ]] && { gone=1; break; }
   done
   if [[ -n "$gone" ]]; then
     check "$mode" PASS "Close dismissed the panel"
@@ -221,23 +234,34 @@ linked() {
   fi
 }
 
+wait_gone() {
+  local end=$((SECONDS + 150))
+  while ((SECONDS < end)) && [[ -n "$(panel find)" ]]; do sleep 2; done
+}
+
 unlinked() {
   appearance false
   seed reminder-nolink ""
   local found
-  found=$(wait_cta "Start recording" 150)
+  found=$(wait_panel 270)
   if [[ -z "$found" ]]; then
-    check nolink INCONCLUSIVE "no AX window held a 'Start recording' button within 150s"
+    check nolink INCONCLUSIVE "no reminder panel on screen within 270s"
     return
   fi
-  check nolink PASS "Start recording panel at ${found#* }"
-  screencapture -x -o -R"${found#* }" "$out/light-nolink-panel.png" || true
-  if [[ -z "$(ax trigger "Start recording" "Open meeting")" ]]; then
+  screencapture -x -o -R"$found" "$out/light-nolink-panel.png" || true
+  screencapture -x "$out/light-nolink-screen.png" || true
+  panel dump >"$out/nolink-ax.txt"
+  if [[ -z "$(panel button "Start recording")" ]]; then
+    check nolink INCONCLUSIVE "reminder panel at $found, but no 'Start recording' button in AX (see nolink-ax.txt)"
+    return
+  fi
+  check nolink PASS "Start recording panel at $found"
+  if [[ -z "$(panel trigger "Start recording" "Open meeting")" ]]; then
     check nolink PASS "no Open meeting trigger without a link"
   else
     check nolink FAIL "Open meeting trigger shown without a link"
   fi
-  [[ -n "$(ax trigger "Start recording" "Close")" ]] && ax press "Start recording" "Close" >/dev/null
+  [[ -n "$(panel trigger "Start recording" "Close")" ]] && panel press "Start recording" "Close" >/dev/null
   sleep 2
 }
 
