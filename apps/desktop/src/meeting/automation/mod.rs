@@ -28,7 +28,7 @@ use crate::{
     meeting::{
         MeetingServices,
         capture::Phase,
-        live::LiveState,
+        live::{LiveState, SessionMode},
         schedule::{
             apps::TEAMS_CALL_ASSERTION,
             auto_stop::{CALL_POLL, CallWatch},
@@ -140,6 +140,8 @@ pub struct MeetingAutomation {
     profile: Option<PathBuf>,
     installed: Option<Arc<[MicApp]>>,
     on_mic: Vec<MicApp>,
+    recording: bool,
+    held_mic: Vec<String>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -165,6 +167,10 @@ impl MeetingAutomation {
         if let Some(live) = LiveState::global(cx) {
             subscriptions.push(cx.observe(&live, |this, live, cx| {
                 let live = live.read(cx).current().filter(|live| live.live());
+                let recording = live.is_some_and(|live| live.mode == SessionMode::Active);
+                if std::mem::replace(&mut this.recording, recording) && !recording {
+                    this.held_mic = this.on_mic.iter().map(|app| app.id.clone()).collect();
+                }
                 let live = live.map(|live| live.session.clone());
                 if live == this.live {
                     return;
@@ -197,7 +203,11 @@ impl MeetingAutomation {
                         .await
                     {
                         Ok(on_mic) => {
-                            this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
+                            this.update(cx, |this, cx| {
+                                this.held_mic = on_mic.iter().map(|app| app.id.clone()).collect();
+                                this.add_on_mic(on_mic, cx)
+                            })
+                            .ok();
                         }
                         Err(error) => tracing::warn!(%error, "failed to read microphone usage"),
                     }
@@ -249,6 +259,8 @@ impl MeetingAutomation {
             profile,
             installed: None,
             on_mic: Vec::new(),
+            recording: false,
+            held_mic: Vec::new(),
             _tasks: tasks,
             _subscriptions: subscriptions,
         }
@@ -303,6 +315,10 @@ impl MeetingAutomation {
         } else {
             None
         }
+    }
+
+    pub(crate) fn held_mic_since_recording(&self, id: &str) -> bool {
+        self.held_mic.iter().any(|held| held == id)
     }
 
     pub fn trigger_apps(&self) -> &[String] {
@@ -367,6 +383,8 @@ impl MeetingAutomation {
             Signal::MicStopped(apps) => {
                 self.on_mic
                     .retain(|on| apps.iter().all(|app| app.id != on.id));
+                self.held_mic
+                    .retain(|id| apps.iter().all(|app| app.id != *id));
                 if self.app_on_mic().is_none() {
                     self.offered = false;
                 }
@@ -478,6 +496,7 @@ impl MeetingAutomation {
         if !others.iter().any(|app| policy.tracks(&app.id)) {
             self.offered = false;
         }
+        self.held_mic.retain(|id| id != TEAMS);
         self.new_teams_call_confirmed = true;
         self.detection.end_cooldown(TEAMS);
         self.detection
@@ -551,12 +570,19 @@ impl MeetingAutomation {
         if automatic {
             cx.emit(Request::AskToRecord { key, app });
         } else {
-            self.ask_to_record(key, app, cx);
+            self.ask_to_record(key, app, false, cx);
         }
     }
 
-    pub(crate) fn ask_to_record(&mut self, key: String, app: MicApp, cx: &mut Context<Self>) {
-        let new_call = app.id == TEAMS && std::mem::take(&mut self.new_teams_call_confirmed);
+    pub(crate) fn ask_to_record(
+        &mut self,
+        key: String,
+        app: MicApp,
+        over_recorded_note: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmed = app.id == TEAMS && std::mem::take(&mut self.new_teams_call_confirmed);
+        let new_call = confirmed || over_recorded_note;
         let detected = vec![app];
         let ignorable = apps::ignorable(&detected);
         self.prompting = true;
