@@ -106,7 +106,7 @@ pub(super) struct PageWidth {
     fitted: Option<(bool, f32, Option<Size<Pixels>>)>,
     for_sidebar: Option<Widened>,
     for_settings: Option<Widened>,
-    unclosed: Option<Widened>,
+    unclosed: Option<(Widened, bool)>,
     pending: Option<Span>,
     slide: Option<Slide>,
     native_wait: Option<Task<()>>,
@@ -126,18 +126,18 @@ impl WorkspaceView {
             && (!resizable || !resize.expects(width))
         {
             if resize.asked.is_none() {
-                state.unclosed = state.for_sidebar.take();
+                state.unclosed = state.for_sidebar.take().map(|widened| (widened, false));
             }
             state.slide = None;
             state.fitted = None;
         }
-        if resizable
-            && let Some(widened) = state
-                .unclosed
-                .take_if(|widened| (widened.after.width - width).abs() < 1.)
-        {
-            state.for_sidebar = Some(widened);
-            state.fitted = None;
+        if let Some((widened, maximized)) = &mut state.unclosed {
+            *maximized |= !resizable;
+            if resizable && *maximized && (widened.after.width - width).abs() < 1. {
+                state.for_sidebar = Some(*widened);
+                state.unclosed = None;
+                state.fitted = None;
+            }
         }
         self.fit_page(self.page_width.settings, window, cx);
     }
@@ -220,7 +220,7 @@ impl WorkspaceView {
         state.fitted = fitted;
         let was = std::mem::replace(&mut state.beside, beside);
         if beside == Beside::HomeSidebar
-            && let Some(widened) = state.unclosed.take()
+            && let Some((widened, _)) = state.unclosed.take()
         {
             state.for_sidebar = Some(widened);
         }

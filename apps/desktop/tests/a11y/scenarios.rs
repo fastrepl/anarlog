@@ -315,6 +315,15 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     maximize(false, 709.);
     assert_eq!(window_size(&app).0, 500.);
 
+    toggle_sidebar(&app);
+    app.settle();
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    resize(&app, 800., 606.);
+    resize(&app, 709., 606.);
+    assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+    resize(&app, 500., 606.);
+
     for (state_first, reopened) in [(false, false), (true, false), (false, true), (true, true)] {
         toggle_sidebar(&app);
         app.settle();
