@@ -83,6 +83,7 @@ fn scan(text: &str, done: bool) -> Scan<'_> {
     let (mut pieces, mut answers) = (Vec::new(), Vec::new());
     let mut from = 0;
     let mut end = text.len();
+    let mut unclosed = false;
     for (at, _) in plain.match_indices('<') {
         if at < from {
             continue;
@@ -93,8 +94,8 @@ fn scan(text: &str, done: bool) -> Scan<'_> {
                 end = at;
                 break;
             }
-            let after_answer = at == from && !answers.is_empty();
-            if after_answer || tail.len() >= "<note-".len() {
+            let closes_answer = unclosed && text[from..at].trim().is_empty();
+            if closes_answer || tail.len() >= "<note-".len() {
                 pieces.push(&text[from..at]);
                 from = text.len();
                 break;
@@ -120,6 +121,7 @@ fn scan(text: &str, done: bool) -> Scan<'_> {
         let (length, answer) = read(&text[inside..], close);
         pieces.push(&text[from..at]);
         answers.push(answer);
+        unclosed = close.is_none();
         from = inside + length;
     }
     pieces.push(&text[from..end]);
@@ -372,6 +374,8 @@ mod tests {
             ("{}\n\n<note-ty", Answer::Invalid),
             ("{}\n\n<note-type>interview</note-ty", interview),
             ("{}\n\n<note-type>interview</", interview),
+            ("{}\n<Note_Type> Interview </No", interview),
+            ("{}\n\n<note-type>interview\n</", interview),
             ("{}\n\n<note-type>planning-retro", Answer::Invalid),
             ("{}", Answer::Invalid),
         ] {
@@ -387,6 +391,8 @@ mod tests {
             "# Notes\n\nNote type: we have not agreed on one",
             "- Bob asked which note type to use\n",
             "Use `<note-types>` or <note-type-list> for the list, not <",
+            "Close it with </",
+            "The answer was </no",
         ] {
             assert_eq!(split(summary), (summary.into(), Answer::Invalid));
         }
@@ -417,6 +423,18 @@ mod tests {
                 format!("{SUMMARY}\n"),
             ),
             (format!("{SUMMARY}\n<note-ty"), format!("{SUMMARY}\n")),
+            (
+                format!("{SUMMARY}\n<Note_Type> Interview </No"),
+                format!("{SUMMARY}\n "),
+            ),
+            (
+                format!("{SUMMARY}\n\n<note-type>interview\n</"),
+                format!("{SUMMARY}\n\n\n"),
+            ),
+            (
+                format!("<note-type>interview</note-type>{SUMMARY} </"),
+                format!("{SUMMARY} </"),
+            ),
             (format!("{SUMMARY} <"), format!("{SUMMARY} <")),
         ] {
             for size in [1, 3, 1000] {
