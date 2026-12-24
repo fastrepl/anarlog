@@ -86,8 +86,6 @@ use crate::{
 use export_modal::{ExportEvent, ExportModal};
 use meeting_info::{MeetingInfo, MeetingInfoEvent};
 
-const RECORD_RED: u32 = 0xef4444;
-
 #[derive(Default)]
 enum NoteLoadPhase {
     #[default]
@@ -180,6 +178,9 @@ pub struct NoteView {
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
+    stopped: bool,
+    live_hover: LiveHover,
+    live_focus: FocusHandle,
     audio: Option<PathBuf>,
     audio_task: Option<Task<()>>,
     batch: Option<Job>,
@@ -235,6 +236,16 @@ pub struct NoteView {
     brief_job: brief::BriefJob,
     automation_client: Option<super::automation_runner::AutomationClient>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Default)]
+struct LiveHover {
+    stop: bool,
+    transcript: bool,
+    open: bool,
+    shown: bool,
+    dismissed: bool,
+    task: Option<Task<()>>,
 }
 
 struct SummaryEditor {
@@ -744,7 +755,9 @@ impl NoteView {
             cx.observe(&summary_jobs, |_, _, cx| cx.notify()),
             cx.subscribe(&summary_jobs, |this, _, event, cx| match event {
                 summary::SummaryEvent::AutoStarted(session) => {
-                    if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
+                    if this.session_id() == Some(session)
+                        && !this.stopped
+                        && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
                         this.close_kept_version(cx);
@@ -816,6 +829,9 @@ impl NoteView {
             newer_session: None,
             named_refresh: None,
             mode: SessionMode::Inactive,
+            stopped: false,
+            live_hover: LiveHover::default(),
+            live_focus: cx.focus_handle().tab_stop(true),
             audio: None,
             audio_task: None,
             batch: None,
@@ -1315,9 +1331,19 @@ impl NoteView {
         };
         let mode = LiveState::mode(cx, &session.summary.id);
         let ended = mode == SessionMode::Inactive && self.mode != SessionMode::Inactive;
+        let stopped = mode == SessionMode::Finalizing && self.mode == SessionMode::Active;
         if mode != self.mode || mode != SessionMode::Inactive {
             self.mode = mode;
             cx.notify();
+        }
+        if mode == SessionMode::Active {
+            self.stopped = false;
+        } else if stopped {
+            self.stopped = true;
+            self.live_hover = LiveHover::default();
+            self.find.update(cx, |find, cx| find.close(cx));
+            self.close_kept_version(cx);
+            self.view = None;
         }
         if ended {
             self.player = None;
@@ -1333,6 +1359,9 @@ impl NoteView {
                 .cloned()
         });
         if batch != self.batch {
+            if matches!(batch, Some(Job::Running { .. })) {
+                self.stopped = false;
+            }
             self.batch = batch;
             cx.notify();
         }
@@ -1476,6 +1505,8 @@ impl NoteView {
         self.details_task = None;
         self.details_pending = false;
         self.view = None;
+        self.stopped = false;
+        self.live_hover = LiveHover::default();
         self.summary_editors.clear();
         self.transcript = None;
         self.transcript_events.clear();
@@ -1685,6 +1716,7 @@ impl NoteView {
         });
         self.message.clear();
         self.mode = LiveState::mode(cx, &session.summary.id);
+        self.stopped = self.mode == SessionMode::Finalizing;
         let id = session.summary.id.0.clone();
         self.pending_edits
             .update(cx, |banner, cx| banner.set_session(Some(id), cx));
@@ -1870,13 +1902,14 @@ impl NoteView {
             .map(|summary| summary.id.0.clone())
             .collect();
         let inactive = self.mode == SessionMode::Inactive;
-        let ids = if ids.is_empty() && self.details.has_transcript && inactive {
+        let ids = if ids.is_empty() && (self.stopped || self.details.has_transcript && inactive) {
             summary_ids(&[], &session.summary.id, true)
         } else {
             ids
         };
-        let transcript =
-            self.has_recording() || !inactive || self.batch.is_some() || self.transcript_state.0;
+        let transcript = self.transcript_state.0
+            || self.mode != SessionMode::Active
+                && (self.has_recording() || !inactive || self.batch.is_some());
         note_tabs(&ids, transcript)
     }
 
@@ -2961,6 +2994,7 @@ impl NoteView {
                 .as_ref()
                 .is_some_and(|document| summary_unwritten(&document.body_format, &document.body));
         if let Some(state) = self.summary_state(
+            id,
             document.as_ref().map(|document| &document.id),
             has_content,
             unwritten,
@@ -3259,7 +3293,6 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mode = self.mode;
         let views_label = crate::i18n::t_resolved("Session note views", cx);
         let memos_label = crate::i18n::t_shared("Memos", cx);
         let transcript_label = crate::i18n::t_shared("Transcript", cx);
@@ -3297,7 +3330,7 @@ impl NoteView {
                                     .filter(|job| job.shows(id))
                                     .map(|job| (job.running(), !job.running()))
                             })
-                            .unwrap_or((false, false));
+                            .unwrap_or_else(|| (self.summary_stage(id, cx).is_some(), false));
                         Some((
                             self.summary_title(id, cx),
                             template,
@@ -3326,16 +3359,15 @@ impl NoteView {
                 };
                 let target = tab.clone();
                 let transcript = matches!(tab, NoteTab::Transcript);
-                let recording = transcript && mode == SessionMode::Active;
                 let finalizing = transcript
-                    && (mode == SessionMode::Finalizing
+                    && (self.mode == SessionMode::Finalizing
                         || matches!(self.batch, Some(Job::Running { .. })));
                 let group = SharedString::from(format!("note-tab-{index}"));
                 let generating = summary.as_ref().is_some_and(|summary| summary.3);
                 let failed = summary.as_ref().is_some_and(|summary| summary.4);
                 let summary_tab = summary.is_some();
                 let editable_transcript = matches!(tab, NoteTab::Transcript)
-                    && mode == SessionMode::Inactive
+                    && self.mode == SessionMode::Inactive
                     && self.details.has_transcript;
                 let transcript_editing = editable_transcript
                     && self
@@ -3356,8 +3388,6 @@ impl NoteView {
                             colors.muted_foreground.opacity(0.7)
                         },
                     )
-                } else if recording {
-                    icon(path, size, rgb(RECORD_RED).into()).into_any_element()
                 } else if finalizing {
                     spinner(
                         "note-tab-finalizing",
@@ -3411,20 +3441,6 @@ impl NoteView {
                                 })
                         },
                     )
-                    .when(active && recording, |view| {
-                        let dark = is_dark(colors);
-                        view.min_w(px(102.))
-                            .bg(if dark {
-                                Hsla::from(rgb(0x450a0a)).opacity(0.5)
-                            } else {
-                                rgb(0xfef2f2).into()
-                            })
-                            .text_color(neutral(colors, RECORD_RED, 0xfca5a5))
-                            .hover(move |view| {
-                                view.bg(neutral_rgb(dark, 0xfee2e2, 0x450a0a))
-                                    .text_color(neutral_rgb(dark, 0xdc2626, 0xfecaca))
-                            })
-                    })
                     .when(active && generating, |view| {
                         view.opacity(0.7).cursor_not_allowed()
                     })
@@ -3621,12 +3637,139 @@ impl NoteView {
         }
     }
 
+    pub(crate) fn dock(
+        &mut self,
+        shown: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<Stateful<Div>>, Option<AnyElement>) {
+        let button = shown.then(|| self.dock_record(window, cx)).flatten();
+        if button.is_none() || self.mode != SessionMode::Active {
+            self.live_hover = LiveHover::default();
+            return (button, None);
+        }
+        let focused = self.live_focus.is_focused(window);
+        if !focused && !self.live_hover.stop && !self.live_hover.transcript {
+            self.live_hover.dismissed = false;
+        }
+        let open = !self.live_hover.dismissed && (focused || self.live_hover.open);
+        let transcript_tab =
+            current_tab(self.view.as_ref(), true, &self.tabs()) == NoteTab::Transcript;
+        let popover = (open && !transcript_tab)
+            .then(|| self.live_transcript_popover(window, cx))
+            .flatten();
+        self.live_hover.shown = popover.is_some();
+        (button, popover)
+    }
+
+    fn hover_live(&mut self, change: impl FnOnce(&mut LiveHover), cx: &mut Context<Self>) {
+        change(&mut self.live_hover);
+        let delay = if self.live_hover.stop || self.live_hover.transcript {
+            self.live_hover.dismissed = false;
+            crate::meeting::floating::HOVER_OPEN_DELAY
+        } else {
+            crate::meeting::floating::HOVER_CLOSE_DELAY
+        };
+        self.live_hover.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.live_hover.open = this.live_hover.stop || this.live_hover.transcript;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_live_transcript(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = std::mem::take(&mut self.live_hover.shown);
+        if shown {
+            self.live_hover.open = false;
+            self.live_hover.dismissed = true;
+            self.live_hover.task = None;
+            cx.notify();
+        }
+        shown
+    }
+
+    fn live_transcript_popover(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let session = self.session_id()?.clone();
+        let height = (f32::from(window.viewport_size().height) * 0.45).clamp(160., 380.);
+        let transcript = self.transcript_view(session, cx);
+        Some(
+            crate::ui::components::floating::panel(theme(window))
+                .id("live-transcript")
+                .debug_selector(|| "live-transcript".into())
+                .occlude()
+                .w_full()
+                .max_w(px(420.))
+                .h(px(height))
+                .overflow_hidden()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    let hovered = *hovered;
+                    this.hover_live(|hover| hover.transcript = hovered, cx)
+                }))
+                .child(transcript)
+                .into_any_element(),
+        )
+    }
+
+    fn transcript_view(
+        &mut self,
+        session: SessionId,
+        cx: &mut Context<Self>,
+    ) -> Entity<TranscriptView> {
+        if let Some(transcript) = &self.transcript {
+            return transcript.clone();
+        }
+        let runtime = self.runtime.clone();
+        let audio = self.audio.clone();
+        let read_only = !self.summary_locks.is_empty();
+        let transcript = cx.new(|cx| {
+            let mut view = TranscriptView::new(runtime, session, cx);
+            view.set_audio(audio, cx);
+            if read_only {
+                view.set_read_only(true, cx);
+            }
+            view
+        });
+        self.transcript_state = (false, false);
+        self.transcript_events = vec![
+            cx.subscribe(&transcript, |this, _, event, cx| match event {
+                TranscriptEvent::ResumeListening => {
+                    if this.mode == SessionMode::Inactive {
+                        this.start_or_stop(true, cx)
+                    }
+                }
+                TranscriptEvent::OpenTranscriptionSettings => {
+                    cx.emit(NoteEvent::Open(Route::settings("transcription")))
+                }
+            }),
+            cx.observe(&transcript, |this, transcript, cx| {
+                let view = transcript.read(cx);
+                let state = (view.has_blocking_drafts(cx), view.edit_mode());
+                if this.transcript_state != state {
+                    this.transcript_state = state;
+                    cx.notify();
+                }
+            }),
+        ];
+        self.transcript = Some(transcript.clone());
+        transcript
+    }
+
     pub(crate) fn dock_record(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let current = self.current.as_ref()?;
+        if self.mode == SessionMode::Finalizing {
+            return None;
+        }
         if self.mode == SessionMode::Inactive
             && (self.load_phase.is_opening()
                 || self.details_pending
@@ -3642,9 +3785,8 @@ impl NoteView {
             return None;
         }
         let recording = self.mode == SessionMode::Active;
-        let finalizing = self.mode == SessionMode::Finalizing;
         let label = crate::i18n::t_resolved(
-            if recording || finalizing {
+            if recording {
                 "Stop"
             } else if self.details.is_welcome == Some(true) {
                 "Join & record"
@@ -3653,22 +3795,33 @@ impl NoteView {
             },
             cx,
         );
+        let listening = recording.then(|| crate::chat::LiveDock {
+            listening: crate::i18n::t("Listening…", cx)
+                .trim_end_matches(['…', '.'])
+                .to_owned()
+                .into(),
+            amplitude: LiveState::global(cx)
+                .and_then(|live| {
+                    live.read(cx)
+                        .session(&current.summary.id)
+                        .map(|live| live.amplitude)
+                })
+                .unwrap_or_default(),
+            hovered: self.live_hover.stop || self.live_focus.is_focused(window),
+        });
         Some(
-            crate::chat::dock_button(
-                "record-note",
-                label,
-                recording || finalizing,
-                !finalizing,
-                None,
-                None,
-                window,
-                cx,
-            )
-            .when(!finalizing, |button| {
-                button
-                    .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
-                    .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
-            }),
+            crate::chat::dock_button("record-note", label, listening, None, None, window, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
+                .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
+                .when(recording, |button| {
+                    button
+                        .track_focus(&self.live_focus)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            let hovered = *hovered;
+                            this.hover_live(|hover| hover.stop = hovered, cx)
+                        }))
+                }),
         )
     }
 
@@ -4160,11 +4313,7 @@ fn is_dark(colors: Theme) -> bool {
 }
 
 fn neutral(colors: Theme, light: u32, dark: u32) -> Hsla {
-    neutral_rgb(is_dark(colors), light, dark)
-}
-
-fn neutral_rgb(dark: bool, light: u32, dark_value: u32) -> Hsla {
-    rgb(if dark { dark_value } else { light }).into()
+    rgb(if is_dark(colors) { dark } else { light }).into()
 }
 
 fn loading_skeleton(colors: Theme) -> impl IntoElement {
@@ -4260,46 +4409,7 @@ impl Render for NoteView {
                     })
             }
             NoteTab::Transcript if ready => self.current.clone().map(|session| {
-                let runtime = self.runtime.clone();
-                let audio = self.audio.clone();
-                let transcript = match &self.transcript {
-                    Some(transcript) => transcript.clone(),
-                    None => {
-                        let read_only = !self.summary_locks.is_empty();
-                        let transcript = cx.new(|cx| {
-                            let mut view =
-                                TranscriptView::new(runtime, session.summary.id.clone(), cx);
-                            view.set_audio(audio, cx);
-                            if read_only {
-                                view.set_read_only(true, cx);
-                            }
-                            view
-                        });
-                        self.transcript_state = (false, false);
-                        self.transcript_events = vec![
-                            cx.subscribe(&transcript, |this, _, event, cx| match event {
-                                TranscriptEvent::ResumeListening => {
-                                    if this.mode == SessionMode::Inactive {
-                                        this.start_or_stop(true, cx)
-                                    }
-                                }
-                                TranscriptEvent::OpenTranscriptionSettings => {
-                                    cx.emit(NoteEvent::Open(Route::settings("transcription")))
-                                }
-                            }),
-                            cx.observe(&transcript, |this, transcript, cx| {
-                                let view = transcript.read(cx);
-                                let state = (view.has_blocking_drafts(cx), view.edit_mode());
-                                if this.transcript_state != state {
-                                    this.transcript_state = state;
-                                    cx.notify();
-                                }
-                            }),
-                        ];
-                        self.transcript = Some(transcript.clone());
-                        transcript
-                    }
-                };
+                let transcript = self.transcript_view(session.summary.id.clone(), cx);
                 div()
                     .size_full()
                     .flex()
@@ -4364,7 +4474,10 @@ impl Render for NoteView {
             .flex()
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let handled = if event.keystroke.key == "escape" {
+                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                {
+                    true
+                } else if event.keystroke.key == "escape" {
                     let find = this.find.clone();
                     let close = this.searchable() && find.read(cx).visible();
                     if close {
@@ -5045,14 +5158,18 @@ mod tests {
         });
         switch(cx, ChatEvent::OpenRightPanel);
         assert!(cx.debug_bounds("record-note").is_none());
-        for mode in [SessionMode::Active, SessionMode::Finalizing] {
-            note.update(cx, |note, cx| {
-                note.mode = mode;
-                cx.notify();
-            });
-            settle(cx, |_| true);
-            centered(cx, "record-note");
-        }
+        note.update(cx, |note, cx| {
+            note.mode = SessionMode::Active;
+            cx.notify();
+        });
+        settle(cx, |_| true);
+        centered(cx, "record-note");
+        note.update(cx, |note, cx| {
+            note.mode = SessionMode::Finalizing;
+            cx.notify();
+        });
+        settle(cx, |_| true);
+        assert!(cx.debug_bounds("record-note").is_none());
         block_on(runtime.shutdown()).unwrap();
     }
 
@@ -5179,23 +5296,178 @@ mod tests {
         });
         for width in [910., 420.] {
             cx.simulate_resize(gpui::size(px(width), px(600.)));
-            let mut tab_width = |mode| {
-                note.update(cx, |note, cx| {
-                    note.mode = mode;
-                    note.select_transcript_tab(cx);
-                });
-                settle(cx, |cx| cx.debug_bounds("note-transcript-tab").is_some());
-                let tab = cx.debug_bounds("note-transcript-tab").unwrap();
-                let more = cx.debug_bounds("note-more").unwrap();
-                assert!(tab.right() <= more.left(), "{tab:?} covers {more:?}");
-                tab.size.width
-            };
+            note.update(cx, |note, cx| {
+                note.mode = SessionMode::Finalizing;
+                note.select_transcript_tab(cx);
+            });
+            settle(cx, |cx| cx.debug_bounds("note-transcript-tab").is_some());
+            let tab = cx.debug_bounds("note-transcript-tab").unwrap();
+            let more = cx.debug_bounds("note-more").unwrap();
+            assert!(tab.right() <= more.left(), "{tab:?} covers {more:?}");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn set_live(cx: &mut gpui::VisualTestContext, session: &SessionId, mode: Option<SessionMode>) {
+        let live = mode.map(|mode| {
+            let mut live = crate::meeting::live::LiveMeeting::new(session.clone(), mode);
+            live.amplitude = 0.4;
+            live
+        });
+        cx.update(|_, cx| {
+            LiveState::global(cx)
+                .unwrap()
+                .update(cx, |state, cx| state.set(live, cx))
+        });
+        settle(cx, |_| true);
+    }
+
+    fn live_note<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        directory: &std::path::Path,
+    ) -> (
+        RuntimeHandle,
+        Entity<crate::workspace::WorkspaceView>,
+        Entity<NoteView>,
+        SessionId,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        cx.update(LiveState::install);
+        let (runtime, workspace, cx) = recording_workspace(cx, directory);
+        install_recording_services(&runtime, directory, cx);
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        let open = runtime.create_note("Weekly sync".into()).unwrap().receive();
+        let id = futures::executor::block_on(open).unwrap().summary.id;
+        workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| cx.debug_bounds("record-note").is_some());
+        (runtime, workspace, note, id, cx)
+    }
+
+    fn hover(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) {
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(250));
+        settle(cx, |_| true);
+    }
+
+    #[gpui::test]
+    fn listening_shows_stop_and_the_live_transcript_only_on_hover(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, note, id, cx) = live_note(cx, directory.path());
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        for locale in ["en", "ru"] {
+            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            set_live(cx, &id, Some(SessionMode::Active));
             assert_eq!(
-                tab_width(SessionMode::Active),
-                tab_width(SessionMode::Finalizing),
-                "recording cuts off the label at {width}"
+                note.read_with(cx, |note, _| note.tabs()),
+                [NoteTab::Memos],
+                "the meeting keeps only the memo"
+            );
+            let away = gpui::point(px(450.), px(120.));
+            hover(cx, away);
+            let button = cx.debug_bounds("record-note").unwrap();
+            assert!(cx.debug_bounds("dock-listening").is_some());
+            assert!(cx.debug_bounds("dock-stop").is_none());
+            assert!(cx.debug_bounds("live-transcript").is_none());
+
+            hover(cx, button.center());
+            assert!(cx.debug_bounds("dock-stop").is_some());
+            assert_eq!(cx.debug_bounds("record-note"), Some(button));
+            let popover = cx.debug_bounds("live-transcript").unwrap();
+            assert!(popover.bottom() <= button.top());
+
+            hover(cx, popover.center());
+            assert!(cx.debug_bounds("live-transcript").is_some());
+            assert!(cx.debug_bounds("dock-listening").is_some());
+            hover(cx, away);
+            assert!(cx.debug_bounds("live-transcript").is_none());
+
+            hover(cx, button.center());
+            cx.simulate_keystrokes("escape");
+            settle(cx, |_| true);
+            assert!(cx.debug_bounds("live-transcript").is_none());
+            assert_eq!(
+                note.read_with(cx, |note, _| note.session_id().cloned()),
+                Some(id.clone())
             );
         }
+
+        hover(cx, gpui::point(px(450.), px(120.)));
+        note.update_in(cx, |note, window, cx| note.live_focus.focus(window, cx));
+        settle(cx, |cx| cx.debug_bounds("live-transcript").is_some());
+        assert!(cx.debug_bounds("dock-stop").is_some());
+        cx.simulate_keystrokes("escape");
+        settle(cx, |_| true);
+        assert!(cx.debug_bounds("live-transcript").is_none());
+
+        hover(cx, gpui::point(px(450.), px(120.)));
+        let button = cx.debug_bounds("record-note").unwrap();
+        hover(cx, button.center());
+        assert!(cx.debug_bounds("live-transcript").is_some());
+        workspace.update(cx, |view, cx| view.open_route(Route::Folders, false, cx));
+        settle(cx, |cx| cx.debug_bounds("record-note").is_none());
+        assert!(
+            !note.update(cx, |note, cx| note.dismiss_live_transcript(cx)),
+            "Esc is free for the next screen"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_accepted_stop_opens_the_summary_once(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _, note, id, cx) = live_note(cx, directory.path());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, _| {
+                current_tab(
+                    note.view.as_ref(),
+                    note.mode == SessionMode::Active,
+                    &note.tabs(),
+                )
+            })
+        };
+        set_live(cx, &id, Some(SessionMode::Active));
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        let button = cx.debug_bounds("record-note").unwrap();
+        let ask = cx.debug_bounds("chat-cta").unwrap();
+        hover(cx, button.center());
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        settle(cx, |_| true);
+        assert!(
+            cx.debug_bounds("dock-stop").is_some(),
+            "Stop stays until the recording ends"
+        );
+        assert!(cx.debug_bounds("live-transcript").is_some());
+        assert_eq!(shown(cx), NoteTab::Memos);
+
+        set_live(cx, &id, Some(SessionMode::Finalizing));
+        assert!(cx.debug_bounds("record-note").is_none());
+        assert!(cx.debug_bounds("live-transcript").is_none());
+        let full = cx.debug_bounds("chat-cta").unwrap();
+        assert_eq!((full.left(), full.right()), (button.left(), ask.right()));
+        assert!(matches!(shown(cx), NoteTab::Summary(_)));
+        assert!(cx.debug_bounds("summary-progress").is_some());
+
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        set_live(cx, &id, Some(SessionMode::Finalizing));
+        cx.update(|_, cx| {
+            summary::SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(summary::SummaryEvent::AutoStarted(id.clone()))
+            })
+        });
+        settle(cx, |_| true);
+        assert_eq!(shown(cx), NoteTab::Memos);
+
+        note.update(cx, |note, cx| note.step_view(true, cx));
+        assert_eq!(shown(cx), NoteTab::Transcript);
+        note.update(cx, |note, cx| note.step_view(true, cx));
+        set_live(cx, &id, None);
+        settle(cx, |cx| cx.debug_bounds("summary-no-transcript").is_some());
+        assert!(cx.debug_bounds("summary-progress").is_none());
+
+        set_live(cx, &id, Some(SessionMode::Active));
+        assert_eq!(shown(cx), NoteTab::Memos);
+        assert!(cx.debug_bounds("live-transcript").is_none());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

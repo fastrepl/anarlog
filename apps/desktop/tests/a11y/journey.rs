@@ -119,14 +119,14 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     until_transcribed(&app, "You");
 
     app.press(app.tree().find(Role::Button, "Stop").id);
-    let summary_tab = app.until("the summary tab", |tree| {
+    app.until("the summary tab to open", |tree| {
         tree.try_find(Role::TabList, "Session note views")?
             .items(Role::Tab)
             .into_iter()
             .find(|tab| !["Memos", "Transcript"].contains(&tab.label()))
-            .map(|tab| tab.id)
+            .and_then(|tab| tab.selected())
+            .filter(|selected| *selected)
     });
-    app.press(summary_tab);
     let (headings, bullets) = app.until("the summary", |tree| {
         let summary = tree.focused();
         (summary.role() == Role::MultilineTextInput
@@ -334,7 +334,8 @@ fn assistive_tech_can_stop_the_recording_while_typing_keeps_the_dock_away() {
     use_model(&app, FakeModel::ready());
     use_local_providers(&app, &stt, &exports);
     record_until_transcribed(&app);
-    app.press(app.tree().find(Role::Tab, "Memos").id);
+    app.keys(&["escape"]);
+    assert!(app.tree().try_find(Role::List, "Transcript").is_none());
     app.click(gpui::point(gpui::px(300.), gpui::px(250.)));
     let stop_top = || {
         app.tree()
@@ -469,12 +470,11 @@ fn record_until_transcribed(app: &Harness) {
 }
 
 fn until_transcribed(app: &Harness, speaker: &str) {
-    let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
-        tree.try_find(Role::Button, "Stop")?;
-        let views = tree.try_find(Role::TabList, "Session note views")?;
-        views.try_find(Role::Tab, "Transcript").map(|tab| tab.id)
+    let stop = app.until("the recording note's Stop button", |tree| {
+        tree.try_find(Role::Button, "Stop").map(|stop| stop.id)
     });
-    app.press(transcript_tab);
+    assert!(app.tree().try_find(Role::Tab, "Transcript").is_none());
+    app.focus(stop);
     app.until("the live transcript", |tree| {
         tree.try_find(Role::List, "Transcript")?
             .items(Role::ListItem)
