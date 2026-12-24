@@ -1657,8 +1657,8 @@ pub(super) fn confirm_dialog(
             })
             .child(
                 div()
-                    .grid()
-                    .grid_cols(2)
+                    .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         list::dialog_button(
@@ -1667,6 +1667,8 @@ pub(super) fn confirm_dialog(
                             false,
                             *colors,
                         )
+                        .flex_grow_1()
+                        .flex_basis(gpui::relative(0.25))
                         .when(pending, |view| view.opacity(0.5))
                         .when(!pending, |view| view.on_click(on_cancel)),
                     )
@@ -1677,6 +1679,8 @@ pub(super) fn confirm_dialog(
                             destructive,
                             *colors,
                         )
+                        .flex_grow_1()
+                        .flex_basis(gpui::relative(0.25))
                         .when(pending, |view| view.opacity(0.5))
                         .when(!pending, |view| view.on_click(on_confirm)),
                     ),
@@ -3864,6 +3868,29 @@ mod tests {
             waiting_record(&reclaimed, std::slice::from_ref(&pending)),
             Some(&pending)
         );
+    }
+
+    #[gpui::test]
+    fn long_translated_dialog_buttons_stay_readable(cx: &mut TestAppContext) {
+        let cloud = Cloud::holding(&[]);
+        open(cx, cloud.clone());
+        cx.update(|cx| i18n::set_locale("en", cx));
+        let (view, cx) = cx.add_window_view(|_, cx| TeamsView::new(cloud, cx));
+        cx.simulate_resize(gpui::size(px(500.), px(500.)));
+        view.update(cx, |view, cx| view.open_dialog(Dialog::Delete, cx));
+        for (locale, wraps) in [("en", false), ("ru", true)] {
+            cx.update(|_, cx| i18n::set_locale(locale, cx));
+            cx.run_until_parked();
+            let cancel = cx.debug_bounds("dialog-cancel").unwrap();
+            let confirm = cx.debug_bounds("dialog-confirm").unwrap();
+            let label = cx.debug_bounds("dialog-confirm-label").unwrap();
+            assert!(
+                label.left() >= confirm.left() + px(12.)
+                    && label.right() <= confirm.right() - px(12.),
+                "{locale}: {label:?} leaves {confirm:?}"
+            );
+            assert_eq!(confirm.top() >= cancel.bottom(), wraps, "{locale}");
+        }
     }
 
     fn access(tier: WorkspaceTier, capabilities: &[&str]) -> Access {
