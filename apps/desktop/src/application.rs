@@ -272,9 +272,9 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
-            cx.subscribe_in(&workspace, window, |_, workspace, event, window, cx| {
+            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
                 if matches!(event, WorkspaceAction::SidebarChanged) {
-                    workspace.update(cx, |workspace, cx| workspace.fit_home(window, cx));
+                    this.fit_page(window, cx);
                 }
             }),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
@@ -2228,8 +2228,18 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();
+    }
+
+    fn fit_page(&self, window: &mut Window, cx: &mut gpui::App) {
+        let settings = match &self.product {
+            Some(product) => !matches!(product.read(cx).route, ProductRoute::Onboarding),
+            None => matches!(self.workspace.read(cx).current_route(), Route::Settings(_)),
+        };
+        self.workspace
+            .update(cx, |workspace, cx| workspace.fit_page(settings, window, cx));
     }
 
     fn open_onboarding_if_needed(&mut self, cx: &mut Context<Self>) {
@@ -2272,9 +2282,10 @@ impl ApplicationView {
             let _ = view.update(cx, |this, cx| {
                 if this.product.is_none() {
                     let focus = this.workspace.read(cx).focus_handle(cx);
-                    let _ = this
-                        .window
-                        .update(cx, |_, window, cx| focus.focus(window, cx));
+                    let _ = this.window.update(cx, |_, window, cx| {
+                        this.fit_page(window, cx);
+                        focus.focus(window, cx)
+                    });
                 }
             });
         });
