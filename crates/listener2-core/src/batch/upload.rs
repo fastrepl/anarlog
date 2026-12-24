@@ -5,7 +5,8 @@ use anlg_audio_utils::Source;
 use owhisper_client::BatchUploadLimit;
 
 pub(in crate::batch) const CHANNEL_FILE_PREFIX: &str = "anarlog_channel_";
-const MP3_PADDING: Duration = Duration::from_millis(150);
+const MP3_PADDING: Duration = Duration::from_millis(160);
+const WHOLE_FRAMES_STEP: Duration = Duration::from_millis(40);
 const MIN_LAST_SEGMENT: Duration = Duration::from_secs(1);
 
 pub(in crate::batch) fn is_recovery_directory(path: &std::path::Path) -> bool {
@@ -96,7 +97,8 @@ pub(super) fn limit_with_split_headroom(
             segment = (total - MIN_LAST_SEGMENT.as_nanos()) / full;
         }
     }
-    limit.max_duration = Duration::from_millis((segment / 1_000_000) as u64);
+    let steps = segment / WHOLE_FRAMES_STEP.as_nanos();
+    limit.max_duration = WHOLE_FRAMES_STEP * steps as u32;
     limit
 }
 
@@ -205,8 +207,8 @@ mod tests {
         for (frames, segments) in [
             (25 * RATE, None),
             (25 * RATE + 1, Some(2)),
-            (4970 * RATE / 100, Some(2)),
-            (4970 * RATE / 100 + 1, Some(3)),
+            (4968 * RATE / 100, Some(2)),
+            (4968 * RATE / 100 + 1, Some(3)),
             (50 * RATE, Some(3)),
         ] {
             let spec = hound::WavSpec {
