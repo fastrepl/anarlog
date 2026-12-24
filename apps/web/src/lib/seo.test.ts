@@ -22,9 +22,14 @@ test("builds canonical urls with exactly one trailing slash", () => {
   assert.equal(getCanonicalUrl("download"), "https://anarlog.so/download/");
 });
 
-test("localized links preserve queries and fragments without matching unrelated paths", () => {
-  assert.equal(getPageLocale("/ja/guide/"), "ja");
+test("only translated pages declare a translated language", () => {
+  assert.equal(getPageLocale("/ja/"), "ja");
+  assert.equal(getPageLocale("/ja/unknown/"), "en");
+  assert.equal(getPageLocale("/de/missing"), "en");
   assert.equal(getPageLocale("/design/"), "en");
+});
+
+test("localized links preserve queries and fragments without matching unrelated paths", () => {
   assert.equal(getPublicPageLinkHref("/fr"), "/fr/");
   assert.equal(
     getPublicPageLinkHref("https://anarlog.so/nl/over?ref=home#team"),

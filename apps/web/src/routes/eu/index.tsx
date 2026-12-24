@@ -54,10 +54,11 @@ function EuPage() {
               Open-source, local-first meeting notes for European teams
             </h1>
             <p className="text-fg-secondary mx-auto mt-6 max-w-2xl text-lg leading-8">
-              Anarlog stores notes in local SQLite. On-device transcription is
-              available only on Apple Silicon Macs. On Windows and Linux (both
-              in beta), you can take notes without transcription or send audio
-              to a speech provider or gateway you choose.
+              Anarlog stores notes in local SQLite. Built-in on-device
+              transcription requires an Apple Silicon Mac. On Windows and Linux
+              (both in beta) and Intel Macs, connect a Deepgram-compatible
+              server on the same computer, choose a remote speech provider or
+              gateway, or take notes without transcription.
             </p>
             <div className="mt-8 flex flex-col items-center gap-3">
               <BookFounderCall location="hero" page="eu" />

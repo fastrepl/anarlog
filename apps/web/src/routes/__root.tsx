@@ -117,11 +117,11 @@ function RootApp() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+  const routeId = useRouterState({
+    select: (state) => state.matches.at(-1)?.routeId ?? "",
   });
   return (
-    <html lang={getPageLocale(pathname)}>
+    <html lang={getPageLocale(routeId)}>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -129,7 +129,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           }}
         />
         <link rel="stylesheet" href={appCss} />
-        {getHreflangLinks(pathname, __PUBLISHED_LOCALE_HUBS__).map((link) => (
+        {getHreflangLinks(routeId, __PUBLISHED_LOCALE_HUBS__).map((link) => (
           <link key={link.hrefLang} {...link} />
         ))}
         {[geistMonoFont, geistFont].map((href) => (

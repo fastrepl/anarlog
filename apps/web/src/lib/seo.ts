@@ -19,10 +19,7 @@ function canonicalPath(path: string) {
 
 export function getPageLocale(path: string) {
   const pathname = canonicalPath(path);
-  return (
-    localeHubs.find((hub) => hub.path !== "/" && pathname.startsWith(hub.path))
-      ?.locale ?? "en"
-  );
+  return localeHubs.find((hub) => hub.path === pathname)?.locale ?? "en";
 }
 
 export function getCanonicalUrl(path = "/") {
@@ -63,7 +60,12 @@ export function getPublicPageLinkHref(href: string) {
   }
   if (url.origin !== ANARLOG_SITE_URL) return href;
   const isPublicPage =
-    (getPageLocale(url.pathname) !== "en" && !/\.[^/]+$/.test(url.pathname)) ||
+    localeHubs.some(
+      ({ path }) =>
+        path !== "/" &&
+        canonicalPath(url.pathname).startsWith(path) &&
+        !/\.[^/]+$/.test(url.pathname),
+    ) ||
     url.pathname.startsWith("/blog/") ||
     url.pathname.startsWith("/guides/") ||
     [
@@ -162,7 +164,7 @@ export function getSoftwareApplicationJsonLd({
   featureList = [
     "Bot-free microphone and system audio capture",
     "Local-first SQLite storage and Markdown export",
-    "On-device transcription on Apple Silicon only",
+    "Built-in on-device transcription on Apple Silicon",
     "Bring your own API keys for transcription and summaries",
     "Editable AI meeting summaries",
   ],
