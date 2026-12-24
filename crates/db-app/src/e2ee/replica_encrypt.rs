@@ -4,6 +4,8 @@ use anlg_e2ee::{WorkspaceKey, WorkspaceKeyring};
 use serde_json::{Value, json};
 use sqlx::{Column, QueryBuilder, Row, Sqlite, SqlitePool, Transaction};
 
+use crate::pending_deletion::{HeldRow, is_deletion_field, push_withheld_exclusion};
+
 use super::chunks::{
     ChunkPart, chunk_count_field, chunk_field, chunk_size_for, parse_array, parse_chunk_field,
     split_chunks,
@@ -293,6 +295,7 @@ async fn load_dirty_rows_after(
     query.push(E2EE_DIRTY_ROW_WRITE_COMPATIBILITY_PREDICATE);
     if defer_active_captures {
         push_active_capture_exclusion(&mut query);
+        push_withheld_exclusion(&mut query);
     }
     if let Some(after) = after {
         query
@@ -749,7 +752,7 @@ pub(super) async fn persist_prepared_dirty_row_inner(
 
 pub(super) async fn persist_prepared_dirty_row_cancellable(
     pool: &SqlitePool,
-    prepared: PreparedDirtyRow,
+    mut prepared: PreparedDirtyRow,
     defer_active_captures: bool,
     is_cancelled: &(impl Fn() -> bool + Sync),
 ) -> E2eeReplicaResult<u64> {
@@ -791,6 +794,27 @@ pub(super) async fn persist_prepared_dirty_row_cancellable(
         transaction.commit().await?;
         check_e2ee_cancellation(is_cancelled)?;
         return Ok(0);
+    }
+    let held = HeldRow::find(
+        &mut transaction,
+        &prepared.dirty.table_name,
+        &prepared.dirty.row_id,
+    )
+    .await?;
+    if held.is_some() {
+        let uploaded_before = prepared.fields.iter().any(|field| {
+            field.state.field_name == ROW_MANIFEST_FIELD && field.previous_payload_hash.is_some()
+        });
+        prepared
+            .fields
+            .retain(|field| uploaded_before && !is_deletion_field(&field.state.field_name));
+        if prepared
+            .fields
+            .iter()
+            .all(|field| field.state.field_name == ROW_MANIFEST_FIELD)
+        {
+            prepared.fields.clear();
+        }
     }
 
     for field in &prepared.fields {
@@ -912,6 +936,14 @@ pub(super) async fn persist_prepared_dirty_row_cancellable(
         transaction.rollback().await?;
         return Err(error);
     }
+    let encrypted_fields =
+        u64::try_from(prepared.fields.len()).map_err(|_| E2eeReplicaError::InvalidRow)?;
+    if let Some(held) = held {
+        transaction.commit().await?;
+        held.withhold();
+        check_e2ee_cancellation(is_cancelled)?;
+        return Ok(encrypted_fields);
+    }
     let deleted = sqlx::query(
         "DELETE FROM e2ee_dirty_rows
          WHERE workspace_id = ? AND table_name = ? AND row_id = ? AND generation = ?",
@@ -929,8 +961,6 @@ pub(super) async fn persist_prepared_dirty_row_cancellable(
     if deleted.rows_affected() != 1 {
         return Err(E2eeReplicaError::InvalidRow);
     }
-    let encrypted_fields =
-        u64::try_from(prepared.fields.len()).map_err(|_| E2eeReplicaError::InvalidRow)?;
     transaction.commit().await?;
     check_e2ee_cancellation(is_cancelled)?;
     Ok(encrypted_fields)
