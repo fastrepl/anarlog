@@ -439,17 +439,20 @@ impl Render for WorkspaceView {
                         .app_on_mic()
                         .map(crate::meeting::automation::apps::display_name)
                 });
+            let enabled = !self.is_creating();
             let button = crate::chat::dock_button(
                 "chat-new-note",
                 label,
                 None,
-                true,
+                enabled,
                 on_mic.as_deref(),
                 shortcut,
                 window,
                 cx,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.new_recording(cx)));
+            .when(enabled, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.new_recording(cx)))
+            });
             (Some(button), None)
         };
         let overlay = crate::chat::overlay(

@@ -281,12 +281,28 @@ fn record_on_home_opens_one_new_note_at_once_and_captures_in_it_when_repeated() 
             tree.outline()
         );
     }
+    app.press(tree.find(Role::Button, "More").id);
+    app.press(app.tree().find(Role::MenuItem, "Start listening").id);
+    if app
+        .tree()
+        .try_find(Role::MenuItem, "Start listening")
+        .is_some()
+    {
+        app.keys(&["escape"]);
+    }
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
     until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Alert, "This note is already recording.")
+            .is_none(),
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]

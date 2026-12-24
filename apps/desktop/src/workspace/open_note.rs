@@ -2259,7 +2259,7 @@ impl NoteView {
         menu_rows(vec![
             vec![
                 MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
-                    .disabled(self.mode == SessionMode::Finalizing),
+                    .disabled(!live && self.starting || self.mode == SessionMode::Finalizing),
                 MenuItem::new(
                     MoveTo,
                     "workspace/Folder01Icon.svg",
@@ -2904,6 +2904,9 @@ impl NoteView {
     }
 
     fn start_or_stop(&mut self, start: bool, cx: &mut Context<Self>) {
+        if start && self.starting {
+            return;
+        }
         if let Some(session) = &self.current {
             let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(

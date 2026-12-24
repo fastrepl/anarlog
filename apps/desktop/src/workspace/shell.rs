@@ -1655,6 +1655,10 @@ impl WorkspaceView {
         answer
     }
 
+    pub(super) fn is_creating(&self) -> bool {
+        self.creating || self.starting.is_some() || self.pending_create.is_some()
+    }
+
     pub(crate) fn create_note(
         &mut self,
         listen: bool,
@@ -1662,8 +1666,7 @@ impl WorkspaceView {
         folder: Arc<str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.ready || self.creating || self.starting.is_some() || self.pending_create.is_some()
-        {
+        if !self.ready || self.is_creating() {
             return;
         }
         if let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx)) {
